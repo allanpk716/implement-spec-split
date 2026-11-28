@@ -1210,7 +1210,7 @@ Design session 的 `ctx_d08281b3a41c` 同样是 `succeeded / settled / retained`
 2. **(b) 覆盖。** 启动器注入的那份被派发模块传的第二份顶掉：第一次请求实际发出的 system 块里只有后一份（transcript 的 `api-request-shape`），worker 的复述一致。这个参数是单值的，连传三份只剩最后一个。字符串形式 `--append-system-prompt` 与文件形式是两个独立参数，可以并存。
 3. **(c) 首轮 input tokens**（TUI + 收编，同一份极小任务）：默认 22,156，`--bare` + 精简规则 3,111，再加非空 MCP 配置 3,515。只带启动器那一份的 `--bare` 是 1,213，与第二轮 E 节的 1,212 对得上（E 节默认 18,639）。
 4. **(d) MCP 工具可用。** `--bare` + 非空 `--mcp-config` 那轮，`/mcp` 显示 `smoke39-codegraph   1 tool`，worker 直接调用 `mcp__smoke39-codegraph__codegraph_explore` 成功并取回数据。`--bare` 不加载用户级的 MCP 服务器（空配置那轮是 `No MCP servers loaded`，默认启动是 13 个），`--mcp-config` 是精简 worker 取得 MCP 工具的唯一来源。
-5. **探针。** 没有 Orca 终端身份的进程（照 launchd 的方式起）`run-create` 和 `worker-start --run` 都被拒，错误码 `no_active_sender_terminal`，什么都没启动。能走通的是自建协调终端：`orca terminal create` → `run-create --from <它的 handle>` → 在该终端里 `run-use`、`worker-start --run`。
+5. **探针。** 没有 Orca 终端身份的进程（照 launchd 的方式起）`run-create` 和 `worker-start --run` 都被拒，错误码 `no_active_sender_terminal`，什么都没启动。能走通的是自建协调终端：`orca terminal create` → `run-create --from <它的 handle>` → 在该终端里 `run-use`、`worker-start --run`。（这条恢复路径的最后一环——没有终端身份的进程带 `--from <自建协调终端>` 直接发 `worker-start`——没有实测，见 §8。）
 6. **退化方案**已写进规格 #26 的评论（<https://github.com/allanpk716/implement-spec-split/issues/26#issuecomment-7240362182>）：不退回普通启动，把两份规则合成一个文件，三条路由调用方选。
 
 ### 0.1 准备：起始状态
