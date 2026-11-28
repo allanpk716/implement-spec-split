@@ -1646,7 +1646,7 @@ ctx_61bbdc3bf160  succeeded  retained   ← 同上
 2. **三层工作区成立**：`orca worktree list --json` 里主会话 → `spec-15`（issue 15）→ `spec-15-t16`（issue 16）的 `parentWorktreeId` / `childWorktreeIds` 双向一致，票分支基于集成分支。
 3. **改路由后下一张票用新路由、正在跑的票不变**：票 #16 派在 `claude-glm / glm-5.4 / high`，#16 的 `worker_done` 落盘后把实现路由改成 `medium`，8 秒后 #17 派出时 sidecar `route.effort = medium`、`launch_command` 带 `--effort medium`、进程命令行与 transcript 都是 medium；#16 的进程命令行与 transcript 始终是 high。表 26 秒后还原。
 4. **keeper 两分支各有真实一例**：claim `interrupted` 且工作区里的 dispatch `exited` → `EXITED … 会话已死` + `WOULD_RESUME`（第一轮停掉的那个会话）；claim `active`、`KEEPER_STALL_MIN=0` → `LIVE … Orca 报告会话仍在运行，不动`。都是 `--once --dry-run`，什么都没写。
-5. **接管**：关掉 wave Run 的协调终端后 `orca agent list` 仍列出规格会话与票 worker；新终端 `run-use --id <wave Run>` 与 `run-use --id <Spec Run>`（#40 的粒度）都成功；wave Run 的 `check --run --peek` 读到规格会话自己的 `worker_done`，Spec Run 的两条票 `worker_done` 被 Run 自己的 `wait`（`--take`）取走，`check --peek` 为空，`inbox --run --full` 仍列两条。
+5. **接管**：关掉 wave 的 Orca Run 的协调终端后 `orca agent list` 仍列出规格会话与票 worker；新终端 `run-use --id <wave 的 Orca Run>` 与 `run-use --id <Spec Run>`（#40 的粒度）都成功；wave 的 Orca Run 的 `check --run --peek` 读到规格会话自己的 `worker_done`，Spec Run 的两条票 `worker_done` 被 Run 自己的 `wait`（`--take`）取走，`check --peek` 为空，`inbox --run --full` 仍列两条。
 6. **子代理拦截在本机不成立**：`~/.claude/settings.json` 没有注册 `subagent-guard`（doctor 同一条 WARN），真实 flash 会话里 `Agent(general-purpose)` 直接放行；hook 文件本身在，直接喂 PreToolUse 载荷时给出拒绝理由（第 7 节）。
 7. **停车用模拟**：`run.json` 标 `parked` 的规格，`sweep-worktrees.sh --dry-run` 保留其工作区，`close-self.sh --run-dir <root> --dry-run` 只关终端不动工作区；对照落地形态会 `worktree remove` + `branch -d`。
 8. **被测技能怎么加载，三条发现**（第 1 节）：Orca 起 openclaude 会话时剥掉 `CLAUDE_CONFIG_DIR`，Brief 写的做法到不了被测会话；`Skill(implement-spec-split)` 被 `disable-model-invocation` 拒绝，会话改为直接读 `~/.claude/skills/implement-spec-split/SKILL.md`，所以仓库里的项目级 `.claude/skills/` 软链不起作用；能用的是项目 `.claude/settings.json` 的 `env`（`ISS_DISPATCH_LEAN_RULES`、`ISS_LAUNCH_STATE_DIR`），会话的 Bash 继承得到。
@@ -1655,7 +1655,7 @@ ctx_61bbdc3bf160  succeeded  retained   ← 同上
 
 **问题**：Brief 要求被测会话加载 `spec-58` 分支侧的技能（含 `lean-rules.md`），做法写的是临时 `CLAUDE_CONFIG_DIR`。`launch-wave.sh --apply` 的会话是 Orca 按槽位起的（`worker-start --agent openclaude`），启动环境由 Orca 决定：从一个在跑的 openclaude 会话进程读环境，只有 `ORCA_CLAUDE_CONFIG_DIR=/Users/allan716/.claude`，没有 `CLAUDE_CONFIG_DIR`；Orca 守护进程里 `CLAUDE_CONFIG_DIR` 在一张被剥掉的变量表里（`pJg=["APPDATA","CLAUDE_CONFIG_DIR",…]`，`ste()` 从启动环境里删它）。所以 `CLAUDE_CONFIG_DIR` 这条路到不了被测会话。
 
-**第一轮（停车）**：先在场地的 `main` 提交了 `.claude/skills/{implement-spec-split,find-next,grill-feature,grill-map,grill-router}` 五条软链指向 `spec-58` 的 clone（提交 `88420a8`），22:59 `launch-wave.sh --apply` 起了会话（wave Run `run_caa92cd461b8`，dispatch `ctx_f67d09638f4d`，`#15 已启动`）。读 transcript（`88e60458-…`）：第一个工具调用是 `Skill(implement-spec-split)`，被拒——
+**第一轮（停车）**：先在场地的 `main` 提交了 `.claude/skills/{implement-spec-split,find-next,grill-feature,grill-map,grill-router}` 五条软链指向 `spec-58` 的 clone（提交 `88420a8`），22:59 `launch-wave.sh --apply` 起了会话（wave 的 Orca Run `run_caa92cd461b8`，dispatch `ctx_f67d09638f4d`，`#15 已启动`）。读 transcript（`88e60458-…`）：第一个工具调用是 `Skill(implement-spec-split)`，被拒——
 
 ```text
 <tool_use_error>Skill implement-spec-split cannot be used with Skill tool due to disable-model-invocation.
@@ -1733,7 +1733,7 @@ terminal list --include-visual-layouts（场地）：
   term_0246368c-…  Claude Code  pane=worker-task_032ebf3aa492  agent=claude  worktree=…/spec-15   ← 规格会话
 ```
 
-会话状态行 `[glm-5.3-flash[1m]] │ spec-15 git:(spec-15)`，没有信任对话框（场地主目录第三轮已信任）。它的 transcript 第一条工具调用仍是 `Skill(implement-spec-split)` → 同一条 `disable-model-invocation` 拒绝，然后读 `~/.claude/skills/implement-spec-split/SKILL.md`；第一条脚本命令 `…/claim.sh take 15` 认领交接预留。第一轮的 wave Run 是 `run_caa92cd461b8` / `ctx_f67d09638f4d`（`03-launch-run1/`）。
+会话状态行 `[glm-5.3-flash[1m]] │ spec-15 git:(spec-15)`，没有信任对话框（场地主目录第三轮已信任）。它的 transcript 第一条工具调用仍是 `Skill(implement-spec-split)` → 同一条 `disable-model-invocation` 拒绝，然后读 `~/.claude/skills/implement-spec-split/SKILL.md`；第一条脚本命令 `…/claim.sh take 15` 认领交接预留。第一轮的 wave 的 Orca Run 是 `run_caa92cd461b8` / `ctx_f67d09638f4d`（`03-launch-run1/`）。
 
 **判据：通过。** 入口成立：launch-wave → Orca Run → 子工作区 → openclaude 会话收到 `/implement-spec-split 15 --auto-land --parallel 1` 并认领；`orca terminal list` 多出规格会话的终端。`--parallel 1` 是 `--workers 2 ÷ --specs 2` 算出来的，加在命令末尾。
 
@@ -1943,12 +1943,12 @@ close-self 停车形态（dry-run）：dry-run: orca terminal list --json
 
 ```bash
 orca agent list --json > agent-list-before-close.json
-orca terminal close --terminal term_2ae5ffef-… --json                               # wave Run 的协调终端（launch-wave 在它里面跑的）
+orca terminal close --terminal term_2ae5ffef-… --json                               # wave 的 Orca Run 的协调终端（launch-wave 在它里面跑的）
 orca agent list --json > agent-list-after-close.json
 orca terminal create --worktree path:/Users/allan716/orca/iss-e2e-test --command bash --title smoke50-coord2 --json   # term_caa6c9ea-…
 # coord2 里（smoke/coord/07-takeover.sh）：
 orca orchestration run-current --json
-orca orchestration run-use --id run_71956ab13d2a --json                              # wave Run
+orca orchestration run-use --id run_71956ab13d2a --json                              # wave 的 Orca Run
 orca orchestration check --run run_71956ab13d2a --peek --json
 orca orchestration inbox --run run_afc6239b878e --full --json                        # Spec Run，只读
 # 规格会话结束、close-self 之后（smoke/coord/07b-takeover-spec-run.sh）：
@@ -1968,7 +1968,7 @@ agent list（关后）：两条不变；会话屏幕继续走（「等待 #17 �
 coord2：run-current → {"runId":null}
        run-use --id run_71956ab13d2a → {"ok":true,"result":{"runId":"run_71956ab13d2a","objective":"Spec sessions of the development wave for allanpk716/iss-e2e-test"}}
        run-current → 同上
-       check --run run_71956ab13d2a --peek（23:12:19）→ {"messages":[]}          ← 此时 wave Run 里还没有邮件
+       check --run run_71956ab13d2a --peek（23:12:19）→ {"messages":[]}          ← 此时 wave 的 Orca Run 里还没有邮件
        inbox --run run_afc6239b878e --full → msg_0ece2954d957 worker_done（票 #16，outcome succeeded，reportPath …/implement-16/report.md）
        worker-list --run run_afc6239b878e → ctx_29e9c47ef042 ready live（#17 的 worker）、ctx_c27d7ee02a9e succeeded（#16）
 会话结束后（23:20:40）：run-use --id run_afc6239b878e → {"ok":true,"result":{"runId":"run_afc6239b878e","objective":"spec-15 Ticket workers"}}
@@ -1977,11 +1977,11 @@ coord2：run-current → {"runId":null}
          msg_e6e02c26740f worker_done from=term_5cea662c-…（#17）created 2026-11-28T15:12:24Z payload {taskId task_3a69c20f84f7, dispatchId ctx_29e9c47ef042, outcome succeeded, reportPath …/implement-17/report.md}
          msg_0ece2954d957 worker_done from=term_12b02c5a-…（#16）created 2026-11-28T15:09:48Z payload {taskId task_a87906f7e4e3, dispatchId ctx_c27d7ee02a9e, outcome succeeded, reportPath …/implement-16/report.md}
        run-use --id run_71956ab13d2a; check --peek → msg_4c0c44870c4e worker_done  subject「spec-15 已落地：票 #16/#17 合并进 main，规格关闭」
-                                   payload {taskId task_032ebf3aa492, dispatchId ctx_156b43e616df, outcome succeeded}   ← 规格会话自己报进 wave Run 的
+                                   payload {taskId task_032ebf3aa492, dispatchId ctx_156b43e616df, outcome succeeded}   ← 规格会话自己报进 wave 的 Orca Run 的
 worker-show ctx_156b43e616df（close-self 后）：state=succeeded stage=settled liveness=unverifiable terminalState=reclaimable
 ```
 
-**判据：通过。** 协调终端关掉后规格会话与票 worker 都在跑；新终端 `run-use` 接管两个 Run 都成立。`check --run --peek` 读到 `worker_done`：wave Run 里是规格会话那条；Spec Run 的两条票 `worker_done` 是被 Run 自己的 `check --take` 消费的，所以接管后 `--peek` 为空、`inbox --run --full` 仍列全——第二轮 C3 里「`--peek` 读到全部历史」是因为那个 Run 没人 `--take` 过。
+**判据：通过。** 协调终端关掉后规格会话与票 worker 都在跑；新终端 `run-use` 接管两个 Run 都成立。`check --run --peek` 读到 `worker_done`：wave 的 Orca Run 里是规格会话那条；Spec Run 的两条票 `worker_done` 是被 Run 自己的 `check --take` 消费的，所以接管后 `--peek` 为空、`inbox --run --full` 仍列全——第二轮 C3 里「`--peek` 读到全部历史」是因为那个 Run 没人 `--take` 过。
 
 ### 8. 落地与清理
 
@@ -2027,7 +2027,7 @@ gh issue list --state open：无；#15 CLOSED（1 条评论：落地报告）、
 
 - **规格会话把探索派发放到后台跑**（`stage-dispatch.sh dispatch --stage research …` → "Command running in background with ID: bjc3p2my1"），SKILL.md 第 2 步写的是前台；Bash 工具上限 10 分钟、执行器 Time limit 1800 秒，模型自己选了后台再等。落地锁 `lock.sh acquire land` 同样放后台（SKILL.md 本来就写「run in the background」）。
 - **preflight 第一次被 flash 守卫拒绝再重跑**：会话先不带 `WORKER_ALLOW_FLASH=1` 跑 `selftest-codex.sh --only L1`，被拒后按 Flash mode 规则加上重跑，通过。
-- **规格会话给 wave Run 报了 `worker_done`**（Orca 的 worker 前言要求它），launch-wave.sh 头注释写的「no Spec session reports into the wave's Run」不成立；接管 wave Run 的人能从 `check --run --peek` 读到它。
+- **规格会话给 wave 的 Orca Run 报了 `worker_done`**（Orca 的 worker 前言要求它），launch-wave.sh 头注释写的「no Spec session reports into the wave's Run」不成立；接管 wave 的 Orca Run 的人能从 `check --run --peek` 读到它。
 - **Skill 工具对 `implement-spec-split` 一律拒绝**（`disable-model-invocation: true`，与第三轮 2.1 的上游技能同一类问题），flash 会话靠 `ls ~/.claude/skills/…` + `Read` 自己把 SKILL.md 读进来。入口成立，但「模型调用技能自己」这句在Orca 前言之后实际是「模型读技能文件」；`~/.claude/skills/implement-spec-split/` 这个路径写在 flash 的系统提示里，所以被测会话用的永远是已安装那份。
 - **项目级 `.claude/skills/` 软链在这条路径上没有用**（第一轮）；项目级 `.claude/settings.json` 的 `env` 有用（第二轮）。
 - **`run.json` 的 `wave` 是 null**：会话读真实 launch state 目录找 wave（「无本仓库 launch 状态（非 find-next 启动），wave 记 1」），隔离目录里的状态它没看——`ISS_LAUNCH_STATE_DIR` 只传给了它的 Bash 子进程，`run-phase.sh` 调用时它没传 `--wave`。下次要 wave 字段正确，隔离得换法子（或者不隔离、事后删真实目录里的文件）。
@@ -2075,7 +2075,7 @@ git -C /Users/allan716/orca/implement-spec-split worktree remove <…>/smoke/iss
 | # | 验收标准 | 结论 |
 |---|---|---|
 | 1 | 试点规格全流程通过并留下记录；规格、票、工作区、终端、分支按仓库惯例收掉 | **部分通过**：全流程与清理走通（第 2–5、8 节；清理后证据）；真实会话子代理拦截未验证——`~/.claude/settings.json` 未注册 subagent-guard，见 §6.3 |
-| 2 | 协调终端关闭后下层继续跑，`run-use` 接管成功 | **通过**（第 7 节；wave Run 与 Spec Run 各接管一次，`check --peek` 读到规格会话的 `worker_done`，票的两条在 `inbox` 里） |
+| 2 | 协调终端关闭后下层继续跑，`run-use` 接管成功 | **通过**（第 7 节；wave 的 Orca Run 与 Spec Run 各接管一次，`check --peek` 读到规格会话的 `worker_done`，票的两条在 `inbox` 里） |
 | 3 | 改一次「实现」路由后下一张票用新路由、正在跑的票不变 | **通过**（6.1：#16 high、#17 medium，26 秒窗口后还原） |
 | 4 | 清理后 `git worktree list`、`orca worktree list`、分支列表无残留 | **通过**（清理后证据） |
 
