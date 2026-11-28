@@ -33,6 +33,24 @@ RUN_STDERR=$WORK/stderr.txt
 mkdir -p "$WORK/home"
 export ISS_STAGE_ROUTE_FILE=$STAGE_ROUTE_FILE
 export HOME=$WORK/home
+# The wrapper reads the machine's Claude Code config dir for the upstream
+# skills the prompt has the session Read (CLAUDE_CONFIG_DIR, else ~/.claude):
+# the test HOME gets a fake install of mattpocock-skills, recorded the way the
+# installer records one, so the wrapper resolves real paths without touching
+# the machine's plugins. (The upstream layout: a category folder per skill.)
+unset CLAUDE_CONFIG_DIR
+PLUGIN_DIR=$WORK/home/.claude/plugins/cache/mattpocock/mattpocock-skills/1.3.1
+for skill in engineering/wayfinder engineering/to-spec engineering/to-tickets; do
+  mkdir -p "$PLUGIN_DIR/skills/$skill"
+  printf -- '---\nname: %s\n---\nfake %s body\n' "$(basename "$skill")" "$(basename "$skill")" \
+    > "$PLUGIN_DIR/skills/$skill/SKILL.md"
+done
+mkdir -p "$WORK/home/.claude/plugins"
+printf '%s\n' '{"version":2,"plugins":{"mattpocock-skills@mattpocock":[{"scope":"user","installPath":"'"$PLUGIN_DIR"'","version":"1.3.1"}]}}' \
+  > "$WORK/home/.claude/plugins/installed_plugins.json"
+WAYFINDER_FILE=$PLUGIN_DIR/skills/engineering/wayfinder/SKILL.md
+TO_SPEC_FILE=$PLUGIN_DIR/skills/engineering/to-spec/SKILL.md
+TO_TICKETS_FILE=$PLUGIN_DIR/skills/engineering/to-tickets/SKILL.md
 
 cleanup() {
   rc=$?
@@ -376,11 +394,26 @@ if grep -qx 'launch' "$ORCA_LOG" || grep -qx 'show' "$ORCA_LOG"; then
 else
   record PASS 'agent launch and agent show are no longer called'
 fi
-expect_file_has 'Skill 工具加载上游技能 mattpocock-skills:grill-with-docs' \
-  'feature prompt loads its upstream skill with the Skill tool' "$PROMPT_LOG"
+# grill-with-docs carries disable-model-invocation and the Skill tool refuses
+# it, so the prompt names the two skills it consists of instead, and has the
+# session Read to-spec and to-tickets from their installed SKILL.md.
+expect_file_without 'Skill 工具加载上游技能 mattpocock-skills:grill-with-docs' \
+  'feature prompt no longer asks the Skill tool for grill-with-docs, which it refuses' "$PROMPT_LOG"
+expect_file_without 'mattpocock-skills:grill-with-docs' \
+  'feature prompt never names grill-with-docs as a skill to load' "$PROMPT_LOG"
+expect_file_has 'Skill 工具依次加载 mattpocock-skills:grilling、mattpocock-skills:domain-modeling' \
+  'feature prompt names grilling and domain-modeling for the Skill tool' "$PROMPT_LOG"
+expect_file_has 'disable-model-invocation' \
+  'feature prompt says why grill-with-docs itself is not loaded' "$PROMPT_LOG"
 expect_file_has 'Add export button' 'feature prompt carries the user topic' "$PROMPT_LOG"
 expect_file_has 'to-spec' 'prompt continues to to-spec' "$PROMPT_LOG"
 expect_file_has 'to-tickets' 'prompt continues to to-tickets' "$PROMPT_LOG"
+expect_file_has "Read 它们的正文照做——to-spec：$TO_SPEC_FILE" \
+  'handoff item 1 has the session Read the installed to-spec SKILL.md' "$PROMPT_LOG"
+expect_file_has "to-tickets：$TO_TICKETS_FILE" \
+  'handoff item 1 has the session Read the installed to-tickets SKILL.md' "$PROMPT_LOG"
+expect_file_has 'Skill 工具加载会被拒，也不要让用户手敲' \
+  'handoff item 1 says to-spec and to-tickets neither load by Skill tool nor by a typed slash command' "$PROMPT_LOG"
 expect_file_has '确认拆分' 'to-tickets still asks for confirmation' "$PROMPT_LOG"
 expect_file_has '另开 Design session' 'prompt handles oversized context' "$PROMPT_LOG"
 expect_file_has 'commit 并 push' 'prompt commits and pushes document changes' "$PROMPT_LOG"
@@ -393,11 +426,23 @@ expect_file_has 'brief-mock.md' 'feature prompt includes the mock brief' "$PROMP
 expect_file_has '交给 codex-worker.sh 出页面并自检' \
   'on the claude profile mock pages still go to a worker' "$PROMPT_LOG"
 expect_file_without 'send --subject' 'prompt no longer reports with the old send command' "$PROMPT_LOG"
-if [ "$(head -n 1 "$PROMPT_LOG")" = '/mattpocock-skills:grill-with-docs' ]; then
-  record FAIL 'prompt no longer leads with a slash command the CLI would not expand'
-else
-  record PASS 'prompt no longer leads with a slash command the CLI would not expand'
-fi
+# The first line is the whole point: it must lead with the two skills the
+# Skill tool can load, and never with a slash command the CLI would not expand.
+PROMPT_FIRST_LINE=$(head -n 1 "$PROMPT_LOG")
+case "$PROMPT_FIRST_LINE" in
+  '请先用 Skill 工具依次加载 mattpocock-skills:grilling、mattpocock-skills:domain-modeling（'*'，再把下面的话题和交接约定当作它们的输入；不要让用户手敲斜杠命令。')
+    record PASS 'feature prompt leads with the two skills the Skill tool can load' ;;
+  *)
+    record FAIL 'feature prompt leads with the two skills the Skill tool can load' \
+      "first line=[$PROMPT_FIRST_LINE]" ;;
+esac
+case "$PROMPT_FIRST_LINE" in
+  /*)
+    record FAIL 'prompt no longer leads with a slash command the CLI would not expand' \
+      "first line=[$PROMPT_FIRST_LINE]" ;;
+  *)
+    record PASS 'prompt no longer leads with a slash command the CLI would not expand' ;;
+esac
 expect_file_has '--run' 'handoff wait targets the created Run' "$CHECK_LOG"
 expect_file_has 'run_test_design' 'handoff wait names the created Run id' "$CHECK_LOG"
 expect_file_has '--wait' 'handoff wait uses Orca wait' "$CHECK_LOG"
@@ -667,8 +712,30 @@ expect_file_has '--timeout needs a value' \
 : > "$CHECK_LOG"
 run_design_session "$WORK/map.out" map 'Refactor authentication module' --timeout 1
 expect_exit 0 'map design session succeeds'
-expect_file_has 'Skill 工具加载上游技能 mattpocock-skills:wayfinder' \
-  'map prompt loads wayfinder with the Skill tool' "$PROMPT_LOG"
+# wayfinder carries disable-model-invocation and has no stand-in the Skill tool
+# accepts, so the prompt leads with a Read of its installed SKILL.md.
+expect_file_without 'Skill 工具加载上游技能 mattpocock-skills:wayfinder' \
+  'map prompt no longer asks the Skill tool for wayfinder, which it refuses' "$PROMPT_LOG"
+MAP_FIRST_LINE=$(head -n 1 "$PROMPT_LOG")
+case "$MAP_FIRST_LINE" in
+  '请先 Read '*'/wayfinder/SKILL.md（上游技能 mattpocock-skills:wayfinder 的正文；'*'，按它推进下面这张地图，再把下面的话题和交接约定当作它的输入；不要让用户手敲斜杠命令。')
+    record PASS 'map prompt leads with a Read of the installed wayfinder SKILL.md' ;;
+  *)
+    record FAIL 'map prompt leads with a Read of the installed wayfinder SKILL.md' \
+      "first line=[$MAP_FIRST_LINE]" ;;
+esac
+case "$MAP_FIRST_LINE" in
+  /*) record FAIL 'map prompt no longer leads with a slash command the CLI would not expand' \
+         "first line=[$MAP_FIRST_LINE]" ;;
+  *) record PASS 'map prompt no longer leads with a slash command the CLI would not expand' ;;
+esac
+expect_file_has "Read ${WAYFINDER_FILE}（" \
+  'map prompt names the wayfinder SKILL.md the installer recorded' "$PROMPT_LOG"
+expect_file_has 'mattpocock-skills:wayfinder' 'map prompt still names wayfinder' "$PROMPT_LOG"
+expect_file_has "to-spec：$TO_SPEC_FILE" \
+  'map handoff item 1 has the session Read the installed to-spec SKILL.md' "$PROMPT_LOG"
+expect_file_has "to-tickets：$TO_TICKETS_FILE" \
+  'map handoff item 1 has the session Read the installed to-tickets SKILL.md' "$PROMPT_LOG"
 expect_file_has 'ARG Design session map' 'the map terminal title names the kind' "$ORCA_LOG"
 expect_file_has 'Refactor authentication module' 'map prompt carries the user topic' "$PROMPT_LOG"
 expect_file_has '先到这' 'map prompt allows an early handoff' "$PROMPT_LOG"
@@ -1063,6 +1130,110 @@ else
   record PASS 'an unreadable route calls Orca not at all'
 fi
 unset DESIGN_TEST_FAKE_ROUTE_EXIT DESIGN_SESSION_STAGE_ROUTE
+
+# --- upstream skill files --------------------------------------------------------
+
+# The SKILL.md paths in the prompt come from the first of three places that has
+# the file: the installer's record, the plugin cache, a hand-installed skills/
+# folder. Each case gets a CLAUDE_CONFIG_DIR of its own, so the fake install
+# under the test HOME stays what the cases above resolved, and the wrapper
+# proves it honours the variable as Claude Code does.
+make_skill_file() { # <skill dir> <name> <body>
+  mkdir -p "$1"
+  printf -- '---\nname: %s\n---\n%s\n' "$2" "$3" > "$1/SKILL.md"
+}
+
+# A record that names an install without the skill: the cache is searched,
+# whatever the marketplace and the category folder; another plugin's record
+# with a same-named skill is not followed.
+CACHE_DIR=$WORK/config-cache-only
+make_skill_file "$CACHE_DIR/plugins/cache/mattpocock/mattpocock-skills/9.9.9/skills/productivity/wayfinder" \
+  wayfinder 'cache 9.9.9'
+make_skill_file "$CACHE_DIR/plugins/cache/mattpocock/mattpocock-skills/9.9.9/skills/engineering/to-spec" \
+  to-spec 'cache 9.9.9'
+make_skill_file "$CACHE_DIR/plugins/cache/mattpocock/mattpocock-skills/9.9.9/skills/engineering/to-tickets" \
+  to-tickets 'cache 9.9.9'
+make_skill_file "$WORK/other-plugin/skills/engineering/to-spec" to-spec 'another plugin'
+mkdir -p "$CACHE_DIR/plugins"
+printf '%s\n' '{"version":2,"plugins":{"mattpocock-skills@mattpocock":[{"installPath":"'"$WORK"'/nowhere"}],"other-plugin@marketplace":[{"installPath":"'"$WORK"'/other-plugin"}]}}' \
+  > "$CACHE_DIR/plugins/installed_plugins.json"
+: > "$ORCA_LOG"
+: > "$PROMPT_LOG"
+CLAUDE_CONFIG_DIR=$CACHE_DIR run_design_session "$WORK/skills-cache.out" map 'Cache only' --timeout 1
+expect_exit 0 'a skill missing from the recorded install is found in the plugin cache'
+expect_file_has "请先 Read $CACHE_DIR/plugins/cache/mattpocock/mattpocock-skills/9.9.9/skills/productivity/wayfinder/SKILL.md（" \
+  'the cache path leads the map prompt, whatever the category folder' "$PROMPT_LOG"
+expect_file_has "to-spec：$CACHE_DIR/plugins/cache/mattpocock/mattpocock-skills/9.9.9/skills/engineering/to-spec/SKILL.md" \
+  'the cache path of to-spec is written into the prompt' "$PROMPT_LOG"
+expect_file_without 'other-plugin' "another plugin's record is not followed" "$PROMPT_LOG"
+
+# A record that cannot be parsed: the cache again.
+UNREADABLE_DIR=$WORK/config-record-unreadable
+make_skill_file "$UNREADABLE_DIR/plugins/cache/mattpocock/mattpocock-skills/2.0.0/skills/engineering/wayfinder" \
+  wayfinder 'cache 2.0.0'
+make_skill_file "$UNREADABLE_DIR/plugins/cache/mattpocock/mattpocock-skills/2.0.0/skills/engineering/to-spec" \
+  to-spec 'cache 2.0.0'
+make_skill_file "$UNREADABLE_DIR/plugins/cache/mattpocock/mattpocock-skills/2.0.0/skills/engineering/to-tickets" \
+  to-tickets 'cache 2.0.0'
+printf 'not json\n' > "$UNREADABLE_DIR/plugins/installed_plugins.json"
+: > "$ORCA_LOG"
+: > "$PROMPT_LOG"
+CLAUDE_CONFIG_DIR=$UNREADABLE_DIR run_design_session "$WORK/skills-record-unreadable.out" feature 'Unreadable record' --timeout 1
+expect_exit 0 'an unparseable installer record falls through to the plugin cache'
+expect_file_has "to-tickets：$UNREADABLE_DIR/plugins/cache/mattpocock/mattpocock-skills/2.0.0/skills/engineering/to-tickets/SKILL.md" \
+  'the cache path of to-tickets is written into the feature prompt' "$PROMPT_LOG"
+
+# Nothing recorded and no cache: a hand-installed skills/ folder is the last
+# place looked.
+HAND_DIR=$WORK/config-hand-installed
+make_skill_file "$HAND_DIR/skills/wayfinder" wayfinder 'hand installed'
+make_skill_file "$HAND_DIR/skills/to-spec" to-spec 'hand installed'
+make_skill_file "$HAND_DIR/skills/to-tickets" to-tickets 'hand installed'
+: > "$ORCA_LOG"
+: > "$PROMPT_LOG"
+CLAUDE_CONFIG_DIR=$HAND_DIR run_design_session "$WORK/skills-hand.out" map 'Hand installed' --timeout 1
+expect_exit 0 'a hand-installed skill folder is the last place looked'
+expect_file_has "请先 Read $HAND_DIR/skills/wayfinder/SKILL.md（" \
+  'the hand-installed wayfinder path leads the map prompt' "$PROMPT_LOG"
+expect_file_has "to-spec：$HAND_DIR/skills/to-spec/SKILL.md" \
+  'the hand-installed to-spec path is written into the prompt' "$PROMPT_LOG"
+
+# Not installed at all: a usage error before Orca is called, naming the skill
+# and the directory searched.
+EMPTY_DIR=$WORK/config-empty
+mkdir -p "$EMPTY_DIR"
+: > "$ORCA_LOG"
+CLAUDE_CONFIG_DIR=$EMPTY_DIR run_design_session "$WORK/skills-missing.out" feature x --timeout 1
+expect_exit 64 'a missing upstream skill is a usage error'
+expect_file_has 'to-spec skill is not installed' 'the missing skill is named' "$RUN_STDERR"
+expect_file_has "under $EMPTY_DIR" 'the directory searched is named' "$RUN_STDERR"
+if [ -s "$ORCA_LOG" ]; then
+  record FAIL 'a missing upstream skill calls Orca not at all' "log=$(cat "$ORCA_LOG")"
+else
+  record PASS 'a missing upstream skill calls Orca not at all'
+fi
+
+# Only map starts from wayfinder: with to-spec and to-tickets alone, feature
+# starts and map is a usage error naming wayfinder.
+NO_WAYFINDER_DIR=$WORK/config-no-wayfinder
+make_skill_file "$NO_WAYFINDER_DIR/skills/to-spec" to-spec 'hand installed'
+make_skill_file "$NO_WAYFINDER_DIR/skills/to-tickets" to-tickets 'hand installed'
+: > "$ORCA_LOG"
+CLAUDE_CONFIG_DIR=$NO_WAYFINDER_DIR run_design_session "$WORK/skills-no-wayfinder-map.out" map x --timeout 1
+expect_exit 64 'map without wayfinder installed is a usage error'
+expect_file_has 'wayfinder skill is not installed' 'the missing wayfinder is named' "$RUN_STDERR"
+if [ -s "$ORCA_LOG" ]; then
+  record FAIL 'map without wayfinder calls Orca not at all' "log=$(cat "$ORCA_LOG")"
+else
+  record PASS 'map without wayfinder calls Orca not at all'
+fi
+: > "$ORCA_LOG"
+: > "$PROMPT_LOG"
+CLAUDE_CONFIG_DIR=$NO_WAYFINDER_DIR run_design_session "$WORK/skills-no-wayfinder-feature.out" feature 'No wayfinder' --timeout 1
+expect_exit 0 'feature does not need wayfinder'
+expect_file_has "to-spec：$NO_WAYFINDER_DIR/skills/to-spec/SKILL.md" \
+  'the feature prompt reads to-spec from where it is' "$PROMPT_LOG"
+expect_file_without 'wayfinder/SKILL.md' 'the feature prompt names no wayfinder file' "$PROMPT_LOG"
 
 # --- the two thin skills and the docs --------------------------------------------
 

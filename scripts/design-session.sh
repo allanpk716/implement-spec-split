@@ -17,6 +17,14 @@
 # ended. A session that is already open keeps the route it started on; --attach
 # keeps waiting for it either way and reads no route.
 #
+# The upstream skills are not all loaded the same way. The Skill tool refuses
+# the ones that carry disable-model-invocation (grill-with-docs, wayfinder,
+# to-spec, to-tickets), so the prompt names what it can load (grilling and
+# domain-modeling, which is all grill-with-docs asks for) and gives the
+# installed SKILL.md of the others for the session to Read. Those paths are
+# resolved before anything is opened (upstream_skill_file, below): a session
+# that cannot read one stops at its first step.
+#
 # Usage:
 #   scripts/design-session.sh feature|map (<topic> | --topic-file <path>)
 #                   [--timeout <seconds>]
@@ -28,11 +36,13 @@
 # of this session first. An early map handoff (the user said 先到这) opens
 # handoff.md with the line "提前交接：先到这" and is reported on stderr as
 # "design-session: 提前交接：…". DESIGN_SESSION_STAGE_ROUTE names another
-# Stage route table script (for the tests).
+# Stage route table script (for the tests). The upstream skills are looked for
+# under CLAUDE_CONFIG_DIR when it is set, else ~/.claude, as Claude Code does.
 #
 # Exit codes:
 #   0  handoff received and its report exists
-#  64  invalid usage or repository, or the design route could not be read
+#  64  invalid usage or repository, the design route could not be read, or an
+#      upstream skill's SKILL.md was not found installed
 #  5  orchestration wait timed out
 #  6  Orca run creation/terminal/worker-start/check failed, the route's launcher
 #      was not found, or the handoff was unusable
@@ -47,9 +57,13 @@ Usage: design-session.sh feature|map (<topic> | --topic-file <path>)
                    [--timeout <seconds>]
        design-session.sh --attach <run-dir> [--timeout <seconds>]
 
-feature calls mattpocock-skills:grill-with-docs.
-map calls mattpocock-skills:wayfinder and accepts an early "先到这" handoff
-     (handoff.md opens with "提前交接：先到这", reported on stderr).
+feature has the session load mattpocock-skills:grilling and
+     mattpocock-skills:domain-modeling with the Skill tool (all that
+     grill-with-docs, which the tool refuses, consists of).
+map has the session Read the installed mattpocock-skills:wayfinder SKILL.md
+     and accepts an early "先到这" handoff (handoff.md opens with
+     "提前交接：先到这", reported on stderr).
+to-spec and to-tickets are likewise Read from their installed SKILL.md.
 --attach resumes waiting for a run created by a previous invocation.
 --timeout is in seconds (default 7200).
 USAGE
@@ -169,6 +183,61 @@ EARLY_HANDOFF_MARKER='提前交接：先到这'
 # How long worker-start may wait for the launcher's TUI to take the Task.
 START_TIMEOUT_MS=180000
 
+# Where Claude Code keeps its plugins and skills: the CLAUDE_CONFIG_DIR the
+# session was started with, else ~/.claude (as doctor.sh reads it).
+CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+
+# Prints the installed SKILL.md of a mattpocock-skills skill, or nothing with
+# status 1 when it is not installed. The Skill tool refuses the upstream skills
+# that carry disable-model-invocation (wayfinder, to-spec, to-tickets), so the
+# prompt has the session Read their bodies from disk; the path is resolved
+# here, before anything is launched. Three places, in order: the installer's
+# record (installed_plugins.json names the installPath of every install of the
+# plugin, whatever the marketplace), the plugin cache by plugin name (for a
+# record that is missing, unreadable or names an install without the skill;
+# the first match in path order, so an old version directory can shadow a
+# newer one, which is why the record comes first), and a hand-installed
+# skills/<name>/ (how skills were installed before plugins). Category folders
+# (engineering/, productivity/) are matched with a wildcard because the
+# plugin's layout is the upstream author's to change.
+upstream_skill_file() { # <skill name>
+  local name=$1 install candidate
+  if [ -r "$CLAUDE_DIR/plugins/installed_plugins.json" ]; then
+    while IFS= read -r install; do
+      [ -n "$install" ] || continue
+      for candidate in "$install/skills/"*"/$name/SKILL.md"; do
+        if [ -f "$candidate" ]; then
+          printf '%s\n' "$candidate"
+          return 0
+        fi
+      done
+    done < <(node -e '
+      const fs = require("fs");
+      let root;
+      try { root = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
+      catch { process.exit(0); }
+      for (const [key, installs] of Object.entries(root.plugins ?? {})) {
+        if (!key.startsWith("mattpocock-skills@")) continue;
+        for (const install of installs ?? []) {
+          if (typeof install?.installPath === "string" && install.installPath) console.log(install.installPath);
+        }
+      }
+    ' "$CLAUDE_DIR/plugins/installed_plugins.json")
+  fi
+  for candidate in "$CLAUDE_DIR/plugins/cache/"*"/mattpocock-skills/"*"/skills/"*"/$name/SKILL.md"; do
+    if [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  candidate=$CLAUDE_DIR/skills/$name/SKILL.md
+  if [ -f "$candidate" ]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  return 1
+}
+
 if [ "$MODE" = launch ]; then
   # Read once per launch: the design route. A route that cannot be read is a
   # usage error: the table is the only source of the launcher and the model, so
@@ -205,6 +274,19 @@ if [ "$MODE" = launch ]; then
     "$STAGE_LABEL" "$ROUTE_PROFILE" "$ROUTE_MODEL" "$ROUTE_EFFORT" "$ROUTE_MODEL" "$LAUNCHER" >&2
   command -v "$LAUNCHER" >/dev/null 2>&1 ||
     die 6 "the $STAGE route is $ROUTE_PROFILE / $ROUTE_MODEL / $ROUTE_EFFORT, but its launcher '$LAUNCHER' was not found in PATH"
+  # The skills the prompt has the session Read must be on disk before anything
+  # is opened (a session that cannot read one stops at its first step), so a
+  # missing one is a usage error, like a route that cannot be read. Both kinds
+  # hand over to to-spec and to-tickets; only map starts from wayfinder.
+  TO_SPEC_FILE=$(upstream_skill_file to-spec) ||
+    die 64 "the to-spec skill is not installed: no SKILL.md for it under $CLAUDE_DIR (install the mattpocock-skills plugin with /plugin, then start the session again)"
+  TO_TICKETS_FILE=$(upstream_skill_file to-tickets) ||
+    die 64 "the to-tickets skill is not installed: no SKILL.md for it under $CLAUDE_DIR (install the mattpocock-skills plugin with /plugin, then start the session again)"
+  WAYFINDER_FILE=
+  if [ "$KIND" = map ]; then
+    WAYFINDER_FILE=$(upstream_skill_file wayfinder) ||
+      die 64 "the wayfinder skill is not installed: no SKILL.md for it under $CLAUDE_DIR (install the mattpocock-skills plugin with /plugin, then start the session again)"
+  fi
 fi
 
 run_id_from_json() {
@@ -334,12 +416,21 @@ if [ "$MODE" = launch ]; then
 
   case "$KIND" in
     feature)
-      UPSTREAM=mattpocock-skills:grill-with-docs
+      # grill-with-docs carries disable-model-invocation, so the Skill tool
+      # refuses it; its whole body is "call grilling and domain-modeling", which
+      # carry no such mark, so the prompt names those two instead.
+      UPSTREAM='mattpocock-skills:grilling、mattpocock-skills:domain-modeling'
+      LEAD="请先用 Skill 工具依次加载 ${UPSTREAM}（上游 grill-with-docs 的正文就是这两次调用；它本身设了 disable-model-invocation，用 Skill 工具加载必然被拒，不要再试），再把下面的话题和交接约定当作它们的输入；不要让用户手敲斜杠命令。"
+      UPSTREAM_NOTE="上游技能：${UPSTREAM}（已由上面的 Skill 调用加载，不要重复加载）"
       KIND_INSTRUCTIONS='先用上游技能 grill 这个小功能，再继续下面的交接约定。'
       EARLY_HANDOFF=''
       ;;
     map)
+      # wayfinder has no stand-in the Skill tool accepts: the session Reads its
+      # installed body instead.
       UPSTREAM=mattpocock-skills:wayfinder
+      LEAD="请先 Read ${WAYFINDER_FILE}（上游技能 ${UPSTREAM} 的正文；它设了 disable-model-invocation，用 Skill 工具加载必然被拒，不要再试），按它推进下面这张地图，再把下面的话题和交接约定当作它的输入；不要让用户手敲斜杠命令。"
+      UPSTREAM_NOTE="上游技能：${UPSTREAM}（正文已由上面的 Read 读入，不要重复读，也不要用 Skill 工具加载）"
       KIND_INSTRUCTIONS='先用上游 wayfinder 技能推进这张大模块地图，再继续下面的交接约定。'
       EARLY_HANDOFF="用户说“先到这”时可以提前交接：handoff.md 首行必须原样写「${EARLY_HANDOFF_MARKER}」（主会话据此不接 find-next），其余行写清地图状态和下一步。"
       ;;
@@ -357,22 +448,30 @@ if [ "$MODE" = launch ]; then
   fi
   # Orca's worker preamble comes ahead of the Task, so a leading slash command
   # in it is not expanded by the CLI any more (docs/orca-smoke-2026-11-27.md,
-  # round 2, G): the session is told to load the upstream skill with the Skill
-  # tool. The handoff is reported the way a worker reports, with the complete
-  # worker_done command the preamble gives: Orca rejects one without --task-id
-  # (same record, B).
+  # round 2, G), and the Skill tool refuses every upstream skill that carries
+  # disable-model-invocation: grill-with-docs, wayfinder, to-spec, to-tickets
+  # (round 3, 2.1). So the prompt asks for what the Skill tool can load and
+  # gives the installed SKILL.md of the rest for the session to Read: the
+  # feature lead names grilling and domain-modeling, which is all
+  # grill-with-docs asks for; the map lead and handoff item 1 name the files
+  # resolved above. The handoff is reported the way a worker reports, with the
+  # complete worker_done command the preamble gives: Orca rejects one without
+  # --task-id (same record, B). Every variable followed by a full-width
+  # character is written ${named}: bash 3.2 (macOS) reads the first byte of
+  # such a character as part of the name, and set -u then leaves the prompt
+  # empty inside the substitution.
   PROMPT=$(cat <<EOF
-请先用 Skill 工具加载上游技能 ${UPSTREAM}（Orca 的 worker 前言排在本消息前面，斜杠命令不再由 CLI 展开），再把下面的话题和交接约定当作它的输入；不要让用户手敲斜杠命令。
+$LEAD
 你是一个 Design session，由 Orchestrator 从当前仓库转来。请处理用户话题：
 $TOPIC
 
-上游技能：${UPSTREAM}（已由上面的 Skill 调用加载，不要重复加载）
+$UPSTREAM_NOTE
 $KIND_INSTRUCTIONS
 
 运行目录：$RUN_DIR
 
 交接约定：
-1. 讨论完成后，在同一会话接着做 to-spec 和 to-tickets；to-tickets 照常让用户确认拆分。
+1. 讨论完成后，在同一会话接着做 to-spec 和 to-tickets：这两个技能同样设了 disable-model-invocation，Skill 工具加载会被拒，也不要让用户手敲；到那一步时直接 Read 它们的正文照做——to-spec：${TO_SPEC_FILE}；to-tickets：${TO_TICKETS_FILE}。to-tickets 照常让用户确认拆分。
    $MOCK_CLAUSE
 2. 上下文过重、一次要产出多份规格，或 main 已经变化时，提示用户另开 Design session，不要硬塞进本次会话。
 3. GLOSSARY、ADR 等文档改动由你自己 commit 并 push。
