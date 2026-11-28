@@ -44,7 +44,7 @@ description: 默认进入推进模式：循环扫描当前 GitHub 仓库的 wayf
 
 4. **地图迷雾待毕业**：地图决策票全关但 `## Not yet specified` 还有实质内容（GitHub 的 `fogMaps` 段，本地 `scan.py` 的 `fog_maps` 候选）。→ `/find-next --batch <地图号>`
 
-跳过：Notes、标题或状态行里标了「搁置」的地图和票；搁置执行票不算待实现，只剩搁置执行票的规格也不算可以实现。
+跳过：Notes、标题或状态行里标了「搁置」的地图和票；搁置执行票不算待实现，只剩搁置执行票的规格也不算可以实现；待定票（不带 `ready-for-agent`，或旁边带 `needs-info` / `needs-triage` / `wontfix`，GLOSSARY「Pending ticket」）同样不算，开票全是待定票（旁边可有搁置票、人工票）的规格也不算可以实现——`pipeline-status.sh` 不把它列进「可以实现」和 `--order`，`--all` 列在「状态没收尾」（`待定票待分诊：#n`）。
 
 **不做**：建议模式不推荐「执行票已拆、可以开工」这一阶段（`/implement-spec-split`），`--list` 会列出但不作为 Next step，开发顺序由推进模式给出；不跨仓库汇总。
 
@@ -83,7 +83,7 @@ description: 默认进入推进模式：循环扫描当前 GitHub 仓库的 wayf
 
 1. **机械扫描**：
    - 先运行 `~/.claude/skills/implement-spec-split/scripts/completion-report.sh <仓库>`（不带 `--spec`），它的「完成度结论」原样放在清单最上面；脚本非 0 时在同样位置写一行「完成度结论（查询失败）」，不阻塞清单。
-   - GitHub：`~/.claude/skills/implement-spec-split/scripts/pipeline-status.sh --all`。除默认段外还列出：「地图仍在探索」每张地图开着的决策票；「空地图（待 /wayfinder 画图）」（open、未搁置、没有子票的 `wayfinder:map`）；「认领后不动（>3 天）」（open、有 Assignee、`updated_at` 早于 3 天的 `wayfinder:*` 决策票）；「认领但没有活会话」（认领不到 3 天，但 Orca 里本仓库没有提到这张票的活 agent 会话；Orca 不可用时写「（Orca 不可用，未判断）」）；「状态没收尾」（规格已关闭但执行票还开着、实现票只被已关闭的规格覆盖、规格未关执行票全是搁置票）；「规格已落地、源票未关」（开着的散票，编号出现在某份已关闭规格的 `实现票：` 行上——它是那份规格的源票，落地时漏关了；推进模式第 4 步直接补关）；「散票」（不属于任何地图或规格、也没有被任何规格的 `实现票：` 行引用的 open issue，带标签、来源地图和时机）。「地图迷雾待毕业」在默认输出和 `--all` 都有。「可以实现」会排除未关执行票全是搁置票的规格；混合规格的搁置票带 `(搁置)` 后缀。
+   - GitHub：`~/.claude/skills/implement-spec-split/scripts/pipeline-status.sh --all`。除默认段外还列出：「地图仍在探索」每张地图开着的决策票；「空地图（待 /wayfinder 画图）」（open、未搁置、没有子票的 `wayfinder:map`）；「认领后不动（>3 天）」（open、有 Assignee、`updated_at` 早于 3 天的 `wayfinder:*` 决策票）；「认领但没有活会话」（认领不到 3 天，但 Orca 里本仓库没有提到这张票的活 agent 会话；Orca 不可用时写「（Orca 不可用，未判断）」）；「状态没收尾」（规格已关闭但执行票还开着、实现票只被已关闭的规格覆盖、规格未关执行票全是搁置票、开票全是待定票 `待定票待分诊：#n`）；「规格已落地、源票未关」（开着的散票，编号出现在某份已关闭规格的 `实现票：` 行上——它是那份规格的源票，落地时漏关了；推进模式第 4 步直接补关）；「散票」（不属于任何地图或规格、也没有被任何规格的 `实现票：` 行引用的 open issue，带标签、来源地图和时机）。「地图迷雾待毕业」在默认输出和 `--all` 都有。「可以实现」会排除未关执行票全是搁置票或待定票的规格；混合规格的搁置票带 `(搁置)` 后缀、待定票带 `(待定)` 后缀。
    - GitHub 另跑 `~/.claude/skills/implement-spec-split/scripts/grill-status.sh`，按 grill 题目列出每次 Design session 的规格与票完成数（中断的标「中断（无 handoff）」）。
    - 本地 markdown 跟踪器：`scan.py` 的 JSON 已含全部票、每张地图的 `has_fog`、`fog_maps` 候选和成员关系；按下面的分组自己归类。open、未搁置且 `members` 为空的地图归「空地图」。本地票头没有可信更新时间，不推断「认领后不动」，该组写「（本地跟踪器无 updated_at，不判断）」。
 2. **轻量判断**（我自己做，只看标题和标签，必要时 `gh issue view` 一两张）：
@@ -104,7 +104,7 @@ description: 默认进入推进模式：循环扫描当前 GitHub 仓库的 wayf
   - #349 规格名：票 1/5 已关，正在做 #352（最近提交 12 分钟前）／停车：<一句原因>
 （grill-status.sh 输出为空时写「（本仓库没有 Design session 记录）」）
 
-A. 正在实现 / 可以实现（搁置票不算待实现）
+A. 正在实现 / 可以实现（搁置票、待定票不算待实现）
 - #212 规格名 0/9 已接手（分支 spec-212） → /implement-spec-split 212
 B. 有规格、未拆票 → /to-tickets
 C. 缺规格 → /to-spec（按地图分组）
@@ -112,7 +112,7 @@ D. 待讨论的决策票 → /wayfinder <地图> <票>
 E. 地图迷雾待毕业 → /find-next --batch <地图>
 F. 认领后不动（>3 天）/ 认领但没有活会话 → /find-next --batch
 G. 空地图（待 /wayfinder 画图）
-H. 状态没收尾（核对后关票 / 只剩搁置票可关规格，由用户确认）/ 规格已落地、源票未关（下次 /find-next --batch 直接补关）
+H. 状态没收尾（核对后关票 / 只剩搁置票可关规格，由用户确认 / 待定票待分诊）/ 规格已落地、源票未关（下次 /find-next --batch 直接补关）
 I. 散票（bug / needs-triage 等；含等待时机、疑似重复和推进模式分流提示）
 
 要你做的
@@ -317,7 +317,7 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
    <本技能目录>/scripts/launch-wave.sh --repo <owner/name> [--workers N] [--specs K] [--apart 224:239 …] [--no-auto-land]
    ```
 
-   排序由 `pipeline-status.sh --order` 确定性计算：被依赖的先做 → 解锁下游多的先做 → 编号小的先做；完全被挡住的不进第 1 波；进行中的不排；中断的标「先恢复」；搁置执行票不算待实现，未关执行票全是搁置票的规格不进顺序或波次。我只补「改同一块代码」或「都改同一计数器」的 `--apart A:B` 判断，依据规格正文里的模块和起草 worker 在 `result.md` 里的共享计数器提示；拿不准不传。有 `--apart` 时按重跑后的结果为准。`--apply` 会把本次 workers/specs/apart 和这一波的 Orca Run 写入 `~/.cache/implement-spec-split/launch/<owner>__<name>.json`，供合入后的 `--next-wave` 复用；开发顺序本身每次重算。没给 `--workers` 时脚本按第 6 步拍板的全机 worker 上限传入；第 6 步没拍（已有 max-workers 文件）就不传，让脚本读状态文件或 max-workers 文件。
+   排序由 `pipeline-status.sh --order` 确定性计算：被依赖的先做 → 解锁下游多的先做 → 编号小的先做；完全被挡住的不进第 1 波；进行中的不排；中断的标「先恢复」；搁置执行票、待定票不算待实现，未关执行票全是搁置票或待定票的规格不进顺序或波次。我只补「改同一块代码」或「都改同一计数器」的 `--apart A:B` 判断，依据规格正文里的模块和起草 worker 在 `result.md` 里的共享计数器提示；拿不准不传。有 `--apart` 时按重跑后的结果为准。`--apply` 会把本次 workers/specs/apart 和这一波的 Orca Run 写入 `~/.cache/implement-spec-split/launch/<owner>__<name>.json`，供合入后的 `--next-wave` 复用；开发顺序本身每次重算。没给 `--workers` 时脚本按第 6 步拍板的全机 worker 上限传入；第 6 步没拍（已有 max-workers 文件）就不传，让脚本读状态文件或 max-workers 文件。
 
    默认无人值守落地：试运行和 `--apply` 不带参数时每条命令末尾带 `--auto-land`，`--apply` 把 `auto_land: true` 写进启动状态，`--next-wave` 沿用；显式 `--no-auto-land` 时命令不带它，状态写 `auto_land: false`，`--next-wave` 也沿用它（旧状态文件没有该字段时按开启处理）。`--auto-land` 仍可接受，等同默认。命令里不再有实现后端参数：规格会话按路由表「编排」项经 Orca 托管启动，票的实现按路由表「实现」项派发，都不在这里选。
 

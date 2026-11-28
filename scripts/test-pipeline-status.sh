@@ -146,17 +146,17 @@ const issues = [
   issue(68, 'Implementation referenced with connector', 'open', ['ready-for-agent'], ''),
   issue(69, 'Implementation mentioned before spec ticket phrase', 'open', ['ready-for-agent'], ''),
   issue(70, 'Legacy parent issue', 'open', [], 'Old parent shape', sub(2, 0)),
-  issue(71, 'Legacy ticket one', 'open', [], ''),
-  issue(72, 'Legacy ticket two', 'open', [], ''),
+  issue(71, 'Legacy ticket one', 'open', ['ready-for-agent'], ''),
+  issue(72, 'Legacy ticket two', 'open', ['ready-for-agent'], ''),
   issue(80, 'Spec with own children', 'open', [], '## Problem Statement\nOwn children.', sub(3, 1)),
-  issue(81, 'Own child one', 'open', [], ''),
+  issue(81, 'Own child one', 'open', ['ready-for-agent'], ''),
   issue(82, 'Own child two', 'closed', [], ''),
   issue(83, '【搁置】Own child three', 'open', [], ''),
   issue(88, 'Single-ticket spec', 'open', [], '## Problem Statement\n背景引用：#65。\n实现票：#58。'),
   issue(89, 'Independent spec', 'open', [], '## Problem Statement\n背景引用：#57。\n实现票：#56，拆为 #90、#91、#92。'),
-  issue(90, 'Client ticket one', 'open', [], ''),
-  issue(91, 'Client ticket two', 'closed', [], ''),
-  issue(92, 'Client ticket three', 'open', [], ''),
+  issue(90, 'Client ticket one', 'open', ['ready-for-agent'], ''),
+  issue(91, 'Client ticket two', 'closed', ['ready-for-agent'], ''),
+  issue(92, 'Client ticket three', 'open', ['ready-for-agent'], ''),
   issue(93, 'Spec without tickets', 'open', [], '## Problem Statement\nNot split yet.'),
   issue(94, 'Closed single-ticket spec', 'closed', [], '## Problem Statement\n背景提到地图票：#67。\n同线范围外：#69。决策来源：#100。实现票：#66，父地图为 #31。', sub(1, 1)),
   issue(95, 'Spec using connector', 'open', [], '## Problem Statement\n实现票为 #68。'),
@@ -281,16 +281,16 @@ const responses = {
   'sub-54': [],
   'sub-55': [],
   'sub-56': [
-    issue(90, 'Client ticket one', 'open', [], ''),
-    issue(91, 'Client ticket two', 'closed', [], ''),
-    issue(92, 'Client ticket three', 'open', [], ''),
+    issue(90, 'Client ticket one', 'open', ['ready-for-agent'], ''),
+    issue(91, 'Client ticket two', 'closed', ['ready-for-agent'], ''),
+    issue(92, 'Client ticket three', 'open', ['ready-for-agent'], ''),
   ],
   'sub-70': [
-    issue(71, 'Legacy ticket one', 'open', [], ''),
-    issue(72, 'Legacy ticket two', 'open', [], ''),
+    issue(71, 'Legacy ticket one', 'open', ['ready-for-agent'], ''),
+    issue(72, 'Legacy ticket two', 'open', ['ready-for-agent'], ''),
   ],
   'sub-80': [
-    issue(81, 'Own child one', 'open', [], ''),
+    issue(81, 'Own child one', 'open', ['ready-for-agent'], ''),
     issue(82, 'Own child two', 'closed', [], ''),
     issue(83, '【搁置】Own child three', 'open', [], ''),
   ],
@@ -495,67 +495,75 @@ function spec(number, title, ticketCount) {
   return issue(number, title, 'open', [], '## Problem Statement\nOrder fixture.', sub(ticketCount, 0));
 }
 
+// Every execution Ticket of this fixture carries `ready-for-agent` (票 #86):
+// an open Ticket without it is a Pending ticket, and a Spec whose open Tickets
+// are all Pending is in no order (票 #91). The pending fixture below covers
+// that; here every Spec must stay orderable.
+function ticket(number, title) {
+  return issue(number, title, 'open', ['ready-for-agent'], '');
+}
+
 const issues = [
   spec(300, 'Hub root', 2),
-  issue(301, 'Hub ticket one', 'open', [], ''),
-  issue(302, 'Hub ticket two', 'open', [], ''),
+  ticket(301, 'Hub ticket one'),
+  ticket(302, 'Hub ticket two'),
   spec(310, 'Downstream one', 1),
-  issue(311, 'Downstream one ticket', 'open', [], ''),
+  ticket(311, 'Downstream one ticket'),
   spec(320, 'Downstream two', 1),
-  issue(321, 'Downstream two ticket', 'open', [], ''),
+  ticket(321, 'Downstream two ticket'),
   spec(330, 'Partial dependency', 2),
-  issue(331, 'Blocked partial ticket', 'open', [], ''),
-  issue(332, 'Ready partial ticket', 'open', [], ''),
+  ticket(331, 'Blocked partial ticket'),
+  ticket(332, 'Ready partial ticket'),
   spec(340, 'Complete dependency', 1),
-  issue(341, 'Fully blocked ticket', 'open', [], ''),
+  ticket(341, 'Fully blocked ticket'),
   spec(350, 'Cycle one', 1),
-  issue(351, 'Cycle one ticket', 'open', [], ''),
+  ticket(351, 'Cycle one ticket'),
   spec(360, 'Cycle two', 1),
-  issue(361, 'Cycle two ticket', 'open', [], ''),
+  ticket(361, 'Cycle two ticket'),
   spec(370, 'Running spec', 1),
-  issue(371, 'Running ticket', 'open', [], ''),
+  ticket(371, 'Running ticket'),
   spec(380, 'Interrupted spec', 1),
-  issue(381, 'Interrupted ticket', 'open', [], ''),
+  ticket(381, 'Interrupted ticket'),
   spec(390, 'Tie-break spec', 1),
-  issue(391, 'Tie-break ticket', 'open', [], ''),
+  ticket(391, 'Tie-break ticket'),
   issue(420, 'Spec-owned blocker root', 'open', [], '## Problem Statement\n实现票：#423。', sub(2, 0)),
-  issue(421, 'Spec-owned ticket one', 'open', [], ''),
-  issue(422, 'Spec-owned ticket two', 'open', [], ''),
-  issue(423, 'Referenced implementation', 'open', [], ''),
+  ticket(421, 'Spec-owned ticket one'),
+  ticket(422, 'Spec-owned ticket two'),
+  ticket(423, 'Referenced implementation'),
   spec(430, 'Blocked by spec issue', 1),
-  issue(431, 'Spec-issue dependency ticket', 'open', [], ''),
+  ticket(431, 'Spec-issue dependency ticket'),
   spec(440, 'Blocked by implementation ref', 1),
-  issue(441, 'Implementation-ref dependency ticket', 'open', [], ''),
+  ticket(441, 'Implementation-ref dependency ticket'),
   issue(399, 'Loose external blocker', 'open', [], ''),
   issue(400, 'Needs tickets spec', 'open', [], '## Problem Statement\n实现票：#401。'),
   // A child of its own keeps #401 out of the loose-source rule (#83), so the
   // 实现票 line of #400 names no implementation and #400 still needs tickets.
   issue(401, 'Implementation ticket with children', 'open', [], '', sub(1, 1)),
   spec(410, 'Blocked by needs tickets', 1),
-  issue(411, 'Needs tickets dependency ticket', 'open', [], ''),
+  ticket(411, 'Needs tickets dependency ticket'),
 ];
 
 const responses = {
-  'sub-300': [issue(301, 'Hub ticket one', 'open', [], ''), issue(302, 'Hub ticket two', 'open', [], '')],
-  'sub-310': [issue(311, 'Downstream one ticket', 'open', [], '')],
-  'sub-320': [issue(321, 'Downstream two ticket', 'open', [], '')],
+  'sub-300': [ticket(301, 'Hub ticket one'), ticket(302, 'Hub ticket two')],
+  'sub-310': [ticket(311, 'Downstream one ticket')],
+  'sub-320': [ticket(321, 'Downstream two ticket')],
   'sub-330': [
-    issue(331, 'Blocked partial ticket', 'open', [], ''),
-    issue(332, 'Ready partial ticket', 'open', [], ''),
+    ticket(331, 'Blocked partial ticket'),
+    ticket(332, 'Ready partial ticket'),
   ],
-  'sub-340': [issue(341, 'Fully blocked ticket', 'open', [], '')],
-  'sub-350': [issue(351, 'Cycle one ticket', 'open', [], '')],
-  'sub-360': [issue(361, 'Cycle two ticket', 'open', [], '')],
-  'sub-370': [issue(371, 'Running ticket', 'open', [], '')],
-  'sub-380': [issue(381, 'Interrupted ticket', 'open', [], '')],
-  'sub-390': [issue(391, 'Tie-break ticket', 'open', [], '')],
+  'sub-340': [ticket(341, 'Fully blocked ticket')],
+  'sub-350': [ticket(351, 'Cycle one ticket')],
+  'sub-360': [ticket(361, 'Cycle two ticket')],
+  'sub-370': [ticket(371, 'Running ticket')],
+  'sub-380': [ticket(381, 'Interrupted ticket')],
+  'sub-390': [ticket(391, 'Tie-break ticket')],
   'sub-420': [
-    issue(421, 'Spec-owned ticket one', 'open', [], ''),
-    issue(422, 'Spec-owned ticket two', 'open', [], ''),
+    ticket(421, 'Spec-owned ticket one'),
+    ticket(422, 'Spec-owned ticket two'),
   ],
-  'sub-430': [issue(431, 'Spec-issue dependency ticket', 'open', [], '')],
-  'sub-440': [issue(441, 'Implementation-ref dependency ticket', 'open', [], '')],
-  'sub-410': [issue(411, 'Needs tickets dependency ticket', 'open', [], '')],
+  'sub-430': [ticket(431, 'Spec-issue dependency ticket')],
+  'sub-440': [ticket(441, 'Implementation-ref dependency ticket')],
+  'sub-410': [ticket(411, 'Needs tickets dependency ticket')],
   'blocker-301': [],
   'blocker-302': [],
   'blocker-311': [issue(301, 'Hub ticket one', 'open', [], '')],
@@ -611,9 +619,9 @@ function issue(number, title, state, labels, body, children = sub(0)) {
 
 const issues = [
   issue(500, 'Running blocker spec', 'open', [], '## Problem Statement\nEmpty-wave fixture.', sub(1, 0)),
-  issue(501, 'Running blocker ticket', 'open', [], ''),
+  issue(501, 'Running blocker ticket', 'open', ['ready-for-agent'], ''),
   issue(510, 'Idle blocked spec', 'open', [], '## Problem Statement\nEmpty-wave fixture.', sub(1, 0)),
-  issue(511, 'Idle blocked ticket', 'open', [], ''),
+  issue(511, 'Idle blocked ticket', 'open', ['ready-for-agent'], ''),
 ];
 const responses = {
   'sub-500': [issues[1]],
@@ -717,13 +725,13 @@ function spec(number, title) {
 
 const issues = [
   spec(600, 'Merged leftover spec'),
-  issue(601, 'Merged leftover ticket', 'open', [], ''),
+  issue(601, 'Merged leftover ticket', 'open', ['ready-for-agent'], ''),
   spec(610, 'Unmerged leftover spec'),
-  issue(611, 'Unmerged leftover ticket', 'open', [], ''),
+  issue(611, 'Unmerged leftover ticket', 'open', ['ready-for-agent'], ''),
   spec(620, 'Mixed leftover spec'),
-  issue(621, 'Mixed leftover ticket', 'open', [], ''),
+  issue(621, 'Mixed leftover ticket', 'open', ['ready-for-agent'], ''),
   spec(630, 'Landed exact branch spec'),
-  issue(631, 'Landed exact branch ticket', 'open', [], ''),
+  issue(631, 'Landed exact branch ticket', 'open', ['ready-for-agent'], ''),
 ];
 
 const responses = {
@@ -1016,6 +1024,7 @@ assert.deepStrictEqual(graph.counts.maps, {
 });
 assert.deepStrictEqual(graph.counts.specs, {
   total: 13, landed: 4, needs_tickets: 3, ready: 2, running: 1, interrupted: 2, shelved: 1,
+  pending: 0,
 });
 assert.deepStrictEqual(graph.counts.tickets, {total: 24, closed: 6});
 const map = (n) => graph.maps.find((item) => item.number === n);
@@ -1463,7 +1472,7 @@ function issue(number, title, state, labels, body = '', children = sub(0)) {
 
 const issues = [
   issue(600, 'Mixed human spec', 'open', [], '## Problem Statement\nMixed.', sub(2, 0)),
-  issue(601, 'Ready ticket', 'open', []),
+  issue(601, 'Ready ticket', 'open', ['ready-for-agent']),
   issue(602, 'Human ticket', 'open', ['ready-for-human']),
   issue(610, 'Human-only spec', 'open', [], '## Problem Statement\nHuman only.', sub(1, 0)),
   issue(611, 'Only human ticket', 'open', ['ready-for-human']),
@@ -1561,6 +1570,241 @@ NODE
 RUN_EXIT=$?
 expect_exit 0 "graph marks human-only specs and human tickets"
 
+# A Spec whose open tickets are all Pending tickets (GLOSSARY.md: no
+# `ready-for-agent`, or `needs-info` / `needs-triage` / `wontfix` beside it;
+# shelved or human ones may stand beside them) has nothing an implementer may
+# take (票 #91; 第 62 条遗留 ①). Like a human-only Spec it stays out of 可以实现,
+# the order and the waves, and --all names the tickets that wait for triage
+# under 状态没收尾; in the graph it is `pending` / `pending_only`, never `ready`.
+# find-next used to start such a Spec in every wave and watch it release itself
+# at once (SKILL.md step 0, rule 3). A mixed Spec stays implementable, with its
+# Pending tickets marked (待定) and their blockers left out of its state.
+PENDING_FIXTURE=$WORK/pending-fixture
+mkdir -p "$PENDING_FIXTURE" || exit 1
+
+PENDING_FIXTURE=$PENDING_FIXTURE node > /dev/null <<'NODE'
+const fs = require('fs');
+const directory = process.env.PENDING_FIXTURE;
+
+function sub(total, completed = total) {
+  return {total, completed, percent_completed: total ? Math.round(100 * completed / total) : 0};
+}
+
+function issue(number, title, state, labels, body = '', children = sub(0)) {
+  return {
+    number,
+    title,
+    state,
+    labels: labels.map((name) => ({name})),
+    body,
+    sub_issues_summary: children,
+    issue_dependencies_summary: {blocked_by: 0, total_blocked_by: 0, blocking: 0, total_blocking: 0},
+    assignees: [],
+  };
+}
+
+const issues = [
+  // Mixed: the one execution Ticket keeps the Spec implementable; the Pending
+  // ones are marked, and the blocker of one of them is not the Spec's to wait on.
+  issue(1000, 'Mixed pending spec', 'open', [], '## Problem Statement\nMixed pending.', sub(3, 0)),
+  issue(1001, 'Ready ticket', 'open', ['ready-for-agent']),
+  issue(1002, 'Unlabelled ticket', 'open', []),
+  issue(1003, 'Ticket that needs info', 'open', ['ready-for-agent', 'needs-info']),
+  // Pure: every open Ticket is a Pending ticket, one per label shape.
+  issue(1010, 'Pending-only spec', 'open', [], '## Problem Statement\nPending only.', sub(2, 0)),
+  issue(1011, 'Unlabelled ticket', 'open', []),
+  issue(1012, 'Ticket that needs triage', 'open', ['ready-for-agent', 'needs-triage']),
+  // Closed Tickets beside them do not count: still Pending-only.
+  issue(1020, 'Closed plus pending spec', 'open', [], '## Problem Statement\nClosed plus pending.', sub(2, 1)),
+  issue(1021, 'Done ticket', 'closed', []),
+  issue(1022, 'Ticket marked wontfix', 'open', ['wontfix']),
+  // A shelved Ticket beside a Pending one: nothing dispatchable either way.
+  issue(1030, 'Pending plus shelved spec', 'open', [], '## Problem Statement\nPending plus shelved.', sub(2, 0)),
+  issue(1031, '【搁置】Shelved ticket', 'open', ['ready-for-agent']),
+  issue(1032, 'Pending ticket beside a shelved one', 'open', []),
+  // A human Ticket beside a Pending one: the human-only rule needs every open
+  // Ticket human or shelved, so the Pending one makes this Spec Pending-only.
+  issue(1040, 'Pending plus human spec', 'open', [], '## Problem Statement\nPending plus human.', sub(2, 0)),
+  issue(1041, 'Human ticket', 'open', ['ready-for-human']),
+  issue(1042, 'Pending ticket beside a human one', 'open', []),
+  // A legacy parent in the same state.
+  issue(1050, 'Legacy pending spec', 'open', [], 'Old parent shape', sub(1, 0)),
+  issue(1051, 'Legacy pending ticket', 'open', []),
+  // The boundary (第 56 条遗留 ①, not this rule): a Spec left with nothing but
+  // its loose source stays a single-ticket Spec in 可以实现.
+  issue(1060, 'Spec of an unlabelled source', 'open', [], '## Problem Statement\n实现票：#1061。'),
+  issue(1061, 'Unlabelled source', 'open', []),
+  // A mixed Spec whose execution Ticket alone is blocked: it is stuck on
+  // #1098 although its Pending ticket has no blocker — the Pending ticket is
+  // left out of that judgement, as a human one is.
+  issue(1070, 'Mixed blocked pending spec', 'open', [], '## Problem Statement\nMixed blocked pending.', sub(2, 0)),
+  issue(1071, 'Blocked ready ticket', 'open', ['ready-for-agent']),
+  issue(1072, 'Pending ticket without blockers', 'open', []),
+  issue(1098, 'External blocker of the execution ticket', 'open', [], ''),
+  issue(1099, 'External blocker', 'open', [], ''),
+];
+
+const responses = {
+  'sub-1000': [issues[1], issues[2], issues[3]],
+  'sub-1010': [issues[5], issues[6]],
+  'sub-1020': [issues[8], issues[9]],
+  'sub-1030': [issues[11], issues[12]],
+  'sub-1040': [issues[14], issues[15]],
+  'sub-1050': [issues[17]],
+  'sub-1070': [issues[21], issues[22]],
+  'blocker-1001': [],
+  'blocker-1002': [issues[24]],
+  'blocker-1003': [],
+  'blocker-1011': [],
+  'blocker-1012': [],
+  'blocker-1022': [],
+  'blocker-1032': [],
+  'blocker-1041': [],
+  'blocker-1042': [],
+  'blocker-1051': [],
+  'blocker-1061': [],
+  'blocker-1071': [issues[23]],
+  'blocker-1072': [],
+};
+
+fs.writeFileSync(`${directory}/issues.json`, JSON.stringify(issues, null, 2));
+for (const [name, value] of Object.entries(responses)) {
+  fs.writeFileSync(`${directory}/${name}.json`, JSON.stringify(value, null, 2));
+}
+NODE
+
+run_pending_status() {
+  output=$1
+  shift
+  (
+    cd "$REPO" || exit 125
+    env FIXTURE_DIR="$PENDING_FIXTURE" PATH="$BIN:$PATH" \
+      bash "$SCRIPT" --repo test/repo "$@"
+  ) > "$output" 2> "${output}.err"
+  RUN_EXIT=$?
+}
+
+run_pending_status "$WORK/pending.out"
+expect_exit 0 "pending-ticket scan succeeds"
+expect_has '- #1000 0/3 空闲 Mixed pending spec [票：#1001 #1002(待定) #1003(待定)]' \
+  'mixed spec with Pending tickets is still implementable' "$WORK/pending.out"
+expect_has '- #1060 0/1 空闲 Spec of an unlabelled source [票：#1061] → /implement-spec-split 1060' \
+  'a Spec left with nothing but its loose source stays implementable (第 56 条遗留 ①)' "$WORK/pending.out"
+expect_has '- #1070 0/2 空闲；被卡住：#1098 Mixed blocked pending spec [票：#1071 #1072(待定)]' \
+  'a mixed Spec is stuck on its execution ticket blocker although its Pending ticket has none' "$WORK/pending.out"
+expect_section_without '可以实现' '#1010 ' 'pending-only spec is not implementable' "$WORK/pending.out"
+expect_section_without '可以实现' '#1020 ' 'spec whose open tickets are all Pending is not implementable' "$WORK/pending.out"
+expect_section_without '可以实现' '#1030 ' 'spec with a shelved ticket beside a Pending one is not implementable' "$WORK/pending.out"
+expect_section_without '可以实现' '#1040 ' 'spec with a human ticket beside a Pending one is not implementable' "$WORK/pending.out"
+expect_section_without '可以实现' '#1050 ' 'legacy parent whose ticket is Pending is not implementable' "$WORK/pending.out"
+expect_section_without '可以实现' '被卡住：#1099' 'a Pending ticket blocker does not mark a mixed spec stuck' "$WORK/pending.out"
+expect_without '#1099' 'a Pending ticket blocker is not reported anywhere in the default output' "$WORK/pending.out"
+expect_without '待定票待分诊' 'default output omits the pending-only hygiene line' "$WORK/pending.out"
+
+run_pending_status "$WORK/pending-all.out" --all
+expect_exit 0 "pending-ticket --all scan succeeds"
+expect_has '- 规格 #1010 Pending-only spec：待定票待分诊：#1011 #1012 → 由人工分诊（不带 ready-for-agent 的补上、带分诊标签的去掉，或关票），agent 不派发' \
+  'pending-only spec is reported under 状态没收尾 with its Pending tickets' "$WORK/pending-all.out"
+expect_has '- 规格 #1020 Closed plus pending spec：待定票待分诊：#1022 → 由人工分诊' \
+  'closed tickets beside a Pending one are not listed' "$WORK/pending-all.out"
+expect_has '- 规格 #1030 Pending plus shelved spec：待定票待分诊：#1032 → 由人工分诊' \
+  'a shelved ticket beside a Pending one is not listed as Pending' "$WORK/pending-all.out"
+expect_has '- 规格 #1040 Pending plus human spec：待定票待分诊：#1042 → 由人工分诊' \
+  'a human ticket beside a Pending one is not listed as Pending' "$WORK/pending-all.out"
+expect_has '- 规格 #1050 Legacy pending spec：待定票待分诊：#1051 → 由人工分诊' \
+  'legacy parent is reported pending-only' "$WORK/pending-all.out"
+expect_section_without '状态没收尾' '#1000 ' 'mixed spec is not reported as pending-only' "$WORK/pending-all.out"
+expect_section_without '状态没收尾' '#1060 ' 'a loose-source spec is not reported as pending-only' "$WORK/pending-all.out"
+expect_without '人工票待做' 'a Spec with a Pending ticket beside a human one is not reported human-only' "$WORK/pending-all.out"
+
+run_pending_status "$WORK/pending-order.out" --order --parallel 20 --cmd-suffix ''
+expect_exit 0 "pending-ticket order succeeds"
+expect_has ' 1. #1000 Mixed pending spec → /implement-spec-split 1000' \
+  'mixed spec enters the order' "$WORK/pending-order.out"
+expect_has ' 2. #1060 Spec of an unlabelled source → /implement-spec-split 1060' \
+  'loose-source spec enters the order' "$WORK/pending-order.out"
+expect_has '#1070 Mixed blocked pending spec（另需 #1098）' \
+  'the mixed Spec waits on its execution ticket blocker only' "$WORK/pending-order.out"
+for number in 1010 1020 1030 1040 1050; do
+  expect_without "#${number}" "pending-only spec #${number} is absent from the order" "$WORK/pending-order.out"
+done
+expect_without '#1099' 'a Pending ticket blocker adds no note to the order' "$WORK/pending-order.out"
+
+run_pending_status "$WORK/pending-order.json" --order --parallel 20 --json
+expect_exit 0 "pending-ticket order JSON succeeds"
+node - "$WORK/pending-order.json" > "$WORK/pending-order-check.txt" 2>&1 <<'NODE'
+const fs = require('fs');
+const assert = require('assert');
+const plan = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const numbers = [
+  ...plan.resume.map((item) => item.spec),
+  ...plan.active.map((item) => item.spec),
+  ...plan.wave1.map((item) => item.spec),
+  ...plan.later.map((item) => item.spec),
+];
+assert.deepStrictEqual(numbers, [1000, 1060, 1070]);
+for (const number of [1010, 1020, 1030, 1040, 1050]) {
+  if (numbers.includes(number)) throw new Error(`pending-only spec ${number} entered the order`);
+}
+assert.deepStrictEqual(plan.wave1.map((item) => item.spec), [1000, 1060]);
+assert.strictEqual(plan.wave1.find((item) => item.spec === 1000).note, '');
+// The mixed Spec whose execution Ticket alone is blocked waits on that one
+// blocker (#1098); the Pending ticket's (none) adds nothing.
+assert.deepStrictEqual(plan.later.map((item) => [item.spec, item.note]), [[1070, '另需 #1098']]);
+assert.deepStrictEqual(plan.standalone, [1098]);
+NODE
+RUN_EXIT=$?
+expect_exit 0 "order JSON holds the mixed and loose-source Specs and no pending-only Spec"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/pending-order-check.txt"
+
+run_pending_status "$WORK/pending-graph.json" --graph
+expect_exit 0 "pending-ticket graph succeeds"
+node - "$WORK/pending-graph.json" > "$WORK/pending-graph-check.txt" 2>&1 <<'NODE'
+const fs = require('fs');
+const assert = require('assert');
+const graph = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const spec = (n) => graph.specs.find((item) => item.number === n);
+const tickets = (n) => spec(n).tickets.map((t) => [t.number, t.state, t.ready_for_agent, t.on_hold, t.shelved, t.human]);
+// Pending-only Specs keep their tickets in the graph and are `pending`, not `ready`.
+for (const n of [1010, 1020, 1030, 1040, 1050]) {
+  assert.strictEqual(spec(n).status, 'pending');
+  assert.strictEqual(spec(n).pending_only, true);
+  assert.strictEqual(spec(n).human_only, false);
+  assert.strictEqual(spec(n).has_tickets, true);
+}
+assert.deepStrictEqual(tickets(1010), [[1011, 'open', false, false, false, false], [1012, 'open', true, true, false, false]]);
+assert.deepStrictEqual(tickets(1020), [[1021, 'closed', false, false, false, false], [1022, 'open', false, true, false, false]]);
+assert.strictEqual(spec(1020).tickets_closed, 1);
+assert.deepStrictEqual(tickets(1030), [[1031, 'open', true, false, true, false], [1032, 'open', false, false, false, false]]);
+assert.deepStrictEqual(tickets(1040), [[1041, 'open', false, false, false, true], [1042, 'open', false, false, false, false]]);
+assert.strictEqual(spec(1050).kind, 'legacy');
+// The mixed and the loose-source Spec stay `ready` with no flag.
+assert.strictEqual(spec(1000).status, 'ready');
+assert.strictEqual(spec(1000).pending_only, false);
+assert.strictEqual(spec(1000).human_only, false);
+assert.strictEqual(spec(1060).status, 'ready');
+assert.strictEqual(spec(1060).tickets[0].source, true);
+assert.strictEqual(spec(1070).status, 'ready');
+assert.deepStrictEqual(spec(1070).extra_blockers, [1098]);
+assert.deepStrictEqual(graph.counts.specs, {
+  total: 8, landed: 0, needs_tickets: 0, ready: 3, running: 0, interrupted: 0, shelved: 0, pending: 5,
+});
+// The graph's next_wave is the order's: no pending-only Spec, and the Pending
+// ticket's blocker (#1099) is neither a dependency nor a standalone blocker —
+// only the execution ticket's (#1098) is.
+assert.deepStrictEqual(graph.next_wave.wave1.map((item) => item.spec), [1000, 1060]);
+assert.deepStrictEqual(graph.next_wave.later.map((item) => item.spec), [1070]);
+assert.deepStrictEqual(graph.next_wave.standalone, [1098]);
+NODE
+RUN_EXIT=$?
+expect_exit 0 "graph marks pending-only specs and keeps their tickets"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/pending-graph-check.txt"
+expect_has '待定票待分诊：#n' 'help documents the pending-only hygiene line' "$WORK/help.out"
+expect_has 'status landed|needs_tickets|ready|running|interrupted|shelved|human|' \
+  'help lists pending among the graph spec statuses' "$WORK/help.out"
+expect_has 'pending, human_only, pending_only, map (number or null)' \
+  'help lists the pending_only graph flag' "$WORK/help.out"
+
 # A `shared-counter` execution ticket bumps a shared counter (GLOSSARY.md).
 # The graph carries the label as a ticket-level flag so that frontier.sh reads
 # the same judgement on every path that builds ticket records: an open Spec, a
@@ -1592,15 +1836,15 @@ function issue(number, title, state, labels, body = '', children = sub(0)) {
 
 const issues = [
   issue(700, 'Mixed counter spec', 'open', [], '## Problem Statement\nMixed counter.', sub(3, 0)),
-  issue(701, 'Plain ticket', 'open', []),
-  issue(702, 'Counter ticket', 'open', ['shared-counter']),
+  issue(701, 'Plain ticket', 'open', ['ready-for-agent']),
+  issue(702, 'Counter ticket', 'open', ['ready-for-agent', 'shared-counter']),
   issue(703, 'Human counter ticket', 'open', ['ready-for-human', 'shared-counter']),
   issue(710, 'Landed counter spec', 'closed', [], '## Problem Statement\nLanded counter.', sub(1, 1)),
-  issue(711, 'Done counter ticket', 'closed', ['shared-counter']),
+  issue(711, 'Done counter ticket', 'closed', ['ready-for-agent', 'shared-counter']),
   issue(720, 'Shelved counter spec', 'open', [], '## Problem Statement\nShelved counter.', sub(1, 0)),
-  issue(721, '【搁置】Shelved counter ticket', 'open', ['shared-counter']),
+  issue(721, '【搁置】Shelved counter ticket', 'open', ['ready-for-agent', 'shared-counter']),
   issue(730, 'Legacy counter spec', 'open', [], 'Old parent shape', sub(1, 0)),
-  issue(731, 'Legacy counter ticket', 'open', ['shared-counter']),
+  issue(731, 'Legacy counter ticket', 'open', ['ready-for-agent', 'shared-counter']),
 ];
 
 const responses = {
@@ -1713,6 +1957,9 @@ const openTickets = [
   issue(956, 'Ready ticket that needs triage', 'open', ['ready-for-agent', 'needs-triage']),
   issue(957, 'Ready ticket marked wontfix', 'open', ['ready-for-agent', 'wontfix']),
   issue(958, 'Human ticket that needs info', 'open', ['ready-for-human', 'needs-info']),
+  // Shelved by the body alone (第 62 条遗留 ②, 票 #91): an open Spec's ticket
+  // record carries no body, so the graph must keep the verdict it was given.
+  issue(959, 'Body-shelved ready ticket', 'open', ['ready-for-agent'], '状态：搁置'),
 ];
 const doneTickets = [
   issue(961, 'Done ready ticket', 'closed', ['ready-for-agent']),
@@ -1728,6 +1975,10 @@ const legacyTickets = [
   issue(981, 'Legacy ready ticket', 'open', ['ready-for-agent']),
   issue(982, 'Legacy unlabelled ticket', 'open', []),
   issue(983, 'Legacy ticket that needs info', 'open', ['ready-for-agent', 'needs-info']),
+  // The English status line shelves too; a body that only mentions shelving
+  // in prose does not (第 62 条遗留 ②).
+  issue(984, 'Legacy body-shelved ticket', 'open', [], 'Status: shelved until the map is drawn.'),
+  issue(985, 'Legacy ticket mentioning shelving in prose', 'open', ['ready-for-agent'], 'The map was 搁置 once.\n状态：进行中'),
 ];
 const mapTickets = [
   issue(991, 'Map ready ticket', 'open', ['ready-for-agent']),
@@ -1762,9 +2013,12 @@ const responses = {
   'blocker-956': [],
   'blocker-957': [],
   'blocker-958': [],
+  'blocker-959': [],
   'blocker-981': [],
   'blocker-982': [],
   'blocker-983': [],
+  'blocker-984': [],
+  'blocker-985': [],
 };
 
 fs.writeFileSync(`${directory}/issues.json`, JSON.stringify(issues, null, 2));
@@ -1794,13 +2048,14 @@ const spec = (n) => graph.specs.find((item) => item.number === n);
 const flags = (tickets) => tickets.map((t) => [t.number, t.ready_for_agent]);
 // Every ticket record carries the flag; it is the `ready-for-agent` label.
 assert.deepStrictEqual(flags(spec(950).tickets), [
-  [951, true], [952, false], [953, false], [954, false], [955, true], [956, true], [957, true], [958, false]]);
+  [951, true], [952, false], [953, false], [954, false], [955, true], [956, true], [957, true], [958, false],
+  [959, true]]);
 assert.strictEqual(spec(960).status, 'landed');
 assert.deepStrictEqual(flags(spec(960).tickets), [[961, true], [962, false], [963, false]]);
 assert.strictEqual(spec(970).status, 'shelved');
 assert.deepStrictEqual(flags(spec(970).tickets), [[971, true], [972, false], [973, false]]);
 assert.strictEqual(spec(980).kind, 'legacy');
-assert.deepStrictEqual(flags(spec(980).tickets), [[981, true], [982, false], [983, true]]);
+assert.deepStrictEqual(flags(spec(980).tickets), [[981, true], [982, false], [983, true], [984, false], [985, true]]);
 assert.deepStrictEqual(flags(graph.maps.find((map) => map.number === 990).tickets), [[991, true], [992, false], [993, true]]);
 // The flag is the label alone. It does not follow `ready-for-human`, which is
 // read apart, or a triage label held beside `ready-for-agent`: #955, #956 and
@@ -1825,10 +2080,11 @@ const holds = (tickets) => tickets.map((t) => [t.number, t.on_hold]);
 // Every ticket record carries the flag on the same five paths; it is one of
 // the three labels that hold a Ticket for a person, whichever of them it is.
 assert.deepStrictEqual(holds(spec(950).tickets), [
-  [951, false], [952, false], [953, true], [954, false], [955, true], [956, true], [957, true], [958, true]]);
+  [951, false], [952, false], [953, true], [954, false], [955, true], [956, true], [957, true], [958, true],
+  [959, false]]);
 assert.deepStrictEqual(holds(spec(960).tickets), [[961, false], [962, false], [963, true]]);
 assert.deepStrictEqual(holds(spec(970).tickets), [[971, false], [972, false], [973, true]]);
-assert.deepStrictEqual(holds(spec(980).tickets), [[981, false], [982, false], [983, true]]);
+assert.deepStrictEqual(holds(spec(980).tickets), [[981, false], [982, false], [983, true], [984, false], [985, false]]);
 assert.deepStrictEqual(holds(mapTickets(990)), [[991, false], [992, false], [993, true]]);
 // The flag is the labels alone: it stays on a Ticket that is `ready-for-human`
 // or shelved as well, and on a closed one; which of `ready_for_agent` and
@@ -1845,6 +2101,34 @@ NODE
 RUN_EXIT=$?
 expect_exit 0 "graph carries on_hold as a ticket-level flag on every path"
 [ "$RUN_EXIT" -eq 0 ] || cat "$WORK/hold-graph-check.txt"
+# 第 62 条遗留 ② (票 #91): an open Spec's and a legacy parent's ticket records
+# carry no body, so a Ticket shelved by its body alone (状态：搁置 / Status:
+# shelved) used to lose the verdict on the way into the graph — it showed as
+# not shelved, went into a frontier and counted against a landing. The verdict
+# `ticketRecord` read is kept; the title/body test still serves the raw-issue
+# paths. Positive and negative cases, both paths.
+node - "$WORK/label-graph.json" > "$WORK/shelved-graph-check.txt" 2>&1 <<'NODE'
+const fs = require('fs');
+const assert = require('assert');
+const graph = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const spec = (n) => graph.specs.find((item) => item.number === n);
+const ticket = (n, t) => spec(n).tickets.find((item) => item.number === t);
+// Positive: shelved by the body alone, on the open-Spec path and on the legacy path.
+assert.strictEqual(ticket(950, 959).shelved, true);
+assert.strictEqual(ticket(980, 984).shelved, true);
+// The flag does not follow: a ready Ticket with nothing shelved about it, and one
+// whose body mentions shelving in prose only, stay unshelved.
+assert.strictEqual(ticket(950, 951).shelved, false);
+assert.strictEqual(ticket(980, 985).shelved, false);
+assert.strictEqual(ticket(980, 981).shelved, false);
+// Reading the body changes no other flag: #959 is still `ready-for-agent`, and
+// the Spec that holds it stays a mixed, implementable Spec.
+assert.strictEqual(ticket(950, 959).ready_for_agent, true);
+assert.strictEqual(spec(950).status, 'ready');
+NODE
+RUN_EXIT=$?
+expect_exit 0 "graph keeps a body-shelved Ticket shelved on the record paths"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/shelved-graph-check.txt"
 expect_has '`ready-for-agent` label, `on_hold` one of the labels that hold a' \
   'help documents the ready_for_agent and on_hold graph flags' "$WORK/help.out"
 expect_has 'or when `on_hold` is set whatever else it' \
@@ -1967,7 +2251,7 @@ assert.strictEqual(spec(810).tickets_closed, 1);
 assert.deepStrictEqual(spec(820).tickets.map((t) => [t.number, t.state]), [[822, 'closed']]);
 assert.deepStrictEqual(spec(830).tickets.map((t) => [t.number, t.state]), [[841, 'open']]);
 for (const n of [800, 810, 820, 830, 840]) assert.strictEqual(spec(n).map, null);
-assert.deepStrictEqual(graph.counts.specs, {total: 5, landed: 3, needs_tickets: 0, ready: 2, running: 0, interrupted: 0, shelved: 0});
+assert.deepStrictEqual(graph.counts.specs, {total: 5, landed: 3, needs_tickets: 0, ready: 2, running: 0, interrupted: 0, shelved: 0, pending: 0});
 assert.deepStrictEqual(graph.counts.tickets, {total: 5, closed: 2});
 assert.deepStrictEqual(graph.loose_specs, [800, 810, 820, 830, 840]);
 NODE
@@ -2028,13 +2312,13 @@ const issues = [
   issue(864, 'Landed spec owning a narrated source', 'closed', [], '## Problem Statement\n实现票：#865。'),
   issue(865, 'Source owned by one landed spec, narrated by another', 'open', [], ''),
   issue(870, 'Spec owning the misnamed tickets', 'open', [], '## Problem Statement\nOwn children.', sub(2, 0)),
-  issue(871, 'Execution ticket misnamed by an open spec', 'open', [], ''),
-  issue(872, 'Execution ticket misnamed by a landed spec', 'open', [], ''),
+  issue(871, 'Execution ticket misnamed by an open spec', 'open', ['ready-for-agent'], ''),
+  issue(872, 'Execution ticket misnamed by a landed spec', 'open', ['ready-for-agent'], ''),
   issue(873, 'Spec misnaming an execution ticket', 'open', [], '## Problem Statement\n实现票：#871。'),
   issue(874, 'Landed spec misnaming an execution ticket', 'closed', [], '## Problem Statement\n实现票：#872。'),
   issue(880, 'Spec of a source with children', 'open', [], '## Problem Statement\n实现票：#881。'),
   issue(881, 'Source with unfinished children', 'open', [], '', sub(1, 0)),
-  issue(882, 'Child of the source', 'open', [], ''),
+  issue(882, 'Child of the source', 'open', ['ready-for-agent'], ''),
   issue(883, 'Spec of a shelved source', 'open', [], '## Problem Statement\n实现票：#884。'),
   issue(884, '【搁置】Shelved source', 'open', [], ''),
   issue(885, 'Spec of a human source', 'open', [], '## Problem Statement\n实现票：#886。'),
@@ -2043,10 +2327,10 @@ const issues = [
 
 const responses = {
   'sub-870': [
-    issue(871, 'Execution ticket misnamed by an open spec', 'open', [], ''),
-    issue(872, 'Execution ticket misnamed by a landed spec', 'open', [], ''),
+    issue(871, 'Execution ticket misnamed by an open spec', 'open', ['ready-for-agent'], ''),
+    issue(872, 'Execution ticket misnamed by a landed spec', 'open', ['ready-for-agent'], ''),
   ],
-  'sub-881': [issue(882, 'Child of the source', 'open', [], '')],
+  'sub-881': [issue(882, 'Child of the source', 'open', ['ready-for-agent'], '')],
   'blocker-871': [],
   'blocker-872': [],
   'blocker-882': [],
