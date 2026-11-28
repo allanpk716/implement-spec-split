@@ -2078,3 +2078,74 @@ git -C /Users/allan716/orca/implement-spec-split worktree remove <…>/smoke/iss
 | 2 | 协调终端关闭后下层继续跑，`run-use` 接管成功 | **通过**（第 7 节；wave Run 与 Spec Run 各接管一次，`check --peek` 读到规格会话的 `worker_done`，票的两条在 `inbox` 里） |
 | 3 | 改一次「实现」路由后下一张票用新路由、正在跑的票不变 | **通过**（6.1：#16 high、#17 medium，26 秒窗口后还原） |
 | 4 | 清理后 `git worktree list`、`orca worktree list`、分支列表无残留 | **通过**（清理后证据） |
+
+---
+
+## 第五轮补遗：sweep 的 parked 分支探针
+
+> 日期：2026-11-29 · 主机：mini6（local）· Orca 1.4.274 · 规格 #58 审查修复（findings Spec #3：第五轮 6.4 的停车模拟被 claim 的 `interrupted` 规则先拦住，`scripts/sweep-worktrees.sh` 的 `parked` 规则（`:456`）没有真正走到）。夹具全部在场地之外（`/tmp/spec58-parked-probe.xi2Tvt/`），一次性分支基于 `spec-58` @ `c4b18bb`；sweep 以 `--dry-run` 跑，Launch state 与 run 目录都指到夹具里的隔离目录，不写 claim、不碰任何真实规格 / 票工作区、不删任何东西。
+
+**夹具为什么有两种形态**
+
+照 Brief 字面做的是「规格分支」形态：`git worktree add -b spec-999991 <夹具>/spec-shaped HEAD`，`run.json` 用 `run-phase.sh parked --run-dir <隔离 runs>/implement-spec-split-999991-20261128-2359` 写，不写 claim。但 `claim.sh status 999991` 仍是 `interrupted none`——`claim_print_state` 先查 `refs/heads/spec-<n>` 在不在，分支在就算认领，与有没有记录无关。这正是第五轮 6.4 的那条路：sweep 在 `:444` 按 `active|interrupted` 保留，走不到 `:456` 的 `parked`。所以再加一个「票分支」形态：`git worktree add -b spec-999992-t1 <夹具>/ticket-shaped HEAD`，同一份 `parked` 的 `run.json` 写给规格 999992；`claim.sh status 999992` → `free`（`spec-999992` 不存在，`claim_old_branch_exists` 跳过 `spec-<n>-t<number>`），parked 规则才有机会接住它。两个规格号事先核实过：没有同名分支、没有同名 run 目录、issue 也没有（最大的票号是 #97）。
+
+**命令**（cwd 都是集成工作区 `spec-58`，除注明「主 checkout 里」的那两条）
+
+```bash
+git worktree add -b spec-999991 /tmp/spec58-parked-probe.xi2Tvt/spec-shaped HEAD
+git worktree add -b spec-999992-t1 /tmp/spec58-parked-probe.xi2Tvt/ticket-shaped HEAD
+mkdir -p /tmp/spec58-parked-probe.xi2Tvt/runs/implement-spec-split-999991-20261128-2359 /tmp/spec58-parked-probe.xi2Tvt/runs/implement-spec-split-999992-20261128-2359 /tmp/spec58-parked-probe.xi2Tvt/launch
+bash scripts/run-phase.sh parked --run-dir /tmp/spec58-parked-probe.xi2Tvt/runs/implement-spec-split-999991-20261128-2359
+bash scripts/run-phase.sh parked --run-dir /tmp/spec58-parked-probe.xi2Tvt/runs/implement-spec-split-999992-20261128-2359
+printf '%s\n' '{"auto_land":true}' > /tmp/spec58-parked-probe.xi2Tvt/launch/allanpk716__implement-spec-split.json
+# 不写 claim。读一次 claim（主 checkout 里——sweep 经 Orca 的 repo list 把本仓库解析到它）：
+cd /Users/allan716/orca/implement-spec-split && bash /Users/allan716/orca/workspaces/implement-spec-split/spec-58/scripts/claim.sh status 999991
+cd /Users/allan716/orca/implement-spec-split && bash /Users/allan716/orca/workspaces/implement-spec-split/spec-58/scripts/claim.sh status 999992
+# 在集成工作区里：
+SWEEP_LAUNCH_STATE_DIR=/tmp/spec58-parked-probe.xi2Tvt/launch SWEEP_RUNS_DIR=/tmp/spec58-parked-probe.xi2Tvt/runs bash scripts/sweep-worktrees.sh --dry-run --repo allanpk716/implement-spec-split
+# 对照：runs 根目录换成空目录，同一夹具再跑一次
+mkdir -p /tmp/spec58-parked-probe.xi2Tvt/runs-empty
+SWEEP_LAUNCH_STATE_DIR=/tmp/spec58-parked-probe.xi2Tvt/launch SWEEP_RUNS_DIR=/tmp/spec58-parked-probe.xi2Tvt/runs-empty bash scripts/sweep-worktrees.sh --dry-run --repo allanpk716/implement-spec-split
+```
+
+**关键输出**
+
+```text
+run.json（两份相同）：{"phase":"parked","wave":null,"tickets":{"merged":null,"in_progress":null,"todo":null},"updated":"2026-11-29T00:13:06+0800"}
+claim.sh status 999991 → interrupted none        ← 分支在、无记录：分支本身就是认领
+claim.sh status 999992 → free                    ← 只有 spec-999992-t1，票分支不算认领
+sweep --dry-run（退出码 0，stderr 空）：
+allanpk716/implement-spec-split  keep  /private/tmp/spec58-parked-probe.xi2Tvt/spec-shaped    有认领（claim.sh status #999991：interrupted），不删
+allanpk716/implement-spec-split  keep  /private/tmp/spec58-parked-probe.xi2Tvt/ticket-shaped   停车规格（run.json phase=parked），工作区留给 Recovery，不删
+allanpk716/implement-spec-split  keep  /Users/allan716/orca/workspaces/implement-spec-split/spec-58  清扫命令所在的工作区，不删
+（fix78 / fix79 / fix80 / fix83 / fix84 / fix86 六个真实规格工作区各一条「有认领（claim.sh status #<n>：interrupted），不删」；
+  dev/ 下四个、spec-15-fix、.claude/worktrees/ 两个共 7 条 skip；主工作区 keep）
+allanpk716/implement-spec-split  summary  -  removed=0 would-remove=0 keep=10 skip=7 failed=0
+对照（runs 根目录为空）：
+allanpk716/implement-spec-split  keep  /private/tmp/spec58-parked-probe.xi2Tvt/spec-shaped    有认领（claim.sh status #999991：interrupted），不删
+allanpk716/implement-spec-split  keep  /private/tmp/spec58-parked-probe.xi2Tvt/ticket-shaped   分支 spec-999992-t1 未并入 origin/HEAD，不删
+allanpk716/implement-spec-split  summary  -  removed=0 would-remove=0 keep=10 skip=7 failed=0
+```
+
+**判据：通过。** parked 且无认领的工作区被 `parked` 规则保留——输出点名「停车规格（run.json phase=parked）」，不是 interrupted；此前第五轮只走通了 interrupted 规则。对照里同一工作区看不到 `run.json` 时换成了「未并入」那条，说明上面那行是 parked 规则给的。顺带两点：(1) 用真的 `claim.sh` 时，规格工作区（分支 `spec-<n>`）只要分支在就是 `interrupted`，parked 规则在它前面永远轮不到；parked 规则实际可达的是「规格分支已不在、候选是它的票分支 `spec-<n>-t<m>`（或 Orca 里分支已不在的登记残留）」这一种。(2) 停车规格的工作区照样被保留，只是走的是 claim 那条——结果一样，规则不同。
+
+**清理**（各一条）
+
+```bash
+git worktree remove /tmp/spec58-parked-probe.xi2Tvt/spec-shaped      # removed spec-shaped
+git worktree remove /tmp/spec58-parked-probe.xi2Tvt/ticket-shaped    # removed ticket-shaped
+git branch -d spec-999991                                            # Deleted branch spec-999991 (was c4b18bb)
+git branch -d spec-999992-t1                                         # Deleted branch spec-999992-t1 (was c4b18bb)
+```
+
+**清理后证据**
+
+```text
+git worktree list | wc -l → 15（起始 15）；git worktree list | grep spec58-parked → 0
+git branch --list 'spec-99999*' → 无输出
+orca worktree list | grep spec58-parked → 0
+/Users/allan716/orca/implement-spec-split/.git/implement-spec-split/claims/ → 只有 spec-58.json（没写过 claim）
+git status --porcelain → 空；HEAD c4b18bb spec-58
+```
+
+夹具目录 `/tmp/spec58-parked-probe.xi2Tvt/`（两份 `run.json`、launch 文件、两次 sweep 的输出）留在 `/tmp` 作证据，不在任何仓库里；真实的 `~/.cache/implement-spec-split/launch/`、`runs/` 没有写入。
