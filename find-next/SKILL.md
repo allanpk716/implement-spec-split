@@ -54,7 +54,7 @@ description: 默认进入推进模式：循环扫描当前 GitHub 仓库的 wayf
 2. **机械扫描**（本地 markdown 跟踪器，也就是 `tracker/map*.md` + `tracker/tickets/NN-*.md`）：
 
    ```bash
-   python3 -I <本技能目录>/scripts/scan.py --tracker <仓库>/tracker
+   python3 -I ~/.claude/skills/find-next/scripts/scan.py --tracker <仓库>/tracker
    ```
 
    GitHub 跟踪器改跑 `~/.claude/skills/implement-spec-split/scripts/pipeline-status.sh`，各段对应关系：`needsTickets` → 阶段 1，`missing` → 阶段 2，`exploring` → 阶段 3（这一段只列出地图，具体是哪张 Decision ticket，再用 `gh` 查那张地图的 Map frontier），`fogMaps` → 阶段 4，`implement` 不用；`--all` 的 `loose` 带 `fromMap` / `timing`，供散票判断使用。
@@ -141,15 +141,22 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
 
 **主会话不内联包裹多行脚本**（票 #80）：不得用 `bash -c`、`sh -c`、`$'…'` 把多行脚本包进一条 Bash 命令，脚本里有没有 `rm` 都一样——禁的是包裹形态本身：bypass 模式（`--dangerously-skip-permissions`）下权限层照样会对它弹确认框，脚本里没有删除命令时也被误判过，无人值守的会话没人回答就卡死。必须多行的脚本写进 `mktemp -d` 目录下的脚本文件执行，脚本里配 `trap` 清理它自己的 `mktemp -d` 目录；除此之外的删除一律单独 `rm` 带字面路径；或把活拆成多次独立的 Bash 调用。各 Brief 模板的「环境约束（找文件与子进程）」一节写着 worker 侧的同一条约束。
 
-**Brief 卫生**：往 Brief 里引用仓库外的文件（调研文档、别处的笔记、`~/ops` 下的脚本这类）前，先用系统索引（macOS 的 `mdfind`）或 `ls` 定位到确切路径并确认存在再写；定位不到就在 Brief 里明写「未定位到，不作为依据」，不给模糊路径让 worker 自行全盘搜索。各 Brief 模板的「环境约束（找文件与子进程）」一节是 worker 侧的对应约束。
+**Brief 卫生**：往 Brief 里引用仓库外的文件（调研文档、别处的笔记、`~/ops` 下的脚本这类）前，先用系统索引（macOS 的 `mdfind`）或 `ls` 定位到确切路径并确认存在再写；定位不到就在 Brief 里明写「未定位到，不作为依据」，不给模糊路径让 worker 自行全盘搜索。派发前再把 Brief 里 `<运行目录>`、`<仓库>`、`<Spec Run root>` 这类 `<...>` 占位符全部替换成确切的绝对路径（`<运行目录>` 写第 1.2 步建的那个目录，报告路径以派发前言给的为准），一处不留——精简启动的 worker 只认 Brief，占位符没替换它就定位不到，按猜的路径走会把该写进运行目录的文件写进工作区（票 #90）；替换不了的那个，按前一句写成「未定位到，不作为依据」，不要原样留下。各 Brief 模板的「环境约束（找文件与子进程）」一节是 worker 侧的对应约束，含「占位符没替换就停下报告」那条。
 
 推进模式只支持 GitHub 跟踪器。先读 `docs/agents/issue-tracker.md`；发现本地 markdown 跟踪器时，说明推进模式不支持，改按 `--suggest` 或 `--list` 执行。**同一仓库同一时间只在一个会话里运行推进模式**，由第 1 步的 `find-next-advance` 锁保证。
 
-下文 `run-state.sh` 指 `<本技能目录>/scripts/run-state.sh`。进入第 2、3、4、5、6、9、10 步时各运行一次 `run-state.sh step <运行目录> <步骤号>`，会话被意外关闭后下次能看出停在哪一步。
+下文 `run-state.sh` 指 `~/.claude/skills/find-next/scripts/run-state.sh`（字面路径，不是待替换的占位符；技能经 install.sh 装在这个位置）。进入第 2、3、4、5、6、9、10 步时各运行一次 `run-state.sh step <运行目录> <步骤号>`，会话被意外关闭后下次能看出停在哪一步。
 
 1. **拿锁、接续上次中断的推进、扫描**：
    1. 在仓库根运行 `~/.claude/skills/implement-spec-split/scripts/lock.sh acquire find-next-advance --scope repo --wait 0`。退出码非 0 就停止推进模式：用 `lock.sh status find-next-advance --scope repo` 告诉用户持锁会话的 pid 和开始时间，建议等它结束或改用 `--list`；不拿锁的 `--suggest`、`--list` 不受影响。持锁会话已死时 `acquire` 会自动接管，不用人工清理。
-   2. 建运行目录 `~/.cache/codex-runs/<仓库名>-<YYYYmmdd-HHMM>-find-next-advance/`，立即运行 `run-state.sh init <运行目录> --repo <owner/name> --repo-path <仓库根>`。
+   2. 建运行目录并立即初始化运行状态。把下面两行里的 `<...>` 换成真实值后原样执行（`mkdir -p` 必须在前：`init` 要求运行目录已存在；运行目录写绝对路径，后面各步的 `<运行目录>` 都指它）：
+
+      ```bash
+      mkdir -p ~/.cache/codex-runs/<仓库名>-<YYYYmmdd-HHMM>-find-next-advance
+      ~/.claude/skills/find-next/scripts/run-state.sh init ~/.cache/codex-runs/<仓库名>-<YYYYmmdd-HHMM>-find-next-advance --repo <owner/name> --repo-path <仓库根>
+      ```
+
+      **`run-state.sh` 退出码非 0 就停**，不跳过它往下走：127 是命令不存在（脚本路径写错，或技能没装到 `~/.claude/skills/find-next/`），64 是参数不对，1 是运行目录不存在、`--repo-path` 不是目录这类（stderr 有 `run-state: …` 一行说明）。先按说明修好再重跑这一小步；修不好就停下，把退出码和 stderr 原样报告，不进入第 3 小步。成功后运行目录下有 `run-state.json`。
    3. 运行 `run-state.sh pending --repo <owner/name> --repo-path <仓库根>`，列出本仓库没收尾的旧推进运行（原会话已死的新版运行；没有状态文件、7 天内、内容指向本仓库的旧版运行）。输出「（无）」就跳到第 4 小步。有就把这段输出原样放在本轮第一条输出里，再加 `--json` 取结构化数据，然后不问用户，逐个处理：
       - 票级产出（research/decision/fog/task/loose/prototype 且 `has_result`）：`gh issue view <N> --json state,updatedAt`。票仍 open，且 `updatedAt` 早于 `result_mtime`，就**复用**：把旧子目录（多次尝试取有 `result.md` 的那个）复制到本次运行目录下的同名子目录 `<类型>-<N>/`（复制，不移动），后面的步骤视为这张票的 worker 已经跑完，直接进入复核，不再派 worker。否则作废，按正常流程重派。
       - 规格组 `S<k>`：`published.exists` 且不完整的，在**旧运行目录**里重跑 `publish-batch.sh --apply --no-order <旧目录>/S*/manifest.json` 接着发（脚本支持中途失败后重跑）；有 `spec.md`/`manifest.json` 但完全没发布的，若对应实现票/地图仍满足起草条件，复制进本次运行目录，作为第 5 步的草稿，按 5.4 重新审稿后再用，不重新起草；只有 brief 或 note 的作废。
@@ -226,7 +233,7 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
    2. **生成 Brief**：运行目录下每组 `S<k>/`，不手写，用脚本生成：
 
       ```bash
-      <本技能目录>/scripts/make-batch-briefs.sh [--example <已有规格号>] [--note S2=<补充说明文件>] [--force] <运行目录> S1=62 S2=63,64 S3=spec:224 S4=map:41 S5=loose:51
+      ~/.claude/skills/find-next/scripts/make-batch-briefs.sh [--example <已有规格号>] [--note S2=<补充说明文件>] [--force] <运行目录> S1=62 S2=63,64 S3=spec:224 S4=map:41 S5=loose:51
       ```
 
       某组需要额外提示时写成小文件用 `--note` 传入。仓库已有规格时传 `--example`；一份都没有可不传。`--force` 只在确定要在已有运行目录重新生成 Brief 时用：它会整文件覆盖已存在的 `brief.md`。
@@ -306,7 +313,7 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
 9. **发布**：没有 `unresolved` 的组直接发布，**不再确认**（owner 2026-11-14 定）。`unresolved` 已在拍板轮处理并写回的组随后发布；没有可逆选项、没拍板的组不发布。发布用：
 
    ```bash
-   <本技能目录>/scripts/publish-batch.sh --apply --no-order [--only S1,S3] <运行目录>/S*/manifest.json
+   ~/.claude/skills/find-next/scripts/publish-batch.sh --apply --no-order [--only S1,S3] <运行目录>/S*/manifest.json
    ```
 
    脚本建规格票和执行票、挂子票、加阻塞、回填占位符、写交接留言，并记录 `published.json`；中途失败修好后重跑，不手工补。核对失败就把缺项报给用户并停止。
@@ -314,7 +321,7 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
 10. **开发顺序与启动（每次都做）**：发布完或不需要发布时，先运行：
 
    ```bash
-   <本技能目录>/scripts/launch-wave.sh --repo <owner/name> [--workers N] [--specs K] [--apart 224:239 …] [--no-auto-land]
+   ~/.claude/skills/find-next/scripts/launch-wave.sh --repo <owner/name> [--workers N] [--specs K] [--apart 224:239 …] [--no-auto-land]
    ```
 
    排序由 `pipeline-status.sh --order` 确定性计算：被依赖的先做 → 解锁下游多的先做 → 编号小的先做；完全被挡住的不进第 1 波；进行中的不排；中断的标「先恢复」；搁置执行票、待定票不算待实现，未关执行票全是搁置票或待定票的规格不进顺序或波次。我只补「改同一块代码」或「都改同一计数器」的 `--apart A:B` 判断，依据规格正文里的模块和起草 worker 在 `result.md` 里的共享计数器提示；拿不准不传。有 `--apart` 时按重跑后的结果为准。`--apply` 会把本次 workers/specs/apart 和这一波的 Orca Run 写入 `~/.cache/implement-spec-split/launch/<owner>__<name>.json`，供合入后的 `--next-wave` 复用；开发顺序本身每次重算。没给 `--workers` 时脚本按第 6 步拍板的全机 worker 上限传入；第 6 步没拍（已有 max-workers 文件）就不传，让脚本读状态文件或 max-workers 文件。
@@ -335,7 +342,7 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
 2. **挂监控**：状态文件固定为 `~/.cache/implement-spec-split/supervise/<owner>__<name>.json`。Bash `run_in_background: true`、`timeout` 7200000 运行：
 
    ```bash
-   <本技能目录>/scripts/watch-specs.sh --repo <owner/name> --repo-path <仓库根> \
+   ~/.claude/skills/find-next/scripts/watch-specs.sh --repo <owner/name> --repo-path <仓库根> \
      --state ~/.cache/implement-spec-split/supervise/<owner>__<name>.json --interval 300 --max 6600
    ```
 
