@@ -37,8 +37,12 @@
 # and the two setup guides (Standards 3 — stage 3's FAIL gives the manual fix,
 # the install-state row is the one that says to run install.sh); and the smoke
 # ticket paragraph says that a smoke test of the skill's own text loads the
-# branch through CLAUDE_CONFIG_DIR, since the installed skills point at main
-# until the landing (the review's 未核实与提醒).
+# branch's version, never the installed main, since the installed skills point
+# at main until the landing (the review's 未核实与提醒). Ticket #93 re-pins the
+# fixture that sentence names: the branch goes in through a project-level
+# .claude/settings.json env block (ISS_DISPATCH_LEAN_RULES pointing at the
+# branch clone's lean-rules.md), never through CLAUDE_CONFIG_DIR, which Orca
+# strips from the openclaude sessions it starts.
 # The second review fix of 规格 #58 (r2) pins, group by group: no document still
 # says find-next stops at a question round (Standards 2 — both setup guides,
 # grill-map's hand-over and find-next's usage bullet); find-next step 3's ops
@@ -257,13 +261,22 @@ has 'the implementer does not take it. It records the item under 「未执行的
   'SKILL.md: a loosening is recorded, never taken' "$SKILL"
 has 'Write the rule into every Brief' 'SKILL.md: the loosening rule goes into every Brief' "$SKILL"
 # A smoke ticket that tests the skill's own text must load the branch: installed
-# skills point at the main checkout's main until the landing, so the session
-# under test gets a CLAUDE_CONFIG_DIR of its own (the review of 规格 #58, and
-# ticket #71's second and third rounds).
+# skills point at the main checkout's main until the landing (the review of
+# 规格 #58, and ticket #71's second and third rounds). The fixture is the one
+# ticket #93 settled after the 规格 #50 smoke: a project-level
+# .claude/settings.json env block carrying ISS_DISPATCH_LEAN_RULES (and
+# ISS_LAUNCH_STATE_DIR), never a CLAUDE_CONFIG_DIR — Orca strips that variable
+# from the openclaude sessions it starts, so the old fixture (ticket #71's
+# second and third rounds) reaches only a session started by hand, and is
+# pinned out below.
 has "A smoke ticket that tests the skill's own text loads the branch's version, not the installed one" \
   "SKILL.md: a smoke ticket testing the skill's text loads the branch, not the installed main" "$SKILL"
-has 'so the session under test is started with `CLAUDE_CONFIG_DIR` pointing at a temporary config directory whose `skills/` links to a clone of the branch' \
-  'SKILL.md: the session under test gets a CLAUDE_CONFIG_DIR linked to a clone of the branch' "$SKILL"
+has 'the branch'"'"'s version goes in through a **project-level `.claude/settings.json`** — its `env` block, which reaches every process of that project'"'"'s session — never through `CLAUDE_CONFIG_DIR`, which Orca strips from the environment of the openclaude sessions it starts' \
+  'SKILL.md: the smoke fixture brings the branch in through a project-level settings.json env block, never CLAUDE_CONFIG_DIR' "$SKILL"
+has '`ISS_DISPATCH_LEAN_RULES` pointing at the branch clone'"'"'s `templates/lean-rules.md`' \
+  'SKILL.md: the smoke fixture carries the branch rules file through ISS_DISPATCH_LEAN_RULES' "$SKILL"
+without 'so the session under test is started with `CLAUDE_CONFIG_DIR` pointing at a temporary config directory whose `skills/` links to a clone of the branch' \
+  'SKILL.md no longer gives the session under test a CLAUDE_CONFIG_DIR linked to a clone of the branch' "$SKILL"
 has 'read_only_violation' 'SKILL.md gates the exploration on the read-only check' "$SKILL"
 has 'never optional' 'the exploration is no longer optional' "$SKILL"
 has 'close-self.sh' 'SKILL.md still closes the session with close-self' "$SKILL"
@@ -1446,8 +1459,16 @@ without '没给 `--worker` 时按 `--worker agent` 处理' 'find-next SKILL.md n
 has '没给 `--worker` 时按 `--worker codex` 处理' 'find-next SKILL.md keeps codex as the flash default' "$FIND_NEXT"
 has '`--worker agent` 只留给非 flash 会话' 'find-next SKILL.md keeps --worker agent for non-flash sessions' "$FIND_NEXT"
 without '路由对那些运行无效' 'find-next SKILL.md no longer says the route table skips a flash run' "$FIND_NEXT"
-# A Run does not report into its wave's Orca Run.
-without "a Run reports into its wave's Orca Run" 'GLOSSARY no longer says a Run reports into the wave Orca Run' "$GLOSSARY"
+# A Run sends one worker_done into its wave's Orca Run when it ends, before
+# close-self.sh (票 #95: Orca's worker preamble requires it of every dispatched
+# session), and nothing waits on that mail — whether a Run is done is still
+# read from pipeline-status.sh and the keeper. The old "never reports
+# worker_done" of the dispatch is pinned out.
+has 'a Run sends one `worker_done` into its wave'"'"'s Orca Run when it ends — Orca'"'"'s worker preamble requires it of every session it dispatches, and it goes before `close-self.sh`' \
+  'GLOSSARY: a Run reports its own worker_done into the wave Orca Run when it ends, before close-self' "$GLOSSARY"
+has 'nothing waits on that mail: whether a Run is done is read from `pipeline-status.sh` and the keeper' \
+  'GLOSSARY: nothing waits on the Run'"'"'s worker_done; done-ness is still pipeline-status.sh and the keeper' "$GLOSSARY"
+without 'never reports `worker_done`' 'GLOSSARY no longer says the dispatch never reports worker_done' "$GLOSSARY"
 
 # --- what ticket #48 retired (规格 #26): the current wording no longer names it -----
 
