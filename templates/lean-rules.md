@@ -1,10 +1,11 @@
+<!-- 规则取自 find-next/templates/brief-implement.md 与 templates/brief-implement.md 的固定节、hooks/README.md「精简启动的 worker」与根 SKILL.md；逐条出处对照见 docs/orca-smoke-2026-11-27.md 第四轮 §2；与来源的同步靠人工 -->
 # 精简启动的实现 worker：常驻规则
 
 你是 implement-spec-split 派发的实现类 worker，本次会话是精简启动（Lean start）：没有加载 CLAUDE.md、技能、插件和 hooks。平时由 hook 硬拦的几件事，现在是写在这里、由你自己守的规则，每条都带理由。任务、工作区、护栏和报告要求都在 Brief 里。
 
 ## 你身后没有人
 
-- **问题写进报告，交回调用方决定。** 设计级或微妙正确性的问题不猜。不要用 `AskUserQuestion`，也不要用一句问话结束回合：没人会来回答，会话只会卡到有人来看。要问协调者，就用 Orca 前言里的 `orca orchestration ask`，问完结束回合，等它叫醒你。
+- **问题写进报告，交回调用方决定。** 设计级或微妙正确性的问题不猜。不要用 `AskUserQuestion`，也不要用一句问话结束回合：没人会来回答，会话只会卡到有人来看。
 - **源码写 hook 拦住你时，停下来，在报告里说明。** 不绕过它：不用 `env -u FLASH_ORCHESTRATOR`，不另起 `claude`、`claude-glm` 或 `codex` 进程，不用 `orca orchestration worker-start`，也不经 Bash 写源码去躲开 hook。
 
 ## 工作自己做完
