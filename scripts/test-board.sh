@@ -602,6 +602,8 @@ RB_BOARD=$RB RB_SNAP=$RB_SNAP node -e '
   const spec11 = {number: 11, title: "老规格", kind: "spec", state: "closed", status: "landed", claim: null, depends_on: [],
     tickets_total: 2, tickets_closed: 2, tickets: [t(12, "老票", "closed"), t(13, "老票二", "closed")], run: null, workers: []};
   const loose = {number: 80, title: "散规格LOOSESPEC", kind: "spec", state: "open", status: "needs_tickets", claim: null, depends_on: [], tickets_total: 0, tickets_closed: 0, tickets: [], run: null, workers: []};
+  const pend = {number: 81, title: "待定规格PENDSPEC", kind: "spec", state: "open", status: "pending", claim: null, depends_on: [],
+    tickets_total: 1, tickets_closed: 0, tickets: [t(82, "待定票PENDTICKET", "open")], run: null, workers: []};
   const alpha = base("owner/alpha", {
     needs_attention: true, attention: [{kind: "worker", spec: 65, detail: "impl-67: worker 结束状态为 error"}],
     last_activity: "2026-11-19T01:20:00.000Z", counts: c(3, 1, 4, 2, 10, 4),
@@ -610,7 +612,7 @@ RB_BOARD=$RB RB_SNAP=$RB_SNAP node -e '
     maps: [
       {number: 1, title: "老地图OLDMAP", state: "closed", status: "closed", shelved: false, decisions_total: 1, decisions_open: 0, specs: [spec11], tickets: []},
       {number: 58, title: "新地图NEWMAP", state: "open", status: "converted", shelved: false, decisions_total: 1, decisions_open: 0, specs: [spec65], tickets: []}],
-    specs: [spec11, spec65, loose], loose_specs: [loose]});
+    specs: [spec11, spec65, loose, pend], loose_specs: [loose, pend]});
   const beta = base("owner/beta", {last_activity: "2026-11-17T02:20:00.000Z", counts: c(0, 0, 1, 1, 4, 4),
     next_wave: {resume: [], active: [], wave1: [{spec: 3, title: "待启动规格WAVEONE"}], later: []}});
   const gamma = base("owner/gamma", {last_activity: "2026-10-01T00:00:00.000Z", counts: c(1, 1, 1, 1, 2, 2),
@@ -687,6 +689,9 @@ expect_has 'Run 已合 3/6' "run summary distinguishes merged count" "$ALPHA_HTM
 expect_has 'claim <b>active</b>' "claim state" "$ALPHA_HTML"
 expect_has '散 Spec（不属于地图）' "loose spec group" "$ALPHA_HTML"
 expect_has '散规格LOOSESPEC' "loose spec listed" "$ALPHA_HTML"
+expect_has '待定规格PENDSPEC' "pending spec listed" "$ALPHA_HTML"
+expect_has '<span class="needs">待定</span>' "pending spec pill reads 待定, not raw status" "$ALPHA_HTML"
+expect_without '>pending<' "pending spec pill does not fall back to raw status" "$ALPHA_HTML"
 expect_has '<details class="worker worker-error" open>' "anomalous worker expanded" "$ALPHA_HTML"
 if grep -Eq '<details class="worker ?"[^>]*open' "$ALPHA_HTML"; then bad "normal worker collapsed" "open"; else ok "normal worker collapsed"; fi
 expect_has 'data-snapshot-at="2026-11-19T02:17:58.527Z"' "repo carries snapshot time" "$ALPHA_HTML"

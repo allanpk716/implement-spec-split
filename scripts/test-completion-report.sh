@@ -1013,7 +1013,7 @@ expect_exit 0 'unclaimed human-only spec exits zero'
 cat > "$WORK/s23.expected" <<'EOF'
 （本仓库没有 grill 题目记录）
    仓库里还在进行的规格（2 个）：
-      ⏳ #26 规格：执行层换底座（待开始，票 1/2）
+      ⏳ #26 规格：执行层换底座（待人工，票 1/2）
       ⏳ #27 规格：路由表（等 #26）
 👉 要你做：二选一（main 比 v1.2.0 多 2 个提交未发布）
    A. 现在发版 v1.2.1（只带已完成的）
@@ -1024,7 +1024,7 @@ EOF
 expect_same_file "$WORK/s23.expected" 'unclaimed human-only spec reads as it did before claims were read' "$WORK/s23.out"
 
 # Scenario 24: the integration branch without any claim record is what
-# claim.sh calls interrupted, so the Spec reads as 中断待恢复, not 待开始.
+# claim.sh calls interrupted, so the Spec reads as 中断待恢复, not 待人工.
 git -C "$REPO" branch spec-26
 run_report "$WORK/s24.out" "$WORK/s24.err" "$REPO"
 expect_exit 0 'integration branch without a claim record exits zero'
@@ -1044,7 +1044,7 @@ expect_exit 0 'graph running with a free claim exits zero'
 cat > "$WORK/s25.expected" <<'EOF'
 （本仓库没有 grill 题目记录）
    仓库里还在进行的规格（2 个）：
-      ⏳ #26 规格：执行层换底座（待开始，票 1/2）
+      ⏳ #26 规格：执行层换底座（待人工，票 1/2）
       ⏳ #27 规格：路由表（实现中，票 0/1）
 👉 要你做：二选一（main 比 v1.2.0 多 2 个提交未发布）
    A. 现在发版 v1.2.1（只带已完成的）
@@ -1063,7 +1063,24 @@ rm -f "$CLAIMS_J/spec-27.json"
 write_claim 26 dead-for-test
 run_report "$WORK/s26.out" "$WORK/s26.err" "$REPO"
 expect_exit 0 'stale claim without an integration branch exits zero'
-expect_same_file "$WORK/s23.expected" 'stale claim without an integration branch reads as 待开始 and recommends A' "$WORK/s26.out"
+expect_same_file "$WORK/s23.expected" 'stale claim without an integration branch reads as 待人工 and recommends A' "$WORK/s26.out"
+
+# Scenario 27: a Spec whose only open Ticket is a Pending ticket (no
+# ready-for-agent, not human/shelved/source) is pending-only for
+# pipeline-status.sh --graph, which reports status pending (票 #91). It must
+# read as 待分诊, not fall through to 待开始 (#91 review r2, Standards 1).
+GH_J3=$WORK/gh-j3
+mkdir -p "$GH_J3"
+cp "$GH_J"/issue-*.env "$GH_J3/"
+make_issue "$GH_J3" 61 STATE=open TITLE='规格：待分诊的规格' BODY="$PS" SUBS=71,72 LABELS=ready-for-agent
+make_issue "$GH_J3" 71 STATE=open TITLE='没带 ready-for-agent 的票'
+make_issue "$GH_J3" 72 STATE=closed TITLE='已做的票'
+GH_DATA=$GH_J3
+run_report "$WORK/s27.out" "$WORK/s27.err" "$REPO"
+expect_exit 0 'pending-only spec exits zero'
+expect_file_has '⏳ #61 规格：待分诊的规格（待分诊，票 1/2）' 'pending-only spec reads as 待分诊, not 待开始' "$WORK/s27.out"
+expect_not_has '#61 规格：待分诊的规格（待开始' 'pending-only spec is not 待开始' "$WORK/s27.out"
+GH_DATA=$GH_J
 
 # ---------------------------------------------------------------- usage errors
 

@@ -741,6 +741,8 @@ open_spec_text() {
     interrupted) text=中断待恢复 ;;
     needs_tickets) text=还没拆票 ;;
     shelved) text=已搁置 ;;
+    human) text=待人工 ;;
+    pending) text=待分诊 ;;
     *)
       if [ -n "$wait_text" ]; then
         text=$wait_text
