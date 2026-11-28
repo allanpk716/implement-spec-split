@@ -336,7 +336,7 @@ scripts/selftest-codex.sh --only L1   # 真连一次 GLM，花极少 token；失
 
    macOS / Linux 同样换成绝对路径。它和 `unattended-ask-guard` 一样按 transcript 里最后一次 `/implement-spec-split` 调用是否带 `--auto-land` 判定；`UNATTENDED_STOP_GUARD_DISABLE=1` 可临时关闭；详见 [hooks/README.md](../hooks/README.md)。
 
-   **同时注册 subagent-guard**（规格 #26 起）：flash 会话（`FLASH_ORCHESTRATOR=1`）的主线程里，这个 hook 拦住用 Agent 工具开能写代码的子代理——票的实现、fix、冲突解算固定经 `scripts/stage-dispatch.sh` 按「实现」路由派发给 Orca worker，审查走 `scripts/opus-review.sh`，提示词管不住 flash 自己开 `general-purpose` 子代理，所以和「一行源码不写」一样靠 hook 硬拦。只读子代理（`Explore`、`Plan`、`claude-code-guide`）照常放行；非 flash 会话不受影响。在 `~/.claude/settings.json` 的 `hooks.PreToolUse` 数组里**追加**一项（不要覆盖 delegate-guard、unattended-ask-guard、land-push-guard 已有的项）：
+   **同时注册 subagent-guard**（规格 #26 起）：flash 会话（`FLASH_ORCHESTRATOR=1`）的主线程里，这个 hook 拦住用 Agent 工具开能写代码的子代理——票的实现、fix、冲突解算固定经 `scripts/stage-dispatch.sh` 按「实现」路由派发给 Orca worker，审查走 `scripts/opus-review.sh`（官方路由；GLM 路由的会话内审查走只读子代理，票 #84），提示词管不住 flash 自己开 `general-purpose` 子代理，所以和「一行源码不写」一样靠 hook 硬拦。只读子代理（`Explore`、`Plan`、`claude-code-guide`）照常放行；非 flash 会话不受影响。在 `~/.claude/settings.json` 的 `hooks.PreToolUse` 数组里**追加**一项（不要覆盖 delegate-guard、unattended-ask-guard、land-push-guard 已有的项）：
 
    ```json
    {
@@ -431,7 +431,7 @@ node -e 'console.log(JSON.stringify({tool_name:"Write",tool_input:{file_path:"C:
 
 ## 阶段 4：flash 模式（便宜主会话）
 
-日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.4 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）出会话交给官方订阅的 Opus（[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。本阶段只适配 mini6（macOS）。
+日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.4 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）交给审查 / 诊断路由上的模型：默认出会话给官方订阅的 Opus，路由切到 GLM 时在会话内用只读子代理跑（`scripts/opus-review.sh --where` 决定在哪跑，票 #84；[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。本阶段只适配 mini6（macOS）。
 
 **前提**
 
@@ -461,10 +461,10 @@ node -e 'console.log(JSON.stringify({tool_name:"Write",tool_input:{file_path:"C:
 - `/grill-map <地图或想法>`：大模块（wayfinder 地图）。同上，接上后 find-next 把要拍板的取舍合成一轮按推荐自动拍板（可推翻）、不等回复，接着往下推进；你说"先到这"就提前结束，这时不接 find-next，flash 只转述交接摘要里的地图状态和下一步。
 - Design session 的运行目录在 `~/.cache/implement-spec-split/design/<repo>-<时间>-<kind>/`，交接摘要是其中的 `handoff.md`。
 
-**规格会话与 Opus review**
+**规格会话与审查（review）**
 
 - flash 主会话里跑 `/find-next` 时，launch-wave 用 OpenClaude 槽位（即 flash）开规格会话；票的实现由规格会话经 `scripts/stage-dispatch.sh` 按「实现」路由派成 Orca worker（默认 claude-glm / glm-5.4），一份规格从头跑到尾不占订阅额度。
-- flash 规格会话里的代码审核、草稿审读、连续失败诊断不落在会话内（GLM 会话里的 "opus" 子代理实际是 GLM，等于假审核），一律调 `scripts/opus-review.sh` 出会话执行（按「审查」「诊断」阶段的路由，默认官方 Opus）：`--kind code`（审分支/固定点）、`--kind draft`（审规格/票草稿）、`--kind diagnose`（诊断失败、建议续跑/改 Brief/停车）。任何非 0 退出码都停车并说明（含义见脚本头注释），不自动重试、不降级 GLM、不会话内自审。
+- flash 规格会话里的代码审核、草稿审读、连续失败诊断一律调 `scripts/opus-review.sh`，按「审查」「诊断」阶段的路由跑（默认官方 Opus），在哪跑由它按路由决定（`--where`，票 #84）：官方路由出会话执行，绝不在 GLM 会话里拿 "opus" 子代理冒充（那实际是 GLM，等于假审核）；GLM 路由且会话子代理被强制跑路由模型时（flash 规格会话就是）在会话内用只读 Explore 子代理跑，findings 首行标「（会话内子代理）」，会话自己不写 findings。`--kind code`（审分支/固定点）、`--kind draft`（审规格/票草稿）、`--kind diagnose`（诊断失败、建议续跑/改 Brief/停车）。任何非 0 退出码都停车并说明（含义见脚本头注释），不自动重试、不悄悄换模型。
 
 **阶段路由表：每个阶段用哪个启动器、模型和思考强度（`/grill-router`）**
 
@@ -493,7 +493,7 @@ $S migrate                                                              # 迁移
 - 六个阶段和默认路由：编排 `claude-flash` / glm-5.3-flash（锁定）；讨论 `claude` / opus / high；调研起草 `codex-glm` / glm-5.4 / high；实现 `claude-glm` / glm-5.4 / high；审查、诊断 `claude` / opus / high。档案 `claude` 是官方订阅的裸 `claude`，`claude-glm`、`claude-flash` 是两个 GLM 启动器，`codex-glm` 是经 `codex-worker.sh` 跑的 codex。不在默认上的那一行会在「切回用 /grill-router use」后面写出它的默认路由，照抄就是切回。
 - 哪个脚本读哪一行：`design-session.sh` 读「讨论」；`opus-review.sh --kind code|draft` 读「审查」、`--kind diagnose` 读「诊断」；`codex-worker.sh` 带 `--read-only` 读「调研起草」，否则读「实现」。都是每次派发时读一次，所以**已经在跑的 flash 规格会话和 find-next 会话不用重开**：路由改了以后，正在进行的这一次不受影响，下一次派发才生效。
 - 路由表是 `~/.claude/state/stage-route`，对本机所有仓库、所有会话生效。只接受冒烟测试过的（档案、模型）组合，目录外的写法退出码 64、不改表；思考强度可选 low、medium、high、xhigh、max（codex 没有 max）。到期、目录外的组合、文件损坏都自动回到默认并在 stderr 提示。审查和实现被设成同一个模型时警告一次（等于没换模型审查），不拦。
-- 审查出会话仍走 `opus-review.sh`，不会变成会话内子代理；切到 glm-5.4 后经 `claude-glm` 执行，stderr 和 findings 文件首行都写明本次路由（阶段、档案、模型、思考强度）。glm-5.4 审 glm-5.4 写的代码不如 Opus，看落地报告时留意这一行。
+- 审查仍走 `opus-review.sh`，在哪跑由路由决定（`--where`，票 #84）：官方路由出会话，不会变成会话内子代理；切到 glm-5.4 后，子代理被强制跑 glm-5.4 的 flash 规格会话在会话内用只读 Explore 子代理审查，其他会话仍经 `claude-glm` 出会话执行。两种情况的 stderr 和 findings 文件首行都写明本次路由（阶段、档案、模型、思考强度），会话内的另标「（会话内子代理）」「（强度未生效）」。glm-5.4 审 glm-5.4 写的代码不如 Opus，看落地报告时留意这一行。
 - Design session 只在**新开**时读「讨论」路由：切过去后 `/grill-feature`、`/grill-map` 开出的是 glm-5.4 会话（Orca 终端里跑对应的启动器，界面 mock 由它自己做，不派 worker），交接和等待流程不变。
 - 已经开着的 Opus Design session 换不了模型。要在原对话上接着谈：在那个仓库的终端里运行 `claude-glm --resume`，从列表里选它；交接约定还在原对话里，运行目录和等待也不变。等待超时了，用 stderr 里打印的 `design-session.sh --attach <运行目录>` 续等。
 - 不会自动切换：Opus review 报额度错误（退出码 3）照旧按 `quota` 停车，已经停车的规格仍由 keeper 在可恢复时间之后恢复。切不切由你决定。

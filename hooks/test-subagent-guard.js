@@ -85,7 +85,11 @@ testCase('flash mode main thread spawning general-purpose denies', () => {
   );
   assert.match(reason, /flash 会话不派会写代码的子代理/);
   assert.match(reason, /stage-dispatch\.sh dispatch --stage implementation/);
-  assert.match(reason, /opus-review\.sh/);
+  // 票 #84: the review is named by its route — the official route's script,
+  // or the GLM route's in-session read-only subagents — never as always
+  // out of session.
+  assert.match(reason, /审查走 `scripts\/opus-review\.sh`（官方路由）/);
+  assert.match(reason, /GLM 路由的会话内审查走只读子代理/);
   assert.match(reason, /Explore、Plan、claude-code-guide/);
 });
 

@@ -329,12 +329,15 @@ testCase('flash mode Write one source line denies', home => {
       { FLASH_ORCHESTRATOR: '1' }
     )
   );
-  // The reason points at the dispatch module and opus-review.sh, the same two
-  // as subagent-guard's; it no longer names a subagent or codex worker, which
-  // a flash session would be denied a second time for.
+  // The reason points at the dispatch module and the review, the same two as
+  // subagent-guard's; the review is named by its route (票 #84): the official
+  // route's opus-review.sh, or the GLM route's in-session read-only subagents
+  // (the type subagent-guard allows). It no longer names a writing subagent or
+  // codex worker, which a flash session would be denied a second time for.
   assert.match(reason, /flash 会话不写源码：实现、fix、冲突解算经派发模块按「实现」路由派发/);
   assert.match(reason, /stage-dispatch\.sh dispatch --stage implementation --brief <file>/);
-  assert.match(reason, /scripts\/opus-review\.sh/);
+  assert.match(reason, /审查走 `scripts\/opus-review\.sh`（官方路由）/);
+  assert.match(reason, /GLM 路由的会话内审查走只读子代理/);
   assert.doesNotMatch(reason, /glm-5\.4 子代理|codex worker/);
 });
 

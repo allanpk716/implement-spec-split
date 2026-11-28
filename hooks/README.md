@@ -50,7 +50,7 @@ matcher 必须包含 `Bash`，flash 模式才能识别 `sed -i`、heredoc、`>` 
 
 ## flash 模式
 
-设置 `FLASH_ORCHESTRATOR=1` 表示当前会话是 flash Orchestrator。此时源码文件（按常见源码扩展名判定；无扩展名和文档、配置、日志等非源码扩展名放行）的 `Edit`、`Write`、`NotebookEdit` 一律拦截，行数阈值等效为 0；常见的 Bash 源码写入也会拦截，包括 `sed -i`、`perl -i`、heredoc 加重定向、`>` / `>>` 重定向和 `tee`。主线程和子代理一视同仁：hook payload 带非空 `agent_id`（子代理）也不再放行源码写入——规格 #26 起实现固定经派发模块（`scripts/stage-dispatch.sh`）由 Orca worker 在自己的工作区里写，会话内子代理这条路径由 `subagent-guard` 另行拦住（见下文「subagent-guard hook」）。Bash 只拦截目标是源码文件的写入；fd 重定向（如 `2>&1`）和 heredoc 正文里的 `>` 不当成写入目标。拒绝提示为「flash 会话不写源码：实现、fix、冲突解算经派发模块按「实现」路由派发（`<skill dir>/scripts/stage-dispatch.sh dispatch --stage implementation --brief <file>`，见 SKILL.md），审查走 `scripts/opus-review.sh`。」——与 subagent-guard 的提示指向同两条路；提示不再让人派 glm-5.4 子代理或直接跑 codex worker，那两条在 flash 会话里分别被 subagent-guard 和 `codex-worker.sh` 的拒跑再拦一次。
+设置 `FLASH_ORCHESTRATOR=1` 表示当前会话是 flash Orchestrator。此时源码文件（按常见源码扩展名判定；无扩展名和文档、配置、日志等非源码扩展名放行）的 `Edit`、`Write`、`NotebookEdit` 一律拦截，行数阈值等效为 0；常见的 Bash 源码写入也会拦截，包括 `sed -i`、`perl -i`、heredoc 加重定向、`>` / `>>` 重定向和 `tee`。主线程和子代理一视同仁：hook payload 带非空 `agent_id`（子代理）也不再放行源码写入——规格 #26 起实现固定经派发模块（`scripts/stage-dispatch.sh`）由 Orca worker 在自己的工作区里写，会话内子代理这条路径由 `subagent-guard` 另行拦住（见下文「subagent-guard hook」）。Bash 只拦截目标是源码文件的写入；fd 重定向（如 `2>&1`）和 heredoc 正文里的 `>` 不当成写入目标。拒绝提示为「flash 会话不写源码：实现、fix、冲突解算经派发模块按「实现」路由派发（`<skill dir>/scripts/stage-dispatch.sh dispatch --stage implementation --brief <file>`，见 SKILL.md），审查走 `scripts/opus-review.sh`（官方路由）；GLM 路由的会话内审查走只读子代理。」——与 subagent-guard 的提示指向同两条路（审查那一条按路由走，票 #84）；提示不再让人派 glm-5.4 子代理或直接跑 codex worker，那两条在 flash 会话里分别被 subagent-guard 和 `codex-worker.sh` 的拒跑再拦一次。
 
 flash 模式优先于 `DELEGATE_GUARD_DISABLE=1`、项目配置和 `allow-direct-edit` 例外开关；两者同时设置时仍会拦截源码。文档、配置、记忆等非源码文件照常放行。没有 `FLASH_ORCHESTRATOR=1` 时，阈值、例外开关和 Bash 放行行为都与原模式一致。
 
@@ -91,7 +91,7 @@ implement-spec-split 派发实现类 worker（票的实现、fix）时默认精�
 
 ## subagent-guard hook
 
-`subagent-guard.js` 是 Claude Code 的 `PreToolUse` hook，用于在 flash 编排会话的主线程里拦住「用 Agent 工具开能写代码的子代理」。规格 #26 起票的实现、fix 和冲突解算固定经派发模块（`scripts/stage-dispatch.sh`）按「实现」路由派发，审查走 `scripts/opus-review.sh`，不再有会话内子代理这条路径——这样实现阶段的模型才切得掉，也不必为每个子代理加载全套 CLAUDE.md。提示词管不住 flash 自己开 `general-purpose` 子代理去实现或审查，和「一行源码不写」一样靠 hook 硬拦。
+`subagent-guard.js` 是 Claude Code 的 `PreToolUse` hook，用于在 flash 编排会话的主线程里拦住「用 Agent 工具开能写代码的子代理」。规格 #26 起票的实现、fix 和冲突解算固定经派发模块（`scripts/stage-dispatch.sh`）按「实现」路由派发，不再有会话内子代理这条路径——这样实现阶段的模型才切得掉，也不必为每个子代理加载全套 CLAUDE.md。审查按路由走（票 #84）：官方路由出会话调 `scripts/opus-review.sh`；GLM 路由且会话子代理被强制跑路由模型时在会话内用只读 Explore 子代理跑，由 `scripts/opus-review.sh --where` 决定，会话自己不选。提示词管不住 flash 自己开 `general-purpose` 子代理去实现或审查，和「一行源码不写」一样靠 hook 硬拦。
 
 判定方式：hook 只处理 `tool_name` 为 `Agent`（旧版 Claude Code 叫 `Task`，两个都认）的调用，其他工具直接无输出退出。以下条件同时满足才拒绝：
 
@@ -99,7 +99,7 @@ implement-spec-split 派发实现类 worker（票的实现、fix）时默认精�
 - payload 没有非空 `agent_id`，即调用来自主线程。子代理继承 `FLASH_ORCHESTRATOR=1`，但它的 payload 带 `agent_id`，所以 flash 子代理再开的子代理放行；
 - `tool_input.subagent_type` 不在只读白名单里。白名单是 `Explore`、`Plan`、`claude-code-guide` 三个，精确匹配、区分大小写；`subagent_type` 缺省或为空按 Claude Code 的默认值 `general-purpose` 算，不在白名单里，照样拒绝（白名单默认禁止，漏列的拒绝而不是放行）。
 
-其余一律放行：非 flash 会话（含 claude-glm 会话和 CC 原生订阅会话）、flash 子代理、只读子代理。坏 JSON 或 hook 内部异常 fail open（不输出、退出 0）；`tool_input` 缺失时 `subagent_type` 为空，按上一条的默认值 `general-purpose` 拒绝，不放行。拒绝提示为「flash 会话不派会写代码的子代理：实现、fix、冲突解算经派发模块按「实现」路由派发（`<skill dir>/scripts/stage-dispatch.sh dispatch --stage implementation --brief <file>`，见 SKILL.md），审查走 `scripts/opus-review.sh`。只读子代理（Explore、Plan、claude-code-guide）照常可用。」，直接把派发命令和审查脚本指给模型。
+其余一律放行：非 flash 会话（含 claude-glm 会话和 CC 原生订阅会话）、flash 子代理、只读子代理。坏 JSON 或 hook 内部异常 fail open（不输出、退出 0）；`tool_input` 缺失时 `subagent_type` 为空，按上一条的默认值 `general-purpose` 拒绝，不放行。拒绝提示为「flash 会话不派会写代码的子代理：实现、fix、冲突解算经派发模块按「实现」路由派发（`<skill dir>/scripts/stage-dispatch.sh dispatch --stage implementation --brief <file>`，见 SKILL.md），审查走 `scripts/opus-review.sh`（官方路由）；GLM 路由的会话内审查走只读子代理。只读子代理（Explore、Plan、claude-code-guide）照常可用。」，直接把派发命令和审查的两条路径（官方路由的脚本、GLM 路由的只读子代理）指给模型。
 
 和 delegate-guard flash 模式的关系：delegate-guard 拦的是会话内「写源码」这个动作（主线程和子代理都拦），本 hook 拦的是「开子代理」这个动作（只拦主线程）；两个各自注册、互不替代。
 
@@ -213,7 +213,7 @@ Run 状态：从 command-args 取第一个数字参数作为 `<n>`，再从 `ISS
 两条规则：
 
 - **规则 A（自关）**：`phase` 为 `done`、`waiting` 或 `parked`，且 transcript 里没有任何 Bash tool_use 的 command 包含 `close-self.sh` 时，block。理由提醒先确认落地/停车报告评论已发出，最后一条命令运行 `<skill dir>/scripts/close-self.sh --run-dir <Spec Run root>`（落地后加 `--remove-worktree <集成 worktree>`，停车不加；`--run-dir` 两种情况都带，不带它不释放票工作区），见 SKILL.md 第 10 步。
-- **规则 B（问人）**：`phase` 不是 `parked`、`done`、`waiting`，且最后一条 assistant 消息的文本（取最后一个 text block 的最后 300 个字符）以 `？` / `?` 结尾，或包含 `请确认`、`等你`、`需要你`、`要不要`、`是否继续`、`你来决定`、`请选择`、`回复我` 时，block。理由告诉模型：Opus 审查『需要人取舍』的条目按 SKILL.md 处理、不停车——`可自动采纳：是` 的按推荐做，`可自动采纳：否` 或 `推荐：无` 的按可逆性规则自选一个可逆选项并写理由，都记进落地报告的 `### 自动拍板（可推翻）`；合并冲突交 merger + Opus 审查；只有需要本人身份、凭据或物理动作（停车类别 `auth`）、或列出的选项里没有可逆的（停车类别 `error`）才写停车报告后停车并自关；只是在等后台任务就继续等通知，不要问人。
+- **规则 B（问人）**：`phase` 不是 `parked`、`done`、`waiting`，且最后一条 assistant 消息的文本（取最后一个 text block 的最后 300 个字符）以 `？` / `?` 结尾，或包含 `请确认`、`等你`、`需要你`、`要不要`、`是否继续`、`你来决定`、`请选择`、`回复我` 时，block。理由告诉模型：审查 findings 里『需要人取舍』的条目按 SKILL.md 处理、不停车——`可自动采纳：是` 的按推荐做，`可自动采纳：否` 或 `推荐：无` 的按可逆性规则自选一个可逆选项并写理由，都记进落地报告的 `### 自动拍板（可推翻）`；合并冲突交 merger + 按路由的审查；只有需要本人身份、凭据或物理动作（停车类别 `auth`）、或列出的选项里没有可逆的（停车类别 `error`）才写停车报告后停车并自关；只是在等后台任务就继续等通知，不要问人。
 
 `phase` 为 `split`、`implement`、`integrate`、`review`、`land` 且最后一条消息不是在问人时放行，所以等后台任务通知时正常结束一轮不会被拦。
 
