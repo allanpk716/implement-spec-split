@@ -81,7 +81,7 @@ flash 模式不使用这个例外开关：flash 会话一行源码都不写（�
 
 implement-spec-split 派发实现类 worker（票的实现、fix）时默认精简启动（GLOSSARY.md「Lean start (精简启动)」）：`scripts/stage-dispatch.sh` 用「实现」路由的启动器加 `--bare --append-system-prompt-file <精简规则文件> [--mcp-config …]` 开一个终端，再用 `worker-start --terminal` 收编。`--bare` 不加载 CLAUDE.md、技能、插件和 **hooks**——包括本目录的 delegate-guard（flash 模式的源码拦截）、subagent-guard（flash 主线程的子代理拦截）、land-push-guard、unattended-ask-guard、unattended-stop-guard。所以：
 
-- 对精简启动的 worker，这些 hook 的硬拦不存在。原来靠 hook 挡住的事（flash 会话不写源码、没持落地锁不许 push、无人值守不问人、收尾前必须 close-self）降为**提示词**：写在 Brief（`find-next/templates/brief-implement.md` 的「要求」）和精简规则文件（`templates/lean-rules.md`，人工票 #39 落地）里。
+- 对精简启动的 worker，这些 hook 的硬拦不存在。原来靠 hook 挡住的事（flash 会话不写源码、没持落地锁不许 push、无人值守不问人、收尾前必须 close-self）降为**提示词**：写在 Brief（`find-next/templates/brief-implement.md` 的「要求」）和精简规则文件（`templates/lean-rules.md`，由 agent 驱动冒烟票 #39 落地）里。
 - 兜底不在 hook，在**合入前的脚本门和审查**：`scripts/merge-ticket.sh` 合入前检查票分支有新提交、票工作区和集成工作区都干净、共享计数器（编号目录的编号、版本文件）无碰撞——前几项任何一项不满足就不合（退出 2，测试也不跑）；共享计数器撞了同样不合，以「需 re-bump」退出 6、把碰撞清单列在 stderr，由规格会话按 SKILL.md 第 5 / 9.1 步派 worker 重新递增后重跑；合入后跑测试命令，测试红时 merge commit 保留、退出 4，由 fix 角色在它上面接着修；第 7 步审查照旧。worker 也没有 push 的机会：合入、落地都由规格会话做，Brief 明确写「不合并、不 push」。
 - merge 角色（解冲突）永远不精简启动——它在集成分支上干活，需要 CLAUDE.md 和 hooks 都在——所以 land-push-guard 等对它照常生效。
 - 没有精简规则文件时派发模块退回普通启动，hooks 照常加载；`ISS_DISPATCH_BARE=0` 也可关掉精简启动。每次派发是哪种启动记在 sidecar 的 `bare` / `bare_note`。
@@ -169,7 +169,7 @@ node hooks/test-ask-sanitize.js
 
 判定方式：hook 读取 payload 里的 `transcript_path`（JSONL，每行一个 JSON），按块流式读取，只对包含 `/implement-spec-split</command-name>` 或 `=== TASK ===` 的行做 JSON 解析，取**最后一次** `/implement-spec-split` 调用的参数（两种形态见下一段），按空白切分；其中恰好有 `--auto-land` 这个词就拒绝，`--auto-landing` 之类不算。以最后一次调用为准：先带后不带放行，先不带后带拒绝。子代理 payload 的 `transcript_path` 可能指向主会话 transcript，规则相同，不特判 `agent_id`。hook 只处理 `tool_name === "AskUserQuestion"`，其他工具直接无输出退出；`transcript_path` 缺失、不可读、某行 JSON 解析失败或 hook 内部异常都 fail open（不输出、退出 0）。
 
-命令的两种形态（三个读 transcript 的守卫共用，`hooks/lib-transcript.js`）：人敲斜杠命令时，user 消息带 `<command-name>/implement-spec-split</command-name>` 和 `<command-args>…</command-args>`；Orca `worker-start --spec-file` 起的规格会话（find-next 的 launch-wave 派的就是这种）没有这些标签——命令行在 Orca 前言 `=== TASK ===` 之后，CLI 不展开句中的斜杠命令，是模型自己走 Skill 工具（`docs/orca-smoke-2026-11-27.md` G 项）。守卫把「独占一行的 `=== TASK ===` 之后、第一条非空行以 `/implement-spec-split` 开头」也算一次调用，参数取该行其余部分；标记夹在句中、标记后第一行不是命令、形似的命令名（`/implement-spec-split-foo`）都不算。没有这一条，无人值守的规格会话里三个守卫都不生效（规格 #26 US18，MAINTAINING 第 51 条）。形态按实测记录写、真机 transcript 没见过，归冒烟票 #50 校准一次。
+命令的两种形态（三个读 transcript 的守卫共用，`hooks/lib-transcript.js`）：人敲斜杠命令时，user 消息带 `<command-name>/implement-spec-split</command-name>` 和 `<command-args>…</command-args>`；Orca `worker-start --spec-file` 起的规格会话（find-next 的 launch-wave 派的就是这种）没有这些标签——命令行在 Orca 前言 `=== TASK ===` 之后，CLI 不展开句中的斜杠命令，是模型自己走 Skill 工具（`docs/orca-smoke-2026-11-27.md` G 项）。守卫把「独占一行的 `=== TASK ===` 之后、第一条非空行以 `/implement-spec-split` 开头」也算一次调用，参数取该行其余部分；标记夹在句中、标记后第一行不是命令、形似的命令名（`/implement-spec-split-foo`）都不算。没有这一条，无人值守的规格会话里三个守卫都不生效（规格 #26 US18，MAINTAINING 第 51 条）。形态按实测记录写；真机 transcript 已由冒烟票 #50 校准（`docs/orca-smoke-2026-11-27.md` 第五轮 §3：规格会话的第一条工具调用是 `Skill(implement-spec-split)`，被 `disable-model-invocation` 拒绝后改读已安装的 SKILL.md，命令行在 Orca 前言 `=== TASK ===` 之后），校准暴露的冒烟夹具写法问题归票 #93。
 
 逃生口：环境变量 `UNATTENDED_ASK_GUARD_DISABLE=1` 时直接放行。
 

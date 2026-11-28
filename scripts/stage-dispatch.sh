@@ -70,7 +70,7 @@
 # CLAUDE.md, skills, plugins or hooks, so the rules file carries them as a
 # prompt and --mcp-config adds the MCP servers the ticket needs (ops tickets:
 # ssh-manager). ISS_DISPATCH_LEAN_RULES names the rules file (default
-# templates/lean-rules.md, which #39 settles); without the file the start is a
+# templates/lean-rules.md, landed by #39); without the file the start is a
 # normal one and the sidecar's bare_note says so. ISS_DISPATCH_BARE is the
 # opt-out: 0, off, no or false turns the lean start off; unset, or any other
 # value, leaves it on. The default follows the ticket (#41: lean unless #39
