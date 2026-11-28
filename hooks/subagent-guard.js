@@ -21,7 +21,8 @@ const READ_ONLY_TYPES = new Set(['Explore', 'Plan', 'claude-code-guide']);
 const DENY_REASON =
   'flash 会话不派会写代码的子代理：实现、fix、冲突解算经派发模块按「实现」路由派发' +
   '（`<skill dir>/scripts/stage-dispatch.sh dispatch --stage implementation --brief <file>`，见 SKILL.md），' +
-  '审查走 `scripts/opus-review.sh`。只读子代理（Explore、Plan、claude-code-guide）照常可用。';
+  '审查走 `scripts/opus-review.sh`（官方路由）；GLM 路由的会话内审查走只读子代理。' +
+  '只读子代理（Explore、Plan、claude-code-guide）照常可用。';
 
 function deny(reason) {
   process.stdout.write(

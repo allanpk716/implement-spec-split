@@ -36,7 +36,7 @@ const TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash']);
 const FLASH_REASON =
   'flash 会话不写源码：实现、fix、冲突解算经派发模块按「实现」路由派发' +
   '（`<skill dir>/scripts/stage-dispatch.sh dispatch --stage implementation --brief <file>`，见 SKILL.md），' +
-  '审查走 `scripts/opus-review.sh`。';
+  '审查走 `scripts/opus-review.sh`（官方路由）；GLM 路由的会话内审查走只读子代理。';
 const BARE_CODEX_EXEC_REASON =
   '不要直接调 codex exec：它没有卡死检测（2026-11-22 曾挂 10 小时）。' +
   'headless 的 codex worker 一律通过 ~/.claude/skills/implement-spec-split/scripts/codex-worker.sh 启动；' +
