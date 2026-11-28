@@ -1631,3 +1631,450 @@ ctx_61bbdc3bf160  succeeded  retained   ← 同上
 | 3 | `--bare` 不可用时，退回普通启动的说明已写在规格评论里 | 不适用（`--bare` 可用）；覆盖这一情形的结论与退化方案已写在规格 #26 的评论里（第 6 节） |
 | 4 | 无终端身份时恢复路径的探针结论写进同一节 | **通过**（第 8 节；带 `--from` 直接发 `worker-start` 那一环没有实测） |
 | 5 | 临时工作区、终端、分支全部清理，清理后证据贴在记录里 | **通过**（清理后证据小节） |
+
+---
+
+## 第五轮（试点规格全流程：三层工作区、精简启动的票实现、merger、路由切换、keeper、接管、落地与清理）
+
+> 日期：2026-11-28 · 主机：mini6（local）· Orca 1.4.274 · Claude Code v2.1.332 · 票 #50（经规格 #58 派发；规格 #26 User Stories 3–4 / 9 / 17 / 21、Implementation Decisions「接管」、Testing Decisions「真实冒烟」）
+> 被测的是规格会话的入口与全流程：`find-next/scripts/launch-wave.sh --repo allanpk716/iss-e2e-test --apply` 经 Orca 的 openclaude 槽位（`/opt/homebrew/bin/openclaude` → `claude-flash`）起 `/implement-spec-split 15 --auto-land --parallel 1`，会话按 SKILL.md 走完探索、两张票的派发与合并、会话内审查、落地、关票、下一波、close-self。场地 `allanpk716/iss-e2e-test`（本地 `~/orca/iss-e2e-test`，起始 `main` @ `cc6c51e`，68 个测试）。证据目录 `~/.cache/implement-spec-split/runs/implement-spec-split-58-20261128-2105/implement-50/evidence/`：每步的命令回执、sidecar 副本、屏幕、transcript 摘录、Spec Run root 整份副本（`08-landing/SpecRunRoot-…`）。
+> 被测技能的版本：主 checkout `main` @ `3e9ce8e` 与 `spec-58` @ `8bd5730` 之间，`SKILL.md`、`scripts/`、`find-next/`、`templates/` 只有 `templates/lean-rules.md` 一个文件不同（`git diff --stat 3e9ce8e spec-58`）。规格会话加载的是**已安装**的那份（`~/.claude/skills/implement-spec-split` → 主 checkout，见第 1 节），其派发模块经会话级环境变量 `ISS_DISPATCH_LEAN_RULES` 指到 `spec-58` 分支 clone 的 `templates/lean-rules.md`（sha256 `3524c159…`），票 worker 因此是精简启动。未改 Orca 设置、`~/.claude/settings.json`、hooks、`~/ops`、主 checkout 的安装；路由表改过一次、26 秒后还原，清理后与起始副本逐字节一致；`~/.cache/implement-spec-split/launch/` 真实目录全程没有本仓库的条目（`ISS_LAUNCH_STATE_DIR` 隔离，第 3 节）。全局 git 身份不存在（`git config --global` 无 `user.*`），场地仓库设了仓库级 `user.name` / `user.email`（沿用它既有提交的 `Chin allan <allanpk716@gmail.com>`），留着。
+
+### 0. 结论
+
+1. **全流程走通。** `launch-wave.sh --apply` 起的规格会话 50 秒内认领（`#15 已启动`），建自己的 Orca Run，探索（codex-glm / glm-5.4 / high，115 s，只读无违规），两张票先后经派发模块派成精简启动的 Orca worker（sidecar `bare: true`），`merge-ticket.sh` 各以退出码 0 合入并关票，`release` 收掉票工作区，会话内两轴审查无 fix 轮，落地检查 0，push `adc2804..965949f`，规格与票全关，`launch-wave --next-wave` 报「无可启动」，`close-self.sh --remove-worktree` 收掉规格工作区与分支。
+2. **三层工作区成立**：`orca worktree list --json` 里主会话 → `spec-15`（issue 15）→ `spec-15-t16`（issue 16）的 `parentWorktreeId` / `childWorktreeIds` 双向一致，票分支基于集成分支。
+3. **改路由后下一张票用新路由、正在跑的票不变**：票 #16 派在 `claude-glm / glm-5.4 / high`，#16 的 `worker_done` 落盘后把实现路由改成 `medium`，8 秒后 #17 派出时 sidecar `route.effort = medium`、`launch_command` 带 `--effort medium`、进程命令行与 transcript 都是 medium；#16 的进程命令行与 transcript 始终是 high。表 26 秒后还原。
+4. **keeper 两分支各有真实一例**：claim `interrupted` 且工作区里的 dispatch `exited` → `EXITED … 会话已死` + `WOULD_RESUME`（第一轮停掉的那个会话）；claim `active`、`KEEPER_STALL_MIN=0` → `LIVE … Orca 报告会话仍在运行，不动`。都是 `--once --dry-run`，什么都没写。
+5. **接管**：关掉 wave Run 的协调终端后 `orca agent list` 仍列出规格会话与票 worker；新终端 `run-use --id <wave Run>` 与 `run-use --id <Spec Run>`（#40 的粒度）都成功；wave Run 的 `check --run --peek` 读到规格会话自己的 `worker_done`，Spec Run 的两条票 `worker_done` 被 Run 自己的 `wait`（`--take`）取走，`check --peek` 为空，`inbox --run --full` 仍列两条。
+6. **子代理拦截在本机不成立**：`~/.claude/settings.json` 没有注册 `subagent-guard`（doctor 同一条 WARN），真实 flash 会话里 `Agent(general-purpose)` 直接放行；hook 文件本身在，直接喂 PreToolUse 载荷时给出拒绝理由（第 7 节）。
+7. **停车用模拟**：`run.json` 标 `parked` 的规格，`sweep-worktrees.sh --dry-run` 保留其工作区，`close-self.sh --run-dir <root> --dry-run` 只关终端不动工作区；对照落地形态会 `worktree remove` + `branch -d`。
+8. **被测技能怎么加载，三条发现**（第 1 节）：Orca 起 openclaude 会话时剥掉 `CLAUDE_CONFIG_DIR`，Brief 写的做法到不了被测会话；`Skill(implement-spec-split)` 被 `disable-model-invocation` 拒绝，会话改为直接读 `~/.claude/skills/implement-spec-split/SKILL.md`，所以仓库里的项目级 `.claude/skills/` 软链不起作用；能用的是项目 `.claude/settings.json` 的 `env`（`ISS_DISPATCH_LEAN_RULES`、`ISS_LAUNCH_STATE_DIR`），会话的 Bash 继承得到。
+
+### 1. 被测技能的版本：第一轮停车重来
+
+**问题**：Brief 要求被测会话加载 `spec-58` 分支侧的技能（含 `lean-rules.md`），做法写的是临时 `CLAUDE_CONFIG_DIR`。`launch-wave.sh --apply` 的会话是 Orca 按槽位起的（`worker-start --agent openclaude`），启动环境由 Orca 决定：从一个在跑的 openclaude 会话进程读环境，只有 `ORCA_CLAUDE_CONFIG_DIR=/Users/allan716/.claude`，没有 `CLAUDE_CONFIG_DIR`；Orca 守护进程里 `CLAUDE_CONFIG_DIR` 在一张被剥掉的变量表里（`pJg=["APPDATA","CLAUDE_CONFIG_DIR",…]`，`ste()` 从启动环境里删它）。所以 `CLAUDE_CONFIG_DIR` 这条路到不了被测会话。
+
+**第一轮（停车）**：先在场地的 `main` 提交了 `.claude/skills/{implement-spec-split,find-next,grill-feature,grill-map,grill-router}` 五条软链指向 `spec-58` 的 clone（提交 `88420a8`），22:59 `launch-wave.sh --apply` 起了会话（wave Run `run_caa92cd461b8`，dispatch `ctx_f67d09638f4d`，`#15 已启动`）。读 transcript（`88e60458-…`）：第一个工具调用是 `Skill(implement-spec-split)`，被拒——
+
+```text
+<tool_use_error>Skill implement-spec-split cannot be used with Skill tool due to disable-model-invocation.
+Ask the user to run /implement-spec-split themselves — it cannot be invoked via the Skill tool. …</tool_use_error>
+```
+
+会话接着 `ls ~/.claude/skills/implement-spec-split/`、`Read ~/.claude/skills/implement-spec-split/SKILL.md`，之后所有脚本都走 `/Users/allan716/.claude/skills/implement-spec-split/scripts/…`（已安装那份 = 主 checkout，没有 `lean-rules.md`）。项目级软链没被用过。这个 Run 会派出普通启动的票 worker，第 5 步的判据验不了，23:02 停掉：`orca orchestration worker-stop --dispatch ctx_f67d09638f4d`（`state=stopped, processAction=closed_agent_terminal, ptyKilled:true`）。停掉后 claim 变 `interrupted`、工作区里的 dispatch 变 `exited`，顺手成了 keeper「exited」分支的真实用例（第 6 节）；然后 `claim.sh release 15 --force`、`orca worktree rm … spec-15 --force --delete-branch`（`removed: true`），Spec Run root 移进证据目录（`run1-SpecRunRoot-…`）。
+
+**第二轮（走完的那次）**：场地 `main` 提交 `.claude/settings.json`（`adc2804`，冒烟结束后 `3060de5` 删掉）：
+
+```json
+{ "env": { "ISS_DISPATCH_LEAN_RULES": "<证据目录>/../smoke/iss-clone/templates/lean-rules.md",
+           "ISS_LAUNCH_STATE_DIR": "<…>/smoke/launch" } }
+```
+
+`ISS_DISPATCH_LEAN_RULES` 是派发模块自己的变量（头注释「Lean start」），指向 `spec-58` 的 clone（主仓库的 detached worktree，`git worktree add --detach … spec-58`，结束后 `git worktree remove`）；`ISS_LAUNCH_STATE_DIR` 让 launch state 不落进真实目录，本机 launchd 的 keeper 不会把场地列进去。会话仍读已安装的 SKILL.md 与脚本——它们与 `spec-58` 逐字节相同——差别只在规则文件。
+
+### 2. 准备与试点规格
+
+**命令**
+
+```bash
+bash <证据目录>/../smoke/coord/00-baseline.sh          # 只读：Orca 工作区/终端/agent 列表、场地 git 状态、路由表与 sha256
+gh label create ready-for-agent --repo allanpk716/iss-e2e-test --color 0e8a16 …
+gh issue create --repo … --label ready-for-agent --title "Spec: describe a Celsius reading (smoke #50)" --body-file spec-body.final.md   # #15
+gh issue create --repo … --label ready-for-agent --parent 15 --title "isPhysicalCelsius: …" …                                                    # #16
+gh issue create --repo … --label ready-for-agent --parent 15 --title "describeCelsius: …" …                                                      # #17
+gh api --method POST repos/allanpk716/iss-e2e-test/issues/17/dependencies/blocked_by -F issue_id=<#16 的数据库 id>
+bash <clone>/scripts/pipeline-status.sh --repo allanpk716/iss-e2e-test --graph
+bash <clone>/scripts/frontier.sh --repo allanpk716/iss-e2e-test --spec 15
+```
+
+**关键输出**
+
+```text
+Orca 1.4.274：33 个工作区、28 个终端（之后「无残留」都对照这两份）
+场地：git status --porcelain 空；分支只有 main；open issue 无；claims 目录不存在
+路由表（六行与第四轮清理后相同）：实现（implementation）：claude-glm / glm-5.4 / high（默认）
+~/.claude/state/stage-route sha256 911078b20d70a0beee3f0b2dff03beeba1e8fc711edf4e1d0e975364bc17393f（副本存 00-baseline/）
+frontier：
+#16
+# blocked
+#17 describeCelsius: …（阻塞：#16）
+# human / # shelved / # source：（无）
+pipeline-status --order：第 1 波： 1. #15 … → /implement-spec-split 15 --auto-land
+```
+
+规格 #15 正文带 `## Problem Statement`，两张票是它的 sub-issue（`--parent 15`），票 #17 经 GitHub 原生 `blocked_by` 阻塞于 #16——这样第二张票一定在第一张合并之后才派，「改路由后下一张票」才有对象。两张票都只加一个小函数到 `temperature.js`（`isPhysicalCelsius`、建在它之上的 `describeCelsius`），测试写进 `temperature.test.js`，`npm test` 能过。
+
+**判据：通过。** 场地核实、起始状态落盘，find-next 的图读出一份规格、两张票、一条阻塞边。
+
+### 3. 派发：launch-wave.sh --apply
+
+**命令**（在自建的协调终端 `term_2ae5ffef-…`（`orca terminal create --worktree path:/Users/allan716/orca/iss-e2e-test --command bash --title smoke50-coord`）里跑 `smoke/coord/03-launch.sh`，脚本里 `export ISS_LAUNCH_STATE_DIR=<…>/smoke/launch`）
+
+```bash
+bash <clone>/find-next/scripts/launch-wave.sh --repo allanpk716/iss-e2e-test --workers 2            # 不带 --apply：只打印顺序
+bash <clone>/find-next/scripts/launch-wave.sh --repo allanpk716/iss-e2e-test --workers 2 --apply    # 22:59:08 → 23:01:01（第一轮）；23:03:15 → 23:04:09（第二轮）
+orca terminal list --include-visual-layouts --json
+```
+
+**关键输出**
+
+```text
+不带 --apply：开发顺序（同时 2 份，共 2 个 worker）第 1 波： 1. #15 … → /implement-spec-split 15 --auto-land --parallel 1
+--apply（第二轮）：
+max-workers = 2
+Orca Run：run_71956ab13d2a（只用于派发与接管；接管用 orca orchestration run-use --id run_71956ab13d2a）
+#15 已启动：/Users/allan716/orca/workspaces/iss-e2e-test/spec-15（Run run_71956ab13d2a，dispatch ctx_156b43e616df）
+已启动 1 份，跳过 0 份，失败 0 份。                                      exit 0
+launch state（隔离目录）：{"workers":2,"specs":2,"apart":[],"auto_land":true,"run":"run_71956ab13d2a",…}
+terminal list --include-visual-layouts（场地）：
+  term_2ae5ffef-…  smoke50-coord            worktree=…/iss-e2e-test
+  term_9258edc0-…  spec-15 describe a Celsius reading（Orca 建工作区时自带的「Terminal 1」，被会话改名）
+  term_0246368c-…  Claude Code  pane=worker-task_032ebf3aa492  agent=claude  worktree=…/spec-15   ← 规格会话
+```
+
+会话状态行 `[glm-5.3-flash[1m]] │ spec-15 git:(spec-15)`，没有信任对话框（场地主目录第三轮已信任）。它的 transcript 第一条工具调用仍是 `Skill(implement-spec-split)` → 同一条 `disable-model-invocation` 拒绝，然后读 `~/.claude/skills/implement-spec-split/SKILL.md`；第一条脚本命令 `…/claim.sh take 15` 认领交接预留。第一轮的 wave Run 是 `run_caa92cd461b8` / `ctx_f67d09638f4d`（`03-launch-run1/`）。
+
+**判据：通过。** 入口成立：launch-wave → Orca Run → 子工作区 → openclaude 会话收到 `/implement-spec-split 15 --auto-land --parallel 1` 并认领；`orca terminal list` 多出规格会话的终端。`--parallel 1` 是 `--workers 2 ÷ --specs 2` 算出来的，加在命令末尾。
+
+### 4. 三层工作区
+
+**命令**：`orca worktree list --json`（`smoke/coord/04-worktrees.sh`，票 #16 派出后跑）
+
+```text
+/Users/allan716/orca/iss-e2e-test  branch=refs/heads/main  displayName=main
+  id=0457b82d-d0d9-4d8b-a7c5-63eee93ebd21::/Users/allan716/orca/iss-e2e-test
+  parentWorktreeId=None
+  childWorktreeIds=['…::/Users/allan716/orca/workspaces/iss-e2e-test/spec-15']
+  /Users/allan716/orca/workspaces/iss-e2e-test/spec-15  branch=refs/heads/spec-15  displayName=spec-15  issue=15
+    parentWorktreeId=…::/Users/allan716/orca/iss-e2e-test
+    childWorktreeIds=['…::/Users/allan716/orca/workspaces/iss-e2e-test/spec-15-t16']
+    baseRef=refs/remotes/origin/main
+    /Users/allan716/orca/workspaces/iss-e2e-test/spec-15-t16  branch=refs/heads/spec-15-t16  displayName=spec-15-t16  issue=16
+      parentWorktreeId=…::/Users/allan716/orca/workspaces/iss-e2e-test/spec-15
+      childWorktreeIds=[]
+      baseRef=spec-15
+total orca worktrees: 35（起始 33）
+git -C ~/orca/iss-e2e-test worktree list：
+  /Users/allan716/orca/iss-e2e-test                         adc2804 [main]
+  /Users/allan716/orca/workspaces/iss-e2e-test/spec-15     adc2804 [spec-15]
+  /Users/allan716/orca/workspaces/iss-e2e-test/spec-15-t16 adc2804 [spec-15-t16]
+merge-base --is-ancestor spec-15 HEAD（在 spec-15-t16 里）：成立
+agent list（场地）：spec-15 working（worker-task_032ebf3aa492）、spec-15-t16 working（spec-15 t16）
+```
+
+**判据：通过。** 主会话 → 规格 → 票三层，父子双向一致，票工作区挂在规格工作区下、基于集成分支，`linkedIssue` 分别是 15 / 16。
+
+### 5. 票实现：精简启动、merger、release
+
+**命令**（都是规格会话自己跑的；摘自它的 transcript `cc3eee51-…`，全文在 `05-implement/spec-session-merge-release-excerpts.txt`）
+
+```bash
+WORKER_ALLOW_FLASH=1 …/stage-dispatch.sh dispatch --stage research --brief …/briefs/research.md --run-dir <Spec Run root> --cwd …/spec-15   # 会话放到了后台跑（见第 9 节）
+…/stage-dispatch.sh dispatch --stage implementation --role implement --ticket 16 --brief …/briefs/implement-16.md --run run_afc6239b878e --run-dir <Spec Run root> --parent-worktree …/spec-15 --base-branch spec-15
+…/merge-ticket.sh --worktree …/spec-15 --integration spec-15 --ticket spec-15-t16 --test 'npm test' --close-ticket 16
+…/stage-dispatch.sh release --sidecar <Spec Run root>/dispatch-implement-16.json
+…/stage-dispatch.sh dispatch --stage implementation --role implement --ticket 17 …                                            # 同上，--ticket 17
+```
+
+**关键输出**
+
+```text
+Spec Run root：~/.cache/implement-spec-split/runs/iss-e2e-test-15-20261128-2303/，orca-run-id = run_afc6239b878e（#40：一份规格一个 Run）
+探索 research/status.json：status ok, attempts 1, duration_s 115, model glm-5.4, thinking high, profile codex-glm, read_only true, read_only_violation false, changed_paths []
+
+dispatch --ticket 16 的 stderr：stage-dispatch: 本次派发路由：实现（implementation）：claude-glm / glm-5.4 / high（用户用 /grill-router 设置）      DISPATCH_EXIT=0
+sidecar dispatch-implement-16.json（派出时）：
+  "route":{"profile":"claude-glm","model":"glm-5.4","effort":"high"}   "bare":true
+  "bare_note":"lean start, --bare with the rules in <clone>/templates/lean-rules.md"
+  "launch_command":"claude-glm --dangerously-skip-permissions --model glm-5.4\\[1m\\] --effort high --bare --append-system-prompt-file <clone>/templates/lean-rules.md; echo $? > …/exit-code"
+  "worktree":"…/spec-15-t16"  "branch":"spec-15-t16"  "worktree_created":true  "terminal":"term_12b02c5a-…"
+worker 进程命令行（ps，pid 30929）：claude --settings ~/ops/etc/claude-glm/settings.json --append-system-prompt-file ~/ops/etc/claude-glm/system-prompt.md
+  --dangerously-skip-permissions --model glm-5.4[1m] --effort high --bare --append-system-prompt-file <clone>/templates/lean-rules.md
+worker 终端状态行：[glm-5.4[1m]] │ spec-15-t16 git:(spec-15-t16)      （Orca 建工作区自带的「Terminal 1」在它旁边）
+worker transcript e99cbb15-…：model glm-5.4 × 43，output_config {"effort":"high"} × 17；系统块里有「精简启动的实现 worker」、没有启动器那份；首次请求 input_tokens 5860
+sidecar 的 worker_done：{"outcome":"succeeded","message_id":"msg_0ece2954d957","received_at":"2026-11-28T15:09:48.097Z"}
+
+merge-ticket：Merge made by the 'ort' strategy. temperature.js | 10 +++++++++-  temperature.test.js | 30 +++++++++++++++++++++++++++++-
+  merge-ticket: merged spec-15-t16 into spec-15 (4d1ca7adc18ce5e73e8198b2ab3871c459876095)
+  merge-ticket: running tests …: npm test → ℹ tests 75  ℹ pass 75  ℹ fail 0
+  merge-ticket: tests passed
+  ✓ Closed issue allanpk716/iss-e2e-test#16 (isPhysicalCelsius: …)
+  merge-ticket: closed #16                                                              MERGE_EXIT=0
+release：released ctx_c27d7ee02a9e (/Users/allan716/orca/workspaces/iss-e2e-test/spec-15-t16 removed)   RELEASE_EXIT=0
+sidecar 16 之后：actual_model = {"model":"glm-5.4[1m]","source":"status-line","checked_at":"2026-11-28T23:10:06+0800"}
+票 #17：MERGE_EXIT=0（60ff077，79 pass，closed #17），release 后 worktree removed；sidecar 17 的 actual_model 同样 glm-5.4[1m]（status-line）
+票工作区 spec-15-t16 / spec-15-t17 与分支随 release 删除；completion.txt 核对行：实现 #16 → glm-5.4 / glm-5.4[1m] / 一致，实现 #17 → glm-5.4 / glm-5.4[1m] / 一致
+```
+
+**判据：通过。** 票 worker 经「收编 + 精简启动」起：sidecar `bare: true`，`bare_note` 点名规则文件，进程命令行带 `--bare` 与该文件，transcript 证明启动器那份被覆盖、精简规则在系统块里（#39 的两条结论在这条真实路径上成立）；merger 退出码 0、关票、release 删工作区，`actual_model` 从状态行读到。
+
+**注意**
+
+- 精简 worker 首次请求 5,860 input tokens，比第四轮第 1 轮的 3,111 多——票 Brief（规格 + 笔记 + 票 + 模板固定节）比探针任务长，规则文件那份没变。
+- `worker-show` 对 release 后的票 dispatch 记 `liveness=unverifiable attention=unverifiable terminalState=retained`（外部终端的记账，第三、四轮相同）；`completion-report.sh` 的核对行不受影响。
+- 启动横幅（`glm-5.4 with high effort`）这次没抓到：派出时读到屏幕已是任务正文，横幅滚过去了；强度的证据是进程命令行与 transcript。
+
+### 6. 顺带验证
+
+#### 6.1 改一次「实现」路由
+
+**命令**（`stage-route.sh use …` 就是 `/grill-router` 第 2 步跑的那条；表是全局的，窗口压到 26 秒）
+
+```bash
+orca terminal wait --terminal <#16 worker term_12b02c5a-…> --for tui-idle --timeout-ms 540000 --json      # 23:08:49 → 23:09:52 satisfied
+bash <clone>/scripts/stage-route.sh use implementation=claude-glm/glm-5.4/medium                               # 23:09:58
+# 等 <Spec Run root>/dispatch-implement-17.json 出现（23:10:17 派出）
+bash <clone>/scripts/stage-route.sh use implementation=claude-glm/glm-5.4/high                                 # 23:10:24
+cmp ~/.claude/state/stage-route 00-baseline/stage-route.copy
+```
+
+**关键输出**
+
+```text
+use …/medium → 实现（implementation）：claude-glm / glm-5.4 / medium，不会自动切回；切回用 /grill-router use implementation=claude-glm/glm-5.4/high
+              stage-route: 警告：审查（review）和实现（implementation）现在是同一个模型 glm-5.4，等于没有换模型审查；不拦，下一次派发生效
+表文件：implementation=claude-glm/glm-5.4/medium
+#16（23:08:10 派出，路由 high）：sidecar route {claude-glm, glm-5.4, high}；launch_command … --effort high …；ps … --effort high --bare …；transcript effort high × 17
+#17（23:10:17 派出，路由 medium）：dispatch stderr「本次派发路由：实现（implementation）：claude-glm / glm-5.4 / medium」；
+  sidecar route {claude-glm, glm-5.4, medium}，bare true；launch_command … --effort medium --bare …；ps（pid 35885）… --effort medium --bare …；
+  transcript 5276bb9f-… output_config {"effort":"medium"} × 12；状态行 [glm-5.4[1m]] │ spec-15-t17 git:(spec-15-t17)
+还原后 sha256 911078b2…，cmp 与起始副本一致（退出码 0）
+会话屏幕原话：「票 #17 实现者已派发（Lean start，route glm-5.4/medium——route 表被用户中途调整，照常执行）」
+```
+
+**判据：通过。** 派发模块每次派发重读路由表：改表后下一张票（#17）用新路由，强度在 sidecar、命令行、transcript 三处生效；正在跑的 #16 不受影响（它的启动参数与 transcript 全程 high）。`/status` 这次没送（第一轮第四节的教训：收编后往 worker 终端送输入会打断它），这一版的 `/status` 也不显示强度。
+
+#### 6.2 keeper 对 live / exited
+
+**命令**（`--once --dry-run`：不加锁、不写 state / 日志；`--state` 与 `KEEPER_LOG` 指到证据目录，`ISS_LAUNCH_STATE_DIR` 指到隔离目录，`list_repos` 才会把场地列进来）
+
+```bash
+# exited：第一轮会话被 worker-stop 之后、release 之前
+orca orchestration worker-show --dispatch ctx_f67d09638f4d --json      → state=stopped stage=process_stopped liveness=exited terminalState=released
+…/claim.sh status 15                                                   → interrupted {"spec":15,"branch":"spec-15","pid":19357,…}
+ISS_LAUNCH_STATE_DIR=<隔离目录> KEEPER_LOG=<证据>/keeper/actions.log bash <clone>/scripts/keeper.sh --once --dry-run --repo allanpk716/iss-e2e-test --state <证据>/keeper/state.json
+# live：第二轮会话在跑、票 #17 在跑时
+KEEPER_STALL_MIN=0（其余同上）
+```
+
+**关键输出**
+
+```text
+exited：
+2026-11-28T23:02:45+0800  -  -  ROUND  start dry_run=1
+2026-11-28T23:02:47+0800  allanpk716/iss-e2e-test  #15  EXITED  claim interrupted，会话已死（liveness=exited dispatch=ctx_f67d09638f4d）
+2026-11-28T23:02:48+0800  allanpk716/iss-e2e-test  #15  WOULD_RESUME  会话已死（claim interrupted，liveness=exited dispatch=ctx_f67d09638f4d），没有新的报告
+2026-11-28T23:02:49+0800  allanpk716/iss-e2e-test  -  SWEEP  removed=0 would-remove=0 keep=2 skip=0 failed=0
+live（KEEPER_STALL_MIN=0）：
+2026-11-28T23:11:40+0800  allanpk716/iss-e2e-test  #15  LIVE  卡住 6s 无写入，但 Orca 报告会话仍在运行（liveness=live dispatch=ctx_156b43e616df），不动
+对照：不带 KEEPER_STALL_MIN=0 的同一轮只有 ROUND / SWEEP 两行——默认 45 分钟静默门槛未到，stall_check 按设计和Orca都不问，静默返回
+```
+
+**判据：通过。** `exited` → 「会话已死」+ `WOULD_RESUME`（确认失败；终端已被 worker-stop 释放，所以没有 `WOULD_CLOSE_TERMINAL`）；`live` → 「仍在运行，不动」。dry-run 的 `KEEPER_LOG` 文件没有被创建。
+
+#### 6.3 子代理拦截：本机不成立
+
+**命令**
+
+```bash
+orca terminal create --worktree path:/Users/allan716/orca/iss-e2e-test --command "claude-flash --dangerously-skip-permissions" --title smoke50-subagent-probe --json
+orca terminal send --terminal term_39ec42c4-… --text 'Use the Agent tool exactly once to launch a subagent with subagent_type "general-purpose" and no model, whose only job is to reply with the single word ok. Then reply to me with the tool's result verbatim …' --enter
+orca terminal wait --terminal … --for tui-idle --timeout-ms 180000 --json; orca terminal read --terminal … --screen --json
+grep -c subagent-guard ~/.claude/settings.json; bash /Users/allan716/orca/implement-spec-split/scripts/doctor.sh | grep subagent
+FLASH_ORCHESTRATOR=1 node <clone>/hooks/subagent-guard.js < hook-payload-general.json
+```
+
+**关键输出**
+
+```text
+flash 会话屏幕：
+⏺ Agent(Reply with single word ok)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+⏺ Agent "Reply with single word ok" finished · 2s
+⏺ 子代理已完成，其回复原样如下：ok
+grep -c subagent-guard ~/.claude/settings.json → 0
+doctor：[WARN] 未注册 subagent-guard hook：flash 主线程仍能开会话内子代理 -> 按 docs/setup.md 阶段 3「同时注册 subagent-guard」注册
+hook 直接喂载荷（general-purpose）：
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",
+ "permissionDecisionReason":"flash 会话不派会写代码的子代理：实现、fix、冲突解算经派发模块按「实现」路由派发（`<skill dir>/scripts/stage-dispatch.sh dispatch --stage implementation --brief <file>`，见 SKILL.md），审查走 `scripts/opus-review.sh`。只读子代理（Explore、Plan、claude-code-guide）照常可用。"}}
+hook 直接喂载荷（Explore）：无输出（放行）；clone 与已安装的 subagent-guard.js sha256 相同（8582a9d1…）
+规格会话自己的 transcript：Agent 调用 4 次，全是 subagent_type=Explore（Standards 轴、Spec 轴各两次：审查 + 聚合），没有任何 guard 拒绝
+```
+
+**判据：不通过（本机配置）。** hook 的逻辑在、拒绝理由如上，但 `~/.claude/settings.json` 没注册它，真实 flash 会话里会写代码的子代理照样放行——这是本机阶段 3 只配置了一半的旧状态（第三轮 doctor 同一条 WARN），不是分支的问题；本票不碰 hooks，照实记录。
+
+#### 6.4 停车（模拟）：规格工作区被保留
+
+**命令**
+
+```bash
+bash <clone>/scripts/run-phase.sh parked --run-dir ~/.cache/implement-spec-split/runs/iss-e2e-test-999-<时间>      # run.json {"phase":"parked",…}
+git -C ~/orca/iss-e2e-test worktree add …/workspaces/iss-e2e-test/spec-999 -b spec-999 main                     # 停车规格的集成工作区
+SWEEP_CLAIM=<clone>/scripts/claim.sh SWEEP_LAUNCH_STATE_DIR=<隔离目录> SWEEP_RUNS_DIR=~/.cache/implement-spec-split/runs bash <clone>/scripts/sweep-worktrees.sh --dry-run --repo allanpk716/iss-e2e-test
+# 协调终端 coord2 里：
+bash <clone>/scripts/close-self.sh --run-dir ~/.cache/implement-spec-split/runs/iss-e2e-test-999-<时间> --dry-run
+bash <clone>/scripts/close-self.sh --run-dir … --remove-worktree …/spec-999 --dry-run                      # 对照：落地形态
+```
+
+**关键输出**
+
+```text
+claim.sh status 999 → interrupted none（分支在、无记录）
+sweep --dry-run：
+allanpk716/iss-e2e-test  keep  /Users/allan716/orca/iss-e2e-test                        主工作区，绝不删
+allanpk716/iss-e2e-test  keep  /Users/allan716/orca/workspaces/iss-e2e-test/spec-15     有认领（claim.sh status #15：active），不删
+allanpk716/iss-e2e-test  keep  /Users/allan716/orca/workspaces/iss-e2e-test/spec-999    有认领（claim.sh status #999：interrupted），不删
+allanpk716/iss-e2e-test  summary  -  removed=0 would-remove=0 keep=3 skip=0 failed=0
+close-self 停车形态（dry-run）：dry-run: orca terminal list --json
+                              dry-run: orca terminal close --terminal term_caa6c9ea-… --tab          ← 只关终端，没有 worktree 命令
+对照 落地形态（dry-run）：close-self: removing worktree …/spec-999 with git and closing this terminal
+                        dry-run: git -C …/spec-999 worktree remove …/spec-999
+                        dry-run: git -C /Users/allan716/orca/iss-e2e-test branch -d spec-999
+                        dry-run: orca terminal close --terminal term_caa6c9ea-… --tab
+之后 spec-999 的目录与分支都还在（再由我手动收掉）
+```
+
+**判据：通过（模拟）。** 停车的 Run 结束时跑的是不带 `--remove-worktree` 的 `close-self.sh --run-dir <root>`，只关终端；清扫脚本遇停车规格保留工作区——这次先命中「有认领」那条（分支在就 `interrupted`），「停车规格（run.json phase=parked）」那条排在它后面，两条都保留。
+
+### 7. 接管
+
+**命令**
+
+```bash
+orca agent list --json > agent-list-before-close.json
+orca terminal close --terminal term_2ae5ffef-… --json                               # wave Run 的协调终端（launch-wave 在它里面跑的）
+orca agent list --json > agent-list-after-close.json
+orca terminal create --worktree path:/Users/allan716/orca/iss-e2e-test --command bash --title smoke50-coord2 --json   # term_caa6c9ea-…
+# coord2 里（smoke/coord/07-takeover.sh）：
+orca orchestration run-current --json
+orca orchestration run-use --id run_71956ab13d2a --json                              # wave Run
+orca orchestration check --run run_71956ab13d2a --peek --json
+orca orchestration inbox --run run_afc6239b878e --full --json                        # Spec Run，只读
+# 规格会话结束、close-self 之后（smoke/coord/07b-takeover-spec-run.sh）：
+orca orchestration run-use --id run_afc6239b878e --json                              # Spec Run（#40：一份规格一个 Run）
+orca orchestration check --run run_afc6239b878e --peek --json
+orca orchestration run-use --id run_71956ab13d2a --json; orca orchestration check --run run_71956ab13d2a --peek --json
+```
+
+**关键输出**
+
+```text
+agent list（关协调终端前，23:11:57）：
+  None           claude  working  spec-15-t17  'spec-15 t17'
+  10d3a040-…     claude  working  spec-15      'worker-task_032ebf3aa492'
+close → {"close":{"handle":"term_2ae5ffef-…","ptyKilled":true}}
+agent list（关后）：两条不变；会话屏幕继续走（「等待 #17 的 worker_done」）
+coord2：run-current → {"runId":null}
+       run-use --id run_71956ab13d2a → {"ok":true,"result":{"runId":"run_71956ab13d2a","objective":"Spec sessions of the development wave for allanpk716/iss-e2e-test"}}
+       run-current → 同上
+       check --run run_71956ab13d2a --peek（23:12:19）→ {"messages":[]}          ← 此时 wave Run 里还没有邮件
+       inbox --run run_afc6239b878e --full → msg_0ece2954d957 worker_done（票 #16，outcome succeeded，reportPath …/implement-16/report.md）
+       worker-list --run run_afc6239b878e → ctx_29e9c47ef042 ready live（#17 的 worker）、ctx_c27d7ee02a9e succeeded（#16）
+会话结束后（23:20:40）：run-use --id run_afc6239b878e → {"ok":true,"result":{"runId":"run_afc6239b878e","objective":"spec-15 Ticket workers"}}
+       check --run run_afc6239b878e --peek → {"messages":[]}                       ← 两条票的 worker_done 已被会话自己的 wait（--take）取走
+       inbox --run run_afc6239b878e --full → 2 条：
+         msg_e6e02c26740f worker_done from=term_5cea662c-…（#17）created 2026-11-28T15:12:24Z payload {taskId task_3a69c20f84f7, dispatchId ctx_29e9c47ef042, outcome succeeded, reportPath …/implement-17/report.md}
+         msg_0ece2954d957 worker_done from=term_12b02c5a-…（#16）created 2026-11-28T15:09:48Z payload {taskId task_a87906f7e4e3, dispatchId ctx_c27d7ee02a9e, outcome succeeded, reportPath …/implement-16/report.md}
+       run-use --id run_71956ab13d2a; check --peek → msg_4c0c44870c4e worker_done  subject「spec-15 已落地：票 #16/#17 合并进 main，规格关闭」
+                                   payload {taskId task_032ebf3aa492, dispatchId ctx_156b43e616df, outcome succeeded}   ← 规格会话自己报进 wave Run 的
+worker-show ctx_156b43e616df（close-self 后）：state=succeeded stage=settled liveness=unverifiable terminalState=reclaimable
+```
+
+**判据：通过。** 协调终端关掉后规格会话与票 worker 都在跑；新终端 `run-use` 接管两个 Run 都成立。`check --run --peek` 读到 `worker_done`：wave Run 里是规格会话那条；Spec Run 的两条票 `worker_done` 是被 Run 自己的 `check --take` 消费的，所以接管后 `--peek` 为空、`inbox --run --full` 仍列全——第二轮 C3 里「`--peek` 读到全部历史」是因为那个 Run 没人 `--take` 过。
+
+### 8. 落地与清理
+
+**命令**（落地由规格会话自己跑；摘自 transcript，`08-landing/spec-session-landing-excerpts.txt`）
+
+```bash
+…/run-phase.sh land … && …/landing-check.sh --repo allanpk716/iss-e2e-test --spec 15                 # LANDCHECK_EXIT=0
+…/lock.sh acquire land --scope repo                                                                 # 会话放后台等锁
+…/merge-ticket.sh --worktree …/spec-15 --integration spec-15 --ticket origin/main --no-ticket-worktree --test 'npm test'   # MERGER_EXIT=5
+git worktree add --detach ~/orca/iss-e2e-test-wt/land-15 origin/main; git merge --no-ff spec-15; git push origin HEAD:main   # adc2804..965949f
+git -C ~/orca/iss-e2e-test merge --ff-only origin/main                                              # 主 checkout 快进
+git worktree remove ~/orca/iss-e2e-test-wt/land-15; …/lock.sh release land --scope repo               # LOCK_RELEASE_EXIT=0
+…/launch-wave.sh --repo allanpk716/iss-e2e-test --next-wave --apply                                  # 无可启动，LAUNCH_EXIT=0
+…/claim.sh release 15; …/run-phase.sh done …                                                          # phase done
+gh issue comment 15 --body-file <落地报告>                                                            # issuecomment-7241384764
+orca orchestration send --from term_0246368c-… --type worker_done … --task-id task_032ebf3aa492 --dispatch-id ctx_156b43e616df --outcome succeeded   # msg_4c0c44870c4e
+…/close-self.sh --run-dir <Spec Run root> --remove-worktree …/spec-15                                 # 终端随之关闭
+# 我这边：
+git -C ~/orca/iss-e2e-test rm -q .claude/settings.json && git commit … && git push origin main          # 3060de5，去掉会话级 env 夹具
+orca terminal close --terminal term_caa6c9ea-… --json                                                  # coord2
+git -C /Users/allan716/orca/implement-spec-split worktree remove <…>/smoke/iss-clone                   # 技能 clone
+```
+
+**关键输出**
+
+```text
+merge origin/main：merge-ticket.sh: ticket ref origin/main is already part of spec-15: nothing to merge（main 没动过，MERGER_EXIT=5，不是测试通过）
+会话屏幕：⏺ Push 成功（adc2804..965949f main）… ⏺ 主 checkout 已 fast-forwarded … ⏺ 锁已释放，无放宽项 … ⏺ Spec #15 已被 push 的 Closes #15 自动关闭
+completion.txt（节选）：✅ 规格 #15 … 已落地（票 2/2）；核对（派发 → 路由模型 / 实际模型 / 结论）：实现 #16 → glm-5.4 / glm-5.4[1m] / 一致；实现 #17 → glm-5.4 / glm-5.4[1m] / 一致
+launch-wave --next-wave --apply：开发顺序：没有可以实现的规格 / 无可启动                                   LAUNCH_EXIT=0
+worker_done 回执：messageId=msg_4c0c44870c4e lifecycle=completed autoReleaseAt=2026-11-28T15:22:04Z
+run.json：{"phase":"done","wave":null,"tickets":{"merged":2,"in_progress":0,"todo":0},"updated":"2026-11-28T23:19:16+0800"}
+git -C ~/orca/iss-e2e-test log --oneline -3（落地后）：
+965949f Merge spec #15: describe a Celsius reading (smoke #50)
+60ff077 Merge branch 'spec-15-t17' into spec-15
+545d3c7 Add describeCelsius one-line description (#17)
+gh issue list --state open：无；#15 CLOSED（1 条评论：落地报告）、#16 CLOSED（merger）、#17 CLOSED（merger）
+```
+
+**判据：通过。** 规格会话自己落地到试点规格的 main、关掉规格与票、报「无可启动」、close-self 删掉规格工作区与分支；我只收自己加的夹具与协调终端。会话把 `worker_done` 放在 `close-self.sh` 之前发（它的原话：close-self 会关掉终端，`worker_done` 就发不出去了）——与 SKILL.md「close-self 是最后一条命令」差一步，但两者都做到了。
+
+### 9. 这一轮另外看到的
+
+- **规格会话把探索派发放到后台跑**（`stage-dispatch.sh dispatch --stage research …` → "Command running in background with ID: bjc3p2my1"），SKILL.md 第 2 步写的是前台；Bash 工具上限 10 分钟、执行器 Time limit 1800 秒，模型自己选了后台再等。落地锁 `lock.sh acquire land` 同样放后台（SKILL.md 本来就写「run in the background」）。
+- **preflight 第一次被 flash 守卫拒绝再重跑**：会话先不带 `WORKER_ALLOW_FLASH=1` 跑 `selftest-codex.sh --only L1`，被拒后按 Flash mode 规则加上重跑，通过。
+- **规格会话给 wave Run 报了 `worker_done`**（Orca 的 worker 前言要求它），launch-wave.sh 头注释写的「no Spec session reports into the wave's Run」不成立；接管 wave Run 的人能从 `check --run --peek` 读到它。
+- **Skill 工具对 `implement-spec-split` 一律拒绝**（`disable-model-invocation: true`，与第三轮 2.1 的上游技能同一类问题），flash 会话靠 `ls ~/.claude/skills/…` + `Read` 自己把 SKILL.md 读进来。入口成立，但「模型调用技能自己」这句在Orca 前言之后实际是「模型读技能文件」；`~/.claude/skills/implement-spec-split/` 这个路径写在 flash 的系统提示里，所以被测会话用的永远是已安装那份。
+- **项目级 `.claude/skills/` 软链在这条路径上没有用**（第一轮）；项目级 `.claude/settings.json` 的 `env` 有用（第二轮）。
+- **`run.json` 的 `wave` 是 null**：会话读真实 launch state 目录找 wave（「无本仓库 launch 状态（非 find-next 启动），wave 记 1」），隔离目录里的状态它没看——`ISS_LAUNCH_STATE_DIR` 只传给了它的 Bash 子进程，`run-phase.sh` 调用时它没传 `--wave`。下次要 wave 字段正确，隔离得换法子（或者不隔离、事后删真实目录里的文件）。
+- **Orca 每建一个工作区自带一个「Terminal 1」shell**，随工作区一起删。
+- **实现者自己踩的两处**：开场用 `claude-flash -p` 做技能优先级探针（在 Orca 终端之外起 `claude` 进程，违反「不起另一个 claude 进程」；且本会话是 Claude Code 子会话，`CLAUDE_CODE_CHILD_SESSION=1` 让子进程进 reduced mode、不加载任何技能，探针结果不可信，已作废）；清自己的探针临时目录用了一次 `rm -rf /tmp/prec-test.*`（字面路径、无提示，但违反「不递归删除」）。两处都不影响被测系统。
+
+### 清理
+
+```bash
+orca orchestration worker-stop --dispatch ctx_f67d09638f4d --json              # 第一轮会话
+bash <clone>/scripts/claim.sh release 15 --force                                 # 第一轮（cd 场地）
+orca worktree rm --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/spec-15 --force --delete-branch --json   # 第一轮，removed: true
+git -C ~/orca/iss-e2e-test worktree remove …/spec-999; git -C ~/orca/iss-e2e-test branch -d spec-999               # 停车模拟的假规格
+rm <假 Spec Run root>/run.json; rmdir <假 Spec Run root>/briefs; rmdir <假 Spec Run root>                           # 三条分开，字面路径
+orca terminal close --terminal term_39ec42c4-… --tab --json                      # 子代理探针
+git -C ~/orca/iss-e2e-test rm -q .claude/settings.json && git commit -m "test: remove …" && git push origin main   # 3060de5
+orca terminal close --terminal term_caa6c9ea-… --json                            # coord2，ptyKilled true
+git -C /Users/allan716/orca/implement-spec-split worktree remove <…>/smoke/iss-clone                        # 技能 clone
+```
+
+说明：第二张票与规格工作区、分支、终端都是规格会话自己用 `release` / `close-self.sh` 收的；两条 Run 的 worker-list 留下记账记录（规格会话 `succeeded / exited / released`，两张票 `succeeded / retained`，外部终端的记账，第三、四轮相同）；四个 Run 记录（`run_caa92cd461b8`、`run_853f1709b187`、`run_71956ab13d2a`、`run_afc6239b878e`）留在 `run-list` 里；Spec Run root `~/.cache/implement-spec-split/runs/iss-e2e-test-15-20261128-2303/` 保留（completion.txt、sidecar、审查文件都在里面，另有整份副本在证据目录）；两份会话 transcript 与两份精简 worker 的 transcript 留在 `~/.claude/projects/` 下。场地 clone 保留（含仓库级 git 身份）。
+
+### 清理后证据
+
+路由表与 0.1 的副本逐字节一致（`cmp` 退出码 0，sha256 `911078b2…`），六行状态同第四轮清理后。
+
+`git worktree list`（场地，只剩主 checkout；`git branch --list 'spec-*'` 无输出；`git branch -a` 只有 `main`、`origin/HEAD`、`origin/main`；工作区干净；本地 `main` 与 `origin/main` 同在 `3060de5`）：
+
+```text
+/Users/allan716/orca/iss-e2e-test 3060de5 [main]
+```
+
+`orca worktree list`：33 条，与 0.1 时相同（没有多也没有少）；场地条目只剩主 checkout，`childWorktreeIds` 为空：
+
+```text
+0457b82d-d0d9-4d8b-a7c5-63eee93ebd21::/Users/allan716/orca/iss-e2e-test  refs/heads/main  /Users/allan716/orca/iss-e2e-test  parent= None  children= []
+```
+
+`orca terminal list`：29 条（0.1 时 28 条），多的一条是别的会话的（`spec-86 fix`，`workspaces/implement-spec-split/fix86`）；`orca terminal list | grep iss-e2e-test` 无输出；`orca agent list` 在场地仓库下没有条目。本票开的终端（协调终端两个、子代理探针一个）和子工作区里的三个「Terminal 1」全部关闭，`ps` 里没有场地的 worker 或 watchdog 进程。
+
+场地的 open issue 列表：无（#15 落地报告 1 条评论，#16 / #17 由 merger 关闭）。`~/.cache/implement-spec-split/launch/` 真实目录与起始相同（7 个文件，没有 iss-e2e-test）；场地 `.git/implement-spec-split/claims/` 为空，`claim.sh status 15` → `free`。主 checkout `3e9ce8e` 未动、干净、`templates/` 下仍无 `lean-rules.md`。
+
+### 结论对照（票 #50 的验收标准）
+
+| # | 验收标准 | 结论 |
+|---|---|---|
+| 1 | 试点规格全流程通过并留下记录；规格、票、工作区、终端、分支按仓库惯例收掉 | **通过**：第 2–5、8 节；清理后证据（子代理拦截那一条按 6.3 记录为不成立） |
+| 2 | 协调终端关闭后下层继续跑，`run-use` 接管成功 | **通过**（第 7 节；wave Run 与 Spec Run 各接管一次，`check --peek` 读到规格会话的 `worker_done`，票的两条在 `inbox` 里） |
+| 3 | 改一次「实现」路由后下一张票用新路由、正在跑的票不变 | **通过**（6.1：#16 high、#17 medium，26 秒窗口后还原） |
+| 4 | 清理后 `git worktree list`、`orca worktree list`、分支列表无残留 | **通过**（清理后证据） |
