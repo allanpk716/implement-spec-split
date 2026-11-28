@@ -147,6 +147,14 @@
 # tells `# decision` apart from a map's Decision ticket and from the retired
 # parking category; and the label criterion in GLOSSARY's Frontier and Partial
 # landing.
+# Ticket #87 (GitHub #87, MAINTAINING 第 65 条): the script reports its own
+# count. After the usual "<n> passed, <m> failed" line it prints one
+# machine-readable line, SKILL_DOCS_COUNT=<passed> (plus SKILL_DOCS_FAILED=<m>
+# when anything failed), on every exit — the missing-file one included. The
+# 自测 entry of MAINTAINING points at that line instead of carrying a
+# hand-copied running total that has to be recounted by hand at every merge
+# and drifts unnoticed; this script never reads MAINTAINING, so a stale number
+# there could not turn a test red.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -178,6 +186,16 @@ FAILED=0
 
 ok() { PASSED=$((PASSED + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAILED=$((FAILED + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
+# The summary line every test script prints, then the count this script reports
+# for itself (ticket #87, MAINTAINING 第 65 条): SKILL_DOCS_COUNT=<passed>, and
+# SKILL_DOCS_FAILED=<failed> when anything failed. MAINTAINING reads the count
+# from here — `scripts/test-skill-docs.sh | grep '^SKILL_DOCS_COUNT='` — so its
+# 自测 entry carries no hand-copied running total. Called on every exit.
+summary() {
+  printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+  printf 'SKILL_DOCS_COUNT=%d\n' "$PASSED"
+  [ "$FAILED" -eq 0 ] || printf 'SKILL_DOCS_FAILED=%d\n' "$FAILED"
+}
 
 has() { # text name file
   if grep -Fq -- "$1" "$3" 2>/dev/null; then ok "$2"; else bad "$2" "missing [$1] in ${3#$ROOT/}"; fi
@@ -194,7 +212,7 @@ count_at_least() { # text n name file -- a rule several places must each carry
 }
 
 for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD"; do
-  [ -f "$file" ] || { bad "file exists" "$file"; printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"; exit "$FAILED"; }
+  [ -f "$file" ] || { bad "file exists" "$file"; summary; exit "$FAILED"; }
 done
 
 # --- SKILL.md: what 规格 #26 retired --------------------------------------------
@@ -1608,5 +1626,5 @@ has 'one started by typing `/implement-spec-split <n>` without `--auto-land`, or
 has 'An unattended Run that `launch-wave.sh` started — the default, with `--auto-land` — does not ask' \
   'docs/ai-agents.md says an unattended Run started by launch-wave does not ask' "$ROOT/docs/ai-agents.md"
 
-printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+summary
 exit "$FAILED"
