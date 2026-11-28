@@ -1,0 +1,552 @@
+#!/usr/bin/env bash
+# Release a repository by annotated tag once everything open is done (GitHub
+# #82; MAINTAINING 第 66 条, authorised by the owner on 2026-11-28). The script
+# is deterministic and would rather not release than release the wrong thing:
+# every condition below has to hold, and each one that fails is named.
+#
+#   1. git, gh and node are on PATH; the repository resolves; `git fetch --tags
+#      origin` succeeds (a failed fetch leaves the origin state unknown).
+#   2. The checked-out branch is the default branch (origin/HEAD, else main or
+#      master), the working tree is clean (`git status --porcelain` is empty,
+#      untracked files included) and the local default branch equals
+#      origin/<default branch>, neither behind nor ahead.
+#   3. origin/<default branch> has commits past the latest tag reachable from
+#      it. None means 「无可发布内容」 and exit 0; no tag at all blocks.
+#   4. Nothing is open: no Spec is open (pipeline-status.sh --graph, the one
+#      source of Spec and ticket relations), no open issue carries
+#      `ready-for-agent` without a hold label (`needs-info`, `needs-triage`,
+#      `wontfix` win, 票 #86; the list is read with --limit 1000, and a list
+#      that came back full may be truncated, so it blocks), and no Spec has an
+#      active claim — `claim.sh status <n>` says active for a live record or
+#      an unexpired handoff reservation, exactly what completion-report.sh has
+#      read since #81. Open issues that are `ready-for-human`, `needs-info`,
+#      `needs-triage`, `wontfix` or unlabelled (pending) do not block; they
+#      are listed.
+#   5. The self-tests of MAINTAINING「自测」pass, run from the repository root
+#      (`--print-tests` lists them, in order); the first failure is reported
+#      with the tail of its output. selftest-codex.sh runs its V1 level only:
+#      L1 and V3 spend GLM tokens and V2 needs the codex binary. The tests run
+#      without DELEGATE_GUARD_DISABLE: the claude-glm launcher exports it, and
+#      with it delegate-guard allows every write, so its own test would fail
+#      for the environment alone (scripts/test-doctor.sh drops it too). A
+#      repository without those tests cannot release — this script is for this
+#      skill's own repository, where they live.
+#   6. `completion-report.sh --next-version` names the version (its minor /
+#      patch rule, the one the release advice uses), and no such tag exists.
+#
+# The self-tests take a while, so before the tag is written origin is fetched
+# once more: a default branch that moved meanwhile (or a local one, or a tree
+# that went dirty, or a tag of that name that appeared) blocks the release
+# instead of tagging a commit that is no longer what was checked.
+#
+# Then it writes an annotated tag at origin/<default branch> — `vX.Y.Z：<one
+# line>`, the Specs merged on the first-parent line since the previous tag
+# with their issue titles — and pushes that one tag. No GitHub Release, no
+# install.sh, no deployment. When the push fails the tag just written is
+# deleted again and the exit is non-zero; nothing is retried. --dry-run goes
+# through every check including the self-tests, reports the version it would
+# release and every reason that blocks, and tags nothing.
+#
+# Exit: 0 released, or nothing to release; 1 blocked or push failed; 64 usage.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+COMPLETION_REPORT=$HERE/completion-report.sh
+PIPELINE_STATUS=$HERE/pipeline-status.sh
+CLAIM_SH=$HERE/claim.sh
+
+usage() {
+  cat <<'USAGE'
+Usage: release.sh [<repo dir>] [--dry-run]
+       release.sh --print-tests
+
+Tag the repository's next release once nothing is open: no open Spec, no open
+`ready-for-agent` issue without a hold label, no active claim; a clean checkout
+on the default branch equal to origin; commits past the latest tag; the
+self-tests of MAINTAINING「自测」green; the version by completion-report.sh's
+rule. Writes one annotated tag and pushes it — no GitHub Release, no install,
+no deployment. A failed push deletes the local tag again. --dry-run reports the
+version and every blocking reason and tags nothing. --print-tests lists the
+self-test commands it runs, one per line. Exit 0 released or nothing to
+release, 1 blocked or push failed, 64 usage.
+USAGE
+}
+
+warn() {
+  printf 'release.sh: %s\n' "$1" >&2
+}
+
+usage_error() {
+  printf 'release.sh: %s\n' "$1" >&2
+  usage >&2
+  exit 64
+}
+
+say() {
+  printf '%s\n' "$1"
+}
+
+# The self-tests of MAINTAINING「自测」, in that section's order, as run from
+# the repository root (the two forms it lists: `bash …`, `node …`; the codex
+# self-test at its token-free V1 level). Keep the two lists in step.
+TESTS=(
+  'bash find-next/scripts/test-publish-batch.sh'
+  'bash find-next/scripts/test-make-batch-briefs.sh'
+  'bash scripts/test-pipeline-status.sh'
+  'bash scripts/test-frontier.sh'
+  'bash scripts/test-landing-check.sh'
+  'node hooks/test-unattended-stop-guard.js'
+  'bash scripts/test-keeper.sh'
+  'bash scripts/test-board.sh'
+  'bash scripts/test-run-phase.sh'
+  'bash scripts/test-run-watchdog.sh'
+  'node hooks/test-delegate-guard.js'
+  'node hooks/test-subagent-guard.js'
+  'node hooks/test-unattended-ask-guard.js'
+  'node hooks/test-land-push-guard.js'
+  'bash scripts/test-doctor.sh'
+  'bash scripts/test-install.sh'
+  'bash scripts/test-locks.sh'
+  'bash scripts/test-design-session.sh'
+  'bash scripts/test-lib-orca.sh'
+  'bash scripts/test-close-self.sh'
+  'bash scripts/test-sweep-worktrees.sh'
+  'bash scripts/test-completion-report.sh'
+  'bash scripts/test-grill-status.sh'
+  'bash find-next/scripts/test-launch-wave.sh'
+  'bash scripts/selftest-codex.sh --only V1'
+  'bash scripts/test-setup-worker-home.sh'
+  'bash scripts/test-opus-review.sh'
+  'bash scripts/test-stage-route.sh'
+  'bash scripts/test-skill-docs.sh'
+  'bash scripts/test-merge-ticket.sh'
+  'bash scripts/test-stage-dispatch.sh'
+  'bash scripts/test-release.sh'
+)
+
+DRY_RUN=false
+PRINT_TESTS=false
+REPO_ARG=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --dry-run)
+      DRY_RUN=true
+      shift
+      ;;
+    --print-tests)
+      PRINT_TESTS=true
+      shift
+      ;;
+    -*)
+      usage_error "unknown option: $1"
+      ;;
+    *)
+      [ -z "$REPO_ARG" ] || usage_error "unknown extra argument: $1"
+      REPO_ARG=$1
+      shift
+      ;;
+  esac
+done
+
+if [ "$PRINT_TESTS" = true ]; then
+  printf '%s\n' "${TESTS[@]}"
+  exit 0
+fi
+
+command -v git >/dev/null 2>&1 || usage_error 'git is required but was not found on PATH'
+REPO_ROOT=$(git -C "${REPO_ARG:-.}" rev-parse --show-toplevel 2>/dev/null) ||
+  usage_error 'run this script from a git repository, or pass a repository directory'
+REPO_ROOT=$(cd "$REPO_ROOT" && pwd)
+ORIGIN_URL=$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)
+REPO_NAME=${ORIGIN_URL##*/}
+REPO_NAME=${REPO_NAME%.git}
+[ -n "$REPO_NAME" ] || REPO_NAME=$(basename "$REPO_ROOT")
+
+REASONS=()   # every reason that blocks the release
+
+block() {
+  REASONS+=("$1")
+}
+
+join_by() { # separator items...
+  local sep=$1 out= item
+  shift
+  for item in "$@"; do
+    if [ -n "$out" ]; then out="$out$sep$item"; else out=$item; fi
+  done
+  printf '%s' "$out"
+}
+
+has_label() { # comma-separated labels, one label
+  case ",$1," in
+    *",$2,"*) return 0 ;;
+  esac
+  return 1
+}
+
+in_list() { # needle items...
+  local needle=$1 item
+  shift
+  for item in "$@"; do
+    [ "$item" = "$needle" ] && return 0
+  done
+  return 1
+}
+
+# ------------------------------------------------------------- git state
+
+for tool in gh node; do
+  command -v "$tool" >/dev/null 2>&1 || block "PATH 上没有 ${tool}，查不了开放的票、跑不了自测"
+done
+if ! git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1; then
+  block 'git fetch --tags origin 失败，无法确认 origin 的状态'
+fi
+
+DEFAULT_BRANCH=$(git -C "$REPO_ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
+DEFAULT_BRANCH=${DEFAULT_BRANCH#origin/}
+if [ -z "$DEFAULT_BRANCH" ]; then
+  if git -C "$REPO_ROOT" rev-parse -q --verify origin/main >/dev/null 2>&1; then
+    DEFAULT_BRANCH=main
+  elif git -C "$REPO_ROOT" rev-parse -q --verify origin/master >/dev/null 2>&1; then
+    DEFAULT_BRANCH=master
+  fi
+fi
+[ -n "$DEFAULT_BRANCH" ] || block '认不出默认分支（origin/HEAD、origin/main、origin/master 都没有）'
+
+REMOTE_SHA=
+LOCAL_SHA=
+if [ -n "$DEFAULT_BRANCH" ]; then
+  CURRENT_BRANCH=$(git -C "$REPO_ROOT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+  [ "$CURRENT_BRANCH" = "$DEFAULT_BRANCH" ] ||
+    block "当前在分支 ${CURRENT_BRANCH:-（游离 HEAD）}，不在 $DEFAULT_BRANCH"
+  REMOTE_SHA=$(git -C "$REPO_ROOT" rev-parse -q --verify "refs/remotes/origin/$DEFAULT_BRANCH" 2>/dev/null || true)
+  LOCAL_SHA=$(git -C "$REPO_ROOT" rev-parse -q --verify "refs/heads/$DEFAULT_BRANCH" 2>/dev/null || true)
+  if [ -z "$REMOTE_SHA" ]; then
+    block "origin 上没有 $DEFAULT_BRANCH 分支"
+  elif [ -z "$LOCAL_SHA" ]; then
+    block "本地没有 $DEFAULT_BRANCH 分支"
+  elif [ "$LOCAL_SHA" != "$REMOTE_SHA" ]; then
+    behind=$(git -C "$REPO_ROOT" rev-list --count "$LOCAL_SHA..$REMOTE_SHA" 2>/dev/null || echo 0)
+    ahead=$(git -C "$REPO_ROOT" rev-list --count "$REMOTE_SHA..$LOCAL_SHA" 2>/dev/null || echo 0)
+    [ "$behind" -gt 0 ] && block "本地 $DEFAULT_BRANCH 落后 origin/$DEFAULT_BRANCH $behind 个提交（先 git pull）"
+    [ "$ahead" -gt 0 ] && block "本地 $DEFAULT_BRANCH 比 origin/$DEFAULT_BRANCH 多 $ahead 个没推送的提交"
+  fi
+fi
+DIRTY=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+[ "$DIRTY" -eq 0 ] || block "工作区不干净（$DIRTY 处改动或未跟踪文件，先提交或收走）"
+
+# ------------------------------------------------------- release content
+
+LATEST_TAG=
+UNPUBLISHED=
+if [ -n "$REMOTE_SHA" ]; then
+  LATEST_TAG=$(git -C "$REPO_ROOT" describe --tags --abbrev=0 "$REMOTE_SHA" 2>/dev/null || true)
+  if [ -n "$LATEST_TAG" ]; then
+    UNPUBLISHED=$(git -C "$REPO_ROOT" rev-list --count "$LATEST_TAG..$REMOTE_SHA" 2>/dev/null || true)
+  fi
+fi
+if [ -z "$LATEST_TAG" ]; then
+  block "仓库还没有 tag，算不出版本号（completion-report.sh 的版本号规则要从语义化 tag 起算）"
+fi
+case "$UNPUBLISHED" in
+  ''|*[!0-9]*) UNPUBLISHED= ;;
+esac
+if [ -n "$LATEST_TAG" ] && [ -n "$UNPUBLISHED" ] && [ "$UNPUBLISHED" -eq 0 ]; then
+  say "👉 无可发布内容：$DEFAULT_BRANCH 与最新 tag $LATEST_TAG 之间没有新提交（release.sh 没有打 tag）"
+  exit 0
+fi
+say "👉 ${REPO_NAME}：$DEFAULT_BRANCH 比 $LATEST_TAG 多 ${UNPUBLISHED:-?} 个提交，开始检查"
+
+# ---------------------------------------------------------- open work
+
+GRAPH_NODE='
+const fs = require("fs");
+let graph;
+try {
+  graph = JSON.parse(fs.readFileSync(0, "utf8"));
+} catch (error) {
+  process.exit(1);
+}
+if (!graph || typeof graph !== "object") process.exit(1);
+const clean = (value) => String(value == null ? "" : value).replace(/[\r\n\t]+/g, " ").trim();
+for (const spec of Array.isArray(graph.specs) ? graph.specs : []) {
+  if (!spec) continue;
+  process.stdout.write(["spec", Number(spec.number), spec.state === "open" ? "open" : "closed", clean(spec.title)].join("\t") + "\n");
+}
+'
+
+GRAPH_FAILED=false
+GRAPH_JSON=
+if [ -x "$PIPELINE_STATUS" ] && command -v node >/dev/null 2>&1; then
+  if ! GRAPH_JSON=$( (
+    cd "$REPO_ROOT" && bash "$PIPELINE_STATUS" --graph
+  ) 2>/dev/null); then
+    GRAPH_JSON=
+    GRAPH_FAILED=true
+  fi
+else
+  GRAPH_FAILED=true
+fi
+GRAPH_TSV=
+if [ "$GRAPH_FAILED" = false ]; then
+  if ! GRAPH_TSV=$(printf '%s\n' "$GRAPH_JSON" | node -e "$GRAPH_NODE" 2>/dev/null); then
+    GRAPH_TSV=
+    GRAPH_FAILED=true
+  fi
+fi
+GRAPH_JSON=
+
+SPEC_NUMBERS=()     # every Spec the graph knows, open or closed
+OPEN_SPECS=()       # open Specs: "number<TAB>title"
+if [ "$GRAPH_FAILED" = false ]; then
+  while IFS=$'\t' read -r kind n state title; do
+    [ "$kind" = spec ] || continue
+    [ -n "$n" ] || continue
+    SPEC_NUMBERS+=("$n")
+    [ "$state" = open ] && OPEN_SPECS+=("$n"$'\t'"$title")
+  done <<EOF
+$GRAPH_TSV
+EOF
+else
+  block '规格与票的关系读不到（pipeline-status.sh --graph 失败），确认不了有没有开放的规格'
+fi
+
+ISSUES_JQ='.[] | [.number, .title, ((.labels // []) | map(.name) | sort | join(","))] | @tsv'
+ISSUES_FAILED=false
+ISSUES_RAW=$( (
+  cd "$REPO_ROOT" &&
+    gh issue list --state open --json number,title,labels --limit 1000 --jq "$ISSUES_JQ"
+) 2>/dev/null) || ISSUES_FAILED=true
+if [ "$ISSUES_FAILED" = true ]; then
+  ISSUES_RAW=
+  block '开着的票读不到（gh issue list 失败），确认不了有没有开放的 ready-for-agent 票'
+elif [ "$(printf '%s\n' "$ISSUES_RAW" | grep -c .)" -ge 1000 ]; then
+  # --limit is 1000: a full page may be a truncated list, and a missed
+  # ready-for-agent ticket would be a wrong release.
+  block '开着的票不少于 1000 张，gh issue list --limit 1000 可能没列全，确认不了'
+fi
+
+BLOCKING_TICKETS=()  # open ready-for-agent issues without a hold label, Spec issues aside
+HOLD_TICKETS=()      # open issues that wait for a person and do not block
+while IFS=$'\t' read -r n title labels; do
+  [ -n "$n" ] || continue
+  if in_list "$n" ${SPEC_NUMBERS[@]+"${SPEC_NUMBERS[@]}"}; then continue; fi
+  if has_label "$labels" ready-for-agent &&
+    ! has_label "$labels" needs-info && ! has_label "$labels" needs-triage && ! has_label "$labels" wontfix; then
+    BLOCKING_TICKETS+=("#$n $title")
+  elif [ -n "$labels" ]; then
+    HOLD_TICKETS+=("#$n ${title}（${labels}）")
+  else
+    HOLD_TICKETS+=("#$n ${title}（无标签，待分诊）")
+  fi
+done <<EOF
+$ISSUES_RAW
+EOF
+
+# claim.sh status for every open Spec and every claim record on disk: an
+# active claim (live record or unexpired handoff reservation) means the Spec
+# is not done, whatever the graph or the issue says (the #81 reading).
+GIT_COMMON=$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null || true)
+CLAIM_DIR=
+if [ -n "$GIT_COMMON" ] && (cd "$GIT_COMMON" >/dev/null 2>&1); then
+  CLAIM_DIR=$(cd "$GIT_COMMON" 2>/dev/null && pwd)/implement-spec-split/claims
+fi
+CLAIM_NUMBERS=()
+CLAIM_STATES=()
+claim_state() { # spec number → its claim state, or nothing when not read
+  local n=$1 i=0
+  while [ "$i" -lt "${#CLAIM_NUMBERS[@]}" ]; do
+    if [ "${CLAIM_NUMBERS[$i]}" = "$n" ]; then
+      printf '%s' "${CLAIM_STATES[$i]}"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
+claim_record_numbers=()
+if [ -d "$CLAIM_DIR" ]; then
+  for record in "$CLAIM_DIR"/spec-*.json; do
+    [ -f "$record" ] || continue
+    n=${record##*/spec-}
+    n=${n%.json}
+    [[ "$n" =~ ^[0-9]+$ ]] || continue
+    claim_record_numbers+=("$n")
+  done
+fi
+for row in ${OPEN_SPECS[@]+"${OPEN_SPECS[@]}"} ${claim_record_numbers[@]+"${claim_record_numbers[@]}"}; do
+  n=${row%%$'\t'*}
+  in_list "$n" ${CLAIM_NUMBERS[@]+"${CLAIM_NUMBERS[@]}"} && continue
+  state=$( (
+    cd "$REPO_ROOT" && bash "$CLAIM_SH" status "$n" 2>/dev/null
+  ) 2>/dev/null | head -n 1)
+  state=${state%% *}
+  CLAIM_NUMBERS+=("$n")
+  CLAIM_STATES+=("$state")
+done
+for n in ${CLAIM_NUMBERS[@]+"${CLAIM_NUMBERS[@]}"}; do
+  case "$(claim_state "$n")" in
+    active) block "规格 #$n 有活着的 claim（正在实现），算没做完" ;;
+    free|interrupted) ;;
+    *) block "规格 #$n 的 claim 状态读不到（claim.sh status 没给出 active / interrupted / free）" ;;
+  esac
+done
+
+if [ "${#OPEN_SPECS[@]}" -gt 0 ]; then
+  spec_parts=()
+  for row in ${OPEN_SPECS[@]+"${OPEN_SPECS[@]}"}; do
+    n=${row%%$'\t'*}
+    title=${row#*$'\t'}
+    state=$(claim_state "$n")
+    spec_parts+=("#$n ${title}（claim：${state:-未知}）")
+  done
+  block "开放的规格（${#OPEN_SPECS[@]} 个）：$(join_by '；' ${spec_parts[@]+"${spec_parts[@]}"})"
+fi
+if [ "${#BLOCKING_TICKETS[@]}" -gt 0 ]; then
+  block "开放的 ready-for-agent 票（${#BLOCKING_TICKETS[@]} 个）：$(join_by '；' ${BLOCKING_TICKETS[@]+"${BLOCKING_TICKETS[@]}"})"
+fi
+
+# ------------------------------------------------------------- version
+
+NEXT_VERSION=
+if [ -x "$COMPLETION_REPORT" ]; then
+  if ! NEXT_VERSION=$(bash "$COMPLETION_REPORT" --next-version "$REPO_ROOT" 2>/dev/null); then
+    NEXT_VERSION=
+  fi
+fi
+if [ -z "$NEXT_VERSION" ]; then
+  block '算不出版本号（completion-report.sh --next-version 没给出；最新 tag 不是 vX.Y.Z 或脚本不可用）'
+elif git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/$NEXT_VERSION" >/dev/null 2>&1; then
+  block "tag $NEXT_VERSION 已经存在，不发同名 tag"
+fi
+
+print_reasons() {
+  say "⚠️ 不发布，挡住的原因（${#REASONS[@]} 条）："
+  for reason in ${REASONS[@]+"${REASONS[@]}"}; do
+    say "   - $reason"
+  done
+}
+
+print_notes() {
+  if [ "${#HOLD_TICKETS[@]}" -gt 0 ]; then
+    say "   不挡发布的开票（${#HOLD_TICKETS[@]} 个，等人做或等分诊）：$(join_by '；' ${HOLD_TICKETS[@]+"${HOLD_TICKETS[@]}"})"
+  fi
+}
+
+if [ "${#REASONS[@]}" -gt 0 ]; then
+  print_reasons
+  print_notes
+  say '   （已有挡住的原因，自测没有跑）'
+  exit 1
+fi
+
+# ---------------------------------------------------------------- tests
+
+TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
+say "   自测 ${#TESTS[@]} 项（MAINTAINING「自测」；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
+test_index=0
+failed_test=
+for cmd in "${TESTS[@]}"; do
+  test_index=$((test_index + 1))
+  log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").log
+  rc=0
+  # The claude-glm launcher exports DELEGATE_GUARD_DISABLE=1, with which
+  # delegate-guard allows every write and its own test fails for that reason
+  # alone (scripts/test-doctor.sh drops it the same way): off for the tests.
+  printf 'release.sh: 自测 %d/%d：%s\n' "$test_index" "${#TESTS[@]}" "$cmd" >&2
+  ( cd "$REPO_ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd ) > "$log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    failed_test=$cmd
+    break
+  fi
+done
+if [ -n "$failed_test" ]; then
+  say "   自测失败：${failed_test}（退出码 ${rc}；完整输出见 ${log}），输出末尾："
+  tail -n 15 "$log" | sed 's/^/      /'
+  say "⚠️ 不发布，挡住的原因（1 条）："
+  say "   - 自测失败：${failed_test}（退出码 ${rc}）"
+  print_notes
+  exit 1
+fi
+say "   自测 ${#TESTS[@]} 项全部通过"
+
+# ----------------------------------------------------------------- tag
+
+RELEASE_SHA=$REMOTE_SHA
+# The self-tests take a while: make sure origin/<default branch> is still the
+# commit that was checked (and local still equals it) before tagging it.
+if ! git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1; then
+  block '自测之后 git fetch --tags origin 失败，无法确认 origin 的状态'
+else
+  now_remote=$(git -C "$REPO_ROOT" rev-parse -q --verify "refs/remotes/origin/$DEFAULT_BRANCH" 2>/dev/null || true)
+  now_local=$(git -C "$REPO_ROOT" rev-parse -q --verify "refs/heads/$DEFAULT_BRANCH" 2>/dev/null || true)
+  if [ "$now_remote" != "$RELEASE_SHA" ]; then
+    block "检查期间 origin/$DEFAULT_BRANCH 又动了（$RELEASE_SHA → ${now_remote:-无}），没有发布，重跑一次"
+  elif [ "$now_local" != "$RELEASE_SHA" ]; then
+    block "检查期间本地 $DEFAULT_BRANCH 动了（$RELEASE_SHA → ${now_local:-无}），没有发布，重跑一次"
+  elif [ "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')" -ne 0 ]; then
+    block '检查期间工作区变脏了，没有发布，重跑一次'
+  elif git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/$NEXT_VERSION" >/dev/null 2>&1; then
+    block "检查期间有人推了 tag ${NEXT_VERSION}，不发同名 tag，重跑一次"
+  fi
+fi
+if [ "${#REASONS[@]}" -gt 0 ]; then
+  print_reasons
+  print_notes
+  exit 1
+fi
+landed=()
+if [ -n "$LATEST_TAG" ]; then
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    landed+=("$n")
+  done <<EOF
+$(git -C "$REPO_ROOT" log --first-parent --format=%s "$LATEST_TAG..$RELEASE_SHA" 2>/dev/null |
+  sed -nE -e "s/^Merge branch 'spec-([0-9]+)'.*/\1/p" -e 's/^Merge spec #([0-9]+).*/\1/p' |
+  awk '!seen[$0]++')
+EOF
+fi
+landed_parts=()
+for n in ${landed[@]+"${landed[@]}"}; do
+  title=$( (
+    cd "$REPO_ROOT" && gh api "repos/{owner}/{repo}/issues/$n" --jq .title
+  ) 2>/dev/null | tr '\t' ' ' | tr -d '\r\n' | sed 's/^ *//; s/ *$//' | cut -c1-80)
+  if [ -n "$title" ]; then
+    landed_parts+=("#$n $title")
+  else
+    landed_parts+=("#$n")
+  fi
+done
+if [ "${#landed_parts[@]}" -gt 0 ]; then
+  summary="规格 $(join_by '；' ${landed_parts[@]+"${landed_parts[@]}"}) 落地"
+else
+  summary='零散提交'
+fi
+MESSAGE="${NEXT_VERSION}：${summary}（$DEFAULT_BRANCH 比 $LATEST_TAG 多 $UNPUBLISHED 个提交）"
+say "   tag 说明：$MESSAGE"
+
+if [ "$DRY_RUN" = true ]; then
+  say "👉 会发布 ${NEXT_VERSION}（--dry-run：没有打 tag、没有推送）"
+  print_notes
+  exit 0
+fi
+
+if ! git -C "$REPO_ROOT" tag -a "$NEXT_VERSION" -m "$MESSAGE" "$RELEASE_SHA"; then
+  say '⚠️ 不发布：打 tag 失败（见上一行 stderr），本地没有留下 tag'
+  print_notes
+  exit 1
+fi
+if ! push_out=$(git -C "$REPO_ROOT" push origin "refs/tags/$NEXT_VERSION" 2>&1); then
+  git -C "$REPO_ROOT" tag -d "$NEXT_VERSION" >/dev/null 2>&1 || true
+  say "⚠️ 不发布：推送 $NEXT_VERSION 失败，已删掉本地刚打的 tag，没有重试。推送输出："
+  printf '%s\n' "$push_out" | sed 's/^/      /'
+  exit 1
+fi
+say "✅ 已发布 ${NEXT_VERSION}：附注 tag 已推送到 origin（${MESSAGE}）"
+print_notes
+exit 0

@@ -540,7 +540,7 @@ cat > "$WORK/s4.expected" <<'EOF'
 ✅ 仓库里所有 grill 的题目都已完成，没有在做的规格和票
 👉 推荐：打 tag 发版 v0.25.0（main 比 v0.24.0 多 5 个提交未发布）
    包含：《题目甲》#101 #102；地图 #200《读写路径收尾》#203
-   回复「发版」我来打 tag 并推送（打之前会先跟你确认版本号）。
+   全部做完后由总控自动发布（release.sh 打 tag 并推送），不用回复「发版」。
    发版后会解冻：#371 rpm 系发行版未采集系统包
 ⚠️ 有 1 个 grill 中断了没有结论：2026-11-03 08:00「被打断的话题」
    要续上就重新 /grill-feature 这个话题。
@@ -586,6 +586,10 @@ cat > "$WORK/s6.expected" <<'EOF'
 ✅ 仓库里所有 grill 的题目都已完成，没有在做的规格和票
 EOF
 expect_same_file "$WORK/s6.expected" 'repository without tags omits release advice' "$WORK/s6.out"
+
+run_report "$WORK/s6v.out" "$WORK/s6v.err" "$REPO" --next-version
+expect_exit 1 '--next-version exits 1 without any tag'
+expect_count 0 '--next-version prints nothing without any tag' "$WORK/s6v.out"
 
 # ------------------------------------------------------------------ fixture D
 # Everything published; one ordinary and one release timing ticket; map grill
@@ -658,9 +662,15 @@ expect_exit 0 'patch-bump case exits zero'
 cat > "$WORK/s8.expected" <<'EOF'
 ✅ 仓库里所有 grill 的题目都已完成，没有在做的规格和票
 👉 推荐：打 tag 发版 v0.24.1（main 比 v0.24.0 多 2 个提交未发布）
-   回复「发版」我来打 tag 并推送（打之前会先跟你确认版本号）。
+   全部做完后由总控自动发布（release.sh 打 tag 并推送），不用回复「发版」。
 EOF
 expect_same_file "$WORK/s8.expected" 'plain commits bump patch version' "$WORK/s8.out"
+
+# --next-version (票 #82): the version alone, by the rule the advice used above.
+run_report "$WORK/s8v.out" "$WORK/s8v.err" "$REPO" --next-version
+expect_exit 0 '--next-version exits zero with a semver tag'
+expect_line 1 'v0.24.1' '--next-version prints the patch version alone' "$WORK/s8v.out"
+expect_count 1 '--next-version prints one line' "$WORK/s8v.out"
 
 # ------------------------------------------------------------------ fixture F
 # No grill topics; a feat merge after the tag → minor bump.
@@ -691,9 +701,13 @@ expect_exit 0 'feat-merge case exits zero'
 cat > "$WORK/s9.expected" <<'EOF'
 （本仓库没有 grill 题目记录）
 👉 推荐：打 tag 发版 v0.25.0（main 比 v0.24.0 多 2 个提交未发布）
-   回复「发版」我来打 tag 并推送（打之前会先跟你确认版本号）。
+   全部做完后由总控自动发布（release.sh 打 tag 并推送），不用回复「发版」。
 EOF
 expect_same_file "$WORK/s9.expected" 'feat merge bumps minor without topics' "$WORK/s9.out"
+
+run_report "$WORK/s9v.out" "$WORK/s9v.err" "$REPO" --next-version
+expect_exit 0 '--next-version exits zero on the feat-merge fixture'
+expect_line 1 'v0.25.0' '--next-version prints the minor version a feat merge earns' "$WORK/s9v.out"
 
 # ------------------------------------------------------------------ fixture G
 # Non-semver tag → suggest a new tag without a version.
@@ -724,9 +738,13 @@ cat > "$WORK/s10.expected" <<'EOF'
 ✅ 仓库里所有 grill 的题目都已完成，没有在做的规格和票
 👉 推荐：打新 tag（main 比 release-2026 多 1 个提交未发布）
    包含：《题目甲》#101
-   回复「发版」我来打 tag 并推送（打之前会先跟你确认版本号）。
+   全部做完后由总控自动发布（release.sh 打 tag 并推送），不用回复「发版」。
 EOF
 expect_same_file "$WORK/s10.expected" 'non-semver tag omits version number' "$WORK/s10.out"
+
+run_report "$WORK/s10v.out" "$WORK/s10v.err" "$REPO" --next-version
+expect_exit 1 '--next-version exits 1 on a non-semver tag'
+expect_count 0 '--next-version prints nothing on a non-semver tag' "$WORK/s10v.out"
 
 # ------------------------------------------------------------------ fixture H
 # gh query failure for one spec.
@@ -1093,6 +1111,8 @@ expect_exit 64 'extra positional exits 64'
 run_report "$WORK/u4.out" "$WORK/u4.err" --help
 expect_exit 0 'help exits zero'
 expect_file_has 'Usage: completion-report.sh' 'help prints usage' "$WORK/u4.out"
+run_report "$WORK/u5.out" "$WORK/u5.err" "$REPO" --next-version --spec 101
+expect_exit 64 '--next-version with --spec exits 64'
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'Scratch retained: %s\n' "$WORK"

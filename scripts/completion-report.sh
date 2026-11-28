@@ -24,6 +24,13 @@
 # A verify that fails (a run directory that is not there, no node) is one
 # （查询失败） line: the report itself is never lost over it. Without --run-dir
 # the report is as it was.
+#
+# --next-version prints only the version the next release would take — the
+# same minor/patch rule the release advice below uses (the latest tag on the
+# default branch; minor when a grill topic closed after it or a first-parent
+# merge says feat/新增/规格, patch otherwise) — and exits 0; with no semver tag
+# to start from it prints nothing and exits 1. scripts/release.sh reads it
+# (票 #82), so the rule lives here once. It takes no other option.
 
 set -u
 
@@ -36,6 +43,7 @@ STAGE_DISPATCH=$HERE/stage-dispatch.sh
 usage() {
   cat <<'USAGE'
 Usage: completion-report.sh [<repo dir>] [--spec <n>] [--notify] [--run-dir <dir>]
+       completion-report.sh [<repo dir>] --next-version
 
 Print a fixed-format Chinese completion conclusion: the current grill topic's
 progress (--spec), repository-wide topic status, whether to tag a release (with
@@ -50,7 +58,9 @@ the default osascript command and receives the title and body as two arguments.
 --run-dir, the Spec's run directory, ends the report with the Stage route table
 and stage-dispatch.sh verify's check lines (each Orca worker's route model
 against the model it actually ran on); a verify that fails is one （查询失败）
-line and the report stands.
+line and the report stands. --next-version prints only the version the next
+release would take, by the rule the release advice uses, and exits 1 without
+output when there is no semver tag to start from; it takes no other option.
 USAGE
 }
 
@@ -68,11 +78,16 @@ REPO_ARG=
 SPEC_ARG=
 NOTIFY=false
 RUN_DIR=
+NEXT_VERSION_ONLY=false
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help)
       usage
       exit 0
+      ;;
+    --next-version)
+      NEXT_VERSION_ONLY=true
+      shift
       ;;
     --spec)
       [ -n "${2:-}" ] || usage_error '--spec needs a positive integer'
@@ -99,6 +114,9 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+if [ "$NEXT_VERSION_ONLY" = true ] && { [ -n "$SPEC_ARG" ] || [ "$NOTIFY" = true ] || [ -n "$RUN_DIR" ]; }; then
+  usage_error '--next-version takes no other option'
+fi
 
 command -v git >/dev/null 2>&1 || usage_error 'git is required but was not found on PATH'
 command -v gh >/dev/null 2>&1 || usage_error 'gh is required but was not found on PATH'
@@ -222,6 +240,122 @@ if [ -n "$SPEC_ARG" ] && ! has_spec "$SPEC_ARG"; then
   for s in $subs; do
     mark_excluded "$s"
   done
+fi
+
+# ------------------------------------------------------------- next version
+# The version the next release would take, written once for the release advice
+# below and for --next-version (scripts/release.sh reads it, 票 #82): the
+# latest tag on the default branch; minor when a grill topic's Specs all closed
+# after that tag or a first-parent merge says feat / 新增 / 规格, patch
+# otherwise; nothing when the tag is not vX.Y.Z or there is no tag.
+
+display_title() {
+  local title=$1
+  if [ "${#title}" -gt 60 ]; then
+    title="${title:0:60}…"
+  fi
+  printf '%s' "$title"
+}
+
+topic_display() {
+  local title
+  title=$(display_title "$1")
+  if [[ "$title" =~ ^(地图[[:space:]]*#[0-9]+)（(.*)）$ ]]; then
+    printf '%s《%s》' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  else
+    printf '《%s》' "$title"
+  fi
+}
+
+topic_specs() {
+  local index=$1
+  IFS=',' read -ra t_specs <<<"${RUN_SPECS[$index]}"
+  printf '%s\n' ${t_specs[@]+"${t_specs[@]}"}
+}
+
+iso_epoch() {
+  local iso=$1 epoch stripped
+  [ -n "$iso" ] || return 0
+  epoch=$(date -u -d "$iso" +%s 2>/dev/null || true)
+  if [ -z "$epoch" ] || ! printf '%s' "$epoch" | grep -Eq '^[0-9]+$'; then
+    stripped=${iso%Z}
+    epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%S' "$stripped" +%s 2>/dev/null || true)
+  fi
+  [ -n "$epoch" ] && printf '%s' "$epoch"
+  return 0
+}
+
+topic_specs_after_tag() {
+  local index=$1 n closed_at epoch
+  [ -n "$TAG_EPOCH" ] || return 1
+  while IFS= read -r n; do
+    closed_at=$(spec_field "$n" 6)
+    [ -n "$closed_at" ] || continue
+    epoch=$(iso_epoch "$closed_at")
+    [ -n "$epoch" ] || continue
+    [ "$epoch" -gt "$TAG_EPOCH" ] && return 0
+  done < <(topic_specs "$index")
+  return 1
+}
+
+read_git_data() { # sets DEFAULT_BRANCH, TAG, UNPUBLISHED and TAG_EPOCH
+  git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1 || true
+  DEFAULT_BRANCH=$(git -C "$REPO_ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  DEFAULT_BRANCH=${DEFAULT_BRANCH#origin/}
+  if [ -z "$DEFAULT_BRANCH" ]; then
+    if git -C "$REPO_ROOT" rev-parse -q --verify origin/main >/dev/null 2>&1; then
+      DEFAULT_BRANCH=main
+    elif git -C "$REPO_ROOT" rev-parse -q --verify origin/master >/dev/null 2>&1; then
+      DEFAULT_BRANCH=master
+    fi
+  fi
+  TAG=
+  UNPUBLISHED=
+  TAG_EPOCH=
+  if [ -n "$DEFAULT_BRANCH" ]; then
+    TAG=$(git -C "$REPO_ROOT" describe --tags --abbrev=0 "origin/$DEFAULT_BRANCH" 2>/dev/null || true)
+    if [ -n "$TAG" ]; then
+      UNPUBLISHED=$(git -C "$REPO_ROOT" rev-list --count "$TAG..origin/$DEFAULT_BRANCH" 2>/dev/null || true)
+      TAG_EPOCH=$(git -C "$REPO_ROOT" log -1 --format=%ct "$TAG" 2>/dev/null || true)
+    fi
+  fi
+}
+
+compute_next_version() { # sets DONE_TOPICS, BUMP_MINOR and NEXT_VERSION
+  local i spec_numbers
+  DONE_TOPICS=()
+  BUMP_MINOR=false
+  i=0
+  while [ "$i" -lt "$TOPIC_COUNT" ]; do
+    if [ "${RUN_STATUSES[$i]}" = done ] && topic_specs_after_tag "$i"; then
+      BUMP_MINOR=true
+      spec_numbers=$(printf '%s' "${RUN_SPECS[$i]}" | sed 's/,/ #/g; s/^/#/')
+      DONE_TOPICS+=("$(topic_display "${RUN_TITLES[$i]}")$spec_numbers")
+    fi
+    i=$((i + 1))
+  done
+  if [ "$BUMP_MINOR" != true ]; then
+    if git -C "$REPO_ROOT" log --first-parent --merges "$TAG..origin/$DEFAULT_BRANCH" --format=%s 2>/dev/null |
+      grep -Eqi 'feat|新增|规格'; then
+      BUMP_MINOR=true
+    fi
+  fi
+  NEXT_VERSION=
+  if [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    if [ "$BUMP_MINOR" = true ]; then
+      NEXT_VERSION=$(printf 'v%s.%s.0' "${BASH_REMATCH[1]}" "$((BASH_REMATCH[2] + 1))")
+    else
+      NEXT_VERSION=$(printf 'v%s.%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$((BASH_REMATCH[3] + 1))")
+    fi
+  fi
+}
+
+if [ "$NEXT_VERSION_ONLY" = true ]; then
+  read_git_data
+  compute_next_version
+  [ -n "$NEXT_VERSION" ] || exit 1
+  printf '%s\n' "$NEXT_VERSION"
+  exit 0
 fi
 
 RFA_FAILED=false
@@ -398,38 +532,7 @@ EOF
 
 # ----------------------------------------------------------------- git data
 
-git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1 || true
-DEFAULT_BRANCH=$(git -C "$REPO_ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
-DEFAULT_BRANCH=${DEFAULT_BRANCH#origin/}
-if [ -z "$DEFAULT_BRANCH" ]; then
-  if git -C "$REPO_ROOT" rev-parse -q --verify origin/main >/dev/null 2>&1; then
-    DEFAULT_BRANCH=main
-  elif git -C "$REPO_ROOT" rev-parse -q --verify origin/master >/dev/null 2>&1; then
-    DEFAULT_BRANCH=master
-  fi
-fi
-TAG=
-UNPUBLISHED=
-TAG_EPOCH=
-if [ -n "$DEFAULT_BRANCH" ]; then
-  TAG=$(git -C "$REPO_ROOT" describe --tags --abbrev=0 "origin/$DEFAULT_BRANCH" 2>/dev/null || true)
-  if [ -n "$TAG" ]; then
-    UNPUBLISHED=$(git -C "$REPO_ROOT" rev-list --count "$TAG..origin/$DEFAULT_BRANCH" 2>/dev/null || true)
-    TAG_EPOCH=$(git -C "$REPO_ROOT" log -1 --format=%ct "$TAG" 2>/dev/null || true)
-  fi
-fi
-
-iso_epoch() {
-  local iso=$1 epoch stripped
-  [ -n "$iso" ] || return 0
-  epoch=$(date -u -d "$iso" +%s 2>/dev/null || true)
-  if [ -z "$epoch" ] || ! printf '%s' "$epoch" | grep -Eq '^[0-9]+$'; then
-    stripped=${iso%Z}
-    epoch=$(date -u -j -f '%Y-%m-%dT%H:%M:%S' "$stripped" +%s 2>/dev/null || true)
-  fi
-  [ -n "$epoch" ] && printf '%s' "$epoch"
-  return 0
-}
+read_git_data
 
 GIT_COMMON=$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null || true)
 CLAIM_DIR=
@@ -476,24 +579,6 @@ join_lines() {
   printf '%s' "$out"
 }
 
-display_title() {
-  local title=$1
-  if [ "${#title}" -gt 60 ]; then
-    title="${title:0:60}…"
-  fi
-  printf '%s' "$title"
-}
-
-topic_display() {
-  local title
-  title=$(display_title "$1")
-  if [[ "$title" =~ ^(地图[[:space:]]*#[0-9]+)（(.*)）$ ]]; then
-    printf '%s《%s》' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-  else
-    printf '《%s》' "$title"
-  fi
-}
-
 spec_progress_text() {
   local n=$1 state completed total
   state=$(spec_field "$n" 2)
@@ -513,30 +598,11 @@ spec_progress_text() {
   fi
 }
 
-topic_specs() {
-  local index=$1
-  IFS=',' read -ra t_specs <<<"${RUN_SPECS[$index]}"
-  printf '%s\n' ${t_specs[@]+"${t_specs[@]}"}
-}
-
 topic_has_spec() {
   local index=$1 wanted=$2 n
   [ -n "${RUN_SPECS[$index]}" ] || return 1
   while IFS= read -r n; do
     [ "$n" = "$wanted" ] && return 0
-  done < <(topic_specs "$index")
-  return 1
-}
-
-topic_specs_after_tag() {
-  local index=$1 n closed_at epoch
-  [ -n "$TAG_EPOCH" ] || return 1
-  while IFS= read -r n; do
-    closed_at=$(spec_field "$n" 6)
-    [ -n "$closed_at" ] || continue
-    epoch=$(iso_epoch "$closed_at")
-    [ -n "$epoch" ] || continue
-    [ "$epoch" -gt "$TAG_EPOCH" ] && return 0
   done < <(topic_specs "$index")
   return 1
 }
@@ -940,47 +1006,24 @@ if [ "$SHOW_RELEASE" = true ] && [ -n "$TAG" ]; then
     [ "${#STRAY_LINES[@]}" -gt 0 ] && other_work=true
     [ "$HAS_OPEN_SPECS" = true ] && other_work=true
 
-    done_topics=()
-    bump_minor=false
-    index=0
-    while [ "$index" -lt "$TOPIC_COUNT" ]; do
-      if [ "${RUN_STATUSES[$index]}" = done ] && topic_specs_after_tag "$index"; then
-        bump_minor=true
-        spec_numbers=$(printf '%s' "${RUN_SPECS[$index]}" | sed 's/,/ #/g; s/^/#/')
-        done_topics+=("$(topic_display "${RUN_TITLES[$index]}")$spec_numbers")
-      fi
-      index=$((index + 1))
-    done
-    if [ "$bump_minor" != true ]; then
-      if git -C "$REPO_ROOT" log --first-parent --merges "$TAG..origin/$DEFAULT_BRANCH" --format=%s 2>/dev/null |
-        grep -Eqi 'feat|新增|规格'; then
-        bump_minor=true
-      fi
-    fi
-
-    version=
-    if [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-      if [ "$bump_minor" = true ]; then
-        version=$(printf 'v%s.%s.0' "${BASH_REMATCH[1]}" "$((BASH_REMATCH[2] + 1))")
-      else
-        version=$(printf 'v%s.%s.%s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$((BASH_REMATCH[3] + 1))")
-      fi
-    fi
+    compute_next_version
 
     if [ "$other_work" = false ]; then
-      if [ -n "$version" ]; then
-        OUT+=("👉 推荐：打 tag 发版 ${version}（$DEFAULT_BRANCH 比 $TAG 多 $UNPUBLISHED 个提交未发布）")
+      if [ -n "$NEXT_VERSION" ]; then
+        OUT+=("👉 推荐：打 tag 发版 ${NEXT_VERSION}（$DEFAULT_BRANCH 比 $TAG 多 $UNPUBLISHED 个提交未发布）")
       else
         OUT+=("👉 推荐：打新 tag（$DEFAULT_BRANCH 比 $TAG 多 $UNPUBLISHED 个提交未发布）")
       fi
-      if [ "${#done_topics[@]}" -gt 0 ]; then
-        OUT+=("   包含：$(printf '%s\n' "${done_topics[@]}" | join_lines '；')")
+      if [ "${#DONE_TOPICS[@]}" -gt 0 ]; then
+        OUT+=("   包含：$(printf '%s\n' "${DONE_TOPICS[@]}" | join_lines '；')")
       fi
-      OUT+=('   回复「发版」我来打 tag 并推送（打之前会先跟你确认版本号）。')
+      # 票 #82: with nothing else open the Supervisor releases through
+      # scripts/release.sh; nobody has to reply 发版 any more.
+      OUT+=('   全部做完后由总控自动发布（release.sh 打 tag 并推送），不用回复「发版」。')
     else
       OUT+=("👉 要你做：二选一（$DEFAULT_BRANCH 比 $TAG 多 $UNPUBLISHED 个提交未发布）")
-      if [ -n "$version" ]; then
-        OUT+=("   A. 现在发版 ${version}（只带已完成的）")
+      if [ -n "$NEXT_VERSION" ]; then
+        OUT+=("   A. 现在发版 ${NEXT_VERSION}（只带已完成的）")
       else
         OUT+=('   A. 现在打新 tag（只带已完成的）')
       fi

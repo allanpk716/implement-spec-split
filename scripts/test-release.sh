@@ -1,0 +1,657 @@
+#!/usr/bin/env bash
+# Isolated fake-gh tests for scripts/release.sh (票 #82): a temporary git
+# repository with an annotated tag and a local bare remote, a fake gh serving
+# the issues, and a stub in place of every self-test release.sh runs (it lists
+# them with --print-tests). Nothing touches the network. Scratch directories
+# are intentionally retained: this test never recursively deletes them.
+
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+RELEASE=$ROOT/scripts/release.sh
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/release-test.XXXXXX")
+WORK=$(cd "$WORK" && pwd)
+BIN=$WORK/bin
+PASSED=0
+FAILED=0
+RUN_EXIT=
+
+record() {
+  status=$1
+  name=$2
+  detail=${3:-}
+  if [ "$status" = PASS ]; then
+    printf 'PASS %s\n' "$name"
+    PASSED=$((PASSED + 1))
+  else
+    printf 'FAIL %s%s\n' "$name" "${detail:+: $detail}"
+    FAILED=$((FAILED + 1))
+  fi
+}
+
+expect_exit() {
+  expected=$1
+  name=$2
+  if [ "$RUN_EXIT" -eq "$expected" ]; then
+    record PASS "$name"
+  else
+    record FAIL "$name" "exit=$RUN_EXIT, expected=$expected"
+  fi
+}
+
+expect_has() {
+  text=$1
+  name=$2
+  file=$3
+  if grep -Fq -- "$text" "$file" 2>/dev/null; then
+    record PASS "$name"
+  else
+    record FAIL "$name" "missing [$text] in $(basename "$file")"
+  fi
+}
+
+expect_not_has() {
+  text=$1
+  name=$2
+  file=$3
+  if grep -Fq -- "$text" "$file" 2>/dev/null; then
+    record FAIL "$name" "unexpected [$text] in $(basename "$file")"
+  else
+    record PASS "$name"
+  fi
+}
+
+expect_count() {
+  expected=$1
+  name=$2
+  file=$3
+  actual=$(wc -l < "$file" 2>/dev/null | tr -d ' ')
+  if [ "$actual" = "$expected" ]; then
+    record PASS "$name"
+  else
+    record FAIL "$name" "lines=$actual, expected=$expected"
+  fi
+}
+
+expect_tag_absent() { # repo tag name
+  if git -C "$1" rev-parse -q --verify "refs/tags/$2" >/dev/null 2>&1; then
+    record FAIL "$3" "tag $2 exists"
+  else
+    record PASS "$3"
+  fi
+}
+
+expect_tag_present() { # repo tag kind name
+  local kind
+  kind=$(git -C "$1" cat-file -t "$2" 2>/dev/null || true)
+  if [ "$kind" = "$3" ]; then
+    record PASS "$4"
+  else
+    record FAIL "$4" "tag $2 in $1 is ${kind:-missing}, expected $3"
+  fi
+}
+
+mkdir -p "$BIN"
+
+cat > "$BIN/gh" <<'FAKE_GH'
+#!/usr/bin/env bash
+set -u
+: "${CR_GH_DATA:?CR_GH_DATA is required}"
+issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
+issue_var() {
+  file=$(issue_file "$1")
+  value=$(grep -m1 "^$2=" "$file" 2>/dev/null | cut -d= -f2-)
+  printf '%s' "${value:-$3}"
+}
+issue_failed() { [ "$(issue_var "$1" FAIL 0)" = 1 ]; }
+list_csv() { printf '%s' "$1" | tr ',' ' '; }
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\n'/\\n}
+  printf '"%s"' "$s"
+}
+issue_json() {
+  local n=$1 state title body labels closed_at subs sub total=0 completed=0
+  local labels_json='[' first=true closed_json=null
+  if [ ! -f "$(issue_file "$n")" ]; then
+    printf '{"number":%s,"state":"open","title":"","labels":[],"body":""}' "$n"
+    return 0
+  fi
+  state=$(issue_var "$n" STATE open)
+  title=$(issue_var "$n" TITLE '')
+  body=$(issue_var "$n" BODY '')
+  body=${body//\\n/$'\n'}
+  closed_at=$(issue_var "$n" CLOSED_AT '')
+  subs=$(issue_var "$n" SUBS '')
+  for sub in $(list_csv "$subs"); do
+    [ -n "$sub" ] || continue
+    total=$((total + 1))
+    [ "$(issue_var "$sub" STATE open)" = closed ] && completed=$((completed + 1))
+  done
+  for labels in $(list_csv "$(issue_var "$n" LABELS '')"); do
+    [ -n "$labels" ] || continue
+    if [ "$first" = true ]; then first=false; else labels_json="$labels_json,"; fi
+    labels_json="$labels_json{\"name\":\"$labels\"}"
+  done
+  labels_json="$labels_json]"
+  [ -n "$closed_at" ] && closed_json=$(json_str "$closed_at")
+  printf '{"number":%s,"title":%s,"state":"%s","body":%s,"labels":%s,"sub_issues_summary":{"total":%s,"completed":%s,"percent_completed":0},"issue_dependencies_summary":{"blocked_by":0,"total_blocked_by":0,"blocking":0,"total_blocking":0},"assignees":[],"updated_at":"2026-11-25T12:00:00Z","closed_at":%s}' \
+    "$n" "$(json_str "$title")" "$state" "$(json_str "$body")" "$labels_json" \
+    "$total" "$completed" "$closed_json"
+}
+json_array() {
+  local out='[' first=true n
+  for n in "$@"; do
+    [ -n "$n" ] || continue
+    if [ "$first" = true ]; then first=false; else out="$out,"; fi
+    out="$out$(issue_json "$n")"
+  done
+  printf '%s]\n' "$out"
+}
+if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then
+  if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
+    printf 'fake gh: simulated graph failure\n' >&2
+    exit 1
+  fi
+  printf 'release-demo/proxy-hub\n'
+  exit 0
+fi
+if [ "${1:-}" = api ]; then
+  path= jq_prog= number=
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --paginate) shift ;;
+      --jq) jq_prog=$2; shift 2 ;;
+      -*) shift ;;
+      *) [ -z "$path" ] && path=$1; shift ;;
+    esac
+  done
+  number=$(printf '%s' "$path" | sed -n 's#.*/issues/\([0-9][0-9]*\).*#\1#p')
+  case "$path" in
+    *'issues?state=all'*)
+      if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
+        printf 'fake gh: simulated graph failure\n' >&2
+        exit 1
+      fi
+      out='['
+      first=true
+      for file in "$CR_GH_DATA"/issue-*.env; do
+        [ -f "$file" ] || continue
+        n=${file##*/issue-}
+        n=${n%.env}
+        if [ "$first" = true ]; then first=false; else out="$out,"; fi
+        out="$out$(issue_json "$n")"
+      done
+      printf '%s]\n' "$out"
+      exit 0
+      ;;
+    */sub_issues)
+      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
+        printf 'fake gh: issue %s failed\n' "$number" >&2
+        exit 1
+      fi
+      subs=$(issue_var "$number" SUBS '')
+      if [ -n "$jq_prog" ]; then
+        for sub in $(list_csv "$subs"); do printf '%s\n' "$sub"; done
+        exit 0
+      fi
+      json_array $(list_csv "$subs")
+      exit 0
+      ;;
+    */dependencies/blocked_by)
+      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
+        printf 'fake gh: issue %s failed\n' "$number" >&2
+        exit 1
+      fi
+      blocked=$(issue_var "$number" BLOCKED_BY '')
+      if [ -n "$jq_prog" ]; then
+        for blocker in $(list_csv "$blocked"); do
+          [ "$(issue_var "$blocker" STATE open)" = open ] && printf '%s\n' "$blocker"
+        done
+        exit 0
+      fi
+      json_array $(list_csv "$blocked")
+      exit 0
+      ;;
+  esac
+  if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
+    printf 'fake gh: issue %s failed\n' "$number" >&2
+    exit 1
+  fi
+  state=$(issue_var "$number" STATE open)
+  title=$(issue_var "$number" TITLE '')
+  closed_at=$(issue_var "$number" CLOSED_AT '')
+  assignees=$(issue_var "$number" ASSIGNEES 0)
+  completed=0
+  total=0
+  subs=$(issue_var "$number" SUBS '')
+  IFS=',' read -ra sub_array <<<"$subs"
+  for sub in ${sub_array[@]+"${sub_array[@]}"}; do
+    total=$((total + 1))
+    sub_state=$(issue_var "$sub" STATE open)
+    [ "$sub_state" = closed ] && completed=$((completed + 1))
+  done
+  case "$jq_prog" in
+    .title)
+      printf '%s\n' "$title"
+      ;;
+    *closed_at*)
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$state" "$title" "$completed" "$total" "$closed_at" "$assignees"
+      ;;
+    *)
+      printf '%s\t%s\t%s\t%s\n' "$state" "$title" "$completed" "$total"
+      ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = issue ] && [ "${2:-}" = list ]; then
+  labels_mode=false
+  for arg in "$@"; do
+    [ "$arg" = number,title,labels ] && labels_mode=true
+  done
+  for file in "$CR_GH_DATA"/issue-*.env; do
+    [ -f "$file" ] || continue
+    n=${file##*/issue-}
+    n=${n%.env}
+    state=$(issue_var "$n" STATE open)
+    [ "$state" = open ] || continue
+    title=$(issue_var "$n" TITLE '')
+    if [ "$labels_mode" = true ]; then
+      # The real --jq sorts the label names; so does the fixture.
+      labels=$(issue_var "$n" LABELS '')
+      [ -n "$labels" ] && labels=$(printf '%s' "$labels" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
+      printf '%s\t%s\t%s\n' "$n" "$title" "$labels"
+    else
+      printf '%s\t%s\n' "$n" "$title"
+    fi
+  done | sort -n
+  exit 0
+fi
+printf 'fake gh: unsupported invocation: %s\n' "$*" >&2
+exit 70
+FAKE_GH
+chmod +x "$BIN/gh"
+
+commit_at() {
+  date=$1
+  message=$2
+  GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
+    git commit -q --allow-empty -m "$message"
+}
+
+make_issue() { # data-dir n key=value...
+  dir=$1
+  n=$2
+  shift 2
+  mkdir -p "$dir"
+  {
+    for kv in "$@"; do printf '%s\n' "$kv"; done
+  } > "$dir/issue-$n.env"
+}
+
+# ------------------------------------------------------------------ fixtures
+# A self-test stub stands in for every command release.sh --print-tests names,
+# committed into the fixture so its working tree stays clean. RELEASE_STUB_FAIL
+# names the one that fails; RELEASE_STUB_LOG, when set, records each run.
+bash "$RELEASE" --print-tests > "$WORK/tests.txt"
+TEST_COUNT=$(wc -l < "$WORK/tests.txt" | tr -d ' ')
+
+install_stubs() { # clone
+  clone=$1
+  local cmd path
+  while IFS= read -r cmd; do
+    path=$(printf '%s\n' "$cmd" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(scripts|hooks|find-next)\//) { print $i; exit } }')
+    [ -n "$path" ] || { record FAIL 'every test command names a path' "$cmd"; continue; }
+    mkdir -p "$clone/$(dirname "$path")"
+    case "$cmd" in
+      node\ *)
+        printf '%s\n' "console.log('stub ${path}'); if (process.env.RELEASE_STUB_LOG) require('fs').appendFileSync(process.env.RELEASE_STUB_LOG, '${path}\n'); if (process.env.RELEASE_STUB_FAIL === '${path}') { console.log('stub: simulated failure in ${path}'); process.exit(1); }" > "$clone/$path"
+        ;;
+      *)
+        cat > "$clone/$path" <<STUB
+#!/usr/bin/env bash
+echo "stub: $path"
+[ -n "\${RELEASE_STUB_LOG:-}" ] && printf '%s\n' "$path" >> "\$RELEASE_STUB_LOG"
+if [ "\${RELEASE_STUB_FAIL:-}" = "$path" ]; then
+  echo "stub: simulated failure in $path"
+  echo "stub: second context line"
+  exit 1
+fi
+if [ "\${RELEASE_STUB_PUSH:-}" = "$path" ]; then
+  git commit -q --allow-empty -m 'meanwhile on main' && git push -q origin main
+fi
+exit 0
+STUB
+        ;;
+    esac
+  done < "$WORK/tests.txt"
+}
+
+# make_repo <name> — a local bare origin and a clone whose base commit carries
+# the stubs and the annotated tag v0.4.0; sets ORIGIN and CLONE.
+make_repo() {
+  name=$1
+  ORIGIN=$WORK/repos/$name/origin.git
+  CLONE=$WORK/repos/$name/main
+  mkdir -p "$ORIGIN"
+  git init -q --bare -b main "$ORIGIN"
+  git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
+  git -C "$CLONE" config user.name test
+  git -C "$CLONE" config user.email test@example.com
+  install_stubs "$CLONE"
+  (
+    cd "$CLONE"
+    git add -A
+    commit_at 2026-11-20T00:00:00Z 'base with test stubs'
+    git tag -a v0.4.0 -m 'v0.4.0：base'
+    git push -q origin main
+    git push -q origin v0.4.0
+  )
+}
+
+post_commits() { # clone messages...
+  clone=$1
+  shift
+  (
+    cd "$clone"
+    for message in "$@"; do
+      commit_at 2026-11-28T00:00:00Z "$message"
+    done
+    git push -q origin main
+    git fetch -q origin
+  )
+}
+
+run_release() { # out stderr -- args...
+  out=$1
+  err=$2
+  shift 2
+  (
+    cd "$CLONE" &&
+      PATH="$BIN:$PATH" \
+      DESIGN_SESSION_ROOT="$DESIGN_ROOT" \
+      CR_GH_DATA="$GH_DATA" \
+      RELEASE_STUB_LOG="${STUB_LOG:-}" \
+      RELEASE_STUB_FAIL="${STUB_FAIL:-}" \
+      RELEASE_STUB_PUSH="${STUB_PUSH:-}" \
+        bash "$RELEASE" "$@"
+  ) > "$out" 2> "$err"
+  RUN_EXIT=$?
+}
+
+PS='## Problem Statement'
+DESIGN_ROOT=$WORK/design
+mkdir -p "$DESIGN_ROOT"
+
+# ---------------------------------------------------------------- fixture A
+# Everything closed except one ready-for-human ticket; plain commits since the
+# tag → patch release, listed as not blocking.
+
+GH_A=$WORK/gh-a
+mkdir -p "$GH_A"
+make_issue "$GH_A" 19 STATE=closed TITLE='规格② hub 路由' BODY="$PS" SUBS=28,29 CLOSED_AT=2026-11-25T10:00:00Z LABELS=ready-for-agent
+make_issue "$GH_A" 28 STATE=closed TITLE='hub 路由 票1'
+make_issue "$GH_A" 29 STATE=closed TITLE='hub 路由 票2'
+make_issue "$GH_A" 39 STATE=open TITLE='精简启动探针' LABELS=ready-for-human
+
+make_repo a
+post_commits "$CLONE" 'post one' 'post two'
+GH_DATA=$GH_A
+STUB_LOG=$WORK/stub-a.log
+: > "$STUB_LOG"
+STUB_FAIL=
+
+# Scenario 1: all conditions hold → annotated tag pushed to the bare remote.
+run_release "$WORK/s1.out" "$WORK/s1.err" "$CLONE"
+expect_exit 0 'clean repository releases'
+expect_has '✅ 已发布 v0.4.1' 'release names the version' "$WORK/s1.out"
+expect_has 'v0.4.1：零散提交（main 比 v0.4.0 多 2 个提交）' 'tag summary names the commit count' "$WORK/s1.out"
+expect_has '自测 '"$TEST_COUNT"' 项全部通过' 'every self-test ran and passed' "$WORK/s1.out"
+expect_has '不挡发布的开票（1 个，等人做或等分诊）：#39 精简启动探针（ready-for-human）' \
+  'a ready-for-human ticket is listed and does not block' "$WORK/s1.out"
+expect_tag_present "$CLONE" v0.4.1 tag 'local tag is annotated' 
+expect_tag_present "$ORIGIN" v0.4.1 tag 'bare remote received the annotated tag'
+[ "$(git -C "$ORIGIN" rev-parse v0.4.1^{commit})" = "$(git -C "$CLONE" rev-parse origin/main)" ] &&
+  record PASS 'the tag points at origin/main' || record FAIL 'the tag points at origin/main'
+expect_has 'v0.4.1：零散提交（main 比 v0.4.0 多 2 个提交）' 'tag message is the summary line' \
+  <(git -C "$CLONE" tag -l --format='%(contents:subject)' v0.4.1)
+expect_count "$TEST_COUNT" 'every listed self-test ran' "$STUB_LOG"
+awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(scripts|hooks|find-next)\//) { print $i; next } }' "$WORK/tests.txt" > "$WORK/expected-order.txt"
+if cmp -s "$WORK/expected-order.txt" "$STUB_LOG"; then
+  record PASS 'the self-tests ran in the listed order'
+else
+  record FAIL 'the self-tests ran in the listed order' "log $STUB_LOG vs $WORK/expected-order.txt"
+fi
+expect_has "scripts/test-release.sh" 'the release test itself is in the list it runs' "$STUB_LOG"
+expect_not_has '挡住的原因' 'a clean repository has no blocking reason' "$WORK/s1.out"
+
+# Scenario 1b: a Spec merge on the first-parent line → minor, and the tag
+# summary names the Spec with its issue title.
+make_repo a2
+(
+  cd "$CLONE"
+  git checkout -q -b spec-19
+  commit_at 2026-11-27T00:00:00Z 'work'
+  git checkout -q main
+  GIT_AUTHOR_DATE=2026-11-28T00:00:00Z GIT_COMMITTER_DATE=2026-11-28T00:00:00Z \
+    git merge -q --no-ff spec-19 -m "Merge branch 'spec-19'：hub 路由（规格 #19，Closes #19）"
+  git push -q origin main
+  git fetch -q origin
+)
+STUB_LOG=
+run_release "$WORK/s1b.out" "$WORK/s1b.err" "$CLONE"
+expect_exit 0 'a Spec merge releases'
+expect_has '✅ 已发布 v0.5.0' 'a Spec merge bumps the minor version' "$WORK/s1b.out"
+expect_has '规格 #19 规格② hub 路由 落地（main 比 v0.4.0 多 2 个提交）' \
+  'the tag summary names the landed Spec with its title' "$WORK/s1b.out"
+expect_tag_present "$ORIGIN" v0.5.0 tag 'bare remote received the minor tag'
+
+# Scenario 2: an open Spec blocks and is named with its claim state.
+GH_B=$WORK/gh-b
+mkdir -p "$GH_B"
+make_issue "$GH_B" 19 STATE=open TITLE='规格② hub 路由' BODY="$PS" SUBS=28,29 LABELS=ready-for-agent
+make_issue "$GH_B" 28 STATE=closed TITLE='hub 路由 票1'
+make_issue "$GH_B" 29 STATE=open TITLE='hub 路由 票2' LABELS=ready-for-agent
+make_repo b
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_B
+run_release "$WORK/s2.out" "$WORK/s2.err" "$CLONE"
+expect_exit 1 'an open Spec blocks the release'
+expect_has '开放的规格（1 个）：#19 规格② hub 路由（claim：free）' 'the open Spec is named' "$WORK/s2.out"
+expect_has '开放的 ready-for-agent 票（1 个）：#29 hub 路由 票2' 'its open ready ticket is named too' "$WORK/s2.out"
+expect_has '（已有挡住的原因，自测没有跑）' 'an already blocked release skips the self-tests' "$WORK/s2.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag for an open Spec'
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an open Spec'
+
+# Scenario 2b: --dry-run with the same blocker reports it and tags nothing.
+run_release "$WORK/s2b.out" "$WORK/s2b.err" "$CLONE" --dry-run
+expect_exit 1 'a blocked dry-run exits 1'
+expect_has '开放的规格（1 个）：#19 规格② hub 路由（claim：free）' 'a blocked dry-run names the reason' "$WORK/s2b.out"
+expect_tag_absent "$CLONE" v0.4.1 'a blocked dry-run tags nothing'
+
+# Scenario 3: a loose ready-for-agent ticket blocks.
+GH_C=$WORK/gh-c
+mkdir -p "$GH_C"
+make_issue "$GH_C" 19 STATE=closed TITLE='规格② hub 路由' BODY="$PS" SUBS=28,29 CLOSED_AT=2026-11-25T10:00:00Z LABELS=ready-for-agent
+make_issue "$GH_C" 28 STATE=closed TITLE='hub 路由 票1'
+make_issue "$GH_C" 29 STATE=closed TITLE='hub 路由 票2'
+make_issue "$GH_C" 60 STATE=open TITLE='补 README 的安装步骤' LABELS=ready-for-agent
+make_repo c
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_C
+run_release "$WORK/s3.out" "$WORK/s3.err" "$CLONE"
+expect_exit 1 'an open ready-for-agent ticket blocks the release'
+expect_has '开放的 ready-for-agent 票（1 个）：#60 补 README 的安装步骤' 'the loose ticket is named' "$WORK/s3.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag for an open ready-for-agent ticket'
+
+# Scenario 3b: ready-for-agent beside needs-triage is a pending ticket (#86):
+# it does not block, and is listed.
+GH_C2=$WORK/gh-c2
+mkdir -p "$GH_C2"
+cp "$GH_C"/issue-19.env "$GH_C"/issue-28.env "$GH_C"/issue-29.env "$GH_C2/"
+make_issue "$GH_C2" 60 STATE=open TITLE='补 README 的安装步骤' LABELS=ready-for-agent,needs-triage
+make_repo c2
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_C2
+run_release "$WORK/s3b.out" "$WORK/s3b.err" "$CLONE"
+expect_exit 0 'a pending ticket beside ready-for-agent does not block'
+expect_has '#60 补 README 的安装步骤（needs-triage,ready-for-agent）' 'the pending ticket is listed' "$WORK/s3b.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through past a pending ticket'
+
+# Scenario 4: an active claim (an unexpired handoff reservation) on a closed
+# Spec still counts as unfinished — the #81 reading through claim.sh status.
+make_repo d
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+mkdir -p "$CLONE/.git/implement-spec-split/claims"
+printf '{"handoff":"fresh","handoff_until_epoch":4102444800,"branch":"spec-19"}' \
+  > "$CLONE/.git/implement-spec-split/claims/spec-19.json"
+run_release "$WORK/s4.out" "$WORK/s4.err" "$CLONE"
+expect_exit 1 'an active claim blocks the release'
+expect_has '规格 #19 有活着的 claim（正在实现），算没做完' 'the active claim is named' "$WORK/s4.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag with an active claim'
+rm -f "$CLONE/.git/implement-spec-split/claims/spec-19.json"
+
+# Scenario 5: a dirty working tree blocks (an untracked file counts).
+make_repo e
+post_commits "$CLONE" 'post one'
+: > "$CLONE/scratch.txt"
+run_release "$WORK/s5.out" "$WORK/s5.err" "$CLONE"
+expect_exit 1 'a dirty working tree blocks the release'
+expect_has '工作区不干净（1 处改动或未跟踪文件' 'the dirty tree is named with its count' "$WORK/s5.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag with a dirty tree'
+rm -f "$CLONE/scratch.txt"
+
+# Scenario 6: local main behind origin/main blocks.
+make_repo f
+post_commits "$CLONE" 'post one'
+git -C "$CLONE" reset -q --hard HEAD~1
+run_release "$WORK/s6.out" "$WORK/s6.err" "$CLONE"
+expect_exit 1 'a local main behind origin blocks the release'
+expect_has '本地 main 落后 origin/main 1 个提交（先 git pull）' 'being behind is named' "$WORK/s6.out"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed while behind'
+
+# Scenario 6b: local main ahead of origin blocks the same way.
+make_repo f2
+post_commits "$CLONE" 'post one'
+(cd "$CLONE" && commit_at 2026-11-28T01:00:00Z 'unpushed')
+run_release "$WORK/s6b.out" "$WORK/s6b.err" "$CLONE"
+expect_exit 1 'a local main ahead of origin blocks the release'
+expect_has '本地 main 比 origin/main 多 1 个没推送的提交' 'being ahead is named' "$WORK/s6b.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag while ahead'
+
+# Scenario 7: a failing self-test blocks and its tail is shown.
+make_repo g
+post_commits "$CLONE" 'post one'
+STUB_FAIL=scripts/test-board.sh
+run_release "$WORK/s7.out" "$WORK/s7.err" "$CLONE"
+expect_exit 1 'a failing self-test blocks the release'
+expect_has '自测失败：bash scripts/test-board.sh（退出码 1' 'the failing test is named' "$WORK/s7.out"
+expect_has 'stub: simulated failure in scripts/test-board.sh' "the failing test's output is shown" "$WORK/s7.out"
+expect_has '自测失败：bash scripts/test-board.sh（退出码 1）' 'the failure is a blocking reason' "$WORK/s7.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag after a failing self-test'
+STUB_FAIL=
+
+# Scenario 8: nothing past the latest tag → nothing to release, exit 0.
+make_repo h
+run_release "$WORK/s8.out" "$WORK/s8.err" "$CLONE"
+expect_exit 0 'nothing to release exits zero'
+expect_has '👉 无可发布内容：main 与最新 tag v0.4.0 之间没有新提交' 'nothing to release is said' "$WORK/s8.out"
+expect_not_has '自测' 'nothing to release runs no self-test' "$WORK/s8.out"
+expect_tag_absent "$CLONE" v0.4.1 'nothing to release tags nothing'
+
+# Scenario 9: the remote rejects the push → the local tag is deleted again.
+make_repo i
+post_commits "$CLONE" 'post one'
+mkdir -p "$ORIGIN/hooks"
+printf '%s\n' '#!/bin/sh' 'echo "rejected by test hook" >&2' 'exit 1' > "$ORIGIN/hooks/pre-receive"
+chmod +x "$ORIGIN/hooks/pre-receive"
+run_release "$WORK/s9.out" "$WORK/s9.err" "$CLONE"
+expect_exit 1 'a rejected push exits 1'
+expect_has '推送 v0.4.1 失败，已删掉本地刚打的 tag，没有重试' 'the rejected push is reported with the cleanup' "$WORK/s9.out"
+expect_has 'rejected by test hook' "the push output is shown" "$WORK/s9.out"
+expect_tag_absent "$CLONE" v0.4.1 'the local tag is deleted after a rejected push'
+expect_tag_absent "$ORIGIN" v0.4.1 'the remote kept no tag'
+
+# Scenario 10: --dry-run reports the version, runs the checks, tags nothing.
+make_repo j
+post_commits "$CLONE" 'post one'
+run_release "$WORK/s10.out" "$WORK/s10.err" "$CLONE" --dry-run
+expect_exit 0 'a dry-run exits zero when it would release'
+expect_has '👉 会发布 v0.4.1（--dry-run：没有打 tag、没有推送）' 'the dry-run names the version' "$WORK/s10.out"
+expect_has '自测 '"$TEST_COUNT"' 项全部通过' 'the dry-run runs the self-tests' "$WORK/s10.out"
+expect_tag_absent "$CLONE" v0.4.1 'a dry-run tags nothing locally'
+expect_tag_absent "$ORIGIN" v0.4.1 'a dry-run pushes nothing'
+
+# Scenario 11: not on the default branch.
+make_repo k
+post_commits "$CLONE" 'post one'
+git -C "$CLONE" checkout -q -b other
+run_release "$WORK/s11.out" "$WORK/s11.err" "$CLONE"
+expect_exit 1 'another branch blocks the release'
+expect_has '当前在分支 other，不在 main' 'the branch is named' "$WORK/s11.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag from another branch'
+
+# Scenario 12: the computed version already exists as a tag (here on a side
+# branch main never reached, so describe does not see it) → no same-named tag.
+make_repo l
+post_commits "$CLONE" 'post one'
+(
+  cd "$CLONE"
+  git branch side v0.4.0
+  git tag v0.4.1 side
+)
+run_release "$WORK/s12.out" "$WORK/s12.err" "$CLONE"
+expect_exit 1 'an existing tag of the same name blocks'
+expect_has 'tag v0.4.1 已经存在，不发同名 tag' 'the existing tag is named' "$WORK/s12.out"
+
+# Scenario 13: the graph cannot be read → blocked, nothing tagged.
+make_repo m
+post_commits "$CLONE" 'post one'
+export CR_GH_GRAPH_FAIL=1
+run_release "$WORK/s13.out" "$WORK/s13.err" "$CLONE"
+unset CR_GH_GRAPH_FAIL
+expect_exit 1 'an unreadable graph blocks the release'
+expect_has 'pipeline-status.sh --graph 失败' 'the graph failure is named' "$WORK/s13.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag when the graph is unreadable'
+
+# Scenario 14: origin/main moves while the self-tests run (one stub pushes a
+# commit) → the commit that was checked is no longer origin/main: no tag.
+make_repo n
+post_commits "$CLONE" 'post one'
+STUB_PUSH=scripts/test-board.sh
+run_release "$WORK/s14.out" "$WORK/s14.err" "$CLONE"
+expect_exit 1 'origin moving during the self-tests blocks the release'
+expect_has '检查期间 origin/main 又动了' 'the moved default branch is named' "$WORK/s14.out"
+expect_tag_absent "$CLONE" v0.4.1 'no tag after origin moved'
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after origin moved'
+STUB_PUSH=
+expect_has '自测 8/32：bash scripts/test-board.sh' 'test progress goes to stderr' "$WORK/s14.err"
+
+# ---------------------------------------------------------------- --print-tests
+bash "$RELEASE" --print-tests > "$WORK/print.out"
+RUN_EXIT=$?
+expect_exit 0 '--print-tests exits zero'
+expect_count "$TEST_COUNT" '--print-tests lists every self-test' "$WORK/print.out"
+expect_has 'bash scripts/selftest-codex.sh --only V1' 'the codex self-test runs at V1 only' "$WORK/print.out"
+expect_not_has 'test-run-state.sh' '--print-tests mirrors the 自测 list, nothing more' "$WORK/print.out"
+
+# ---------------------------------------------------------------- usage errors
+run_release "$WORK/u1.out" "$WORK/u1.err" "$CLONE" --bogus
+expect_exit 64 'unknown option exits 64'
+run_release "$WORK/u2.out" "$WORK/u2.err" "$CLONE" "$CLONE" extra
+expect_exit 64 'extra positional exits 64'
+run_release "$WORK/u3.out" "$WORK/u3.err" --help
+expect_exit 0 'help exits zero'
+expect_has 'Usage: release.sh' 'help prints usage' "$WORK/u3.out"
+run_release "$WORK/u4.out" "$WORK/u4.err" "$WORK/no-such-repo"
+expect_exit 64 'a directory that is no repository exits 64'
+
+printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'Scratch retained: %s\n' "$WORK"
+[ "$FAILED" -eq 0 ]
