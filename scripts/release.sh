@@ -25,12 +25,21 @@
 #   5. The self-tests of MAINTAINING「自测」pass, run from the repository root
 #      (`--print-tests` lists them, in order); the first failure is reported
 #      with the tail of its output. selftest-codex.sh runs its V1 level only:
-#      L1 and V3 spend GLM tokens and V2 needs the codex binary. The tests run
-#      without DELEGATE_GUARD_DISABLE: the claude-glm launcher exports it, and
-#      with it delegate-guard allows every write, so its own test would fail
-#      for the environment alone (scripts/test-doctor.sh drops it too). A
-#      repository without those tests cannot release — this script is for this
-#      skill's own repository, where they live.
+#      L1 and V3 spend GLM tokens and V2 needs the codex binary. Two
+#      exceptions, both said in the output: in a flash session
+#      (FLASH_ORCHESTRATOR=1, the Supervisor's own) that V1 entry is skipped —
+#      codex-worker.sh refuses to start a worker there without
+#      WORKER_ALLOW_FLASH=1, so V1 would fail wholesale and its dead-run case
+#      would TERM its own process group — and the other entries run as usual
+#      (V1 stays covered by the full self-test outside flash; MAINTAINING
+#      第 66 条 (e)); test-design-session.sh, whose attach case is known to
+#      flap under load (MAINTAINING 第 62 条), is rerun once as it stands when
+#      it fails, both results printed, a second failure blocking like any other.
+#      The tests run without DELEGATE_GUARD_DISABLE: the claude-glm launcher
+#      exports it, and with it delegate-guard allows every write, so its own
+#      test would fail for the environment alone (scripts/test-doctor.sh drops
+#      it too). A repository without those tests cannot release — this script
+#      is for this skill's own repository, where they live.
 #   6. `completion-report.sh --next-version` names the version (its minor /
 #      patch rule, the one the release advice uses), and no such tag exists.
 #
@@ -43,9 +52,11 @@
 # line>`, the Specs merged on the first-parent line since the previous tag
 # with their issue titles — and pushes that one tag. No GitHub Release, no
 # install.sh, no deployment. When the push fails the tag just written is
-# deleted again and the exit is non-zero; nothing is retried. --dry-run goes
-# through every check including the self-tests, reports the version it would
-# release and every reason that blocks, and tags nothing.
+# deleted again and the exit is non-zero; nothing is retried (the single rerun
+# of test-design-session.sh above excepted). --dry-run goes through every check
+# including the self-tests, reports the version it would release and every
+# reason that blocks — the version and the tag message also on a blocked path,
+# when they can be computed — and tags nothing.
 #
 # Exit: 0 released, or nothing to release; 1 blocked or push failed; 64 usage.
 
@@ -66,10 +77,14 @@ Tag the repository's next release once nothing is open: no open Spec, no open
 on the default branch equal to origin; commits past the latest tag; the
 self-tests of MAINTAINING「自测」green; the version by completion-report.sh's
 rule. Writes one annotated tag and pushes it — no GitHub Release, no install,
-no deployment. A failed push deletes the local tag again. --dry-run reports the
-version and every blocking reason and tags nothing. --print-tests lists the
-self-test commands it runs, one per line. Exit 0 released or nothing to
-release, 1 blocked or push failed, 64 usage.
+no deployment. A failed push deletes the local tag again. Two self-test
+exceptions, each said in the output: in a flash session (FLASH_ORCHESTRATOR=1)
+the codex V1 entry is skipped and the rest run; when test-design-session.sh
+fails it is rerun once, and only a second failure blocks. --dry-run reports the
+version and every blocking reason (the version and tag message on a blocked
+path too, when computable) and tags nothing. --print-tests lists the self-test
+commands it runs, one per line, in MAINTAINING「自测」's order. Exit 0 released
+or nothing to release, 1 blocked or push failed, 64 usage.
 USAGE
 }
 
@@ -89,7 +104,13 @@ say() {
 
 # The self-tests of MAINTAINING「自测」, in that section's order, as run from
 # the repository root (the two forms it lists: `bash …`, `node …`; the codex
-# self-test at its token-free V1 level). Keep the two lists in step.
+# self-test at its token-free V1 level). Keep the two lists in step — in
+# order: scripts/test-release.sh compares this list with that section entry by
+# entry.
+V1_TEST='bash scripts/selftest-codex.sh --only V1'
+# MAINTAINING 第 62 条 records this suite's attach case flapping under load
+# (four assertions) and passing on a rerun; below it alone is rerun once.
+FLAKY_TEST='bash scripts/test-design-session.sh'
 TESTS=(
   'bash find-next/scripts/test-publish-batch.sh'
   'bash find-next/scripts/test-make-batch-briefs.sh'
@@ -108,21 +129,21 @@ TESTS=(
   'bash scripts/test-doctor.sh'
   'bash scripts/test-install.sh'
   'bash scripts/test-locks.sh'
-  'bash scripts/test-design-session.sh'
+  "$FLAKY_TEST"
   'bash scripts/test-lib-orca.sh'
   'bash scripts/test-close-self.sh'
   'bash scripts/test-sweep-worktrees.sh'
   'bash scripts/test-completion-report.sh'
+  'bash scripts/test-release.sh'
   'bash scripts/test-grill-status.sh'
   'bash find-next/scripts/test-launch-wave.sh'
-  'bash scripts/selftest-codex.sh --only V1'
+  "$V1_TEST"
   'bash scripts/test-setup-worker-home.sh'
   'bash scripts/test-opus-review.sh'
   'bash scripts/test-stage-route.sh'
   'bash scripts/test-skill-docs.sh'
   'bash scripts/test-merge-ticket.sh'
   'bash scripts/test-stage-dispatch.sh'
-  'bash scripts/test-release.sh'
 )
 
 DRY_RUN=false
@@ -413,6 +434,10 @@ fi
 
 # ------------------------------------------------------------- version
 
+# The commit that would be tagged: origin/<default branch> as read above. It
+# is fetched again and compared after the self-tests, before the tag is written.
+RELEASE_SHA=$REMOTE_SHA
+
 NEXT_VERSION=
 if [ -x "$COMPLETION_REPORT" ]; then
   if ! NEXT_VERSION=$(bash "$COMPLETION_REPORT" --next-version "$REPO_ROOT" 2>/dev/null); then
@@ -425,11 +450,57 @@ elif git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/$NEXT_VERSION" >/dev/n
   block "tag $NEXT_VERSION 已经存在，不发同名 tag"
 fi
 
+# The message the annotated tag would carry: `vX.Y.Z：<one line>`, the Specs
+# merged on the first-parent line since the previous tag with their issue
+# titles, or 零散提交. Sets MESSAGE, empty when it cannot be computed (no
+# version, no tag to count from, no commit to tag). Computed here, before the
+# self-tests, so that a blocked path — a --dry-run included — can report it.
+compute_message() {
+  local landed=() landed_parts=() n title summary
+  MESSAGE=
+  [ -n "$NEXT_VERSION" ] || return 0
+  [ -n "$LATEST_TAG" ] && [ -n "$RELEASE_SHA" ] && [ -n "$DEFAULT_BRANCH" ] || return 0
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    landed+=("$n")
+  done <<EOF
+$(git -C "$REPO_ROOT" log --first-parent --format=%s "$LATEST_TAG..$RELEASE_SHA" 2>/dev/null |
+  sed -nE -e "s/^Merge branch 'spec-([0-9]+)'.*/\1/p" -e 's/^Merge spec #([0-9]+).*/\1/p' |
+  awk '!seen[$0]++')
+EOF
+  for n in ${landed[@]+"${landed[@]}"}; do
+    title=$( (
+      cd "$REPO_ROOT" && gh api "repos/{owner}/{repo}/issues/$n" --jq .title
+    ) 2>/dev/null | tr '\t' ' ' | tr -d '\r\n' | sed 's/^ *//; s/ *$//' | cut -c1-80)
+    if [ -n "$title" ]; then
+      landed_parts+=("#$n $title")
+    else
+      landed_parts+=("#$n")
+    fi
+  done
+  if [ "${#landed_parts[@]}" -gt 0 ]; then
+    summary="规格 $(join_by '；' ${landed_parts[@]+"${landed_parts[@]}"}) 落地"
+  else
+    summary='零散提交'
+  fi
+  MESSAGE="${NEXT_VERSION}：${summary}（$DEFAULT_BRANCH 比 $LATEST_TAG 多 ${UNPUBLISHED:-?} 个提交）"
+}
+
 print_reasons() {
   say "⚠️ 不发布，挡住的原因（${#REASONS[@]} 条）："
   for reason in ${REASONS[@]+"${REASONS[@]}"}; do
     say "   - $reason"
   done
+  # What it would have released, when that can be computed: the reason a
+  # release is blocked may be all the reader wanted to know, the version is the
+  # rest of the answer.
+  if [ -n "$NEXT_VERSION" ]; then
+    compute_message
+    say "   会发布的版本：${NEXT_VERSION}（被挡住，没有打 tag）"
+    if [ -n "$MESSAGE" ]; then
+      say "   tag 说明：$MESSAGE"
+    fi
+  fi
 }
 
 print_notes() {
@@ -449,35 +520,87 @@ fi
 
 TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
 say "   自测 ${#TESTS[@]} 项（MAINTAINING「自测」；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
+# In a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own) codex-worker.sh
+# refuses to start a worker without WORKER_ALLOW_FLASH=1 (scripts/codex-worker.sh),
+# so the V1 level would fail wholesale and its dead-run case would TERM its own
+# process group: that one entry is skipped with a line saying so, and only that
+# one (MAINTAINING 第 66 条 (e)). Letting V1 run here with WORKER_ALLOW_FLASH=1
+# would loosen that guardrail — recorded there as 未执行的放宽项, not taken.
+FLASH_SESSION=false
+[ "${FLASH_ORCHESTRATOR:-}" = 1 ] && FLASH_SESSION=true
+# The claude-glm launcher exports DELEGATE_GUARD_DISABLE=1, with which
+# delegate-guard allows every write and its own test fails for that reason
+# alone (scripts/test-doctor.sh drops it the same way): off for the tests.
+run_test() { # log-file command... → the command's exit code, its output in the log
+  local log=$1 rc=0
+  shift
+  ( cd "$REPO_ROOT" && env -u DELEGATE_GUARD_DISABLE "$@" ) > "$log" 2>&1 || rc=$?
+  return "$rc"
+}
 test_index=0
 failed_test=
+failed_log=
+failed_rc=0
+failed_retry_shown=false
+SKIPPED_TESTS=()
 for cmd in "${TESTS[@]}"; do
   test_index=$((test_index + 1))
   log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").log
   rc=0
-  # The claude-glm launcher exports DELEGATE_GUARD_DISABLE=1, with which
-  # delegate-guard allows every write and its own test fails for that reason
-  # alone (scripts/test-doctor.sh drops it the same way): off for the tests.
   printf 'release.sh: 自测 %d/%d：%s\n' "$test_index" "${#TESTS[@]}" "$cmd" >&2
-  ( cd "$REPO_ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd ) > "$log" 2>&1 || rc=$?
+  if [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
+    SKIPPED_TESTS+=("$cmd")
+    say "   自测 ${test_index}/${#TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在这里不起 worker，V1 只会全败；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
+    continue
+  fi
+  run_test "$log" $cmd || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
+    # MAINTAINING 第 62 条: under load this suite's attach case flaps on four
+    # assertions and passes on a rerun. It alone is rerun once, as it stands;
+    # both results are printed and a second failure blocks like any other.
+    say "   自测 ${test_index}/${#TESTS[@]} 第一次失败（退出码 ${rc}）：${cmd}，输出末尾："
+    tail -n 15 "$log" | sed 's/^/      /'
+    say "   ${cmd} 是第 62 条记过抖动的套件，原样重跑一次"
+    retry_log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").retry.log
+    printf 'release.sh: 自测 %d/%d 重跑：%s\n' "$test_index" "${#TESTS[@]}" "$cmd" >&2
+    rc=0
+    run_test "$retry_log" $cmd || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      say "   重跑通过：${cmd}（退出码 0），输出末尾："
+    else
+      say "   重跑仍失败：${cmd}（退出码 ${rc}），输出末尾："
+    fi
+    tail -n 15 "$retry_log" | sed 's/^/      /'
+    log=$retry_log
+    failed_retry_shown=true
+  fi
   if [ "$rc" -ne 0 ]; then
     failed_test=$cmd
+    failed_log=$log
+    failed_rc=$rc
     break
   fi
 done
 if [ -n "$failed_test" ]; then
-  say "   自测失败：${failed_test}（退出码 ${rc}；完整输出见 ${log}），输出末尾："
-  tail -n 15 "$log" | sed 's/^/      /'
-  say "⚠️ 不发布，挡住的原因（1 条）："
-  say "   - 自测失败：${failed_test}（退出码 ${rc}）"
+  if [ "$failed_retry_shown" = true ]; then
+    say "   自测失败：${failed_test}（退出码 ${failed_rc}；两次运行的输出末尾见上，完整日志在 ${TEST_LOG_DIR}）"
+  else
+    say "   自测失败：${failed_test}（退出码 ${failed_rc}；完整输出见 ${failed_log}），输出末尾："
+    tail -n 15 "$failed_log" | sed 's/^/      /'
+  fi
+  block "自测失败：${failed_test}（退出码 ${failed_rc}）"
+  print_reasons
   print_notes
   exit 1
 fi
-say "   自测 ${#TESTS[@]} 项全部通过"
+if [ "${#SKIPPED_TESTS[@]}" -gt 0 ]; then
+  say "   自测 ${#TESTS[@]} 项：$(( ${#TESTS[@]} - ${#SKIPPED_TESTS[@]} )) 项全部通过，${#SKIPPED_TESTS[@]} 项在 flash 会话里跳过（$(join_by '；' "${SKIPPED_TESTS[@]}")）"
+else
+  say "   自测 ${#TESTS[@]} 项全部通过"
+fi
 
 # ----------------------------------------------------------------- tag
 
-RELEASE_SHA=$REMOTE_SHA
 # The self-tests take a while: make sure origin/<default branch> is still the
 # commit that was checked (and local still equals it) before tagging it.
 if ! git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1; then
@@ -500,34 +623,13 @@ if [ "${#REASONS[@]}" -gt 0 ]; then
   print_notes
   exit 1
 fi
-landed=()
-if [ -n "$LATEST_TAG" ]; then
-  while IFS= read -r n; do
-    [ -n "$n" ] || continue
-    landed+=("$n")
-  done <<EOF
-$(git -C "$REPO_ROOT" log --first-parent --format=%s "$LATEST_TAG..$RELEASE_SHA" 2>/dev/null |
-  sed -nE -e "s/^Merge branch 'spec-([0-9]+)'.*/\1/p" -e 's/^Merge spec #([0-9]+).*/\1/p' |
-  awk '!seen[$0]++')
-EOF
+compute_message
+if [ -z "$MESSAGE" ]; then
+  block 'tag 说明算不出来（版本号、上个 tag 或要打 tag 的提交缺了一项），没有发布'
+  print_reasons
+  print_notes
+  exit 1
 fi
-landed_parts=()
-for n in ${landed[@]+"${landed[@]}"}; do
-  title=$( (
-    cd "$REPO_ROOT" && gh api "repos/{owner}/{repo}/issues/$n" --jq .title
-  ) 2>/dev/null | tr '\t' ' ' | tr -d '\r\n' | sed 's/^ *//; s/ *$//' | cut -c1-80)
-  if [ -n "$title" ]; then
-    landed_parts+=("#$n $title")
-  else
-    landed_parts+=("#$n")
-  fi
-done
-if [ "${#landed_parts[@]}" -gt 0 ]; then
-  summary="规格 $(join_by '；' ${landed_parts[@]+"${landed_parts[@]}"}) 落地"
-else
-  summary='零散提交'
-fi
-MESSAGE="${NEXT_VERSION}：${summary}（$DEFAULT_BRANCH 比 $LATEST_TAG 多 $UNPUBLISHED 个提交）"
 say "   tag 说明：$MESSAGE"
 
 if [ "$DRY_RUN" = true ]; then

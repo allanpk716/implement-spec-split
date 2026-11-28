@@ -2,8 +2,10 @@
 # Isolated fake-gh tests for scripts/release.sh (票 #82): a temporary git
 # repository with an annotated tag and a local bare remote, a fake gh serving
 # the issues, and a stub in place of every self-test release.sh runs (it lists
-# them with --print-tests). Nothing touches the network. Scratch directories
-# are intentionally retained: this test never recursively deletes them.
+# them with --print-tests). FLASH_ORCHESTRATOR is pinned per run, so the result
+# does not depend on the kind of session running this test. Nothing touches the
+# network. Scratch directories are intentionally retained: this test never
+# recursively deletes them.
 
 set -u
 
@@ -297,7 +299,9 @@ make_issue() { # data-dir n key=value...
 # ------------------------------------------------------------------ fixtures
 # A self-test stub stands in for every command release.sh --print-tests names,
 # committed into the fixture so its working tree stays clean. RELEASE_STUB_FAIL
-# names the one that fails; RELEASE_STUB_LOG, when set, records each run.
+# names the one that fails; RELEASE_STUB_FAIL_ONCE the bash one that fails on
+# its first run only (RELEASE_STUB_ONCE_MARKER, a file, tells the runs apart);
+# RELEASE_STUB_LOG, when set, records each run.
 bash "$RELEASE" --print-tests > "$WORK/tests.txt"
 TEST_COUNT=$(wc -l < "$WORK/tests.txt" | tr -d ' ')
 
@@ -320,6 +324,11 @@ echo "stub: $path"
 if [ "\${RELEASE_STUB_FAIL:-}" = "$path" ]; then
   echo "stub: simulated failure in $path"
   echo "stub: second context line"
+  exit 1
+fi
+if [ "\${RELEASE_STUB_FAIL_ONCE:-}" = "$path" ] && [ -n "\${RELEASE_STUB_ONCE_MARKER:-}" ] && [ ! -e "\$RELEASE_STUB_ONCE_MARKER" ]; then
+  : > "\$RELEASE_STUB_ONCE_MARKER"
+  echo "stub: simulated first-run failure in $path"
   exit 1
 fi
 if [ "\${RELEASE_STUB_PUSH:-}" = "$path" ]; then
@@ -376,8 +385,11 @@ run_release() { # out stderr -- args...
       PATH="$BIN:$PATH" \
       DESIGN_SESSION_ROOT="$DESIGN_ROOT" \
       CR_GH_DATA="$GH_DATA" \
+      FLASH_ORCHESTRATOR="${FLASH_ORCHESTRATOR:-}" \
       RELEASE_STUB_LOG="${STUB_LOG:-}" \
       RELEASE_STUB_FAIL="${STUB_FAIL:-}" \
+      RELEASE_STUB_FAIL_ONCE="${STUB_FAIL_ONCE:-}" \
+      RELEASE_STUB_ONCE_MARKER="${STUB_ONCE_MARKER:-}" \
       RELEASE_STUB_PUSH="${STUB_PUSH:-}" \
         bash "$RELEASE" "$@"
   ) > "$out" 2> "$err"
@@ -468,10 +480,13 @@ expect_has '（已有挡住的原因，自测没有跑）' 'an already blocked r
 expect_tag_absent "$CLONE" v0.4.1 'no tag for an open Spec'
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an open Spec'
 
-# Scenario 2b: --dry-run with the same blocker reports it and tags nothing.
+# Scenario 2b: --dry-run with the same blocker reports it — and the version
+# and tag message it computed all the same (review r2, 取舍 6) — and tags nothing.
 run_release "$WORK/s2b.out" "$WORK/s2b.err" "$CLONE" --dry-run
 expect_exit 1 'a blocked dry-run exits 1'
 expect_has '开放的规格（1 个）：#19 规格② hub 路由（claim：free）' 'a blocked dry-run names the reason' "$WORK/s2b.out"
+expect_has '会发布的版本：v0.4.1（被挡住，没有打 tag）' 'a blocked dry-run names the version it computed' "$WORK/s2b.out"
+expect_has 'tag 说明：v0.4.1：零散提交（main 比 v0.4.0 多 1 个提交）' 'a blocked dry-run names the tag message' "$WORK/s2b.out"
 expect_tag_absent "$CLONE" v0.4.1 'a blocked dry-run tags nothing'
 
 # Scenario 3: a loose ready-for-agent ticket blocks.
@@ -502,6 +517,46 @@ run_release "$WORK/s3b.out" "$WORK/s3b.err" "$CLONE"
 expect_exit 0 'a pending ticket beside ready-for-agent does not block'
 expect_has '#60 补 README 的安装步骤（needs-triage,ready-for-agent）' 'the pending ticket is listed' "$WORK/s3b.out"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through past a pending ticket'
+
+# Scenario 3c: ready-for-agent beside needs-info or wontfix is a pending ticket
+# (#86) and an unlabelled ticket is pending too — none blocks, all three are
+# listed (review r2, 取舍 4: the other two hold labels and no label at all).
+GH_C3=$WORK/gh-c3
+mkdir -p "$GH_C3"
+cp "$GH_C"/issue-19.env "$GH_C"/issue-28.env "$GH_C"/issue-29.env "$GH_C3/"
+make_issue "$GH_C3" 61 STATE=open TITLE='补安装文档' LABELS=ready-for-agent,needs-info
+make_issue "$GH_C3" 62 STATE=open TITLE='旧的安装截图' LABELS=ready-for-agent,wontfix
+make_issue "$GH_C3" 63 STATE=open TITLE='没打标签的票'
+make_repo c3
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_C3
+run_release "$WORK/s3c.out" "$WORK/s3c.err" "$CLONE"
+expect_exit 0 'needs-info, wontfix and unlabelled tickets do not block'
+expect_has '#61 补安装文档（needs-info,ready-for-agent）' 'the needs-info ticket is listed' "$WORK/s3c.out"
+expect_has '#62 旧的安装截图（ready-for-agent,wontfix）' 'the wontfix ticket is listed' "$WORK/s3c.out"
+expect_has '#63 没打标签的票（无标签，待分诊）' 'the unlabelled ticket is listed' "$WORK/s3c.out"
+expect_not_has '开放的 ready-for-agent 票' 'none of the three is named as blocking' "$WORK/s3c.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through past three pending tickets'
+
+# Scenario 3d: the gate stays the literal one (review r2, 取舍 4). A
+# ready-for-agent ticket left under a closed Spec and a map's ready-for-agent
+# ticket are open work that completion-report.sh leaves out of its 散票 — so
+# the Supervisor's trigger fires — and both block here, named: a person clears
+# them and the next run goes through. They are not Specs, so no 开放的规格.
+GH_C4=$WORK/gh-c4
+mkdir -p "$GH_C4"
+cp "$GH_C"/issue-19.env "$GH_C"/issue-28.env "$GH_C4/"
+make_issue "$GH_C4" 29 STATE=open TITLE='hub 路由 票2' LABELS=ready-for-agent
+make_issue "$GH_C4" 50 STATE=open TITLE='地图：安装流程' LABELS=wayfinder:map
+make_issue "$GH_C4" 61 STATE=open TITLE='画安装流程图' LABELS=ready-for-agent BODY='地图：#50'
+make_repo c4
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_C4
+run_release "$WORK/s3d.out" "$WORK/s3d.err" "$CLONE"
+expect_exit 1 'a leftover ticket under a closed Spec and a map ticket block'
+expect_has '开放的 ready-for-agent 票（2 个）：#29 hub 路由 票2；#61 画安装流程图' 'both are named as blocking' "$WORK/s3d.out"
+expect_not_has '开放的规格' 'the closed Spec itself does not count as open' "$WORK/s3d.out"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed past a leftover or a map ticket'
 
 # Scenario 4: an active claim (an unexpired handoff reservation) on a closed
 # Spec still counts as unfinished — the #81 reading through claim.sh status.
@@ -545,15 +600,21 @@ expect_exit 1 'a local main ahead of origin blocks the release'
 expect_has '本地 main 比 origin/main 多 1 个没推送的提交' 'being ahead is named' "$WORK/s6b.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag while ahead'
 
-# Scenario 7: a failing self-test blocks and its tail is shown.
+# Scenario 7: a failing self-test blocks and its tail is shown; only
+# test-design-session.sh is ever rerun (scenario 16), so this one ran once.
 make_repo g
 post_commits "$CLONE" 'post one'
 STUB_FAIL=scripts/test-board.sh
+STUB_LOG=$WORK/stub-g.log
+: > "$STUB_LOG"
 run_release "$WORK/s7.out" "$WORK/s7.err" "$CLONE"
 expect_exit 1 'a failing self-test blocks the release'
 expect_has '自测失败：bash scripts/test-board.sh（退出码 1' 'the failing test is named' "$WORK/s7.out"
 expect_has 'stub: simulated failure in scripts/test-board.sh' "the failing test's output is shown" "$WORK/s7.out"
 expect_has '自测失败：bash scripts/test-board.sh（退出码 1）' 'the failure is a blocking reason' "$WORK/s7.out"
+expect_not_has '重跑' 'a suite other than the flaky one is not rerun' "$WORK/s7.out"
+expect_count 8 'the failing suite ran once and nothing after it ran' "$STUB_LOG"
+expect_has '会发布的版本：v0.4.1' 'a self-test failure still reports the version it computed' "$WORK/s7.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag after a failing self-test'
 STUB_FAIL=
 
@@ -633,13 +694,92 @@ expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after origin moved'
 STUB_PUSH=
 expect_has '自测 8/32：bash scripts/test-board.sh' 'test progress goes to stderr' "$WORK/s14.err"
 
+# Scenario 15: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
+# the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
+# to start a worker there, V1 would fail wholesale — and the other entries run
+# in their order; the release goes through (review r2, 取舍 1 = B).
+make_repo o
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=$WORK/stub-o.log
+: > "$STUB_LOG"
+FLASH_ORCHESTRATOR=1
+run_release "$WORK/s15.out" "$WORK/s15.err" "$CLONE"
+FLASH_ORCHESTRATOR=
+expect_exit 0 'a flash session releases past the skipped V1 entry'
+expect_not_has 'scripts/selftest-codex.sh' 'the V1 entry did not run in a flash session' "$STUB_LOG"
+expect_count "$((TEST_COUNT - 1))" 'every other self-test ran in a flash session' "$STUB_LOG"
+grep -v '^scripts/selftest-codex.sh$' "$WORK/expected-order.txt" > "$WORK/expected-order-flash.txt"
+if cmp -s "$WORK/expected-order-flash.txt" "$STUB_LOG"; then
+  record PASS 'the other self-tests kept their order in a flash session'
+else
+  record FAIL 'the other self-tests kept their order in a flash session' "log $STUB_LOG vs $WORK/expected-order-flash.txt"
+fi
+expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s15.out"
+expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s15.out"
+expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s15.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
+
+# Scenario 16: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
+# records — and is rerun once as it stands; the rerun passes, both results are
+# shown and the release goes through (review r2, 取舍 2 = ii).
+make_repo p
+post_commits "$CLONE" 'post one'
+STUB_LOG=$WORK/stub-p.log
+: > "$STUB_LOG"
+STUB_FAIL_ONCE=scripts/test-design-session.sh
+STUB_ONCE_MARKER=$WORK/once-p.marker
+run_release "$WORK/s16.out" "$WORK/s16.err" "$CLONE"
+STUB_FAIL_ONCE=
+expect_exit 0 'a flaky suite that passes on its rerun does not block'
+expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s16.out"
+expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s16.out"
+expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s16.out"
+expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s16.out"
+expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s16.out"
+expect_count "$((TEST_COUNT + 1))" 'the flaky suite ran twice, every other entry once' "$STUB_LOG"
+expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s16.out"
+expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s16.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
+
+# Scenario 17: the same suite fails twice → blocked like any other failure,
+# both results shown, nothing after it run.
+make_repo q
+post_commits "$CLONE" 'post one'
+STUB_LOG=$WORK/stub-q.log
+: > "$STUB_LOG"
+STUB_FAIL=scripts/test-design-session.sh
+run_release "$WORK/s17.out" "$WORK/s17.err" "$CLONE"
+STUB_FAIL=
+expect_exit 1 'a flaky suite that fails twice blocks the release'
+expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s17.out"
+expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s17.out"
+expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s17.out"
+expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s17.out"
+expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
+expect_has '自测 18/32 重跑：bash scripts/test-design-session.sh' 'the rerun is announced on stderr' "$WORK/s17.err"
+
 # ---------------------------------------------------------------- --print-tests
+# The list is MAINTAINING「自测」's, in that section's order (第 66 条 (e) names
+# the section as the source; review r2, 取舍 5): every bullet's first command,
+# entry by entry. The codex self-test's bullet names the script with its
+# options — release.sh runs it at V1; the manual L3 bullet names no command.
 bash "$RELEASE" --print-tests > "$WORK/print.out"
 RUN_EXIT=$?
 expect_exit 0 '--print-tests exits zero'
 expect_count "$TEST_COUNT" '--print-tests lists every self-test' "$WORK/print.out"
 expect_has 'bash scripts/selftest-codex.sh --only V1' 'the codex self-test runs at V1 only' "$WORK/print.out"
 expect_not_has 'test-run-state.sh' '--print-tests mirrors the 自测 list, nothing more' "$WORK/print.out"
+awk '/^## 自测$/ { inside = 1; next } /^## / { inside = 0 } inside && /^- \*\*/ { print }' "$ROOT/MAINTAINING.md" |
+  sed -nE 's/^- \*\*[^*]*\*\*：`([^`]*)`.*/\1/p' |
+  sed -e 's|^scripts/selftest-codex.sh.*|bash scripts/selftest-codex.sh --only V1|' > "$WORK/maintaining-order.txt"
+if cmp -s "$WORK/maintaining-order.txt" "$WORK/print.out"; then
+  record PASS '--print-tests lists the 自测 commands in that section'"'"'s order'
+else
+  record FAIL '--print-tests lists the 自测 commands in that section'"'"'s order' \
+    "diff (MAINTAINING vs --print-tests): $(diff "$WORK/maintaining-order.txt" "$WORK/print.out" | head -n 6 | tr '\n' '|')"
+fi
 
 # ---------------------------------------------------------------- usage errors
 run_release "$WORK/u1.out" "$WORK/u1.err" "$CLONE" --bogus
