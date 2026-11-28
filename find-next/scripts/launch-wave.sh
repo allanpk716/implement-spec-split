@@ -52,9 +52,11 @@
 # creates none and keeps the recorded one: the keeper asks for a Spec every few
 # minutes, and must not leave empty Runs behind). The Run exists to dispatch
 # the Spec sessions and to take the wave over; each session creates its own Run
-# for its ticket workers, and no Spec session reports into the wave's Run --
-# whether a Spec is done is read from `pipeline-status.sh` and the keeper. Run
-# creation and dispatch run in this process, so
+# for its ticket workers, and a Spec session reports into the wave's Run only
+# its own `worker_done` when it ends (Orca's worker preamble requires one of
+# every session it dispatches; it is sent before close-self.sh, ticket #95) --
+# whether a Spec is done is still read from `pipeline-status.sh` and the
+# keeper. Run creation and dispatch run in this process, so
 # Orca binds the Run to the terminal this script runs in. Not verified: a
 # caller without a terminal identity (keeper under launchd) being accepted as
 # that Run's coordinator (规格 #26, probe 4 of #39); an Orca that refuses shows
@@ -107,8 +109,9 @@ resumed Spec keeps its worktree), then `worker-start --run <wave Run>
 --worktree path:<it> --agent openclaude --spec-file <spec>` starts the session
 there. The agent slot is the route table's 编排 route (locked to flash). Each
 --apply creates one Orca Run for the wave, prints it and records it in the
-launch state; the Spec sessions are dispatched from it (none reports into it),
-and a new terminal takes the wave over with `orca orchestration run-use --id <run>`.
+launch state; the Spec sessions are dispatched from it (each reports only its
+own `worker_done` when it ends, ticket #95), and a new terminal takes the wave
+over with `orca orchestration run-use --id <run>`.
 A session is reported 已启动 only once its claim record carries a pid, since
 the Handoff reservation is written before the session starts. ISS_CLAIM_WAIT
 (seconds, default 900) bounds that wait per Spec and ISS_CLAIM_POLL (seconds,
