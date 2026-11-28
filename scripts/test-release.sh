@@ -8,6 +8,9 @@
 # recursively deletes them.
 
 set -u
+# A flash session's FLASH_ORCHESTRATOR=1 must not decide every scenario: the
+# inherited flag is dropped here, and only scenario 15 sets it again.
+unset FLASH_ORCHESTRATOR
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RELEASE=$ROOT/scripts/release.sh
