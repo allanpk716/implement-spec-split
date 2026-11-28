@@ -750,7 +750,7 @@ expect_exit 64 '--attempt 0 exits 64'
 
 # --- the lean start: on by default, ISS_DISPATCH_BARE is the opt-out -----------------
 
-# The default rules file is templates/lean-rules.md (#39's to settle): whether
+# The default rules file is templates/lean-rules.md (landed by #39): whether
 # or not it is there, that is the path the sidecar talks about.
 fresh_case
 ISS_DISPATCH_LEAN_RULES=
