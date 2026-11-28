@@ -518,6 +518,9 @@ expect_file_has 'run_test_design' 'attach waits on the saved Run id' "$CHECK_LOG
 expect_same_file "$WORK/expected-attach-topic.md" 'attach does not rewrite topic.md' \
   "$ATTACH_RUN/topic.md"
 expect_file_without '本次讨论路由' 'attach reads no route' "$RUN_STDERR"
+# --attach never builds the prompt, so it never needs the upstream SKILL.md
+# paths; a later edit that reads one there must not die of set -u.
+expect_file_without 'unbound variable' 'attach mode never meets an unbound variable' "$RUN_STDERR"
 unset DESIGN_TEST_REPORT_PATH
 
 ATTACH_EXISTING_RUN=$WORK/attach-existing-run
@@ -1374,6 +1377,26 @@ if grep -Fq 'ISS_JUDGMENT_MODEL_FILE' "$ROOT/scripts/design-session.sh" ||
   record FAIL 'design-session.sh no longer reads the old judgment-model switch'
 else
   record PASS 'design-session.sh no longer reads the old judgment-model switch'
+fi
+# The upstream SKILL.md paths the prompt names (TO_SPEC_FILE, TO_TICKETS_FILE,
+# WAYFINDER_FILE) are declared empty before the first launch block and resolved
+# inside it, so set -u cannot meet one of them unset should a later edit read it
+# outside launch (#88 brought them in; the prompt that names them is built
+# under launch only).
+LAUNCH_BLOCK_LINE=$(grep -n '^if \[ "\$MODE" = launch \]; then$' "$SCRIPT" | head -n 1 | cut -d: -f1)
+UPSTREAM_DECLARED_BEFORE_LAUNCH=1
+for upstream_name in TO_SPEC_FILE TO_TICKETS_FILE WAYFINDER_FILE; do
+  UPSTREAM_DECLARED_LINE=$(grep -n "^${upstream_name}=\$" "$SCRIPT" | head -n 1 | cut -d: -f1)
+  if [ -z "$UPSTREAM_DECLARED_LINE" ] || [ -z "$LAUNCH_BLOCK_LINE" ] ||
+     [ "$UPSTREAM_DECLARED_LINE" -ge "$LAUNCH_BLOCK_LINE" ]; then
+    UPSTREAM_DECLARED_BEFORE_LAUNCH=0
+  fi
+done
+if [ "$UPSTREAM_DECLARED_BEFORE_LAUNCH" -eq 1 ]; then
+  record PASS 'design-session.sh declares the upstream SKILL.md paths before the launch block'
+else
+  record FAIL 'design-session.sh declares the upstream SKILL.md paths before the launch block' \
+    "TO_SPEC_FILE / TO_TICKETS_FILE / WAYFINDER_FILE not all declared empty before line ${LAUNCH_BLOCK_LINE:-?}"
 fi
 
 if [ "$FAILED" -gt 0 ]; then

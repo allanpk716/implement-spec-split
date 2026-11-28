@@ -238,6 +238,14 @@ upstream_skill_file() { # <skill name>
   return 1
 }
 
+# The installed SKILL.md paths the launch prompt has the session Read, resolved
+# under launch below (a missing one is a usage error there). Declared here,
+# before the mode branches, so that set -u never meets one of them unset
+# whatever mode the script runs in: --attach builds no prompt and reads none.
+TO_SPEC_FILE=
+TO_TICKETS_FILE=
+WAYFINDER_FILE=
+
 if [ "$MODE" = launch ]; then
   # Read once per launch: the design route. A route that cannot be read is a
   # usage error: the table is the only source of the launcher and the model, so
@@ -282,7 +290,6 @@ if [ "$MODE" = launch ]; then
     die 64 "the to-spec skill is not installed: no SKILL.md for it under $CLAUDE_DIR (install the mattpocock-skills plugin with /plugin, then start the session again)"
   TO_TICKETS_FILE=$(upstream_skill_file to-tickets) ||
     die 64 "the to-tickets skill is not installed: no SKILL.md for it under $CLAUDE_DIR (install the mattpocock-skills plugin with /plugin, then start the session again)"
-  WAYFINDER_FILE=
   if [ "$KIND" = map ]; then
     WAYFINDER_FILE=$(upstream_skill_file wayfinder) ||
       die 64 "the wayfinder skill is not installed: no SKILL.md for it under $CLAUDE_DIR (install the mattpocock-skills plugin with /plugin, then start the session again)"

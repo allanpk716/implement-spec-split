@@ -155,6 +155,15 @@
 # hand-copied running total that has to be recounted by hand at every merge
 # and drifts unnoticed; this script never reads MAINTAINING, so a stale number
 # there could not turn a test red.
+# So are 票 #89 and 票 #90: find-next's SKILL.md names its scripts by their
+# installed paths (`~/.claude/skills/find-next/scripts/…`), never as the
+# `<本技能目录>/scripts` placeholder a Lean start worker cannot expand, and
+# its step 1.2 stops on a non-zero run-state.sh exit, 127 included; a `<...>`
+# placeholder left in a Brief stops the work — the worker's rule is in the
+# section every find-next Brief template shares and in the root Brief
+# templates, the main session's side (every placeholder replaced before the
+# dispatch) is find-next's Brief 卫生 paragraph, and GLOSSARY's Brief entry
+# names the rule next to the two process rules.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1416,6 +1425,47 @@ for template in templates/brief-implement.md templates/brief-investigate.md temp
   fi
 done
 unset ROOT_SECTION_LEFT_OUT
+
+# --- the placeholder rule and the installed script paths (票 #89, 票 #90) ----------
+
+# A Lean start worker knows only its Brief, so a `<运行目录>` / `<仓库>` /
+# `<Spec Run root>` placeholder left in it is a path it cannot resolve: one
+# such worker guessed, and wrote what belonged in the run directory into the
+# worktree (票 #90). The rule has two sides. The worker's side sits in the
+# section every find-next Brief template shares, next to the two process
+# rules: the placeholders must have been replaced by the main session with
+# exact absolute paths, and a `<...>` still there stops the work — reported,
+# never guessed at. The main session's side is find-next's SKILL.md, in its
+# Brief 卫生 paragraph: every placeholder is replaced before the dispatch,
+# none left. GLOSSARY's Brief entry names the rule where it describes that
+# section, as it names the two process rules (the precedent of 票 #80).
+# 票 #89 is the other half: the same SKILL.md used to write its own scripts
+# as `<本技能目录>/scripts/…`, a placeholder in the very text that forbids
+# placeholders, which a Lean start worker following it could not expand. The
+# script paths are now the literal installed paths (seven lines; three are
+# pinned here), and step 1.2 stops on any non-zero run-state.sh exit, 127
+# included, instead of going on to step 3.
+PLACEHOLDER_RULE_COMMON='- Brief 里 `<运行目录>`、`<仓库>`、`<Spec Run root>` 这类 `<...>` 形式的占位符，必须已被主会话替换成确切的绝对路径才生效'
+PLACEHOLDER_STOP_COMMON='发现还是 `<...>` 的占位符，立即停下，在报告里写明哪个占位符没替换、因此做不了哪一步，交回调用方，不要按猜测的路径行事'
+has "${PLACEHOLDER_RULE_COMMON}" \
+  'Ticket Brief template states the placeholder rule in the section they share' "$BRIEF_FIND_NEXT"
+in_every_template 'the placeholder rule' "${PLACEHOLDER_RULE_COMMON}" "${PLACEHOLDER_STOP_COMMON}"
+has "${PLACEHOLDER_RULE_COMMON}" \
+  'root Brief template states the placeholder rule in its 环境约束 section' "$BRIEF_ROOT_TEMPLATE"
+has '派发前再把 Brief 里 `<运行目录>`、`<仓库>`、`<Spec Run root>` 这类 `<...>` 占位符全部替换成确切的绝对路径（`<运行目录>` 写第 1.2 步建的那个目录，报告路径以派发前言给的为准），一处不留' \
+  'find-next SKILL.md has its main session replace every Brief placeholder before the dispatch' "$FIND_NEXT"
+has 'the foreground-test rule, in its general form, and the No inline script rule, and, since 票 #90, the placeholder rule — a `<...>` placeholder a Brief still holds stops the work' \
+  'GLOSSARY Brief entry names the placeholder rule among what the shared section states' "$GLOSSARY"
+has 'python3 -I ~/.claude/skills/find-next/scripts/scan.py --tracker <仓库>/tracker' \
+  'find-next SKILL.md names scan.py by its installed path in the local-tracker scan' "$FIND_NEXT"
+has '下文 `run-state.sh` 指 `~/.claude/skills/find-next/scripts/run-state.sh`（字面路径，不是待替换的占位符；技能经 install.sh 装在这个位置）' \
+  'find-next SKILL.md defines run-state.sh by its installed path and says it is no placeholder' "$FIND_NEXT"
+has '~/.claude/skills/find-next/scripts/launch-wave.sh --repo <owner/name> [--workers N] [--specs K] [--apart 224:239 …] [--no-auto-land]' \
+  'find-next SKILL.md names launch-wave.sh by its installed path in step 10' "$FIND_NEXT"
+without '<本技能目录>/scripts' \
+  'find-next SKILL.md no longer writes its scripts under the <本技能目录>/scripts placeholder' "$FIND_NEXT"
+has '**`run-state.sh` 退出码非 0 就停**，不跳过它往下走：127 是命令不存在（脚本路径写错，或技能没装到 `~/.claude/skills/find-next/`）' \
+  'find-next SKILL.md step 1.2 stops on a non-zero run-state.sh exit, 127 included' "$FIND_NEXT"
 
 # --- hooks README ----------------------------------------------------------------
 
