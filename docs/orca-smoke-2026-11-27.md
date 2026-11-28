@@ -1507,7 +1507,7 @@ Date: 2026-11-28
 
 ### 8. 探针：没有 Orca 终端身份的进程
 
-模拟 launchd 下的 keeper（`com.allan.spec-keeper`：plist 只给 `PATH`，没有控制终端）：一个小运行器 fork 之后 `setsid()`，标准流接到文件，工作目录 `/`，环境只有 HOME、USER、LOGNAME、SHELL、TMPDIR 和 plist 里那条 PATH，没有任何 `ORCA_*` 变量（`<证据目录>/tools/no-identity.py`；切到 `/` 这一步是 P2 之前加的，身份对照 C 和 P1 跑的时候继承的是调用方的工作目录）。先确认这种进程确实没有身份：
+模拟 launchd 下的 keeper（`<场地 keeper 标签>`：plist 只给 `PATH`，没有控制终端）：一个小运行器 fork 之后 `setsid()`，标准流接到文件，工作目录 `/`，环境只有 HOME、USER、LOGNAME、SHELL、TMPDIR 和 plist 里那条 PATH，没有任何 `ORCA_*` 变量（`<证据目录>/tools/no-identity.py`；切到 `/` 这一步是 P2 之前加的，身份对照 C 和 P1 跑的时候继承的是调用方的工作目录）。先确认这种进程确实没有身份：
 
 ```text
 A 本终端、完整环境      run-current → {"ok":true,"result":{"runId":null}}
@@ -2000,7 +2000,7 @@ gh issue comment 15 --body-file <落地报告>                                  
 orca orchestration send --from term_0246368c-… --type worker_done … --task-id task_032ebf3aa492 --dispatch-id ctx_156b43e616df --outcome succeeded   # msg_4c0c44870c4e
 …/close-self.sh --run-dir <Spec Run root> --remove-worktree …/spec-15                                 # 终端随之关闭
 # 我这边：
-git -C ~/orca/iss-e2e-test rm -q .claude/settings.json && git commit … && git push origin main          # 3060de5，去掉会话级 env 夹具
+git -C ~/orca/iss-e2e-test rm -q .claude/settings.json && git commit … && git push origin main          # 3060de5，去掉会话级 env 夹具（作废序列，不可照抄：rm 与 && 链在一起违反实现角色「rm 单独一条」；「命令可照抄复现」不含作废序列）
 orca terminal close --terminal term_caa6c9ea-… --json                                                  # coord2
 git -C /Users/allan716/orca/implement-spec-split worktree remove <…>/smoke/iss-clone                   # 技能 clone
 ```
@@ -2032,7 +2032,7 @@ gh issue list --state open：无；#15 CLOSED（1 条评论：落地报告）、
 - **项目级 `.claude/skills/` 软链在这条路径上没有用**（第一轮）；项目级 `.claude/settings.json` 的 `env` 有用（第二轮）。
 - **`run.json` 的 `wave` 是 null**：会话读真实 launch state 目录找 wave（「无本仓库 launch 状态（非 find-next 启动），wave 记 1」），隔离目录里的状态它没看——`ISS_LAUNCH_STATE_DIR` 只传给了它的 Bash 子进程，`run-phase.sh` 调用时它没传 `--wave`。下次要 wave 字段正确，隔离得换法子（或者不隔离、事后删真实目录里的文件）。
 - **Orca 每建一个工作区自带一个「Terminal 1」shell**，随工作区一起删。
-- **实现者自己踩的两处**：开场用 `claude-flash -p` 做技能优先级探针（在 Orca 终端之外起 `claude` 进程，违反「不起另一个 claude 进程」；且本会话是 Claude Code 子会话，`CLAUDE_CODE_CHILD_SESSION=1` 让子进程进 reduced mode、不加载任何技能，探针结果不可信，已作废）；清自己的探针临时目录用了一次 `rm -rf /tmp/prec-test.*`（字面路径、无提示，但违反「不递归删除」）。两处都不影响被测系统。
+- **实现者自己踩的两处**：开场用 `claude-flash -p` 做技能优先级探针（在 Orca 终端之外起 `claude` 进程，违反「不起另一个 claude 进程」；且本会话是 Claude Code 子会话，`CLAUDE_CODE_CHILD_SESSION=1` 让子进程进 reduced mode、不加载任何技能，探针结果不可信，已作废）；清自己的探针临时目录用了一次 `rm -rf /tmp/prec-test.*`（字面路径、无提示，但违反「不递归删除」）。两处都不影响被测系统；这两条命令是作废序列、不可照抄——`claude-flash -p` 违反实现角色的「不再转派」，`rm -rf` 违反「rm 单独一条、不递归」——「命令可照抄复现」只对非作废序列成立。
 
 ### 清理
 
@@ -2043,7 +2043,7 @@ orca worktree rm --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/sp
 git -C ~/orca/iss-e2e-test worktree remove …/spec-999; git -C ~/orca/iss-e2e-test branch -d spec-999               # 停车模拟的假规格
 rm <假 Spec Run root>/run.json; rmdir <假 Spec Run root>/briefs; rmdir <假 Spec Run root>                           # 三条分开，字面路径
 orca terminal close --terminal term_39ec42c4-… --tab --json                      # 子代理探针
-git -C ~/orca/iss-e2e-test rm -q .claude/settings.json && git commit -m "test: remove …" && git push origin main   # 3060de5
+git -C ~/orca/iss-e2e-test rm -q .claude/settings.json && git commit -m "test: remove …" && git push origin main   # 3060de5（作废序列，不可照抄：rm 与 && 链在一起违反实现角色「rm 单独一条」；「命令可照抄复现」不含作废序列）
 orca terminal close --terminal term_caa6c9ea-… --json                            # coord2，ptyKilled true
 git -C /Users/allan716/orca/implement-spec-split worktree remove <…>/smoke/iss-clone                        # 技能 clone
 ```
