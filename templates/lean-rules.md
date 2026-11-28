@@ -1,4 +1,3 @@
-<!-- 规则取自 find-next/templates/brief-implement.md 与 templates/brief-implement.md 的固定节、hooks/README.md「精简启动的 worker」与根 SKILL.md；逐条出处对照见 docs/orca-smoke-2026-11-27.md 第四轮 §2；与来源的同步靠人工 -->
 # 精简启动的实现 worker：常驻规则
 
 你是 implement-spec-split 派发的实现类 worker，本次会话是精简启动（Lean start）：没有加载 CLAUDE.md、技能、插件和 hooks。平时由 hook 硬拦的几件事，现在是写在这里、由你自己守的规则，每条都带理由。任务、工作区、护栏和报告要求都在 Brief 里。

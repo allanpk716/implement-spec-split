@@ -1270,11 +1270,11 @@ worktree: path=/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-default  bra
 
 ### 2. 精简规则初稿
 
-文件 `templates/lean-rules.md`（提交 `348c0a3`，25 行 1,508 字符，sha256 `3524c159…`），派发模块的默认规则文件（`ISS_DISPATCH_LEAN_RULES`）。内容取自现有文本，每条先给要做的（粗体），再给禁令，再给理由；按概念分五节。它覆盖的规则与出处：
+文件 `templates/lean-rules.md`（冒烟当时是提交 `348c0a3` 的版本，25 行 1,508 字符，sha256 `3524c159…`；现行 25 行 1,451 字符，sha256 `41b611f2…`——其后两次修订见 MAINTAINING 第 63 条），派发模块的默认规则文件（`ISS_DISPATCH_LEAN_RULES`）。内容取自现有文本，每条先给要做的（粗体），再给禁令，再给理由；按概念分五节。下表就是它覆盖的规则与逐条出处对照；规则文件与来源的同步靠人工（出处的头注已从文件里删掉——它逐字进 `--append-system-prompt-file` 的系统提示词，是维护者元数据不是 worker 规则）：
 
 | 文件里的规则 | 出处 |
 |---|---|
-| 问题写进报告交回调用方；不用 `AskUserQuestion`，不以问话结束回合；问协调者用 `orca orchestration ask` | `hooks/README.md`「unattended-ask-guard hook」「unattended-stop-guard hook」；票 Brief 要求第 6 条 |
+| 问题写进报告交回调用方；不用 `AskUserQuestion`，不以问话结束回合；~~问协调者用 `orca orchestration ask`~~（已删，c4b18bb：自拟规则，不在取材来源里） | `hooks/README.md`「unattended-ask-guard hook」「unattended-stop-guard hook」；票 Brief 要求第 6 条 |
 | 源码写 hook 拦住时停下、在报告里说明、不绕过 | `find-next/templates/brief-implement.md` 要求第 4 条 |
 | 工作自己做完，不再转派（不跑 `codex-worker.sh`、裸 `codex exec`、`worker-start`；保留冒烟票例外） | `hooks/README.md`「裸调 codex exec 拦截」「subagent-guard hook」「精简启动的 worker」；根 `SKILL.md`「Implementing roles do not re-delegate」 |
 | 测试与验证在前台跑完再写报告、再发 `worker_done` | 票 Brief 要求第 3 条；根 `SKILL.md` 第 5 步的 `3` |
@@ -1638,7 +1638,7 @@ ctx_61bbdc3bf160  succeeded  retained   ← 同上
 
 > 日期：2026-11-28 · 主机：mini6（local）· Orca 1.4.274 · Claude Code v2.1.332 · 票 #50（经规格 #58 派发；规格 #26 User Stories 3–4 / 9 / 17 / 21、Implementation Decisions「接管」、Testing Decisions「真实冒烟」）
 > 被测的是规格会话的入口与全流程：`find-next/scripts/launch-wave.sh --repo allanpk716/iss-e2e-test --apply` 经 Orca 的 openclaude 槽位（`/opt/homebrew/bin/openclaude` → `claude-flash`）起 `/implement-spec-split 15 --auto-land --parallel 1`，会话按 SKILL.md 走完探索、两张票的派发与合并、会话内审查、落地、关票、下一波、close-self。场地 `allanpk716/iss-e2e-test`（本地 `~/orca/iss-e2e-test`，起始 `main` @ `cc6c51e`，68 个测试）。证据目录 `~/.cache/implement-spec-split/runs/implement-spec-split-58-20261128-2105/implement-50/evidence/`：每步的命令回执、sidecar 副本、屏幕、transcript 摘录、Spec Run root 整份副本（`08-landing/SpecRunRoot-…`）。
-> 被测技能的版本：主 checkout `main` @ `3e9ce8e` 与 `spec-58` @ `8bd5730` 之间，`SKILL.md`、`scripts/`、`find-next/`、`templates/` 只有 `templates/lean-rules.md` 一个文件不同（`git diff --stat 3e9ce8e spec-58`）。规格会话加载的是**已安装**的那份（`~/.claude/skills/implement-spec-split` → 主 checkout，见第 1 节），其派发模块经会话级环境变量 `ISS_DISPATCH_LEAN_RULES` 指到 `spec-58` 分支 clone 的 `templates/lean-rules.md`（sha256 `3524c159…`），票 worker 因此是精简启动。未改 Orca 设置、`~/.claude/settings.json`、hooks、`~/ops`、主 checkout 的安装；路由表改过一次、26 秒后还原，清理后与起始副本逐字节一致；`~/.cache/implement-spec-split/launch/` 真实目录全程没有本仓库的条目（`ISS_LAUNCH_STATE_DIR` 隔离，第 3 节）。全局 git 身份不存在（`git config --global` 无 `user.*`），场地仓库设了仓库级 `user.name` / `user.email`（沿用它既有提交的 `<场地 git 身份>`），留着。
+> 被测技能的版本：主 checkout `main` @ `3e9ce8e` 与 `spec-58` @ `8bd5730` 之间，`SKILL.md`、`scripts/`、`find-next/`、`templates/` 只有 `templates/lean-rules.md` 一个文件不同（`git diff --stat 3e9ce8e spec-58`）。规格会话加载的是**已安装**的那份（`~/.claude/skills/implement-spec-split` → 主 checkout，见第 1 节），其派发模块经会话级环境变量 `ISS_DISPATCH_LEAN_RULES` 指到 `spec-58` 分支 clone 的 `templates/lean-rules.md`（冒烟当时 sha256 `3524c159…`；该文件其后经 r1、r2 两次修订，现行 25 行 1,451 字符、sha256 `41b611f2…`，见 MAINTAINING 第 63 条），票 worker 因此是精简启动。未改 Orca 设置、`~/.claude/settings.json`、hooks、`~/ops`、主 checkout 的安装；路由表改过一次、26 秒后还原，清理后与起始副本逐字节一致；`~/.cache/implement-spec-split/launch/` 真实目录全程没有本仓库的条目（`ISS_LAUNCH_STATE_DIR` 隔离，第 3 节）。全局 git 身份不存在（`git config --global` 无 `user.*`），场地仓库设了仓库级 `user.name` / `user.email`（沿用它既有提交的 `<场地 git 身份>`），留着。
 
 ### 0. 结论
 
