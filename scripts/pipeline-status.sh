@@ -21,9 +21,16 @@ tracker documentation instead.
                          listed as orphan claims; without Orca they are left unchecked.
                          Hygiene reports `人工票待做：#n` for a Spec whose open execution
                          tickets are all `ready-for-human`; such tickets are never dispatched.
+                         It reports `待定票待分诊：#n` for a Spec whose open execution tickets
+                         all wait for a person's triage (a Pending ticket, GLOSSARY.md: no
+                         `ready-for-agent`, or `needs-info` / `needs-triage` / `wontfix` beside
+                         it; shelved or `ready-for-human` tickets may stand beside them). Such
+                         a Spec is in neither 可以实现 nor --order: nothing can be dispatched
+                         for it until a person triages those tickets.
                          规格已落地、源票未关 lists an open loose ticket that a 实现票 line
                          names only on closed Specs.
-  --order                Print a deterministic development order for implementable Specs.
+  --order                Print a deterministic development order for implementable Specs
+                         (a Spec whose open tickets are all Pending tickets is not one).
   --parallel K           With --order, plan for K concurrent Specs (default: 2).
   --workers N            With --order, split N total workers across K concurrent Specs.
   --apart A:B            With --order, keep A and B out of the same wave, and keep the idle
@@ -37,8 +44,9 @@ tracker documentation instead.
                          state, shelved, has_fog, status closed|shelved|empty|exploring|
                          fog_pending|unconverted|converted, decisions_total, decisions_open,
                          spec_numbers, tickets[]}; specs[] {number, title, kind, state,
-                         status landed|needs_tickets|ready|running|interrupted|shelved|human, map
-                         (number or null), has_tickets, tickets[] {number, title, state,
+                         status landed|needs_tickets|ready|running|interrupted|shelved|human|
+                         pending, human_only, pending_only, map (number or null), has_tickets,
+                         tickets[] {number, title, state,
                          shelved, human, ready_for_agent, on_hold, shared_counter, source},
                          tickets_total, tickets_closed, claim {state active|reserved|
                          interrupted|idle, branch, worktree, claimed_at} or null,
@@ -57,7 +65,12 @@ tracker documentation instead.
                          the `shared-counter` label (a Ticket that bumps a shared counter;
                          frontier.sh releases one such Ticket at a time), `source` the loose
                          source ticket of a Spec without sub-issues (the mapless ticket its
-                         实现票 line names), which is not an execution Ticket.
+                         实现票 line names), which is not an execution Ticket. This script
+                         reads the two flags for its own sections too: a Spec whose open
+                         Tickets are all Pending tickets (shelved or `ready-for-human` ones
+                         beside them) is `pending` and `pending_only` in the graph, is left
+                         out of 可以实现 and of the order, and is listed under 状态没收尾
+                         with --all.
 
 PIPELINE_STATUS_NOW may set an ISO-8601 current time for deterministic stale-claim tests.
 PIPELINE_STATUS_ORCA_TERMINALS_JSON may name a file holding `orca terminal list --json`
@@ -223,6 +236,21 @@ const HOLD_LABELS = ['needs-info', 'needs-triage', 'wontfix'];
 
 function hasHoldLabel(issue) {
   return HOLD_LABELS.some((label) => hasLabel(issue, label));
+}
+
+// An open Ticket that waits for a person's triage before any agent may take
+// it — a Pending ticket (GLOSSARY.md): it carries no `ready-for-agent`, or one
+// of the hold labels beside it (those win, 票 #86 review r2), and it is none of
+// the other kinds accounted for elsewhere — a human Ticket, a shelved one, the
+// loose source ticket. The same judgement scripts/lib-graph.sh makes for
+// frontier.sh and landing-check.sh (`isPending`, over the graph's flags),
+// written once more here because that copy runs in another program. This
+// script's own sections read it off their ticket records (票 #91): a Spec whose
+// open Tickets are all Pending tickets has nothing an implementer may take.
+function isPendingTicket(ticket) {
+  return ticket.state === 'open' &&
+    (ticket.readyForAgent !== true || ticket.onHold === true) &&
+    !ticket.human && !ticket.shelved && !ticket.source;
 }
 
 function hasWayfinderLabel(issue) {
@@ -604,11 +632,12 @@ if (mode === 'collect') {
       title: issue ? issue.title : '',
       shelved: issue ? isShelved(issue) : false,
       human: issue ? hasLabel(issue, 'ready-for-human') : false,
-      // Read for the graph alone (ticketOf below reports them as `ready_for_agent`
-      // and `on_hold`): an open Ticket without the first label, or with one of
-      // the hold labels beside it, waits for a person's triage, and frontier.sh
-      // and landing-check.sh keep it apart from the execution Tickets (票 #86).
-      // Nothing in this script's own sections reads them yet.
+      // Read for the graph (ticketOf below reports them as `ready_for_agent`
+      // and `on_hold`) and for this script's own classification: an open Ticket
+      // without the first label, or with one of the hold labels beside it,
+      // waits for a person's triage, and frontier.sh and landing-check.sh keep
+      // it apart from the execution Tickets (票 #86); isPendingTicket above
+      // makes the same judgement here (票 #91).
       readyForAgent: issue ? hasLabel(issue, 'ready-for-agent') : false,
       onHold: issue ? hasHoldLabel(issue) : false,
       sharedCounter: issue ? hasLabel(issue, 'shared-counter') : false,
@@ -630,6 +659,23 @@ if (mode === 'collect') {
     return openTickets.length > 0 &&
       openTickets.every((ticket) => ticket.shelved || ticket.human) &&
       openTickets.some((ticket) => ticket.human);
+  }
+
+  // The same rule for Pending tickets (票 #91; 第 62 条遗留 ①): a Spec whose
+  // open tickets are all Pending tickets — shelved or human ones may stand
+  // beside them, as they may in the rule above — has nothing an implementer
+  // may take, so it enters neither 可以实现 nor the order nor a wave; --all
+  // names the tickets that wait for triage instead. find-next used to start
+  // such a Spec in every wave and watch it release itself at once (SKILL.md
+  // step 0, rule 3). A loose source ticket is not counted here: a Spec left
+  // with nothing but its source is 第 56 条's leftover ①, not this rule's.
+  function onlyPendingOpenTickets(spec) {
+    const openTickets = spec.tickets.filter((ticket) => ticket.state === 'open');
+    return openTickets.length > 0 &&
+      openTickets.every((ticket) => (
+        isPendingTicket(ticket) || ticket.shelved || ticket.human
+      )) &&
+      openTickets.some(isPendingTicket);
   }
 
   // Every issue that is somebody's child: a map's, a Spec's (its own, or an
@@ -669,6 +715,9 @@ if (mode === 'collect') {
 
   const shelvedOnlySpecs = [];
   const humanOnlySpecs = [];
+  // Like the human-only ones, these stay in `implement` so the graph still
+  // carries their tickets; render, order and the graph keep them out by flag.
+  const pendingOnlySpecs = [];
   const implement = [];
   for (const spec of stage.specs) {
     const referencesImplementation = spec.refs.some((ref) => implementationOf(ref));
@@ -714,6 +763,9 @@ if (mode === 'collect') {
       if (onlyHumanOpenTickets(record)) {
         record.human_only = true;
         humanOnlySpecs.push(record);
+      } else if (onlyPendingOpenTickets(record)) {
+        record.pending_only = true;
+        pendingOnlySpecs.push(record);
       }
       implement.push(record);
     }
@@ -735,6 +787,9 @@ if (mode === 'collect') {
       if (onlyHumanOpenTickets(record)) {
         record.human_only = true;
         humanOnlySpecs.push(record);
+      } else if (onlyPendingOpenTickets(record)) {
+        record.pending_only = true;
+        pendingOnlySpecs.push(record);
       }
       implement.push(record);
     }
@@ -845,6 +900,15 @@ if (mode === 'collect') {
         tickets: spec.tickets.filter((ticket) => (
           ticket.state === 'open' && ticket.human
         )).sort((a, b) => a.number - b.number),
+      });
+    }
+    for (const spec of pendingOnlySpecs) {
+      hygiene.push({
+        kind: 'pending-only-spec',
+        number: spec.number,
+        title: spec.title,
+        tickets: spec.tickets.filter(isPendingTicket)
+          .sort((a, b) => a.number - b.number),
       });
     }
     for (const spec of stage.closedSpecs || []) {
@@ -1056,6 +1120,7 @@ if (mode === 'collect') {
   const output = {
     implement,
     humanOnlySpecs,
+    pendingOnlySpecs,
     needsTickets,
     missing,
     mapSpecs,
@@ -1099,8 +1164,11 @@ if (mode === 'render') {
 
   function blockersFor(spec) {
     const ticketNumbers = new Set(spec.tickets.map((ticket) => ticket.number));
+    // A Pending ticket is never dispatched and its blockers are not asked for
+    // (票 #86), so it does not make a mixed Spec look stuck either.
     const openTickets = spec.tickets.filter((ticket) => (
-      ticket.state === 'open' && !ticket.shelved && !ticket.human
+      ticket.state === 'open' && !ticket.shelved && !ticket.human &&
+      !isPendingTicket(ticket)
     ));
     if (openTickets.length === 0) return [];
     const eachTicketHasExternal = openTickets.every((ticket) => {
@@ -1135,7 +1203,11 @@ if (mode === 'render') {
 
   const lines = [];
   lines.push('可以实现');
-  const implementableSpecs = pipeline.implement.filter((spec) => !spec.human_only);
+  // Human-only and Pending-only Specs stay in pipeline.implement for the
+  // graph's sake; neither has a Ticket an implementer may take.
+  const implementableSpecs = pipeline.implement.filter((spec) => (
+    !spec.human_only && !spec.pending_only
+  ));
   if (implementableSpecs.length === 0) {
     lines.push('（无）');
   } else {
@@ -1151,9 +1223,12 @@ if (mode === 'render') {
       }
       const blockers = blockersFor(spec);
       if (blockers.length > 0) state += `；被卡住：${blockers.map((n) => `#${n}`).join(' ')}`;
-      const tickets = spec.tickets.map((ticket) => (
-        `#${ticket.number}${ticket.shelved ? '(搁置)' : ticket.human ? '(人工)' : ''}`
-      )).join(' ');
+      const tickets = spec.tickets.map((ticket) => {
+        const mark = ticket.shelved ? '(搁置)'
+          : ticket.human ? '(人工)'
+            : isPendingTicket(ticket) ? '(待定)' : '';
+        return `#${ticket.number}${mark}`;
+      }).join(' ');
       lines.push(`- #${spec.number} ${spec.closed}/${spec.tickets.length} ${state} ${clean(spec.title)} [票：${tickets}] → /implement-spec-split ${spec.number}`);
     }
   }
@@ -1275,6 +1350,9 @@ if (mode === 'render') {
         } else if (item.kind === 'human-only-spec') {
           const tickets = item.tickets.map((ticket) => `#${ticket.number}`).join(' ');
           lines.push(`- 规格 #${item.number} ${clean(item.title)}：人工票待做：${tickets} → 由人工完成，agent 不派发`);
+        } else if (item.kind === 'pending-only-spec') {
+          const tickets = item.tickets.map((ticket) => `#${ticket.number}`).join(' ');
+          lines.push(`- 规格 #${item.number} ${clean(item.title)}：待定票待分诊：${tickets} → 由人工分诊（不带 ready-for-agent 的补上、带分诊标签的去掉，或关票），agent 不派发`);
         } else if (item.kind === 'implementation') {
           const specs = item.specNumbers.map((number) => `#${number}`).join('、');
           lines.push(`- 实现票 #${item.number} ${clean(item.title)} 的规格 ${specs} 已关闭，票还开着 → 核对后关票`);
@@ -1517,9 +1595,11 @@ if (mode === 'order') {
   const states = new Map();
   const branches = new Map();
   const records = new Map();
-  // Human-only Specs stay in pipeline.implement so the graph still carries
-  // their tickets, but they never enter the order or a wave.
-  const orderedSpecs = pipeline.implement.filter((spec) => !spec.human_only);
+  // Human-only and Pending-only Specs stay in pipeline.implement so the graph
+  // still carries their tickets, but they never enter the order or a wave.
+  const orderedSpecs = pipeline.implement.filter((spec) => (
+    !spec.human_only && !spec.pending_only
+  ));
   for (const spec of orderedSpecs) {
     const number = Number(spec.number);
     const branch = integrationBranch(number);
@@ -1560,8 +1640,11 @@ if (mode === 'order') {
   for (const spec of orderedSpecs) {
     const target = Number(spec.number);
     const targetTickets = new Set(spec.tickets.map((ticket) => Number(ticket.number)));
+    // A Pending ticket, like a human one, is never dispatched and its blockers
+    // are not its Spec's to wait for (票 #86): it neither holds the Spec back
+    // nor adds an edge for a mixed Spec.
     const openTickets = spec.tickets.filter((ticket) => (
-      ticket.state === 'open' && !ticket.human
+      ticket.state === 'open' && !ticket.human && !isPendingTicket(ticket)
     ));
     const blockersByTicket = new Map();
     const frontier = [];
@@ -1784,7 +1867,11 @@ if (mode === 'order') {
       number: Number(child.number),
       title: clean(child.title),
       state: child.state,
-      shelved: isShelved(child),
+      // An open Spec's and a legacy parent's records carry no body (ticketRecord
+      // read it and kept only the verdict), so the verdict is read first and the
+      // title/body test serves the paths that hand over the raw issue (票 #91,
+      // 第 62 条遗留 ②).
+      shelved: child.shelved === true || isShelved(child),
       human: child.human === true || hasLabel(child, 'ready-for-human'),
       ready_for_agent: child.readyForAgent === true || hasLabel(child, 'ready-for-agent'),
       on_hold: child.onHold === true || hasHoldLabel(child),
@@ -1799,6 +1886,8 @@ if (mode === 'order') {
     const shelvedOnly = new Set((pipeline.hygiene || [])
       .filter((item) => item.kind === 'shelved-only-spec').map((item) => Number(item.number)));
     const humanOnly = new Set((pipeline.humanOnlySpecs || [])
+      .map((spec) => Number(spec.number)));
+    const pendingOnly = new Set((pipeline.pendingOnlySpecs || [])
       .map((spec) => Number(spec.number)));
     const needsTickets = new Set(pipeline.needsTickets.map((spec) => Number(spec.number)));
     const implementByNumber = new Map(pipeline.implement.map((spec) => [Number(spec.number), spec]));
@@ -1857,6 +1946,7 @@ if (mode === 'order') {
       else if (needsTickets.has(number)) status = 'needs_tickets';
       else if (shelvedOnly.has(number)) status = 'shelved';
       else if (humanOnly.has(number)) status = 'human';
+      else if (pendingOnly.has(number)) status = 'pending';
       else if (records.has(number)) {
         const record = records.get(number);
         claim = graphClaim(number, record);
@@ -1870,6 +1960,7 @@ if (mode === 'order') {
         state: open ? 'open' : 'closed',
         status,
         human_only: humanOnly.has(number),
+        pending_only: pendingOnly.has(number),
         map: null,
         has_tickets: tickets.length > 0,
         tickets,
@@ -1887,8 +1978,13 @@ if (mode === 'order') {
       const tickets = spec.tickets.map(ticketOf);
       specRecords.set(number, {
         number, title: clean(spec.title), kind: 'legacy', state: 'open',
-        status: !record ? 'human' : (record.state === 'idle' ? 'ready' : record.state),
+        // Without an order record a legacy Spec is held for a person: by a
+        // human Ticket or by a Pending one.
+        status: !record
+          ? (humanOnly.has(number) ? 'human' : 'pending')
+          : (record.state === 'idle' ? 'ready' : record.state),
         human_only: humanOnly.has(number),
+        pending_only: pendingOnly.has(number),
         map: null, has_tickets: tickets.length > 0, tickets,
         tickets_total: tickets.length,
         tickets_closed: tickets.filter((ticket) => ticket.state === 'closed').length,
@@ -1971,6 +2067,7 @@ if (mode === 'order') {
           running: countBy(specList, 'status', 'running'),
           interrupted: countBy(specList, 'status', 'interrupted'),
           shelved: countBy(specList, 'status', 'shelved'),
+          pending: countBy(specList, 'status', 'pending'),
         },
         tickets: {
           total: allTicketNumbers.size,
