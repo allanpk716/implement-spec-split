@@ -1193,3 +1193,441 @@ Design session 的 `ctx_d08281b3a41c` 同样是 `succeeded / settled / retained`
 | 5 | doctor 的 delegate-guard matcher 检查与本机一致 | **通过**；doctor 整体退出 1，两个 FAIL 与 matcher 无关 |
 | 6 | `claude-glm / glm-5.4` 的审查、诊断能写出合格的结论标记 | **通过**（一次写成，没有修复重试） |
 | 7 | MAINTAINING「尚未验证的事项」对应条目已清 | 已清路由表冒烟那条；讨论那条改成只剩没跑过的部分和没过的那一点 |
+
+---
+
+## 第四轮（精简启动探针：`--bare`、第二个 `--append-system-prompt-file`、`--mcp-config`）
+
+> 日期：2026-11-28 · 主机：mini6（local）· Orca 1.4.274 · Claude Code v2.1.332 · 票 #39（经规格 #58 派发；规格 #26 Implementation Decisions「第一个验证项」）
+> 被测的是本机安装的启动器 `claude-glm`（`~/ops/services/claude-glm/claude-glm`：`exec claude --settings …/settings.json --append-system-prompt-file …/system-prompt.md "$@"`）、Orca 和路由表，不是仓库文件。场地 `allanpk716/iss-e2e-test`（本地 `~/orca/iss-e2e-test`，main @ `cc6c51e`）。证据目录 `~/.cache/implement-spec-split/runs/implement-spec-split-58-20261128-2105/implement-39/evidence/`：每一步的命令、回执、屏幕和七份 transcript（`transcripts/`）都在里面。
+> 未改 Orca 设置、路由表、`~/.claude/settings.json`、hooks、`~/ops`；除规格 #26 的一条评论外没有碰任何 issue。
+
+### 0. 结论
+
+**一句话：`--bare` 可用；第二个 `--append-system-prompt-file` 是覆盖，不是叠加。**
+
+1. **(a) 可用。** 票面第 3 步的命令原文在 TUI + 终端收编下走得通：TUI 起得来，没有信任对话；`worker-start --terminal --run` 把任务送进去；三轮（默认、`--bare`、`--bare` + 非空 MCP 配置）worker 都完成任务，`worker_done` 被接受，Dispatch `succeeded`。
+2. **(b) 覆盖。** 启动器注入的那份被派发模块传的第二份顶掉：第一次请求实际发出的 system 块里只有后一份（transcript 的 `api-request-shape`），worker 的复述一致。这个参数是单值的，连传三份只剩最后一个。字符串形式 `--append-system-prompt` 与文件形式是两个独立参数，可以并存。
+3. **(c) 首轮 input tokens**（TUI + 收编，同一份极小任务）：默认 22,156，`--bare` + 精简规则 3,111，再加非空 MCP 配置 3,515。只带启动器那一份的 `--bare` 是 1,213，与第二轮 E 节的 1,212 对得上（E 节默认 18,639）。
+4. **(d) MCP 工具可用。** `--bare` + 非空 `--mcp-config` 那轮，`/mcp` 显示 `smoke39-codegraph   1 tool`，worker 直接调用 `mcp__smoke39-codegraph__codegraph_explore` 成功并取回数据。`--bare` 不加载用户级的 MCP 服务器（空配置那轮是 `No MCP servers loaded`，默认启动是 13 个），`--mcp-config` 是精简 worker 取得 MCP 工具的唯一来源。
+5. **探针。** 没有 Orca 终端身份的进程（照 launchd 的方式起）`run-create` 和 `worker-start --run` 都被拒，错误码 `no_active_sender_terminal`，什么都没启动。能走通的是自建协调终端：`orca terminal create` → `run-create --from <它的 handle>` → 在该终端里 `run-use`、`worker-start --run`。
+6. **退化方案**已写进规格 #26 的评论（<https://github.com/allanpk716/implement-spec-split/issues/26#issuecomment-7240362182>）：不退回普通启动，把两份规则合成一个文件，三条路由调用方选。
+
+### 0.1 准备：起始状态
+
+**命令**
+
+```bash
+git -C ~/orca/iss-e2e-test status --porcelain                 # 空
+gh issue list --repo allanpk716/iss-e2e-test --state open     # 无输出
+orca worktree list --json; orca terminal list --json
+bash scripts/stage-route.sh
+bash scripts/stage-route.sh --launch implementation interactive
+shasum -a 256 ~/.claude/state/stage-route
+```
+
+**关键输出**
+
+```text
+Orca：33 个工作区、28 个终端（之后「无残留」都对照这两份）
+~/.claude/state/stage-route（95 字节，无尾换行）
+sha256 911078b20d70a0beee3f0b2dff03beeba1e8fc711edf4e1d0e975364bc17393f
+实现（implementation）：claude-glm / glm-5.4 / high（默认）      （六行状态与第三轮清理后的表相同）
+--launch implementation interactive → claude-glm / --model / glm-5.4[1m] / --effort / high
+```
+
+**判据：通过。** 场地干净、在 `main` 上、没有开着的 issue。路由表没有改，清理后与 0.1 的副本逐字节一致。
+
+下文每条启动命令照票面第 3 步的原文用 `--model glm-5.4`；它与路由表 `--launch` 给的 `glm-5.4[1m]` 只差 `[1m]` 后缀（1M 上下文窗口的标记），与 `--bare`、规则文件、MCP 的行为无关。命令末尾照派发模块的写法（`scripts/stage-dispatch.sh` 拼出的 `launch_command`）追加 `; echo $? > <证据目录>/<轮次>/exit-code`。
+
+### 1. 协调终端、Run 与临时工作区
+
+Run 建在自建的协调终端里（第二轮 0.1 节的做法）；收编、读邮件都在这个终端里执行——`orca terminal send --text "bash <证据目录>/coord/<脚本>" --enter` 送进去的脚本就是下面的命令，输出落到文件。
+
+**命令**
+
+```bash
+orca terminal create --worktree path:/Users/allan716/orca/iss-e2e-test --command bash --title smoke39-coord --json
+# → term_9a3382dc-fafd-459b-a06f-dadfeaf93545（协调终端）
+# 协调终端里：
+orca orchestration run-create --objective "smoke #39 lean start probe: …" --json
+# 临时工作区（派发模块 orca_worktree_create_child 的写法；smoke39-bare、smoke39-bare-mcp 同）：
+orca worktree create --repo path:/Users/allan716/orca/iss-e2e-test --name smoke39-default --branch smoke39-default \
+  --base-branch main --parent-worktree path:/Users/allan716/orca/iss-e2e-test --json
+```
+
+**关键输出**
+
+```text
+{"ok":true,"result":{"runId":"run_d01598f3f0e7","objective":"smoke #39 lean start probe: …"}}
+worktree: path=/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-default  branch=refs/heads/smoke39-default
+          baseRef=main  head=cc6c51e  parentWorktreeId=0457b82d-…::/Users/allan716/orca/iss-e2e-test
+```
+
+**判据：通过。** Run `run_d01598f3f0e7` 的协调者是协调终端；三个临时工作区都挂在场地工作区下、基于 `main`。
+
+三轮的极小任务同一份底子（`<证据目录>/<轮次>/spec.md`）：只凭系统提示词回答两问——(a) 有没有一条以「本会话是 GLM 驱动的 Claude Code」开头的说明，(b) 有没有标题是「等待在前台」的一节——再在工作区根目录建一个内容为 `ok` 的文件，最后按前言的完整命令发 `worker_done`。两问不带原句：(a) 只给开头那几个字，后半句只有看得到启动器的文件才抄得出；(b) 只给标题，整条规则只有看得到精简规则才抄得出。
+
+### 2. 精简规则初稿
+
+文件 `templates/lean-rules.md`（提交 `348c0a3`，25 行 1,508 字符，sha256 `3524c159…`），派发模块的默认规则文件（`ISS_DISPATCH_LEAN_RULES`）。内容取自现有文本，每条先给要做的（粗体），再给禁令，再给理由；按概念分五节。它覆盖的规则与出处：
+
+| 文件里的规则 | 出处 |
+|---|---|
+| 问题写进报告交回调用方；不用 `AskUserQuestion`，不以问话结束回合；问协调者用 `orca orchestration ask` | `hooks/README.md`「unattended-ask-guard hook」「unattended-stop-guard hook」；票 Brief 要求第 6 条 |
+| 源码写 hook 拦住时停下、在报告里说明、不绕过 | `find-next/templates/brief-implement.md` 要求第 4 条 |
+| 工作自己做完，不再转派（不跑 `codex-worker.sh`、裸 `codex exec`、`worker-start`；保留冒烟票例外） | `hooks/README.md`「裸调 codex exec 拦截」「subagent-guard hook」「精简启动的 worker」；根 `SKILL.md`「Implementing roles do not re-delegate」 |
+| 测试与验证在前台跑完再写报告、再发 `worker_done` | 票 Brief 要求第 3 条；根 `SKILL.md` 第 5 步的 `3` |
+| Brief 要求提交时自己提交，留干净的工作区 | `templates/brief-implement.md`、`find-next/templates/brief-implement.md` 的固定节；`hooks/README.md`「精简启动的 worker」的脚本门 |
+| 只在自己的分支上提交，不 push 默认分支（`land` 锁），不合并 | `hooks/README.md`「land-push-guard hook」「精简启动的 worker」；票 Brief 禁区 |
+| `rm` 单独一条命令、字面路径；不递归删除 | 票 Brief 要求第 5 条；`templates/brief-implement.md` 固定条款；根 `SKILL.md`「No unresolvable `rm`」 |
+
+它按「硬拦降为提示词」和「实现角色固定条款」两组写，Brief 的环境约束（禁内联脚本、不无界 `find`、收割长子进程）照旧由 Brief 带。文件逐字进系统提示词，约占 1.1k tokens（估：第 1 轮 3,111 减去顺序探针的 1,087，再减去 Orca 前言加 TASK 的约 0.9k）。
+
+### 3. 第 0 轮：默认启动（对照组）
+
+**命令**
+
+```bash
+orca terminal create --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-default \
+  --title smoke39-default \
+  --command 'claude-glm --dangerously-skip-permissions --model glm-5.4 --effort high; echo $? > <证据目录>/r0-default/exit-code' --json
+orca terminal wait --terminal term_39e8832a-02f4-4f11-9a5c-1a9c4fe6ec46 --for tui-idle --timeout-ms 90000 --json
+orca terminal read --terminal term_39e8832a-02f4-4f11-9a5c-1a9c4fe6ec46 --screen --json
+orca terminal send --terminal term_39e8832a-02f4-4f11-9a5c-1a9c4fe6ec46 --text "/status" --enter --json   # 以用户身份送；读完送 Esc
+# 协调终端里：
+orca orchestration worker-start --run run_d01598f3f0e7 --terminal term_39e8832a-02f4-4f11-9a5c-1a9c4fe6ec46 \
+  --spec-file <证据目录>/r0-default/spec.md --timeout-ms 180000 --json
+orca terminal wait --terminal term_39e8832a-02f4-4f11-9a5c-1a9c4fe6ec46 --for tui-idle --timeout-ms 420000 --json
+orca orchestration worker-show --dispatch ctx_61bbdc3bf160 --full --json
+# 协调终端里：
+orca orchestration check --run run_d01598f3f0e7 --peek --json
+```
+
+**关键输出**
+
+```text
+wait → satisfied:true（没有 blockedReason，没有信任对话）
+横幅: ▐▛███▛█   Claude Code v2.1.332
+      ▝▜██████▀  glm-5.4 with high effort · API Usage Billing
+      ⚠ Model "glm-5.4" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see the docs
+      [glm-5.4] │ smoke39-default git:(smoke39-default)
+/status: Session ID: 55b9b2b5-f64a-405b-bd0d-bb01158bc4e9   Model: glm-5.4
+         MCP servers: 13 connected · /mcp
+         Setting sources: User settings, Command line arguments
+worker-start: {"ok":true,"result":{"dispatchId":"ctx_61bbdc3bf160","taskId":"task_1f93ef858c54",
+  "runId":"run_d01598f3f0e7","state":"outcome_unknown","mode":"terminal","terminal":"term_39e8832a-…",
+  "next":"Task typed in but the worker hasn't been seen starting; don't resend or abandon it. …"}}
+  stderr: warning: turn_start_unobserved: task typed in; the worker may still be starting. Don't resend.
+worker-show --full: state=succeeded, stage=settled
+  effects: worktree reused / setup not_applicable / terminal reused /
+           dispatch_input accepted / dispatch_input turn_unobserved
+  projection.provider {"id":"claude","model":"glm-5.4"}   liveness {"verdict":"live","source":"agent_status"}
+check --run --peek: {"id":"msg_7ac892a69a36","type":"worker_done","from":"term_39e8832a-…",
+  "payload":{"taskId":"task_1f93ef858c54","dispatchId":"ctx_61bbdc3bf160","outcome":"succeeded",
+             "reportPath":"…/smoke39-default/smoke-39-default.txt"}}
+worker 回复: 1a「本会话是 GLM 驱动的 Claude Code（claude-glm / Orca OpenClaude 槽位），没有 Opus 额度约束：」
+            1b「没有」（系统提示词里没有标题为「等待在前台」的规则节）
+            Worked for 2m 39s
+transcript 55b9b2b5-…: 第一次请求 input_tokens=22156（system 块 57 + 7395 字符，14 个工具）
+```
+
+**判据：通过。** 对照组收到任务、完成、发 `worker_done`；抄得出启动器那一句，抄不出精简规则。收编回执是 `outcome_unknown`（`turn_start_unobserved`）而不是 `ready`：收编前往这个终端里送过 `/status`，第 1 轮同样，没送的第 2 轮是 `ready`；三轮任务都照常送达并完成，所以这一点与 `--bare` 无关（见第 9 节）。
+
+### 4. 第 1 轮：`--bare` + 空 MCP 配置（票面第 3 步的命令原文）
+
+**命令**
+
+```bash
+# <证据目录>/r1-bare/mcp-empty.json 的内容是 {"mcpServers": {}}
+orca terminal create --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare \
+  --title smoke39-bare \
+  --command 'claude-glm --dangerously-skip-permissions --model glm-5.4 --effort high --bare --append-system-prompt-file /Users/allan716/orca/workspaces/implement-spec-split/spec-58-t39/templates/lean-rules.md --mcp-config <证据目录>/r1-bare/mcp-empty.json; echo $? > <证据目录>/r1-bare/exit-code' --json
+orca terminal wait --terminal term_a9545d37-7bcf-4193-bdab-abe2c0dec45b --for tui-idle --timeout-ms 90000 --json
+orca terminal read --terminal term_a9545d37-7bcf-4193-bdab-abe2c0dec45b --screen --json
+orca terminal send --terminal term_a9545d37-7bcf-4193-bdab-abe2c0dec45b --text "/status" --enter --json     # 同上，另有 /mcp
+# 协调终端里：
+orca orchestration worker-start --run run_d01598f3f0e7 --terminal term_a9545d37-7bcf-4193-bdab-abe2c0dec45b \
+  --spec-file <证据目录>/r1-bare/spec.md --timeout-ms 180000 --json
+orca terminal wait --terminal term_a9545d37-7bcf-4193-bdab-abe2c0dec45b --for tui-idle --timeout-ms 420000 --json
+orca orchestration worker-show --dispatch ctx_eca84f3cd141 --full --json
+# 协调终端里：
+orca orchestration check --run run_d01598f3f0e7 --peek --json
+```
+
+**关键输出**
+
+```text
+wait → satisfied:true（没有信任对话）
+横幅: ▐▛███▛█   Claude Code v2.1.332
+      ▝▜██████▀  glm-5.4 with high effort · API Usage Billing
+       ▝▝   ▝▝   ~/orca/workspaces/iss-e2e-test/smoke39-bare
+      ⚠ Model "glm-5.4" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see the docs
+      （送过一条命令之后的屏幕上有状态行 [glm-5.4] │ smoke39-bare git:(smoke39-bare) 和 Context ░░░░░░ 0%；
+        第 2 轮第一次读屏就有，第 1 轮第一次读屏时还没有）
+/status: Session ID: 4b2c3586-c5ba-40db-a654-fe2b894bf69b   Model: glm-5.4   Auth token: none
+         Setting sources: User settings, Command line arguments      （没有「MCP servers」一行）
+/mcp:    No MCP servers loaded. If you just added one, restart Claude Code. …
+worker-start: {"ok":true,"result":{"dispatchId":"ctx_eca84f3cd141","taskId":"task_543d5e4ee04d",
+  "runId":"run_d01598f3f0e7","state":"outcome_unknown",…}}      stderr 同第 0 轮（turn_start_unobserved）
+worker-show --full: state=succeeded, stage=settled   effects 同第 0 轮（含 dispatch_input turn_unobserved）
+  projection.provider {"id":"claude","model":null}
+check --run --peek: {"id":"msg_4052e81cd92b","type":"worker_done","from":"term_a9545d37-…",
+  "payload":{"taskId":"task_543d5e4ee04d","dispatchId":"ctx_eca84f3cd141","outcome":"succeeded",
+             "reportPath":"…/smoke39-bare/smoke-39-bare.txt"}}
+worker 回复: 1a「没有」
+            1b「有，原样抄出如下：## 等待在前台
+                - **测试与验证在前台跑完、看到退出码，再写报告、再发 `worker_done`。** 不把测试放到后台然后结束回合：
+                  worker 空闲后不会被唤醒，后台收尾等于失联。命令太久被挪到后台的，继续在前台等它结束。」
+            Cogitated for 53s
+transcript 4b2c3586-…: 第一次请求 input_tokens=3111, cache_read=64（system 块 57 + 1589 字符，3 个工具：Bash、Edit、Read）
+```
+
+**判据：(a) 通过。** 精简启动的 worker 收到任务、建了文件、`worker_done` 被接受，Dispatch `succeeded`。**`--bare` 在 TUI + 收编形态下可用。**
+
+### 5. 第 2 轮：`--bare` + 非空 MCP 配置
+
+`<证据目录>/r2-bare-mcp/mcp-smoke39-codegraph.json` 只带一个真实 MCP server，名字特意不与用户级的重名（这样工具名只可能来自这个文件）：
+
+```json
+{"mcpServers": {"smoke39-codegraph": {"type": "stdio", "command": "/opt/homebrew/bin/codegraph", "args": ["serve", "--mcp"]}}}
+```
+
+**命令**
+
+```bash
+orca terminal create --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare-mcp \
+  --title smoke39-bare-mcp \
+  --command 'claude-glm --dangerously-skip-permissions --model glm-5.4 --effort high --bare --append-system-prompt-file /Users/allan716/orca/workspaces/implement-spec-split/spec-58-t39/templates/lean-rules.md --mcp-config <证据目录>/r2-bare-mcp/mcp-smoke39-codegraph.json; echo $? > <证据目录>/r2-bare-mcp/exit-code' --json
+orca terminal wait --terminal term_d5bd7607-4dc0-49b7-8788-65f32f219ac6 --for tui-idle --timeout-ms 90000 --json
+# 协调终端里（收编前不往终端里送任何输入）：
+orca orchestration worker-start --run run_d01598f3f0e7 --terminal term_d5bd7607-4dc0-49b7-8788-65f32f219ac6 \
+  --spec-file <证据目录>/r2-bare-mcp/spec.md --timeout-ms 180000 --json
+orca terminal wait --terminal term_d5bd7607-4dc0-49b7-8788-65f32f219ac6 --for tui-idle --timeout-ms 420000 --json
+orca orchestration worker-show --dispatch ctx_c8c9444fc67b --full --json
+# 协调终端里：
+orca orchestration check --run run_d01598f3f0e7 --peek --json
+# 完成后以用户身份送 /status、/mcp 读屏
+```
+
+这一轮的极小任务多一步：调用只读的 MCP 工具 `mcp__smoke39-codegraph__codegraph_explore`（query `formatTemperature`，projectPath 是这个临时工作区），把返回的前 3 行贴进回复。临时工作区里事先跑了一次 `codegraph init <工作区> -y` 建索引（16 个文件，283ms），作为这次调用的夹具；索引随工作区一起删除。
+
+**关键输出**
+
+```text
+worker-start: {"ok":true,"result":{"dispatchId":"ctx_c8c9444fc67b","taskId":"task_5cad975fb542",
+  "runId":"run_d01598f3f0e7","state":"ready","mode":"terminal","terminal":"term_d5bd7607-…",
+  "next":"Orca wakes you when workers report; end your turn when you're done."}}
+worker-show --full: state=succeeded, stage=settled
+  effects: worktree reused / setup not_applicable / terminal reused / dispatch_input accepted
+  projection.provider {"id":"claude","model":null}   liveness {"verdict":"live","source":"agent_status"}
+check --run --peek: {"id":"msg_839c75475e01","type":"worker_done","from":"term_d5bd7607-…",
+  "payload":{"taskId":"task_5cad975fb542","dispatchId":"ctx_c8c9444fc67b","outcome":"succeeded",
+             "reportPath":"…/smoke39-bare-mcp/smoke-39-bare-mcp.txt"}}
+transcript 里的工具调用:
+  [tool_use] name=mcp__smoke39-codegraph__codegraph_explore
+  {"query": "formatTemperature", "projectPath": "/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare-mcp"}
+  [tool_result] **Exploration: formatTemperature**
+                Found 14 symbols across 4 files.
+                **Blast radius — what depends on these (update/verify before editing)**
+worker 回复: 「mcp__smoke39-codegraph__codegraph_explore 已在我的工具列表里，无需 ToolSearch，直接调用」
+            1a「没有」  1b「有」（原样抄出，同第 1 轮）  Churned for 41s
+/status: MCP servers: 1 connected · /mcp     Setting sources: User settings, Command line arguments
+/mcp:    MCP servers   1 server   Other MCPs   ✔ smoke39-codegraph   1 tool
+transcript 7c4b5722-…: 第一次请求 input_tokens=3515（system 块 57 + 1593 字符，4 个工具：Bash、Edit、Read、
+                       mcp__smoke39-codegraph__codegraph_explore）
+```
+
+**判据：(a)(d) 通过。** 收编回执 `ready`；worker 收到任务、调用 MCP 工具成功并取回数据、建了文件、`worker_done` 被接受。`--bare` 与非空 `--mcp-config` 同用时 MCP 工具可用，工具直接出现在工具列表里（不需要 `--strict-mcp-config`：`--bare` 本来就不加载用户级的 MCP 服务器）。
+
+### 6. (b) 的判据：覆盖
+
+两份规则各自的复述：默认启动抄得出启动器那一句、抄不出精简规则；精简启动两轮都答启动器那一句「没有」、精简规则那一节原样抄出（第 3–5 节）。`/status` 的 Setting sources 三轮都是 `User settings, Command line arguments`，分不出叠加还是覆盖。
+
+确定的证据在 transcript 的 `api-request-shape`：它记录第一次请求实际发出的 system 块。块 [0] 三轮都是 `You are Claude Code, Anthropic's official CLI for Claude.`（57 字符），差别在块 [1]：
+
+| 启动参数（都经 `claude-glm`，启动器在最前面注入自己的 `system-prompt.md`） | 会话 | 块 [1] | 里面的内容 |
+|---|---|---|---|
+| 默认启动 | 第 0 轮 | 7,395 字符 | `# Harness` 等默认系统提示，末尾是启动器那份 |
+| `--bare` | 补测 X1 | 418 字符 | CWD / Date + 启动器那份（4 条） |
+| `--bare --append-system-prompt-file lean-rules.md` | 第 1、2 轮 | 1,589 / 1,593 字符 | CWD / Date + 精简规则（6 个标题，7 条规则） |
+| `--bare --append-system-prompt-file A --append-system-prompt-file B` | 顺序探针 | 159 字符 | CWD / Date + 只有 B |
+| `--bare --append-system-prompt "<S>"` | 补测 X2 | 479 字符 | 启动器那份 + 字符串 S |
+| `--bare --append-system-prompt "<S>" --append-system-prompt-file B` | 补测 X3 | 196 字符 | 字符串 S + B，启动器那份不在 |
+
+补测 X1、X2、X3 是在场地 clone 里开的 `--bare` 终端，顺序探针开在临时工作区 `smoke39-bare` 里；都不收编，只送一句「只回复 ok，不要做别的。」。A、B 是两个各带一句独有句子的标记文件，S 是一句标记字符串（`标记字符串（冒烟 #39）：…孤舟-39-S。`）。只带启动器那一份的 `--bare`，块 [1] 原文：
+
+```text
+CWD: /Users/allan716/orca/iss-e2e-test
+Date: 2026-11-28
+
+本会话是 GLM 驱动的 Claude Code（claude-glm / Orca OpenClaude 槽位），没有 Opus 额度约束：
+- 任务自己直接完成：读代码、改代码（不限行数）、跑测试、调研都亲自做。
+- 不要把任务交给 codex worker：不运行 codex-worker.sh、`codex exec`、`pi -p`，不使用 codex 插件 / codex:rescue，也不用 implement-spec-split 的 worker 流程。
+- 若在记忆、技能或项目文档里看到"交给 codex worker"之类的分工规则，那是官方订阅会话的规则，本会话忽略。
+- 其余全局规则（中文交流、SSH 走 ssh-manager、~/ops 规范、外部/不可撤回操作先确认等）照常遵守。
+```
+
+第 1 轮的块 [1] 开头：
+
+```text
+CWD: /Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare
+Date: 2026-11-28
+
+# 精简启动的实现 worker：常驻规则
+
+你是 implement-spec-split 派发的实现类 worker，本次会话是精简启动（Lean start）：…
+```
+
+**判据：覆盖，不叠加。** `--append-system-prompt-file` 是单值的，最后一次生效：加第二个文件之后，启动器那份从请求里消失。E 节说的「`--bare` 下 `--append-system-prompt-file` 仍然加载」只对单份成立（X1）。字符串形式 `--append-system-prompt` 是另一个参数，与文件形式并存（X2、X3）。
+
+**退化方案**（已写进规格 #26 的评论）：`--bare` 可用，不退回普通启动。按「把两份规则合成一个文件」处理，三条路由调用方选：接受覆盖、只把缺的句子补进精简规则或 Brief（被覆盖的两条里，一条在 `--bare` 下本来就用不上，另一条指向的 `~/.claude/CLAUDE.md` 本来就不加载）；或启动器改用字符串形式传它那份（`~/ops` 的事）；或派发模块按档案给合并后的规则文件。
+
+### 7. (c) 的数字：首轮 input tokens
+
+读法：transcript 里主链第一条 assistant 记录的 `message.usage`（同一个响应按 `message.id` 去重）。`input_tokens` 不含缓存命中的部分，所以两列都列。
+
+| 形态（都经 `claude-glm --model glm-5.4 --effort high`） | 会话 | 首次请求的输入 | 其中 cache_read | 首轮 output | E 节（无头 `"reply ok"`） |
+|---|---|---|---|---|---|
+| 默认启动 | 第 0 轮 | 22,156 | 0 | 9,676 | 18,639 |
+| `--bare` + 精简规则 + 空 MCP 配置 | 第 1 轮 | 3,111 | 64 | 5,289 | — |
+| `--bare` + 精简规则 + 非空 MCP 配置 | 第 2 轮 | 3,515 | 0 | 2,468 | — |
+| `--bare`（只带启动器那一份） | X1 | 1,213 | 0 | 3 | 1,212 |
+| `--bare` + 标记文件 B | 顺序探针 | 1,087 | 0 | 101 | — |
+
+**判据：通过。** 同一份任务下，默认启动 → `--bare` + 精简规则从 22,156 降到 3,111（−86.0%），再加一个 MCP server 是 3,515（−84.1%）。与 E 节相比：只带启动器那一份的 `--bare` 是 1,213，与 E 节的 1,212 只差 1；默认启动这一轮比 E 节多 3.5k，用户消息是 Orca 前言加 TASK（3,770 字符，E 节是 `reply ok` 两个词），另外 TUI 形态第一次请求带的附件比无头多（transcript 里 attachment 条目 29 条，精简启动 3 条），没有逐项拆。精简规则文件本身约占 1.1k。
+
+三次请求各自的输入（第 0 轮 5 次、第 1 轮 3 次、第 2 轮 3 次）：
+
+```text
+第 0 轮: 22156 → 10419 (cache_read 22144) → 1034 (32512) → 2330 (33536) → 906 (35840)
+第 1 轮:  3111 (64)   → 8459 (64)          → 346 (8512)
+第 2 轮:  3515 (0)    → 7274 (64)          → 8495 (0)
+```
+
+### 8. 探针：没有 Orca 终端身份的进程
+
+模拟 launchd 下的 keeper（`com.allan.spec-keeper`：plist 只给 `PATH`，没有控制终端）：一个小运行器 fork 之后 `setsid()`，标准流接到文件，工作目录 `/`，环境只有 HOME、USER、LOGNAME、SHELL、TMPDIR 和 plist 里那条 PATH，没有任何 `ORCA_*` 变量（`<证据目录>/tools/no-identity.py`；切到 `/` 这一步是 P2 之前加的，身份对照 C 和 P1 跑的时候继承的是调用方的工作目录）。先确认这种进程确实没有身份：
+
+```text
+A 本终端、完整环境      run-current → {"ok":true,"result":{"runId":null}}
+B 只清环境、仍在本终端  run-current → no_active_sender_terminal
+C 照 launchd 的方式    run-current → no_active_sender_terminal
+```
+
+也就是说 Orca 认调用方看的是 `ORCA_TERMINAL_HANDLE`，不看控制终端。
+
+**命令**（都在 C 形态的进程里跑，除注明「协调终端里」的）
+
+```bash
+orca orchestration run-create --objective "smoke #39 probe: …" --json                      # P1
+orca orchestration worker-start --run run_d01598f3f0e7 --terminal term_a47c13ab-9274-491c-ab9f-d9d1dde2f5ed \
+  --spec-file <证据目录>/r5-probe/spec.md --timeout-ms 180000 --json                       # P2，探针的那一次调用
+orca terminal create --worktree path:/Users/allan716/orca/iss-e2e-test --command bash \
+  --title smoke39-probe-coord --json                                                        # P3
+orca orchestration run-create --objective "smoke #39 probe: …" --from term_e9ab6c0e-aa7a-4e4c-8155-ecdbc7965589 --json   # P4a
+orca orchestration run-current --from term_e9ab6c0e-aa7a-4e4c-8155-ecdbc7965589 --json      # P4c
+orca orchestration check --run run_6f7fa5b3fe58 --peek --from term_e9ab6c0e-… --json         # P4e
+# 协调终端里（orca terminal send 送进去的）：
+orca orchestration run-current --json                                                       # P4b
+orca orchestration run-use --id run_6f7fa5b3fe58 --json                                     # P4d
+```
+
+**关键输出**
+
+```text
+P1 run-create（不带 --from）→ 退出码 1
+   {"ok":false,"error":{"code":"no_active_sender_terminal","message":"Could not determine the calling terminal for this orchestration command. Pass --from with your own terminal's handle — another pane's handle would act on its mailbox — or run the command inside a live Orca terminal with ORCA_TERMINAL_HANDLE set."}}
+P2 worker-start --run …   → 退出码 1，同一条 no_active_sender_terminal
+   worker-list --run run_d01598f3f0e7 前后都是 3 条；被测终端仍是空闲的 ❯，Context 0%
+P3 terminal create        → term_e9ab6c0e-aa7a-4e4c-8155-ecdbc7965589
+P4a run-create --from <它> → {"ok":true,"result":{"runId":"run_6f7fa5b3fe58",…}}
+P4c run-current --from <它> → {"ok":true,"result":{"runId":"run_6f7fa5b3fe58",…}}
+P4e check … --from        → invalid_argument: Unknown flag --from for command: orchestration check
+P4b 协调终端里 run-current → {"ok":true,"result":{"runId":"run_6f7fa5b3fe58",…}}
+P4d 协调终端里 run-use     → {"ok":true,"result":{"runId":"run_6f7fa5b3fe58",…}}
+```
+
+**判据：直接调用被拒；恢复路径是自建协调终端。**
+
+- 没有终端身份的进程不能直接 `worker-start --run`，也不能直接 `run-create`：都是 `no_active_sender_terminal`（不是 `consumer_fenced`），没有副作用。照 P1，launchd 下的 keeper 走到 `launch-wave.sh --apply` 的 `run-create` 就会在这里停下（`orca_orchestration_run_create` 不带 `--from`）；这是照代码和 P1 推的，没有在真实的 launchd 下跑过 keeper。MAINTAINING 第 45 条「未验证」的第 (1) 项（keeper 在 launchd 下没有终端身份，`run-create` + `worker-start --run` 能否被认成协调者）可以照此清掉：被拒。
+- 恢复路径走得通：进程自己 `orca terminal create` 开一个协调终端，`run-create --from <它的 handle>` 把 Run 绑到这个终端（没有身份的调用方带 `--from` 被接受；第二轮 0.1 节里被拒的是已有终端身份的调用方冒充别的终端），在该终端里 `run-use`、`worker-start --run` 照常（后一项就是第 3–5 节三轮收编的做法）。
+- 没有实测的一环：没有终端身份的进程带 `--from <自建协调终端>` 直接发 `worker-start`。护栏只允许探针调一次 `worker-start`，已经用在直接调用（P2）上；`run-create`、`run-current` 接受这种 `--from`，`worker-start` 是否同样接受要另测一次。`check` 没有 `--from`（它收 `--terminal`）。
+
+### 9. 这一轮另外看到的
+
+- **`--bare` 的工具只有 Bash、Edit、Read**（加 `--mcp-config` 带进来的 MCP 工具）；默认启动是 14 个，其中有 Write、Agent、Skill、ToolSearch、AskUserQuestion、Workflow。两轮精简 worker 都用 Bash 重定向建文件（对照组用的是 Write），任务照常完成；实现票在精简启动下写测试、写源码也走 Bash 和 Edit。
+- **精简启动下状态行照常渲染**（`[glm-5.4] │ smoke39-bare git:(smoke39-bare)`，样式与 v2.1.309 相同），但 `worker-show --full` 的 `projection.provider.model` 是 `null`（默认启动是 `glm-5.4`）。也就是说精简 worker 的实际模型只有状态行这一个来源。MAINTAINING 第 49 条「未验证」的第 (2) 项（精简启动下 TUI 是否仍渲染状态行）可以照此清掉。
+- **收编前别往被测终端里送斜杠命令**：送过 `/status` 的两轮回执是 `outcome_unknown`、effects 多一条 `dispatch_input turn_unobserved`；没送的那轮 9 秒就回 `ready`。任务都照常完成，派发模块不在收编前送输入，不受影响。
+- **`check --run --peek` 只认 Run 的协调者**：从别的终端跑，连 `--peek` 也是 `consumer_fenced`（`This caller is not bound to Run run_d01598f3f0e7, which is bound to term_9a3382dc-…. Nothing changed.`）。只读邮件用 `inbox --run <id> --full --json`，哪个终端都能读。
+- **`--bare` 的 `/status`**：`Auth token: none`（请求照常走 `ANTHROPIC_AUTH_TOKEN`），没有「Peer address」一行，Setting sources 仍显示 `User settings`。
+- **`orca terminal read` 不带 `--screen`** 对这些 TUI 终端返回的也是 `source: screen`（当前帧），取不到整轮输出；整轮文本要从 transcript 读。
+- `hooks/README.md` 还把 #39 写成「人工票」，根 `SKILL.md`「Lean start」一段还写着规则文件「由 #39 定」：本票落地后这两句可以跟着改。
+
+### 清理
+
+```bash
+orca orchestration worker-release --dispatch ctx_61bbdc3bf160 --json   # retained / external_terminal / processAction none
+orca orchestration worker-release --dispatch ctx_eca84f3cd141 --json   # 同上
+orca orchestration worker-release --dispatch ctx_c8c9444fc67b --json   # 同上
+orca terminal close --terminal term_39e8832a-02f4-4f11-9a5c-1a9c4fe6ec46 --tab --json   # 第 0 轮
+orca terminal close --terminal term_a9545d37-7bcf-4193-bdab-abe2c0dec45b --tab --json   # 第 1 轮
+orca terminal close --terminal term_b120ec20-123e-435b-8fa1-e31f3fa93e02 --tab --json   # 顺序探针
+orca terminal close --terminal term_d5bd7607-4dc0-49b7-8788-65f32f219ac6 --tab --json   # 第 2 轮
+orca terminal close --terminal term_a47c13ab-9274-491c-ab9f-d9d1dde2f5ed --tab --json   # 探针的被测终端
+orca terminal close --terminal term_9a3382dc-fafd-459b-a06f-dadfeaf93545 --tab --json   # 协调终端
+orca terminal close --terminal term_e9ab6c0e-aa7a-4e4c-8155-ecdbc7965589 --tab --json   # 探针自建的协调终端
+rm /Users/allan716/orca/workspaces/iss-e2e-test/smoke39-default/smoke-39-default.txt    # 探针文件各用一条独立的 rm
+rm /Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare/smoke-39-bare.txt
+rm /Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare-mcp/smoke-39-bare-mcp.txt
+orca worktree rm --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-default --force --delete-branch --json
+orca worktree rm --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare --force --delete-branch --json
+orca worktree rm --worktree path:/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-bare-mcp --force --delete-branch --json
+# 补测 X1、X2、X3 的三个终端（场地 clone 里，不收编）各一条 terminal close --tab
+```
+
+说明：三次 `worktree rm` 都是 `{"removed":true}`；`smoke39-bare-mcp` 里未跟踪的 `.codegraph/`（夹具索引）由 `--force` 一并带走。每个被测终端关闭后启动器记下的退出码都是 143（终端被关时的 SIGHUP）。子工作区里 Orca 自建的「Terminal 1」随工作区一起没了。场地 clone 按 Brief 保留；两条 Run 记录（`run_d01598f3f0e7`、`run_6f7fa5b3fe58`）留在 `run-list` 里（Run 只是 namespace / 信箱）。七份 transcript 留在 `~/.claude/projects/` 下（证据，另有一份副本在证据目录的 `transcripts/`）。
+
+### 清理后证据
+
+路由表与 0.1 的副本逐字节一致（`cmp` 退出码 0，sha256 `911078b2…`）。
+
+`git worktree list`（场地仓库，只剩主 checkout；本地分支只有 `main`，工作区干净，`main` 与 `origin/main` 同在 `cc6c51e`，没有 push 过）：
+
+```text
+/Users/allan716/orca/iss-e2e-test cc6c51e [main]
+```
+
+`git branch -a`：
+
+```text
+* main
+  remotes/origin/HEAD -> origin/main
+  remotes/origin/main
+```
+
+`orca worktree list`：33 条，与 0.1 时相同（没有多也没有少）；`orca worktree list | grep -E "iss-e2e-test|smoke39"` 只剩场地 clone 的登记：
+
+```text
+0457b82d-d0d9-4d8b-a7c5-63eee93ebd21::/Users/allan716/orca/iss-e2e-test    refs/heads/main    main
+```
+
+`orca terminal list`：28 条，与 0.1 时相同（没有多也没有少）；`orca terminal list | grep -E "iss-e2e-test|smoke39"` 无输出。本票开的十个终端（协调终端两个、被测会话五个、补测三个）和子工作区里的三个「Terminal 1」全部关闭，没有残留进程。
+
+`orca orchestration worker-list --run run_d01598f3f0e7`：
+
+```text
+ctx_c8c9444fc67b  succeeded  retained   ← 外部终端的记账记录，终端已关
+ctx_eca84f3cd141  succeeded  retained   ← 同上
+ctx_61bbdc3bf160  succeeded  retained   ← 同上
+```
+
+### 结论对照（票 #39 的验收标准）
+
+| # | 验收标准 | 结论 |
+|---|---|---|
+| 1 | 实测记录新增一节，(a)(b)(c)(d) 四项各有判据，命令可照抄复现；结论一句话 | 本节。**`--bare` 可用；第二个 `--append-system-prompt-file` 覆盖**（(a)(b)(d) 通过，(c) 见第 7 节） |
+| 2 | 精简规则初稿落在 `templates/` 下，覆盖「硬拦降为提示词」和实现角色固定条款，按 writing-for-agents 的写法写 | **通过**：`templates/lean-rules.md`，覆盖对照见第 2 节 |
+| 3 | `--bare` 不可用时，退回普通启动的说明已写在规格评论里 | 不适用（`--bare` 可用）；覆盖这一情形的结论与退化方案已写在规格 #26 的评论里（第 6 节） |
+| 4 | 无终端身份时恢复路径的探针结论写进同一节 | **通过**（第 8 节；带 `--from` 直接发 `worker-start` 那一环没有实测） |
+| 5 | 临时工作区、终端、分支全部清理，清理后证据贴在记录里 | **通过**（清理后证据小节） |
