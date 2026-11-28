@@ -1281,6 +1281,8 @@ worktree: path=/Users/allan716/orca/workspaces/iss-e2e-test/smoke39-default  bra
 | Brief 要求提交时自己提交，留干净的工作区 | `templates/brief-implement.md`、`find-next/templates/brief-implement.md` 的固定节；`hooks/README.md`「精简启动的 worker」的脚本门 |
 | 只在自己的分支上提交，不 push 默认分支（`land` 锁），不合并 | `hooks/README.md`「land-push-guard hook」「精简启动的 worker」；票 Brief 禁区 |
 | `rm` 单独一条命令、字面路径；不递归删除 | 票 Brief 要求第 5 条；`templates/brief-implement.md` 固定条款；根 `SKILL.md`「No unresolvable `rm`」 |
+| （不进规则文件）Brief 固定条款第 7 条：git 命令因已存在的 `.lock` 文件失败时等几秒重试、最多 3 次、绝不删 `.lock` | 留在 Brief（`find-next/templates/brief-implement.md` 固定条款第 7 条），不进规则文件——Brief 由派发模块必写、总能到达 worker（2026-11-29 注，审查修复 r3 Spec 1） |
+| 两处带日期的括注：「裸 `codex exec` 没有卡死检测（2026-11-22 挂过 10 小时）」「2026-11-24 一个实现者这样卡了 45 分钟」 | 取自既有文本，不是自造规则：`hooks/README.md`「裸调 codex exec 拦截」的拒绝理由「裸 `codex exec` 没有卡死检测（2026-11-22 曾挂 10 小时）」；根 `SKILL.md`「No unresolvable `rm`」的「on 2026-11-24 a spec-18 implementer blocked 45+ minutes」（2026-11-29 注，审查修复 r3 Spec 4） |
 
 它按「硬拦降为提示词」和「实现角色固定条款」两组写，Brief 的环境约束（禁内联脚本、不无界 `find`、收割长子进程）照旧由 Brief 带。文件逐字进系统提示词，约占 1.1k tokens（估：第 1 轮 3,111 减去顺序探针的 1,087，再减去 Orca 前言加 TASK 的约 0.9k）。
 
