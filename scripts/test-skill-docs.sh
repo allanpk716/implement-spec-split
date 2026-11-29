@@ -1764,6 +1764,10 @@ has '不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 
   'the checklist forbids bypassing a check, -D, force and fetch' "$CLEANUP_DOC"
 has 'git branch <分支> <删除前 SHA>' 'the checklist gives the first rollback command' "$CLEANUP_DOC"
 has 'git worktree add <路径> <分支>' 'the checklist gives the second rollback command' "$CLEANUP_DOC"
+has '还有该规格号的 keep 行，就意味着同一认领下另有工作区存活' \
+  'the checklist gives step 7 a sweep self-check that can fail' "$CLEANUP_DOC"
+has '在目标仓主检出里跑 `bash <skill>/scripts/claim.sh release <n>` 清掉记录文件' \
+  'the checklist offers the optional claim.sh release step' "$CLEANUP_DOC"
 has '无工作区、不在本次范围' 'the checklist leaves a branch-only spec-* out of scope explicitly' "$CLEANUP_DOC"
 
 summary
