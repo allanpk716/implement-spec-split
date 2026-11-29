@@ -75,6 +75,14 @@ EOF
   done <<< "$SKILL_LINKS"
 }
 
+# Writes the stage route table the way `stage-route.sh preset
+# no-claude-subscription` leaves it (票 #106): design, review and diagnosis on
+# claude-glm/glm-5.4/high, no expiry, every other stage on its default.
+write_no_subscription_preset() {
+  printf 'design=claude-glm/glm-5.4/high\nreview=claude-glm/glm-5.4/high\ndiagnosis=claude-glm/glm-5.4/high\n' \
+    > "$CASE_CLAUDE/state/stage-route"
+}
+
 hook_settings() {
   HOOK_PATH=$1 MATCHER=$2 NODE_CMD=${3:-node} node - <<'NODE'
 const path = require('path');
@@ -603,6 +611,53 @@ expect_exit 0 "an unexecuted loosening exits 0"
 expect_has WARN "放宽项 no-notebook-edit 未执行" "an unexecuted loosening is reported as WARN"
 expect_hint WARN "手工" "an unexecuted loosening points at a manual change, not at install.sh"
 expect_none FAIL "an unexecuted loosening is no FAIL"
+
+# The No-subscription preset (票 #106). With the stage routes on the preset the
+# machine has no official claude route, so a global CLAUDE.md without the
+# official division marker is not half-configured, and a GLM division marker
+# (train3060's `glm-agent-division: v2`) is neither a missing marker nor a
+# template that is out of date. With the preset off both stay as they were.
+
+# 23. Preset on, no global CLAUDE.md at all.
+new_case
+rm -f "$CASE_CLAUDE/CLAUDE.md"
+write_no_subscription_preset
+run_doctor --json
+expect_exit 0 "preset on without CLAUDE.md has no FAIL exit"
+expect_none FAIL "preset on without CLAUDE.md reports no FAIL"
+expect_without FAIL "缺少全局 CLAUDE.md 分工标记" "preset on without CLAUDE.md is not half-configured"
+
+# 24. Preset on, the GLM division marker train3060 keeps.
+new_case
+printf '<!-- glm-agent-division: v2 -->\n' > "$CASE_CLAUDE/CLAUDE.md"
+write_no_subscription_preset
+run_doctor --json
+expect_exit 0 "preset on with the GLM marker has no FAIL exit"
+expect_none FAIL "preset on with the GLM marker reports no FAIL"
+expect_without FAIL "缺少全局 CLAUDE.md 分工标记" "preset on with the GLM marker is not half-configured"
+expect_without WARN "模板是" "preset on with the GLM marker is not a stale template"
+
+# 25. Preset off, the GLM division marker: the original verdict stands.
+new_case
+printf '<!-- glm-agent-division: v2 -->\n' > "$CASE_CLAUDE/CLAUDE.md"
+run_doctor --json
+expect_exit 1 "preset off with the GLM marker still exits 1"
+expect_has FAIL "只配置了一半" "preset off with the GLM marker is still half-configured"
+
+# 26. Preset off, no global CLAUDE.md: the original verdict stands (case 3).
+new_case
+rm -f "$CASE_CLAUDE/CLAUDE.md"
+run_doctor --json
+expect_exit 1 "preset off without CLAUDE.md still exits 1"
+expect_has FAIL "只配置了一半" "preset off without CLAUDE.md is still half-configured"
+
+# 27. Preset on, the official marker in place and current: the version is still
+# judged by the official marker, so it passes as before.
+new_case
+write_no_subscription_preset
+run_doctor --json
+expect_exit 0 "preset on with a current official marker exits 0"
+expect_has PASS "全局分工规则版本为 v2" "preset on with a current official marker still passes the version check"
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"

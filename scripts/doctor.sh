@@ -302,6 +302,38 @@ if [ -f "$GLOBAL_CLAUDE_MD" ]; then
   INSTALLED_VERSION=$(sed -n 's/.*opus-codex-division: v\([0-9][0-9]*\).*/\1/p' "$GLOBAL_CLAUDE_MD" | tail -n 1)
   [ -n "$INSTALLED_VERSION" ] && RULE_INSTALLED=1
 fi
+# The No-subscription preset (规格 #104 票 #106; stage-route.sh preset
+# no-claude-subscription). The table is read here, raw: stage-route.sh --print
+# would migrate and write, and doctor is read-only. The preset is on when
+# design, review and diagnosis all resolve to claude-glm / glm-5.4; an expired
+# line does not count, exactly as the router reads it, and a table that does
+# not parse counts as no preset. Then no route runs the official claude
+# profile, so a global CLAUDE.md without the official division marker (or with
+# a GLM one such as train3060's `glm-agent-division: v2`) is not
+# half-configured.
+STAGE_ROUTE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}
+NO_SUBSCRIPTION_PRESET=0
+if [ -f "$STAGE_ROUTE_FILE" ] && [ -r "$STAGE_ROUTE_FILE" ]; then
+  if ROUTE_FILE=$STAGE_ROUTE_FILE node -e '
+    const fs = require("fs");
+    const now = Math.floor(Date.now() / 1000);
+    const stages = ["design", "review", "diagnosis"];
+    const routes = {};
+    for (const raw of fs.readFileSync(process.env.ROUTE_FILE, "utf8").split(/\r?\n/)) {
+      const line = raw.replace(/\s+/g, "");
+      if (!line) continue;
+      const match = line.match(/^([a-z]+)=([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/([a-z]+)(?:@(\d+))?$/);
+      if (!match) process.exit(1);
+      const [, stage, profile, model, , until] = match;
+      if (!stages.includes(stage)) continue;
+      if (until && Number(until) <= now) delete routes[stage];
+      else routes[stage] = `${profile}/${model}`;
+    }
+    process.exit(stages.every(stage => routes[stage] === "claude-glm/glm-5.4") ? 0 : 1);
+  '; then
+    NO_SUBSCRIPTION_PRESET=1
+  fi
+fi
 if [ "$HOOK_REGISTERED" -eq 1 ] || [ "$RULE_INSTALLED" -eq 1 ]; then STAGE3_CONFIGURED=1; else STAGE3_CONFIGURED=0; fi
 
 # 阶段 2
@@ -446,7 +478,7 @@ else
 
   if [ "$HOOK_REGISTERED" -eq 0 ]; then
     add stage3 FAIL "阶段 3 只配置了一半：缺少 delegate-guard hook" "Stage 3 is half-configured: the delegate-guard hook is missing" "按 docs/setup.md 阶段 3 注册 hook" "Register the hook as described in docs/setup.md stage 3"
-  elif [ "$RULE_INSTALLED" -eq 0 ]; then
+  elif [ "$RULE_INSTALLED" -eq 0 ] && [ "$NO_SUBSCRIPTION_PRESET" -ne 1 ]; then
     add stage3 FAIL "阶段 3 只配置了一半：缺少全局 CLAUDE.md 分工标记" "Stage 3 is half-configured: the global CLAUDE.md division marker is missing" "按 docs/setup.md 阶段 3 同步模板" "Sync the template as described in docs/setup.md stage 3"
   fi
 
