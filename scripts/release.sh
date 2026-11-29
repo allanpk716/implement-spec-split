@@ -80,6 +80,8 @@ SKILL_ROOT=$(cd "$HERE/.." && pwd -P)
 COMPLETION_REPORT=$HERE/completion-report.sh
 PIPELINE_STATUS=$HERE/pipeline-status.sh
 CLAIM_SH=$HERE/claim.sh
+# shellcheck source=lib-git.sh
+source "$HERE/lib-git.sh"
 
 usage() {
   cat <<'USAGE'
@@ -301,15 +303,8 @@ if ! git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1; then
   block 'git fetch --tags origin 失败，无法确认 origin 的状态'
 fi
 
-DEFAULT_BRANCH=$(git -C "$REPO_ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
-DEFAULT_BRANCH=${DEFAULT_BRANCH#origin/}
-if [ -z "$DEFAULT_BRANCH" ]; then
-  if git -C "$REPO_ROOT" rev-parse -q --verify origin/main >/dev/null 2>&1; then
-    DEFAULT_BRANCH=main
-  elif git -C "$REPO_ROOT" rev-parse -q --verify origin/master >/dev/null 2>&1; then
-    DEFAULT_BRANCH=master
-  fi
-fi
+git_default_branch "$REPO_ROOT"
+DEFAULT_BRANCH=$GIT_DEFAULT_BRANCH
 [ -n "$DEFAULT_BRANCH" ] || block '认不出默认分支（origin/HEAD、origin/main、origin/master 都没有）'
 
 REMOTE_SHA=
@@ -344,10 +339,9 @@ fi
 LATEST_TAG=
 UNPUBLISHED=
 if [ -n "$REMOTE_SHA" ]; then
-  LATEST_TAG=$(git -C "$REPO_ROOT" describe --tags --abbrev=0 "$REMOTE_SHA" 2>/dev/null || true)
-  if [ -n "$LATEST_TAG" ]; then
-    UNPUBLISHED=$(git -C "$REPO_ROOT" rev-list --count "$LATEST_TAG..$REMOTE_SHA" 2>/dev/null || true)
-  fi
+  git_release_content "$REPO_ROOT" "$REMOTE_SHA"
+  LATEST_TAG=$GIT_LATEST_TAG
+  UNPUBLISHED=$GIT_UNPUBLISHED
 fi
 if [ -z "$LATEST_TAG" ]; then
   block "仓库还没有 tag，算不出版本号（completion-report.sh 的版本号规则要从语义化 tag 起算）"
@@ -450,11 +444,8 @@ EOF
 # claim.sh status for every open Spec and every claim record on disk: an
 # active claim (live record or unexpired handoff reservation) means the Spec
 # is not done, whatever the graph or the issue says (the #81 reading).
-GIT_COMMON=$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null || true)
-CLAIM_DIR=
-if [ -n "$GIT_COMMON" ] && (cd "$GIT_COMMON" >/dev/null 2>&1); then
-  CLAIM_DIR=$(cd "$GIT_COMMON" 2>/dev/null && pwd)/implement-spec-split/claims
-fi
+git_claims_dir "$REPO_ROOT"
+CLAIM_DIR=$GIT_CLAIMS_DIR
 CLAIM_NUMBERS=()
 CLAIM_STATES=()
 claim_state() { # spec number → its claim state, or nothing when not read
