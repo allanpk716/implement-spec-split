@@ -539,7 +539,12 @@ cleanup_wait() {
 }
 trap cleanup_wait INT TERM EXIT
 
-matching_report_path() {
+# Reads one check batch and writes one JSON line per message: {"reportPath":
+# <the report path the message names, or null>, "message": <the message as Orca
+# gave it>}. This is the single stdin JSON walk both helpers below filter; a
+# message whose payload is a string that will not parse names no report path,
+# as before.
+session_messages() {
   printf '%s\n' "$1" | node -e '
     const fs = require("fs");
     const root = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -547,12 +552,24 @@ matching_report_path() {
     for (const message of messages) {
       let payload = message.payload;
       if (typeof payload === "string") {
-        try { payload = JSON.parse(payload); } catch (_) { continue; }
+        try { payload = JSON.parse(payload); } catch (_) { payload = null; }
       }
-      const reportPath = payload?.reportPath ?? payload?.report_path;
-      if (reportPath === process.argv[1]) {
-        process.stdout.write(reportPath);
-        process.exit(0);
+      const named = payload?.reportPath ?? payload?.report_path;
+      const reportPath = typeof named === "string" ? named : null;
+      process.stdout.write(JSON.stringify({reportPath, message}) + "\n");
+    }
+  '
+}
+
+matching_report_path() {
+  session_messages "$1" | node -e '
+    const fs = require("fs");
+    for (const line of fs.readFileSync(0, "utf8").split("\n")) {
+      if (!line) continue;
+      const entry = JSON.parse(line);
+      if (entry.reportPath === process.argv[1]) {
+        process.stdout.write(entry.reportPath);
+        break;
       }
     }
   ' "$2"
@@ -565,18 +582,12 @@ matching_report_path() {
 # reporting" — name none. The type is not parsed: any message carrying the
 # report path is a worker_done, whether it is this run's handoff or another's.
 other_messages() {
-  printf '%s\n' "$1" | node -e '
+  session_messages "$1" | node -e '
     const fs = require("fs");
-    const root = JSON.parse(fs.readFileSync(0, "utf8"));
-    const messages = root.result?.messages ?? root.messages ?? [];
-    for (const message of messages) {
-      let payload = message.payload;
-      if (typeof payload === "string") {
-        try { payload = JSON.parse(payload); } catch (_) { payload = {}; }
-      }
-      const reportPath = payload?.reportPath ?? payload?.report_path;
-      if (typeof reportPath === "string") continue;
-      process.stdout.write(JSON.stringify(message) + "\n");
+    for (const line of fs.readFileSync(0, "utf8").split("\n")) {
+      if (!line) continue;
+      const entry = JSON.parse(line);
+      if (entry.reportPath === null) process.stdout.write(JSON.stringify(entry.message) + "\n");
     }
   '
 }
