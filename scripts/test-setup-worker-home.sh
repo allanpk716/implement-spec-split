@@ -6,13 +6,10 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SETUP="$HERE/setup-worker-home.sh"
 
-winpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
-is_windows() {
-  case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) return 0 ;;
-  esac
-  node -e 'process.exit(process.platform === "win32" ? 0 : 1)'
-}
+# The same Windows predicate and path conversion the script under test uses
+# (lib-platform.sh sits beside both). No case here simulates CYGWIN, so the
+# library's narrower MINGW/MSYS rule loses nothing.
+. "$HERE/lib-platform.sh"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/setup-worker-home-test.XXXXXX")
 export HOME="$WORK/home"
@@ -109,7 +106,7 @@ check "agents table is preserved" grep -Fq "[agents]" "$TARGET/config.toml"
 check "interactive root keys are dropped" bash -c "! grep -Eq '^(approvals_reviewer|screen_reader_detection_done|status_line|status_line_secondary|unknown_root)[[:space:]]*=' '$TARGET/config.toml'"
 check "interactive tables are dropped" bash -c "! grep -Eq '^\[+\\s*(hooks|projects|experimental_table)(\\.|\\]|\\s)' '$TARGET/config.toml'"
 check "dropped values are absent" bash -c "! grep -q 'DROP-' '$TARGET/config.toml'"
-EXPECTED_CATALOG=$(TARGET="$(winpath "$(cd "$TARGET" && pwd -P)")/models.json" node -e 'console.log(`model_catalog_json = ${JSON.stringify(process.env.TARGET)}`)')
+EXPECTED_CATALOG=$(TARGET="$(platform_native_path "$(cd "$TARGET" && pwd -P)")/models.json" node -e 'console.log(`model_catalog_json = ${JSON.stringify(process.env.TARGET)}`)')
 check "model catalog points into worker home" grep -Fq "$EXPECTED_CATALOG" "$TARGET/config.toml"
 check "models.json is copied" cmp -s "$SOURCE/models.json" "$TARGET/models.json"
 check "AGENTS.md is copied" cmp -s "$SOURCE/AGENTS.md" "$TARGET/AGENTS.md"
@@ -119,7 +116,7 @@ check "source sessions are not copied" test ! -e "$TARGET/sessions/2026"
 check "hooks.json is not copied" test ! -e "$TARGET/hooks.json"
 check "history is not copied" test ! -e "$TARGET/history.jsonl"
 check "sqlite state is not copied" test ! -e "$TARGET/state.sqlite"
-if is_windows; then
+if platform_is_windows; then
   echo "SKIP config permission is 600 (Windows chmod semantics)"
 else
   CONFIG="$TARGET/config.toml" check "config permission is 600" node -e 'const fs=require("fs");process.exit((fs.statSync(process.env.CONFIG).mode & 0o777) === 0o600 ? 0 : 1)'
@@ -143,7 +140,7 @@ expect_rc "setup after mutation succeeds" 0 "$RUN_RC"
 check "changed config is restored" cmp -s "$WORK/config-first.toml" "$TARGET/config.toml"
 check "changed config is backed up" bash -c "grep -Fq '# local mutation for backup test' '$TARGET'/config.toml.bak-*"
 check "third run output does not expose config values" bash -c "! grep -Eq 'FAKE-SECRET|DROP-' '$WORK/run3.out' '$WORK/run3.err'"
-if is_windows; then
+if platform_is_windows; then
   echo "SKIP restored config permission is 600 (Windows chmod semantics)"
 else
   CONFIG="$TARGET/config.toml" check "restored config permission is 600" node -e 'const fs=require("fs");process.exit((fs.statSync(process.env.CONFIG).mode & 0o777) === 0o600 ? 0 : 1)'
