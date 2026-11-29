@@ -72,9 +72,9 @@ English: [setup.en.md](setup.en.md)
    - **建技能软链**：扫描 git 跟踪的、含 `SKILL.md` 的目录（根技能和子技能 `find-next`、`grill-feature`、`grill-map`、`grill-router`），逐个确保 `~/.claude/skills/<name>` 是指向主 checkout 对应目录的软链——缺的建、指错的改指、仓库里已不存在的技能留下的悬空链删掉；同名真实目录不动、只警告。「指向正确」按链解析到的物理目录判定，所以下文手工写的 `ln -s ~/.claude/skills/implement-spec-split/<name> …` 解析到同一目录同样算就位。
    - **本机配置期望项**：一份「仓库对本机配置的期望」清单（`install.sh` 内置的数据），每项标 tighten（收紧）或 loosen（放宽）。tighten 项本机不满足时（v1 唯一一项：`delegate-guard` 的 PreToolUse matcher 覆盖 `Edit`、`Write`、`Bash`），先把 `settings.json` 备份到 `<settings 所在目录>/backups/install-<时间戳>/`，再用 node 原地改，改后校验是合法 JSON，不是就用备份还原并报 FAIL。loosen 项永不执行，只列进「未执行的放宽项」（人类输出的专门一节，`--json` 的 `unexecutedLoosenings` 数组），记 WARN、退出码 1。hook 没注册的期望项不算漂移，不处理也不报告（阶段 3 是可选采纳的，没注册 hook 之前 `install.sh` 只建链）。
 
-   `./install.sh --check` 只报告不改（不建链、不写 `settings.json`、不建备份）：全部就位退出 0，有漂移退出 1。`./install.sh --json` 只输出一个 JSON 对象（形状沿用 `scripts/doctor.sh`：`checks` 数组 + `summary`），给脚本读。Windows（Git Bash）上不建链不删链，每个未就位的技能打印一行手工步骤（`mklink /J`，或者直接复制）记 WARN；期望项那段只经 node 读写文件，各平台一样。
+   `./install.sh --check` 只报告不改（不建链、不写 `settings.json`、不建备份）：全部就位退出 0，有漂移退出 1。`./install.sh --json` 只输出一个 JSON 对象（形状沿用 `scripts/doctor.sh`：`checks` 数组 + `summary`），给脚本读。Windows（Git Bash）上技能落点是目录联接（junction）不是软链，安装时同样自动就位：缺的用 `cmd //c mklink /J` 建（不需要管理员权限），已有的 junction 经 PowerShell 的 `(Get-Item).Target` 核对指向、指错或悬空就改指，仓库里已没有的技能留下的悬空 junction 删掉；同名的真实目录不动、只 WARN。只有建不出 junction 时才打印手工步骤（`mklink /J`，或者直接复制）记 WARN。期望项那段只经 node 读写文件，各平台一样。
 
-   不想用脚本时，手工等价于在 macOS / Linux 上建这四条链（Windows 用 `mklink /J`，或者直接复制；技能新增、改名、退役时要自己跟着改）：
+   不想用脚本时，手工等价于在 macOS / Linux 上建这四条链（Windows 上 `install.sh` 自动建的是 junction，手工建则用 `mklink /J`，或者直接复制；技能新增、改名、退役时要自己跟着改）：
 
    ```bash
    ln -s ~/.claude/skills/implement-spec-split/find-next ~/.claude/skills/find-next
@@ -165,7 +165,7 @@ spec 是一个 GitHub 父 issue，它的子 issue 就是 ticket，ticket 之间�
 
 被标成「搁置」的地图和票会跳过。实现阶段不扫，那是 `/implement-spec-split --status` 的事。
 
-**安装**：阶段 0 的 `./install.sh` 已经把它、两个 Design session 薄包装技能和阶段路由命令 `/grill-router`（用法见阶段 4）一起软链到技能目录，仓库更新后重跑一次即可（`git pull && ./install.sh`，落地流程会自动跑）。手工等价（Windows 用 `mklink /J`，或者直接复制）：
+**安装**：阶段 0 的 `./install.sh` 已经把它、两个 Design session 薄包装技能和阶段路由命令 `/grill-router`（用法见阶段 4）一起软链到技能目录（Windows 上是同样的目录联接），仓库更新后重跑一次即可（`git pull && ./install.sh`，落地流程会自动跑）。手工等价（Windows 用 `mklink /J`，或者直接复制）：
 
 ```bash
 ln -s ~/.claude/skills/implement-spec-split/find-next ~/.claude/skills/find-next
@@ -580,7 +580,7 @@ $S migrate                                                              # 迁移
 
 ## 自检
 
-`scripts/doctor.sh` 自身的检查只读取本机配置，不修改配置文件。它按"基础、阶段 1、阶段 2、阶段 3"报告当前状态，其中「基础」组的「本机安装状态」一项调 `install.sh --check --json`（同样只读）：技能链缺 / 指错 / 悬空记 WARN，tighten 期望项未满足记 FAIL，这两种的提示是「运行 install.sh（落地时会自动运行）」；提示不全是这一句——脚本不替人做的，提示写明要手工做：另一份 clone 的真实目录（确认后改名或删除）、Windows 的建链（`install.sh --check` 打印的 `mklink /J` 步骤）、放宽项（需要的话手工改，安装脚本不放宽配置），其余是「在技能目录里运行 bash install.sh --check 看详情」。阶段 3 自己的检查（如 matcher 缺 `Bash`）报 FAIL 时给的也是手工改法，不是「运行 install.sh」。各状态的含义：
+`scripts/doctor.sh` 自身的检查只读取本机配置，不修改配置文件。它按"基础、阶段 1、阶段 2、阶段 3"报告当前状态，其中「基础」组的「本机安装状态」一项调 `install.sh --check --json`（同样只读）：技能链缺 / 指错 / 悬空记 WARN，tighten 期望项未满足记 FAIL，这两种的提示是「运行 install.sh（落地时会自动运行）」；提示不全是这一句——脚本不替人做的，提示写明要手工做：另一份 clone 的真实目录（确认后改名或删除）、Windows 上没能自动建 junction 的（`install.sh` 打印的 `mklink /J` 步骤）、放宽项（需要的话手工改，安装脚本不放宽配置），其余是「在技能目录里运行 bash install.sh --check 看详情」。阶段 3 自己的检查（如 matcher 缺 `Bash`）报 FAIL 时给的也是手工改法，不是「运行 install.sh」。各状态的含义：
 
 - `PASS`：检查通过。
 - `WARN`：该项可能影响对应阶段，但不阻塞其他阶段；按提示修复。

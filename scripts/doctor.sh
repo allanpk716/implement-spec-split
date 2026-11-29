@@ -150,7 +150,7 @@ fi
 #   技能链缺 / 指错 / 悬空 / 是真实目录（install.sh --check 把前三类记 FAIL）
 #       → WARN，同「技能目录不在 …」；前三类提示统一「运行 install.sh（落地时会自动运行）」
 #   tighten 期望项未满足 → FAIL，同「未覆盖 Bash」，提示同上
-#   放宽项未执行、真实目录、Windows 手工步骤 → WARN，提示写明要手工做（install.sh 不替人改）
+#   放宽项未执行、真实目录、Windows 上没能自动建 junction 的手工步骤 → WARN，提示写明要手工做
 #   install.sh 自己出的错（技能清单 / 期望项清单坏、settings.json 不是 JSON）→ FAIL
 #   → 原话带上，提示去 install.sh --check 看详情
 # 全部就位记一条 PASS。退出码不是 0 / 1 或输出不是 JSON = 跑不起来：一条 WARN，stderr 原
@@ -210,10 +210,13 @@ for (const row of out.checks) {
         en = `Skill ${name} is a real directory, not a link: ${link} (the main checkout is ${target})`;
         break;
       case 'manual':
+        // 票 #110: on Windows install.sh makes the junction by itself; this row
+        // means it could not (cmd missing, mklink failed) and hands over the one
+        // manual step it prints.
         hintZh = row.hint || '';
-        hintEn = `Do by hand what install.sh --check prints for ${name} (mklink /J in cmd.exe, or copy the directory)`;
-        zh = `技能 ${name} 未就位（Windows 不自动建链）：${link}`;
-        en = `Skill ${name} is not in place (Windows does not link automatically): ${link}`;
+        hintEn = `Do by hand what install.sh prints for ${name} (mklink /J in cmd.exe, or copy the directory)`;
+        zh = `技能 ${name} 未能自动建 junction，需手工处理：${link}`;
+        en = `Skill ${name} could not be made a junction automatically; it needs the manual step: ${link}`;
         break;
       default:
         level = 'FAIL';

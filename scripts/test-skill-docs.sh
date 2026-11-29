@@ -1060,7 +1060,8 @@ done
 # without Bash gives the manual fix (test-doctor.sh pins the hint naming
 # hooks/README.md and docs/setup.md); the foundation group's install-state row
 # is the one that says to run install.sh, and whatever install.sh leaves to a
-# person (a real directory, the Windows link step, a loosening) says so.
+# person (a real directory, a Windows junction it could not make, a loosening)
+# says so.
 without 'matcher 缺 `Bash` 时在阶段 3 报 FAIL，提示运行 `install.sh`' \
   'hooks README no longer says the stage-3 FAIL hints at install.sh' "$HOOKS"
 has '阶段 3 自己那条给手工改法' 'hooks README: the stage-3 FAIL gives the manual fix' "$HOOKS"
@@ -1074,6 +1075,19 @@ without 'every hint says to run install.sh' \
   'docs/setup.en.md no longer says every hint says to run install.sh' "$ROOT/docs/setup.en.md"
 has "Stage 3's own checks (a matcher without \`Bash\`, for example) fail with the manual fix" \
   'docs/setup.en.md: stage 3 FAILs give the manual fix' "$ROOT/docs/setup.en.md"
+
+# 票 #110: on Windows install.sh makes the directory junction itself; the user
+# docs no longer say Windows is left to a hand-run mklink.
+has 'Windows（Git Bash）上技能落点是目录联接（junction）不是软链，安装时同样自动就位' \
+  'docs/setup.md: install makes the Windows junctions' "$ROOT/docs/setup.md"
+has 'On Windows (Git Bash) the skill is a directory junction instead of a symlink' \
+  'docs/setup.en.md: install makes the Windows junctions' "$ROOT/docs/setup.en.md"
+has 'a directory junction instead of a symlink' \
+  'README: install makes the Windows junctions' "$ROOT/README.md"
+without 'On Windows (Git Bash) nothing is linked' \
+  'README no longer says Windows is not linked' "$ROOT/README.md"
+without 'Windows（Git Bash）上不建链不删链' \
+  'docs/setup.md no longer says Windows is not linked' "$ROOT/docs/setup.md"
 has "never for a Spec on another repository, whatever \`install.sh\` its root may hold" \
   "GLOSSARY: the Unattended landing entry keeps the install to this skill's own repository" "$GLOSSARY"
 
