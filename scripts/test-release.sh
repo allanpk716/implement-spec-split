@@ -828,8 +828,8 @@ expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a managed failure'
 
 # Scenario 17 (③): a managed repository with no .release-tests is blocked
 # before any self-test runs, named among the reasons (with the version it would
-# have released), and --print-tests prints nothing on stdout, says why on
-# stderr and exits 1.
+# have released), by --dry-run too, and --print-tests prints nothing on stdout,
+# says why on stderr and exits 1.
 make_repo_without_tests t3
 post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
@@ -842,13 +842,19 @@ expect_has '（已有挡住的原因，自测没有跑）' 'the blocked release 
 expect_has '会发布的版本：v0.4.1' 'the blocked path names the version it would release' "$WORK/s17.out"
 expect_count 0 'no stub ran when the list is missing' "$STUB_LOG"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the list is missing'
+run_release "$WORK/s17b.out" "$WORK/s17b.err" "$CLONE" --dry-run
+expect_exit 1 'a dry-run with a missing list is blocked too'
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' 'a blocked dry-run names the missing list' "$WORK/s17b.out"
+expect_has '会发布的版本：v0.4.1（被挡住，没有打 tag）' 'a blocked dry-run names the version it would release' "$WORK/s17b.out"
+expect_tag_absent "$CLONE" v0.4.1 'a dry-run with a missing list tags nothing'
 run_release "$WORK/s17p.out" "$WORK/s17p.err" --print-tests "$CLONE"
 expect_exit 1 '--print-tests with a missing list exits 1'
 expect_count 0 '--print-tests prints nothing on stdout when the list is missing' "$WORK/s17p.out"
 expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' '--print-tests says why on stderr, with the repository name' "$WORK/s17p.err"
 
 # Scenario 18 (④): a .release-tests of only comments and blank lines is empty
-# after the filter and blocks exactly like a missing one.
+# after the filter and blocks exactly like a missing one; --print-tests prints
+# nothing on stdout, says why on stderr and exits 1, as for the missing one.
 printf '# nothing to run\n\n   \n# still nothing\n  # note\n' > "$WORK/empty.release-tests"
 make_repo t4 "$WORK/empty.release-tests"
 post_commits "$CLONE" 'post one'
@@ -860,6 +866,10 @@ expect_exit 1 'a .release-tests with only comments and blanks is blocked like a 
 expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' 'an effectively empty list is named as a blocking reason' "$WORK/s18.out"
 expect_count 0 'no stub ran for an effectively empty list' "$STUB_LOG"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an effectively empty list'
+run_release "$WORK/s18p.out" "$WORK/s18p.err" --print-tests "$CLONE"
+expect_exit 1 '--print-tests for an effectively empty list exits 1'
+expect_count 0 '--print-tests prints nothing on stdout for an effectively empty list' "$WORK/s18p.out"
+expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' '--print-tests says why on stderr for an effectively empty list' "$WORK/s18p.err"
 
 # The skill's own repository, recognized by real path. These run only where a
 # symlink is a symlink (macOS/Linux); on Git Bash `ln -s` deep-copies, so the
