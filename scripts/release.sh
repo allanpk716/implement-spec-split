@@ -97,10 +97,10 @@ repository as `.release-tests` at its root (one command per line, `#` lines
 without a shell, in file order, first failure stopping; missing or empty blocks
 and is named). Writes one annotated tag and pushes it — no GitHub Release, no
 install, no deployment. A failed push deletes the local tag again. Two self-test
-exceptions, each said in the output
-and both for this skill's own list only: in a flash session (FLASH_ORCHESTRATOR=1)
-the codex V1 entry is skipped and the rest run; when test-design-session.sh
-fails it is rerun once, and only a second failure blocks. --dry-run reports the
+exceptions, both for this skill's own list only and each said in the output: in
+a flash session (FLASH_ORCHESTRATOR=1) the codex V1 entry is skipped and the
+rest run; when test-design-session.sh fails it is rerun once, and only a second
+failure blocks. --dry-run reports the
 version and every blocking reason (the version and tag message on a blocked
 path too, when computable) and tags nothing. --print-tests lists the self-test
 commands this repository's run would execute, one per line, in order (the
@@ -225,7 +225,7 @@ NO_RELEASE_TESTS="仓库 ${REPO_NAME} 没有 .release-tests，release.sh 不知�
 # reason collected with the others below, so the self-tests never run and no
 # tag is written.
 MANAGED_TESTS=()
-MANAGED_TESTS_EMPTY=false
+MANAGED_TESTS_MISSING=false
 if [ "$IS_SKILL_REPO" = false ]; then
   RELEASE_TESTS_FILE=$REPO_ROOT/.release-tests
   if [ -f "$RELEASE_TESTS_FILE" ] && [ -r "$RELEASE_TESTS_FILE" ]; then
@@ -235,15 +235,15 @@ if [ "$IS_SKILL_REPO" = false ]; then
       case "$trimmed" in
         ''|'#'*) continue ;;
       esac
-      case "$line" in
-        *[![:space:]]*) MANAGED_TESTS+=("$line") ;;
-      esac
+      # Past that filter the line has a non-blank, non-comment character, so it
+      # is stored as written (a line-end comment and all).
+      MANAGED_TESTS+=("$line")
     done < "$RELEASE_TESTS_FILE"
   fi
-  [ "${#MANAGED_TESTS[@]}" -gt 0 ] || MANAGED_TESTS_EMPTY=true
+  [ "${#MANAGED_TESTS[@]}" -gt 0 ] || MANAGED_TESTS_MISSING=true
 fi
 
-# --print-tests now runs after the repository is resolved, because the list
+# --print-tests runs after the repository is resolved, because the list
 # depends on the branch: the skill's own list prints and exits 0; a managed
 # repository prints its .release-tests entries and exits 0, or — with a missing
 # or empty file — prints nothing on stdout, says why on stderr and exits 1, the
@@ -253,7 +253,7 @@ if [ "$PRINT_TESTS" = true ]; then
     printf '%s\n' "${TESTS[@]}"
     exit 0
   fi
-  if [ "$MANAGED_TESTS_EMPTY" = true ]; then
+  if [ "$MANAGED_TESTS_MISSING" = true ]; then
     printf '%s\n' "$NO_RELEASE_TESTS" >&2
     exit 1
   fi
@@ -335,7 +335,7 @@ DIRTY=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 [ "$DIRTY" -eq 0 ] || block "工作区不干净（$DIRTY 处改动或未跟踪文件，先提交或收走）"
 # A managed repository must say what its own self-tests are before the release
 # runs any of them; the skill's 32-entry list lives in this repository alone.
-if [ "$IS_SKILL_REPO" = false ] && [ "$MANAGED_TESTS_EMPTY" = true ]; then
+if [ "$IS_SKILL_REPO" = false ] && [ "$MANAGED_TESTS_MISSING" = true ]; then
   block "$NO_RELEASE_TESTS"
 fi
 
