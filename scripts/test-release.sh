@@ -108,6 +108,15 @@ commit_at() {
     git commit -q --allow-empty -m "$message"
 }
 
+# Records whether origin/HEAD is gone, under the caller's name.
+origin_head_gone() { # clone name [failure message]
+  if git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+    record FAIL "$2" "${3:-origin/HEAD still exists}"
+  else
+    record PASS "$2"
+  fi
+}
+
 # Takes origin/HEAD away: the bare remote's own HEAD names no branch, so a
 # `git fetch` cannot put it back (Git rebuilds origin/HEAD from the remote's
 # HEAD since 2.56), and the local remote-tracking ref is dropped. Records
@@ -117,11 +126,7 @@ remove_origin_head() { # origin clone name
   if git -C "$2" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
     git -C "$2" remote set-head origin -d
   fi
-  if git -C "$2" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
-    record FAIL "$3" 'origin/HEAD still exists'
-  else
-    record PASS "$3"
-  fi
+  origin_head_gone "$2" "$3"
 }
 
 make_issue() { # data-dir n key=value...
@@ -572,11 +577,7 @@ expect_exit 0 'without origin/HEAD the release falls back to origin/main'
 expect_has '：main 比 v0.4.0' 'the main fallback names the default branch' "$WORK/s11b-main.out"
 expect_has '✅ 已发布 v0.4.1' 'the main fallback releases' "$WORK/s11b-main.out"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the main fallback pushed the tag to origin'
-if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
-  record FAIL 'origin/HEAD stays gone after the main-fallback run' 'origin/HEAD was recreated'
-else
-  record PASS 'origin/HEAD stays gone after the main-fallback run'
-fi
+origin_head_gone "$CLONE" 'origin/HEAD stays gone after the main-fallback run' 'origin/HEAD was recreated'
 
 # The master-only remote, built by hand because make_repo's fixture is main.
 ORIGIN=$WORK/repos/s11bm/origin.git
