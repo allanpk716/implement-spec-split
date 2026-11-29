@@ -46,7 +46,7 @@ scripts/sweep-worktrees.sh --dry-run --repo <owner/name>
 6. **`git branch -d <分支>`**：在该仓默认分支的 checkout 里跑。`-d` 是 git 的第二道检查，对设了 upstream 的分支看 upstream；「已合入」以 merge-base 为准，默认分支 checkout 只是卫生要求。被拒时保留分支、报告「工作区已删、分支仍在」，不用 `-D`。
 7. **sweep 自检**：再跑一次 `sweep-worktrees.sh --dry-run`，该工作区不再出现在 keep 行（`worktree_clean`、`branch_merged` 自然放行）。
 
-不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 fetch：默认分支引用以本地 `origin/<默认分支>` 为准，与 sweep 同一基线。
+不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 fetch：默认分支引用以本地 `origin/<默认分支>` 为准，与 sweep 一样不先 fetch（取法见 `scripts/sweep-worktrees.sh` 的 `origin_main_ref`）；「同一基线」只指这个不 fetch / 本地引用策略——默认分支本身按下一句只从 `origin/HEAD` 读，比 sweep 的 `origin/HEAD → origin/main → main` 兜底更严，见 MAINTAINING 第 30 条的注。
 
 默认分支读取：一律 `git symbolic-ref refs/remotes/origin/HEAD`；读不到就停下报告，不套 `origin/main → main` 的兜底。
 
