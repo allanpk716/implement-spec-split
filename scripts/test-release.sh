@@ -402,6 +402,12 @@ make_repo_without_tests() {
 # (exec bits kept), the stubs installed on top, and — deliberately — no
 # .release-tests, so a missing pwd -P would send it into the managed branch and
 # the missing-list block (scenario ⑤ catches exactly that).
+# This list is hand-copied. release.sh names four of the nine directly — itself
+# (the script under test), completion-report.sh, pipeline-status.sh and claim.sh
+# — and the other five arrive through them: completion-report.sh → grill-status.sh
+# and claim.sh; pipeline-status.sh → pid-start.sh and lib-orca.sh; claim.sh →
+# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. Add every new source of any
+# of these scripts here too, or scenarios 19–21 and 22 go red without saying why.
 HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh'
 
 make_skill_repo() { # name → sets ORIGIN and CLONE
