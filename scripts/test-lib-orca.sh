@@ -111,6 +111,25 @@ reset_logs() { : >"$ORCA_LOG"; : >"$OTHER_LOG"; }
 
 mkdir -p "$BIN" "$OTHER" || exit 1
 
+# The platform library asks `uname -s` (does this shell look like Git Bash?)
+# and, on Windows only, `cygpath -m`. The fake uname is a passthrough unless a
+# case names a MINGW/MSYS answer; the fake cygpath turns /… into C:/….
+REAL_UNAME=$(command -v uname)
+cat > "$BIN/uname" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = "-s" ] && [ -n "\${ISS_TEST_UNAME_S:-}" ]; then
+  printf '%s\n' "\$ISS_TEST_UNAME_S"
+  exit 0
+fi
+exec "$REAL_UNAME" "\$@"
+EOF
+cat > "$BIN/cygpath" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-m" ]; then printf 'C:%s\n' "${2:-}"; exit 0; fi
+printf '%s\n' "${2:-}"
+EOF
+chmod +x "$BIN/uname" "$BIN/cygpath"
+
 # The fake on PATH records every call. `terminal list` answers with the file
 # ORCA_TERMINALS names, or with the n-th file of ORCA_LIST_SEQUENCE on the n-th
 # call (the last one from then on), so a handle can drift between two calls.
@@ -957,6 +976,51 @@ call "$WORK/create-child-empty.out" orca_worktree_create_child '/w/repo main' sp
 expect_exit 64 "worktree create with a parent, without the parent, exits 64"
 expect_has 'parent' "worktree create without the parent says what is missing" "$WORK/create-child-empty.out.err"
 expect_empty_log "worktree create without the parent never starts Orca" "$ORCA_LOG"
+
+# --- Windows: every path: selector goes through cygpath -m first --------------
+# The platform library asks `uname -s`; a MINGW/MSYS answer plus the fake
+# cygpath -m turns the path into the C:/ form a native Orca reads. Every case
+# above runs on the host's real uname, so a macOS/Linux run leaves paths as
+# given -- the passthrough is what the older exact-match cases already assert.
+
+reset_logs
+call "$WORK/win-agent.out" ISS_TEST_UNAME_S=MINGW64_NT-10.0-19045 orca_agent_launch openclaude '/w/spec-7' 'go'
+expect_exit 0 "agent launch on Windows: exits 0"
+expect_same "$(printf 'agent\nARG launch\nARG --agent\nARG openclaude\nARG --worktree\nARG path:C:/w/spec-7\nARG --prompt\nARG go\nARG --json')" \
+  "$(cat "$ORCA_LOG")" "agent launch on Windows: --worktree is in the C:/ form"
+
+reset_logs
+call "$WORK/win-create.out" ISS_TEST_UNAME_S=MINGW64_NT-10.0-19045 orca_worktree_create '/w/repo main' spec-7 spec-7 origin/master 7 claude 'go'
+expect_exit 0 "worktree create on Windows: exits 0"
+expect_same "$(printf 'worktree\nARG create\nARG --repo\nARG path:C:/w/repo main\nARG --name\nARG spec-7\nARG --branch\nARG spec-7\nARG --base-branch\nARG origin/master\nARG --issue\nARG 7\nARG --no-parent\nARG --agent\nARG claude\nARG --prompt\nARG go\nARG --json')" \
+  "$(cat "$ORCA_LOG")" "worktree create on Windows: --repo is in the C:/ form"
+
+reset_logs
+call "$WORK/win-rm.out" ISS_TEST_UNAME_S=MSYS_NT-10.0-19045 orca_worktree_rm '/w/repo wt'
+expect_exit 0 "worktree rm on Windows: exits 0"
+expect_same "$(printf 'worktree\nARG rm\nARG --worktree\nARG path:C:/w/repo wt\nARG --force\nARG --delete-branch')" \
+  "$(cat "$ORCA_LOG")" "worktree rm on Windows: --worktree is in the C:/ form"
+
+reset_logs
+call "$WORK/win-create-child.out" ISS_TEST_UNAME_S=MINGW64_NT-10.0-19045 orca_worktree_create_child \
+    '/w/repo main' spec-26-t41 spec-26-t41 spec-26 41 '/w/repo main/spec-26'
+expect_exit 0 "worktree create with a parent on Windows: exits 0"
+expect_same "$(printf 'worktree\nARG create\nARG --repo\nARG path:C:/w/repo main\nARG --name\nARG spec-26-t41\nARG --branch\nARG spec-26-t41\nARG --base-branch\nARG spec-26\nARG --issue\nARG 41\nARG --parent-worktree\nARG path:C:/w/repo main/spec-26\nARG --json')" \
+  "$(cat "$ORCA_LOG")" "worktree create with a parent on Windows: --repo and --parent-worktree are in the C:/ form"
+
+reset_logs
+call "$WORK/win-terminal.out" ISS_TEST_UNAME_S=MINGW64_NT-10.0-19045 orca_terminal_create \
+    '/w/repo main' t 'bash "C:/run/launch.sh"'
+expect_exit 0 "terminal create on Windows: exits 0"
+expect_same "$(printf 'terminal\nARG create\nARG --worktree\nARG path:C:/w/repo main\nARG --title\nARG t\nARG --command\nARG bash "C:/run/launch.sh"\nARG --json')" \
+  "$(cat "$ORCA_LOG")" "terminal create on Windows: --worktree is in the C:/ form; the command is passed through unchanged"
+
+reset_logs
+call "$WORK/win-dispatch.out" ISS_TEST_UNAME_S=MINGW64_NT-10.0-19045 orca_orchestration_worker_dispatch \
+    run_abc --worktree '/w/spec-7' --agent openclaude --task task_7
+expect_exit 0 "worker dispatch on Windows: exits 0"
+expect_same "$(printf 'orchestration\nARG worker-start\nARG --run\nARG run_abc\nARG --worktree\nARG path:C:/w/spec-7\nARG --agent\nARG openclaude\nARG --task\nARG task_7\nARG --json')" \
+  "$(cat "$ORCA_LOG")" "worker dispatch on Windows: --worktree is in the C:/ form"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

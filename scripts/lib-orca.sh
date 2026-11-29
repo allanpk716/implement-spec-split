@@ -53,6 +53,19 @@
 # A missing required argument is a usage error: the function prints one line
 # to stderr and exits 64 without starting Orca.
 
+# Every path a native Orca reads travels as a `path:<path>` selector (--repo,
+# --worktree, --parent-worktree); the platform library turns it into the form
+# Orca's own program reads (C:/... on Windows), and nowhere else. A path on
+# macOS or Linux comes back unchanged.
+LIB_ORCA_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$LIB_ORCA_DIR/lib-platform.sh"
+
+# orca_path: prints a path as a `path:` selector's value.
+orca_path() { # <path>
+  platform_native_path "$1"
+}
+
 # --- plumbing -----------------------------------------------------------------
 
 orca_exe() { # prints the Orca executable
@@ -99,7 +112,7 @@ orca_agent_launch() { # agent worktree_path prompt: starts the agent in an exist
   orca_require_value "${1:-}" 'an agent' agent_launch
   orca_require_value "${2:-}" 'a worktree path' agent_launch
   orca_require_value "${3:-}" 'a prompt' agent_launch
-  orca_run agent launch --agent "$1" --worktree "path:$2" --prompt "$3" --json
+  orca_run agent launch --agent "$1" --worktree "path:$(orca_path "$2")" --prompt "$3" --json
 }
 
 # --- worktree -----------------------------------------------------------------
@@ -150,13 +163,13 @@ orca_worktree_create() { # repo_path name branch base_branch issue agent prompt
   orca_require_value "${5:-}" 'an issue number' worktree_create
   orca_require_value "${6:-}" 'an agent' worktree_create
   orca_require_value "${7:-}" 'a prompt' worktree_create
-  orca_run worktree create --repo "path:$1" --name "$2" --branch "$3" \
+  orca_run worktree create --repo "path:$(orca_path "$1")" --name "$2" --branch "$3" \
     --base-branch "$4" --issue "$5" --no-parent --agent "$6" --prompt "$7" --json
 }
 
 orca_worktree_rm() { # path: removes that worktree, forced, with its branch
   orca_require_value "${1:-}" 'a worktree path' worktree_rm
-  orca_run worktree rm --worktree "path:$1" --force --delete-branch
+  orca_run worktree rm --worktree "path:$(orca_path "$1")" --force --delete-branch
 }
 
 # The nested form, for the worktrees of the three-level tree (ADR 0004: main
@@ -175,8 +188,8 @@ orca_worktree_create_child() { # repo_path name branch base_branch issue parent_
   orca_require_value "${4:-}" 'a base branch' worktree_create_child
   orca_require_value "${5:-}" 'an issue number' worktree_create_child
   orca_require_value "${6:-}" 'a parent worktree' worktree_create_child
-  orca_run worktree create --repo "path:$1" --name "$2" --branch "$3" \
-    --base-branch "$4" --issue "$5" --parent-worktree "path:$6" --json
+  orca_run worktree create --repo "path:$(orca_path "$1")" --name "$2" --branch "$3" \
+    --base-branch "$4" --issue "$5" --parent-worktree "path:$(orca_path "$6")" --json
 }
 
 # --- terminal -----------------------------------------------------------------
@@ -192,7 +205,7 @@ orca_terminal_create() { # worktree_path title command [--focus]: opens a termin
   orca_require_value "${worktree:-}" 'a worktree path' terminal_create
   orca_require_value "${title:-}" 'a title' terminal_create
   orca_require_value "${command:-}" 'a command' terminal_create
-  local args=(terminal create --worktree "path:$worktree" --title "$title" --command "$command")
+  local args=(terminal create --worktree "path:$(orca_path "$worktree")" --title "$title" --command "$command")
   shift 3
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -522,7 +535,7 @@ orca_orchestration_worker_dispatch() { # run_id --worktree <path> --agent <slot>
     printf 'lib-orca: worker_dispatch: --retry-of needs --task <task_id>: the Task already carries the spec\n' >&2
     exit 64
   fi
-  local args=(orchestration worker-start --run "$run" --worktree "path:$worktree" --agent "$agent")
+  local args=(orchestration worker-start --run "$run" --worktree "path:$(orca_path "$worktree")" --agent "$agent")
   if [ -n "$task" ]; then
     args+=(--task "$task")
     [ -z "$retry_of" ] || args+=(--retry-of "$retry_of")

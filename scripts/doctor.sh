@@ -44,6 +44,8 @@ for tool in node git mktemp; do
 done
 
 SKILL_DIR=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=lib-platform.sh
+. "$SKILL_DIR/scripts/lib-platform.sh"
 CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 CODEX_DIR=${CODEX_HOME:-$HOME/.codex}
 CONFIG_TOML=$CODEX_DIR/config.toml
@@ -129,10 +131,9 @@ else
   add basic FAIL "git 不可用" "git is unavailable" "安装 Git" "Install Git"
 fi
 
-UNAME_S=$(uname -s)
-case "$UNAME_S" in
-  MINGW*|MSYS*) add basic PASS "Git Bash" "Git Bash" ;;
-  Darwin) add basic PASS "macOS" "macOS" ;;
+case "$(platform_name)" in
+  windows) add basic PASS "Git Bash" "Git Bash" ;;
+  macos) add basic PASS "macOS" "macOS" ;;
   *) add basic WARN "未验证的平台，进程管理路径可能有问题" "Unverified platform; process-management paths may not work" "优先使用 Windows + Git Bash" "Prefer Windows with Git Bash" ;;
 esac
 

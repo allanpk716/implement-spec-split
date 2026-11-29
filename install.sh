@@ -53,7 +53,7 @@
 #   工具按清单顺序追加到 matcher 末尾，已有的（如 NotebookEdit）原样保留。loosen 项
 #   不看 fix，永远不修正。
 #
-# Windows（uname -s 为 MINGW* / MSYS*，沿用 doctor.sh 的平台判定）不建链不删链：
+# Windows（scripts/lib-platform.sh 的 platform_is_windows 判定，与 doctor.sh 同口径）不建链不删链：
 # Git Bash 里 mklink /J 要做路径转换、readlink 对 junction 又不可靠。每个未就位的
 # 技能打印一行手工步骤（README 原话：mklink /J，或者直接复制）记 WARN；已在位的
 # 目录联接或副本算就位（未核对指向）；--check 对缺链报 WARN 而不是 FAIL。第二段
@@ -133,6 +133,8 @@ done
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || { echo "cannot locate the script directory: $0" >&2; exit 2; }
 REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: ${SCRIPT_DIR}（主 checkout 取脚本所在的仓库根）" >&2; exit 2; }
 REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
+# shellcheck source=scripts/lib-platform.sh
+. "$SCRIPT_DIR/scripts/lib-platform.sh" || { echo "cannot load scripts/lib-platform.sh" >&2; exit 2; }
 
 [ -n "${ISS_SKILLS_DIR:-}" ] || [ -n "${HOME:-}" ] || { echo "HOME is not set; set ISS_SKILLS_DIR" >&2; exit 2; }
 SKILLS_DIR=${ISS_SKILLS_DIR:-$HOME/.claude/skills}
@@ -166,11 +168,7 @@ fi
 EXPECTATIONS=$EXPECTATIONS node -e 'if (!Array.isArray(JSON.parse(process.env.EXPECTATIONS))) process.exit(1);' 2>/dev/null \
   || { echo "the expectation list is not a JSON array: ${EXPECTATIONS_SOURCE}" >&2; exit 2; }
 
-UNAME_S=$(uname -s)
-case "$UNAME_S" in
-  MINGW*|MSYS*) IS_WINDOWS=1 ;;
-  *) IS_WINDOWS=0 ;;
-esac
+if platform_is_windows; then IS_WINDOWS=1; else IS_WINDOWS=0; fi
 
 TMP_ROOT=$(mktemp -d) || { echo "cannot create a temporary directory" >&2; exit 2; }
 ROWS=$TMP_ROOT/rows.tsv
