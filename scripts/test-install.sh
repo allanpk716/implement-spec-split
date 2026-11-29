@@ -113,6 +113,119 @@ EOF
   chmod +x "$CASE_BIN/uname"
 }
 
+# fake_junction_tools: the fake cmd.exe and powershell.exe the Windows cases
+# put on PATH. Nothing on disk becomes a junction (a scratch test cannot make a
+# real one); the two fakes keep them in $FAKE_STATE_DIR/junctions, one
+# `link<TAB>target` line each. cmd's `mklink /J` adds that line and `rmdir`
+# removes it; powershell answers `(Get-Item '<path>').Target` from the file and
+# fails for anything else, as Get-Item does for a path that is not there. Every
+# call is recorded: cmd in cmd.log, powershell in powershell.log. The case sets
+# EXTRA_ENV so install.sh sees $FAKE_STATE_DIR.
+fake_junction_tools() {
+  cat > "$CASE_BIN/cmd" <<'EOF'
+#!/usr/bin/env bash
+# fake cmd.exe: //c (or /c) mklink /J <link> <target> | rmdir <link>
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/cmd.log"
+if [ "${FAKE_CMD_FAIL:-}" = 1 ]; then
+  printf 'The system cannot find the path specified.\n' >&2
+  exit 1
+fi
+case "${1:-}" in //c|/c) shift ;; esac
+case "${1:-}" in
+  mklink)
+    shift
+    case "${1:-}" in /J) shift ;; esac
+    mkdir -p "${1:-}" 2>/dev/null || true
+    printf '%s\t%s\n' "${1:-}" "${2:-}" >> "$FAKE_STATE_DIR/junctions"
+    ;;
+  rmdir)
+    link=${2:-}
+    rmdir "$link" 2>/dev/null || true
+    if [ -f "$FAKE_STATE_DIR/junctions" ]; then
+      awk -F'\t' -v p="$link" '$1 != p' "$FAKE_STATE_DIR/junctions" > "$FAKE_STATE_DIR/junctions.next"
+      mv "$FAKE_STATE_DIR/junctions.next" "$FAKE_STATE_DIR/junctions"
+    fi
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "$CASE_BIN/cmd"
+  cat > "$CASE_BIN/powershell.exe" <<'EOF'
+#!/usr/bin/env bash
+# fake powershell.exe: -NoProfile -Command "(Get-Item '<path>').Target"
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/powershell.log"
+path=
+for arg in "$@"; do
+  case "$arg" in
+    *"(Get-Item"*)
+      path=${arg#*\'}
+      path=${path%%\'*}
+      ;;
+  esac
+done
+if [ -f "$FAKE_STATE_DIR/junctions" ]; then
+  target=$(awk -F'\t' -v p="$path" '$1 == p { print $2; exit }' "$FAKE_STATE_DIR/junctions")
+  if [ -n "$target" ]; then printf '%s\n' "$target"; exit 0; fi
+fi
+exit 1
+EOF
+  chmod +x "$CASE_BIN/powershell.exe"
+}
+
+# junctions: the `link<TAB>target` lines the fake cmd and powershell share.
+junctions() {
+  [ -f "$CASE_DIR/junctions" ] && cat "$CASE_DIR/junctions"
+  return 0
+}
+
+# set_junction <link> <target> / drop_junction <link>: seed and clear the fake
+# junctions the way cmd's mklink / rmdir would.
+set_junction() {
+  mkdir -p "$1"
+  { junctions | awk -F'\t' -v p="$1" '$1 != p'; printf '%s\t%s\n' "$1" "$2"; } > "$CASE_DIR/junctions.next"
+  mv "$CASE_DIR/junctions.next" "$CASE_DIR/junctions"
+}
+
+drop_junction() {
+  { junctions | awk -F'\t' -v p="$1" '$1 != p'; } > "$CASE_DIR/junctions.next"
+  mv "$CASE_DIR/junctions.next" "$CASE_DIR/junctions"
+}
+
+# expect_junction <link> <target> <name>: the fake junctions hold exactly that
+# link pointing at that target.
+expect_junction() {
+  if junctions | awk -F'\t' -v p="$1" -v t="$2" '$1 == p && $2 == t { f = 1 } END { exit !f }'; then
+    record PASS "$3"
+  else
+    record FAIL "$3" "$(junctions | tr '\n' '|' | head -c 400)"
+  fi
+}
+
+# expect_no_junction <link> <name>: no fake junction is left at that link.
+expect_no_junction() {
+  if junctions | awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit f ? 1 : 0 }'; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "$(junctions | tr '\n' '|' | head -c 400)"
+  fi
+}
+
+# cmd_calls / expect_call_count <n> <text> <name>: how often the fake cmd.exe
+# was called, and how often with a given argument text.
+cmd_calls() {
+  if [ -f "$CASE_DIR/cmd.log" ]; then wc -l < "$CASE_DIR/cmd.log" | tr -d ' '; else printf '0'; fi
+}
+
+expect_call_count() {
+  local n
+  n=$(grep -Fc -- "$2" "$CASE_DIR/cmd.log" 2>/dev/null) || n=0
+  if [ "$n" -eq "$1" ]; then
+    record PASS "$3"
+  else
+    record FAIL "$3" "expected $1 calls with [$2], got $n: $(tr '\n' '|' < "$CASE_DIR/cmd.log" 2>/dev/null | head -c 400)"
+  fi
+}
+
 # run_install <checkout> [args...]: runs <checkout>/install.sh with the scratch
 # HOME, ISS_SKILLS_DIR and ISS_CLAUDE_SETTINGS, CLAUDE_CONFIG_DIR unset so that
 # nothing can fall back to a real one; stdout in install.out, stderr in
@@ -750,40 +863,132 @@ run_install "$REPO" --check --json
 expect_exit 0 "--check --json on an installed state exits 0"
 expect_json "no drift means exit 0 and an all-PASS summary" 'out.summary.drift === 0 && out.summary.fail === 0 && out.summary.warn === 0 && out.checks.every(c => c.level === "PASS")'
 
-# 14. Windows (Git Bash: uname -s starting with MINGW or MSYS): no link is made
-# or removed; each skill not verifiably in place gets one WARN line with the
-# manual step (README: mklink /J, or copy), --check reports a missing link as
-# WARN rather than FAIL, and the exit code still says drift. A directory
-# already at the name (a junction or a copy) counts as present.
+# 14. Windows (Git Bash: uname -s starting with MINGW or MSYS): the skills
+# become directory junctions through cmd.exe (`cmd //c mklink /J`, no
+# administrator rights); an existing junction is verified through PowerShell's
+# `(Get-Item).Target`, re-pointed when it points elsewhere and removed when it
+# points into the checkout at a skill the checkout no longer has. --check
+# reports and changes nothing, a second install changes nothing, and a real
+# directory at the name stays untouched with a WARN. A scratch test cannot make
+# a real junction, so the two programs are fakes that record every call.
 for FAKE in MINGW64_NT-10.0-19045 MSYS_NT-10.0-19045; do
   new_case
   fake_uname "$FAKE"
+  fake_junction_tools
+  EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
   make_repo "$CASE_DIR/repo" find-next
-  run_install "$REPO" --json
-  expect_exit 1 "$FAKE: install with nothing in place exits 1"
-  if [ -e "$CASE_SKILLS" ]; then
-    record FAIL "$FAKE: install creates nothing" "$(ls -A "$CASE_SKILLS" | tr '\n' ' ')"
-  else
-    record PASS "$FAKE: install creates nothing"
-  fi
-  expect_json "$FAKE: every skill is a WARN manual step, none FAIL" 'out.windows === true && out.checks.length === 2 && out.checks.every(c => c.level === "WARN" && c.status === "manual" && c.changed === false) && out.summary.fail === 0 && out.summary.changed === 0 && out.summary.drift === 2'
-  expect_json "$FAKE: each hint carries mklink /J and both paths" 'out.checks.every(c => c.hint.includes("mklink /J") && c.hint.includes(c.link) && c.hint.includes(c.target))'
-  run_install "$REPO"
-  expect_exit 1 "$FAKE: human mode with nothing in place exits 1"
-  expect_out_count 2 'mklink /J' "$FAKE: human mode prints one manual step per skill"
-  expect_out_count 0 '[FAIL]' "$FAKE: human mode prints no FAIL"
+
+  # --check on an empty state: both skills missing, nothing made.
   run_install "$REPO" --check --json
   expect_exit 1 "$FAKE: --check with nothing in place exits 1"
-  expect_json "$FAKE: --check reports a missing link as WARN, not FAIL" 'out.mode === "check" && out.checks.every(c => c.level === "WARN" && c.status === "manual") && out.summary.fail === 0'
+  expect_json "$FAKE: --check reports both skills as missing, nothing changed" 'out.windows === true && out.checks.length === 2 && out.checks.every(c => c.status === "missing" && c.level === "FAIL" && c.changed === false) && out.summary.changed === 0 && out.summary.drift === 2'
+  if [ -e "$CASE_SKILLS" ]; then
+    record FAIL "$FAKE: --check creates no skills directory" "$(ls -A "$CASE_SKILLS" | tr '\n' ' ')"
+  else
+    record PASS "$FAKE: --check creates no skills directory"
+  fi
+  if [ "$(cmd_calls)" -eq 0 ]; then
+    record PASS "$FAKE: --check runs no cmd"
+  else
+    record FAIL "$FAKE: --check runs no cmd" "$(tr '\n' '|' < "$CASE_DIR/cmd.log" | head -c 300)"
+  fi
+  run_install "$REPO" --check
+  expect_exit 1 "$FAKE: human --check with nothing in place exits 1"
+  expect_out_count 2 '[FAIL]' "$FAKE: human --check prints one FAIL per missing skill"
+  expect_out_count 0 'mklink /J' "$FAKE: human --check prints no manual step"
+
+  # install: the missing skills become junctions through cmd.
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: install with nothing in place exits 0"
+  expect_json "$FAKE: both skills are created junctions" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name + ":" + c.changed)) === JSON.stringify(["created:implement-spec-split:true","created:find-next:true"]) && out.summary.changed === 2 && out.summary.drift === 0'
+  expect_junction "$CASE_SKILLS/implement-spec-split" "$REPO" "$FAKE: the root skill is a junction to the checkout"
+  expect_junction "$CASE_SKILLS/find-next" "$REPO/find-next" "$FAKE: find-next is a junction to its directory"
+  expect_call_count 1 "mklink /J $CASE_SKILLS/find-next $REPO/find-next" "$FAKE: mklink /J got the link and the target"
+  expect_call_count 2 'mklink /J' "$FAKE: one mklink /J per skill"
+  expect_call_count 0 'rmdir' "$FAKE: nothing was removed"
+
+  # A second install changes nothing at all.
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: a second install exits 0"
+  expect_json "$FAKE: a second install changes nothing" 'out.checks.every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0 && out.summary.drift === 0'
+  if [ "$(cmd_calls)" -eq 2 ]; then
+    record PASS "$FAKE: a second install runs no cmd at all"
+  else
+    record FAIL "$FAKE: a second install runs no cmd at all" "$(tr '\n' '|' < "$CASE_DIR/cmd.log" | head -c 300)"
+  fi
+  run_install "$REPO" --check --json
+  expect_exit 0 "$FAKE: --check on an installed state exits 0"
+  expect_json "$FAKE: --check on an installed state is all PASS, nothing changed" 'out.checks.every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0'
+
+  # A junction pointing somewhere else: --check reports it and changes
+  # nothing, install re-points it with cmd (rmdir, then mklink /J).
+  mkdir -p "$CASE_DIR/other"
+  set_junction "$CASE_SKILLS/find-next" "$CASE_DIR/other"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --check --json
+  expect_exit 1 "$FAKE: --check on a wrong junction exits 1"
+  expect_json "$FAKE: --check reports the wrong junction, nothing changed" 'out.checks.some(c => c.name === "find-next" && c.status === "wrong" && c.level === "FAIL" && c.changed === false)'
+  expect_junction "$CASE_SKILLS/find-next" "$CASE_DIR/other" "$FAKE: --check leaves the wrong junction as it was"
+  if [ "$(cmd_calls)" -eq 0 ]; then
+    record PASS "$FAKE: --check does not even ask cmd about a wrong junction"
+  else
+    record FAIL "$FAKE: --check does not even ask cmd about a wrong junction" "$(tr '\n' '|' < "$CASE_DIR/cmd.log" | head -c 300)"
+  fi
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: install re-points the wrong junction and exits 0"
+  expect_json "$FAKE: the wrong junction is re-pointed" 'out.checks.some(c => c.name === "find-next" && c.status === "relinked" && c.changed === true) && out.checks.every(c => c.level === "PASS") && out.summary.drift === 0'
+  expect_junction "$CASE_SKILLS/find-next" "$REPO/find-next" "$FAKE: the re-pointed junction names the checkout"
+  expect_call_count 1 "rmdir $CASE_SKILLS/find-next" "$FAKE: the old junction is removed with cmd rmdir, never rm"
+  expect_call_count 1 'mklink /J' "$FAKE: the new junction is made with mklink /J"
+
+  # A junction of a known skill pointing into the checkout at a directory the
+  # checkout no longer has: dangling, re-pointed like the real link.
+  set_junction "$CASE_SKILLS/find-next" "$REPO/retired-skill"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: a dangling junction of a known skill is re-pointed"
+  expect_json "$FAKE: the dangling junction of a known skill is a relink" 'out.checks.some(c => c.name === "find-next" && c.status === "relinked" && c.changed === true) && out.summary.drift === 0'
+  expect_junction "$CASE_SKILLS/find-next" "$REPO/find-next" "$FAKE: the dangling junction now names the checkout"
+
+  # A junction left at the name of a skill the checkout no longer has points
+  # into the checkout at a directory that is gone: dangling, and removed.
+  set_junction "$CASE_SKILLS/judgment-model" "$REPO/judgment-model"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --check --json
+  expect_exit 1 "$FAKE: --check reports the retired skill's dangling junction"
+  expect_json "$FAKE: the retired skill's junction is dangling in --check, nothing removed" 'out.checks.some(c => c.name === "judgment-model" && c.status === "dangling" && c.changed === false) && out.summary.changed === 0'
+  expect_junction "$CASE_SKILLS/judgment-model" "$REPO/judgment-model" "$FAKE: --check removes no junction"
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: install removes the retired skill's dangling junction"
+  expect_json "$FAKE: the retired skill's junction is removed" 'out.checks.some(c => c.name === "judgment-model" && c.status === "removed" && c.changed === true) && out.summary.drift === 0'
+  expect_no_junction "$CASE_SKILLS/judgment-model" "$FAKE: the retired skill's junction is gone"
+  expect_call_count 1 "rmdir $CASE_SKILLS/judgment-model" "$FAKE: the dangling junction is removed with cmd rmdir"
+
+  # A dangling junction pointing outside the checkout is somebody else's: left
+  # alone, not even reported.
+  set_junction "$CASE_SKILLS/gone-skill" "$CASE_DIR/vanished"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: a junction pointing outside the checkout is not drift"
+  expect_json "$FAKE: a dangling junction outside the checkout is not reported" 'out.checks.every(c => c.name !== "gone-skill")'
+  expect_junction "$CASE_SKILLS/gone-skill" "$CASE_DIR/vanished" "$FAKE: a dangling junction outside the checkout is left alone"
+  expect_call_count 0 'rmdir' "$FAKE: nothing outside the checkout is removed"
+
+  # A real directory at the name is never touched: one WARN.
+  drop_junction "$CASE_SKILLS/find-next"
   mkdir -p "$CASE_SKILLS/find-next"
   printf 'x\n' > "$CASE_SKILLS/find-next/SKILL.md"
+  : > "$CASE_DIR/cmd.log"
   run_install "$REPO" --json
-  expect_json "$FAKE: a junction or copy at the name counts as present" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["manual:implement-spec-split","present:find-next"]) && out.checks[1].level === "PASS" && out.checks[1].changed === false'
-  if [ -L "$CASE_SKILLS/find-next" ]; then
-    record FAIL "$FAKE: a directory at the name stays a directory"
+  expect_exit 1 "$FAKE: the real directory stays drift"
+  expect_json "$FAKE: the real directory is a WARN, unchanged, not a junction" 'out.checks.some(c => c.name === "find-next" && c.status === "real-dir" && c.level === "WARN" && c.changed === false) && out.summary.changed === 0'
+  if [ -d "$CASE_SKILLS/find-next" ] && [ ! -L "$CASE_SKILLS/find-next" ]; then
+    record PASS "$FAKE: the real directory stays a real directory"
   else
-    record PASS "$FAKE: a directory at the name stays a directory"
+    record FAIL "$FAKE: the real directory stays a real directory"
   fi
+  expect_call_count 0 'mklink /J' "$FAKE: the real directory is never made a junction"
+
   # The config segment is node only: it runs on Windows too.
   write_settings 'Edit|Write|NotebookEdit'
   cp "$CASE_SETTINGS" "$CASE_DIR/settings.before"
@@ -792,6 +997,21 @@ for FAKE in MINGW64_NT-10.0-19045 MSYS_NT-10.0-19045; do
   expect_settings "$FAKE: the matcher is fixed" 'return now.hooks.PreToolUse[0].matcher === "Edit|Write|NotebookEdit|Bash"'
   expect_backups 1 "$FAKE: the backup is beside settings.json"
 done
+
+# 14b. Windows, cmd cannot make the junction: that is the one case that still
+# prints the manual step (README: mklink /J, or copy), as a WARN carrying both
+# paths, and nothing is made.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR FAKE_CMD_FAIL=1"
+make_repo "$CASE_DIR/repo" find-next
+run_install "$REPO" --json
+expect_exit 1 "Windows: a failed mklink exits 1"
+expect_json "Windows: a failed mklink is one WARN manual step per skill, with both paths" 'out.checks.length === 2 && out.checks.every(c => c.level === "WARN" && c.status === "manual" && c.changed === false && c.hint.includes("mklink /J") && c.hint.includes(c.link) && c.hint.includes(c.target)) && out.summary.changed === 0'
+expect_no_junction "$CASE_SKILLS/find-next" "Windows: a failed mklink leaves no junction"
+run_install "$REPO"
+expect_out_count 2 'mklink /J' "Windows: the human output prints the manual step only when it failed"
 
 # 15. Without ISS_SKILLS_DIR the links go to ~/.claude/skills of the HOME the
 # process was given (the scratch HOME), and nowhere else.

@@ -25,9 +25,9 @@
 #           未就位的
 #   --json  只输出一个 JSON 对象，形状沿用 scripts/doctor.sh（checks 数组 + summary）
 #
-# 退出码：0 全部就位；1 仍有未就位的（另一份 clone 的真实目录、建链失败、Windows 的
-#   手工步骤、--check 下不满足的 tighten 项、未执行的放宽项、settings.json 解析不了、
-#   改后校验不过）；2 跑不起来，按脚本里的先后顺序：缺命令（node、git）、定位不到
+# 退出码：0 全部就位；1 仍有未就位的（另一份 clone 的真实目录、建链失败、Windows 上
+#   建不出 junction 时的手工步骤、--check 下不满足的 tighten 项、未执行的放宽项、
+#   settings.json 解析不了、改后校验不过）；2 跑不起来，按脚本里的先后顺序：缺命令（node、git）、定位不到
 #   脚本所在目录、不在 git checkout 里、HOME 未设（也没设 ISS_SKILLS_DIR /
 #   ISS_CLAUDE_SETTINGS / CLAUDE_CONFIG_DIR）、期望项清单读不了或不是 JSON 数组、
 #   建不出临时目录（mktemp -d）、建不出技能目录、仓库里没有跟踪的 SKILL.md；
@@ -57,11 +57,15 @@
 #   工具按清单顺序追加到 matcher 末尾，已有的（如 NotebookEdit）原样保留。loosen 项
 #   不看 fix，永远不修正。
 #
-# Windows（scripts/lib-platform.sh 的 platform_is_windows 判定，与 doctor.sh 同口径）不建链不删链：
-# Git Bash 里 mklink /J 要做路径转换、readlink 对 junction 又不可靠。每个未就位的
-# 技能打印一行手工步骤（README 原话：mklink /J，或者直接复制）记 WARN；已在位的
-# 目录联接或副本算就位（未核对指向）；--check 对缺链报 WARN 而不是 FAIL。第二段
-# 只经 node 读写文件，各平台一样。
+# Windows（scripts/lib-platform.sh 的 platform_is_windows 判定，与 doctor.sh 同口径）
+# 上技能落点是目录联接（junction），不是软链：Git Bash 的 `[ -L ]` 与 readlink 看不见
+# junction，PowerShell 的 `(Get-Item).Target` 才读得出指向。缺的用
+# `cmd //c mklink /J` 建（路径经 cygpath -w；mklink /J 不需要管理员权限），已有
+# junction 核对指向、指错或悬空就改指（cmd 的 rmdir 删旧的，绝不用 `rm -r`：对
+# junction 递归删除可能删到目标目录的内容），仓库里已没有的技能留下的悬空 junction
+# 删掉；同名的真实目录照旧不动、只 WARN。建不出 junction（cmd 缺失、mklink 失败）时
+# 才打印手工步骤（README 原话：mklink /J，或者直接复制）记 WARN。第二段只经 node
+# 读写文件，各平台一样。
 #
 # 第三段：启动器（规格 #104 票 #109；ADR 0005）。仓库的 launchers/ 里是一个 bash
 # 模板（claude-launcher.sh）加每档案一份数据（glm / flash / deepseek 的端点、模型档位、
@@ -82,9 +86,10 @@
 #               "name":…,"dir":…,"link":…,"target":…,"message":…,"hint":…}],
 #    "unexecutedLoosenings":[…checks 里 status 为 loosen 的行…],
 #    "summary":{"pass":n,"warn":n,"fail":n,"info":n,"changed":n,"drift":n}}
-#   level 是这次运行之后的状态：安装模式下建好的链、补好的 tighten 项是 PASS，changed=true
-#   的行是修改；status 取 ok | created | relinked | removed | missing | wrong | dangling |
-#   real-dir | manual | present | tightened | unmet | loosen | error。group config 的行：
+#   level 是这次运行之后的状态：安装模式下建好的链（Windows 上是 junction）、补好的
+#   tighten 项是 PASS，changed=true 的行是修改；status 取 ok | created | relinked |
+#   removed | missing | wrong | dangling | real-dir | manual | tightened | unmet |
+#   loosen | error（manual = 该建的 junction 建不出来，hint 里是手工步骤）。group config 的行：
 #   name 是期望项 id，link 是 settings.json，dir / target 为空；未执行的放宽项是 WARN
 #   （机器与期望不一致，只是脚本不替人改）。退出码看 drift（level 不是 PASS 的行数），
 #   不只看 FAIL——Windows 的 WARN、放宽项的 WARN 也是漂移。
@@ -140,8 +145,12 @@ Environment:
   ISS_CONFIG_EXPECTATIONS_FILE A JSON file replacing the built-in expectation
                                list (tests use it).
 
-On Windows (Git Bash) nothing is linked: each skill not in place prints the
-manual step (mklink /J, or copy) as a WARN.
+On Windows (Git Bash) the skill is a directory junction instead of a symlink:
+a missing one is made with `cmd //c mklink /J` (no administrator rights), a
+present one is read through PowerShell's (Get-Item).Target, re-pointed when it
+points elsewhere and removed when the checkout no longer has that skill. A real
+directory at the name is left alone with a warning. The manual step (mklink
+/J, or copy) is printed only when the junction cannot be made automatically.
 
 Exit codes: 0 all in place; 1 something is not in place; 2 could not run;
 64 usage error.
@@ -259,7 +268,8 @@ win_path() {
 }
 
 # manual_hint <link> <target> [remove-first]: the Windows manual step, README's
-# wording (mklink /J, or copy) with the two paths filled in.
+# wording (mklink /J, or copy) with the two paths filled in. Printed only when
+# the junction cannot be made automatically (cmd missing, mklink failed).
 manual_hint() {
   local step
   step="在 cmd.exe 里执行：mklink /J \"$(win_path "$1")\" \"$(win_path "$2")\"，或者直接复制"
@@ -268,6 +278,45 @@ manual_hint() {
   else
     printf '%s' "$step"
   fi
+}
+
+# junction_target <path>: where the directory junction at <path> points, as
+# PowerShell reports it -- `(Get-Item '<path>').Target`, the reader the ticket
+# names -- or nothing when <path> is not a junction, does not exist, or
+# PowerShell is missing. Git Bash's `[ -L ]` and readlink do not see a
+# junction: PowerShell is the only way to tell one from a real directory.
+junction_target() {
+  local ps out
+  ps=$(command -v powershell.exe 2>/dev/null) || return 0
+  out=$("$ps" -NoProfile -Command "(Get-Item '$(win_path "$1")').Target" 2>/dev/null) || return 0
+  [ -n "$out" ] || return 0
+  printf '%s' "$out"
+}
+
+# msys_path <windows path>: <path> as this shell spells it (cygpath -u), so a
+# junction's Target can be compared with the checkout's path; unchanged when
+# cygpath cannot translate it.
+msys_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$1" 2>/dev/null || printf '%s' "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# windows_junction <link> <target>: make the directory junction at <link> with
+# `cmd //c mklink /J` (`//c` is what Git Bash passes so /c is not taken for a
+# path). mklink /J needs no administrator rights; a symlink would. The command
+# talks on stdout ("Junction created ..."), which must not reach our output.
+windows_junction() {
+  cmd //c mklink /J "$(win_path "$1")" "$(win_path "$2")" >/dev/null 2>"$ERR"
+}
+
+# windows_unlink <link>: remove the junction at <link> with cmd's rmdir. Never
+# `rm`/`rm -r`: recursively removing a junction can delete the contents of the
+# directory it points at -- the one thing this script must never do.
+windows_unlink() {
+  cmd //c rmdir "$(win_path "$1")" >/dev/null 2>"$ERR"
 }
 
 # skill_name <SKILL.md>: the frontmatter name, or nothing.
@@ -306,20 +355,87 @@ relink() {
   fi
 }
 
-# windows_skill <dir> <name> <link> <target>: nothing is made or removed; a
-# skill that is not verifiably in place gets the manual step as a WARN.
+# windows_skill <dir> <name> <link> <target>: on Git Bash for Windows the
+# skill is a directory junction. A missing one is made (`cmd //c mklink /J`); a
+# present one is read through PowerShell's `(Get-Item).Target` -- right is in
+# place, pointing elsewhere or dangling is re-pointed (removed with cmd's
+# rmdir, then made again). A junction at the name of a skill the checkout no
+# longer has is stale_links' to remove. A real directory at the name is never
+# touched. The manual step is printed only when the junction cannot be made:
+# cmd missing, mklink failed, or the old junction cannot be removed.
 windows_skill() {
-  local dir=$1 name=$2 link=$3 target=$4
+  local dir=$1 name=$2 link=$3 target=$4 old jt actual what
+  # A symlink (made by hand, or by an older installer) is judged by where it
+  # resolves; a wrong or dangling one is replaced by a junction. `rm -f` is
+  # safe for it: it is a symlink, not a junction.
   if [ -L "$link" ]; then
+    old=$(readlink "$link")
     if [ -e "$link" ] && [ "$(phys "$link")" = "$target" ]; then
       add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 软链已指向主 checkout" "$target"
-    else
-      add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 软链指向别处或已悬空：$(readlink "$link")（Windows 不自动改指）" "$(manual_hint "$link" "$target" remove)"
+      return
     fi
-  elif [ -d "$link" ]; then
-    add PASS present 0 "$name" "$dir" "$link" "$target" "${name} 已存在（目录联接或副本，未核对指向）" ""
+    if [ "$CHECK_MODE" -eq 1 ]; then
+      if [ -e "$link" ]; then
+        actual=$(phys "$link"); [ -n "$actual" ] || actual=$old
+        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 软链指向别处：${actual}（主 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+      else
+        add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空软链：${old} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
+      fi
+      return
+    fi
+    if rm -f "$link" && windows_junction "$link" "$target"; then
+      add PASS relinked 1 "$name" "$dir" "$link" "$target" "${name} 已改指（原为软链 ${old}）" "$target"
+    else
+      add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 软链改指失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
+    fi
+    return
+  fi
+  jt=$(junction_target "$link")
+  if [ -n "$jt" ]; then
+    actual=$(msys_path "$jt")
+    actual=${actual%/}
+    if [ "$actual" = "${target%/}" ] || { [ -e "$link" ] && [ "$(phys "$link")" = "$target" ]; }; then
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} junction 已指向主 checkout" "$target"
+      return
+    fi
+    if [ -e "$actual" ]; then what="指向 ${actual}"; else what="悬空指向 ${actual}"; fi
+    if [ "$CHECK_MODE" -eq 1 ]; then
+      if [ -e "$actual" ]; then
+        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} junction 指向别处：${actual}（主 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+      else
+        add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空 junction：${actual} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
+      fi
+      return
+    fi
+    if windows_unlink "$link"; then
+      if windows_junction "$link" "$target"; then
+        add PASS relinked 1 "$name" "$dir" "$link" "$target" "${name} 已改指（原 junction ${what}）" "$target"
+      else
+        add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} junction 已删除，建新 junction 失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
+      fi
+    else
+      add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 旧 junction 删不掉（${what}）：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target" remove)"
+    fi
+    return
+  fi
+  if [ -e "$link" ]; then
+    # Not a junction and not a symlink: a real directory (or a file). Never touched.
+    actual=$(phys "$link")
+    if [ "$actual" = "$target" ]; then
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录，就是主 checkout 的对应目录，视为已就位" ""
+    else
+      add WARN real-dir 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录不是 junction，未动：${link}（主 checkout 是 ${target}）" "另一份 clone？确认后改名或删除，再运行 ${REPO_ROOT}/install.sh"
+    fi
+    return
+  fi
+  if [ "$CHECK_MODE" -eq 1 ]; then
+    add FAIL missing 0 "$name" "$dir" "$link" "$target" "${name} 缺 junction：${link}" "运行 ${REPO_ROOT}/install.sh 建 junction"
+    return
+  fi
+  if windows_junction "$link" "$target"; then
+    add PASS created 1 "$name" "$dir" "$link" "$target" "${name} 已建 junction" "$target"
   else
-    add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 缺链（Windows 不自动建链）" "$(manual_hint "$link" "$target")"
+    add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 建 junction 失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
   fi
 }
 
@@ -378,24 +494,42 @@ skill() {
 # stale_links: dangling links in the skills directory that point into this
 # checkout, at a directory it no longer has (the two old switches left some).
 # They are not skills any more, so the per-skill pass never sees them. A
-# dangling link pointing anywhere else is somebody else's and stays.
+# dangling link pointing anywhere else is somebody else's and stays. On Windows
+# the dangling entries are junctions: PowerShell says where one points, and it
+# is removed with cmd's rmdir (never `rm`, which could reach through it).
 stale_links() {
-  local entry name target
+  local entry name target actual jt
   [ -d "$SKILLS_DIR" ] || return 0
   for entry in "$SKILLS_DIR"/* "$SKILLS_DIR"/.[!.]*; do
-    [ -L "$entry" ] || continue
-    [ -e "$entry" ] && continue
     name=${entry##*/}
     if printf '%s\n' "$KNOWN" | grep -Fxq -- "$name"; then continue; fi
-    target=$(readlink "$entry")
-    case "$target" in /*) ;; *) target=$SKILLS_DIR/$target ;; esac
+    if [ -L "$entry" ]; then
+      [ -e "$entry" ] && continue
+      target=$(readlink "$entry")
+      case "$target" in /*) ;; *) target=$SKILLS_DIR/$target ;; esac
+      inside_repo "$target" || continue
+      if [ "$CHECK_MODE" -eq 1 ]; then
+        add FAIL dangling 0 "$name" "" "$entry" "" "${name} 悬空链：仓库里已没有这个技能，${target} 不存在" "运行 ${REPO_ROOT}/install.sh 删除"
+      elif rm -f "$entry"; then
+        add PASS removed 1 "$name" "" "$entry" "" "${name} 已删除悬空链（原指向 ${target}）" ""
+      else
+        add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空链失败：${entry}" ""
+      fi
+      continue
+    fi
+    [ "$IS_WINDOWS" -eq 1 ] || continue
+    jt=$(junction_target "$entry")
+    [ -n "$jt" ] || continue
+    target=$(msys_path "$jt")
+    target=${target%/}
+    [ -e "$target" ] && continue
     inside_repo "$target" || continue
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add FAIL dangling 0 "$name" "" "$entry" "" "${name} 悬空链：仓库里已没有这个技能，${target} 不存在" "运行 ${REPO_ROOT}/install.sh 删除"
-    elif rm -f "$entry"; then
-      add PASS removed 1 "$name" "" "$entry" "" "${name} 已删除悬空链（原指向 ${target}）" ""
+      add FAIL dangling 0 "$name" "" "$entry" "" "${name} 悬空 junction：仓库里已没有这个技能，${target} 不存在" "运行 ${REPO_ROOT}/install.sh 删除"
+    elif windows_unlink "$entry"; then
+      add PASS removed 1 "$name" "" "$entry" "" "${name} 已删除悬空 junction（原指向 ${target}）" ""
     else
-      add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空链失败：${entry}" ""
+      add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空 junction 失败：${entry}（$(tr '\n' ' ' < "$ERR")）" "$(manual_hint "$entry" "$target" remove)"
     fi
   done
 }
@@ -659,7 +793,7 @@ if [ "$JSON_MODE" -eq 0 ]; then
   printf '模式：%s\n' "$MODE_TEXT"
 fi
 
-if [ "$CHECK_MODE" -eq 0 ] && [ "$IS_WINDOWS" -eq 0 ]; then
+if [ "$CHECK_MODE" -eq 0 ]; then
   mkdir -p "$SKILLS_DIR" || { echo "cannot create the skills directory: ${SKILLS_DIR}" >&2; exit 2; }
 fi
 
@@ -686,9 +820,7 @@ while IFS= read -r file; do
   skill "$dir" "$name"
 done <<< "$SKILL_FILES"
 
-if [ "$IS_WINDOWS" -eq 0 ]; then
-  stale_links
-fi
+stale_links
 
 # 第二段：本机配置期望项。各平台一样，只在 settings.json 存在时做事。
 config_segment
