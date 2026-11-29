@@ -109,7 +109,7 @@ ls ~/.claude/skills/implement-spec-split/{SKILL.md,scripts,templates,hooks}
 
 2. 在**目标项目**里运行一次 `/setup-matt-pocock-skills`，生成 `docs/agents/issue-tracker.md`（告诉技能 issue 在哪里、怎么查）。
 
-3. Orca，以及「实现」路由指向的启动器在 PATH 上（默认 `claude-glm`，见 `scripts/stage-route.sh`；改路由用 `/grill-router`）：票的实现 worker 是 Orca worker，没有 Orca 派不出去。规格开始前的 headless 探索走 `codex-worker.sh`，需要阶段 2。
+3. Orca，以及 `./install.sh` 装到 PATH 上的启动器（`claude-glm`、`claude-flash`、`claude-deepseek`，默认装在 `~/.local/bin`；「实现」路由默认用 `claude-glm`，见 `scripts/stage-route.sh`，改路由用 `/grill-router`）：票的实现 worker 是 Orca worker，没有 Orca 派不出去。规格开始前的 headless 探索走 `codex-worker.sh`，需要阶段 2。
 
 **准备 spec**
 
@@ -282,28 +282,7 @@ stream_max_retries = 2
 
 worker home 的 `~/.codex-worker/models.json` 也要有这一条：重跑 `scripts/setup-worker-home.sh` 会从 `~/.codex/models.json` 复制过去，也可以手动把同一条加进去。
 
-安装 `claude-deepseek` 启动器：在 PATH 上的某个目录（例如 `~/.local/bin`）新建名为 `claude-deepseek` 的文件，`chmod +x`，内容如下。它和 `claude-glm` 同形态：子命令原样透传，只给会话注入 DeepSeek 专用设置；key 只从 `DEEPSEEK_API_KEY` 读，不落盘。
-
-```zsh
-#!/bin/zsh
-KEY="${DEEPSEEK_API_KEY:-}"
-[[ -n $KEY ]] || { print -u2 "claude-deepseek: 未设置 DEEPSEEK_API_KEY"; exit 1; }
-export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
-export ANTHROPIC_AUTH_TOKEN="$KEY"
-unset ANTHROPIC_API_KEY
-# Claude Code 的 opus / sonnet / haiku 档位都映射到 deepseek-flash；--model 仍可覆盖。
-export ANTHROPIC_DEFAULT_OPUS_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-# 1M 上下文：Claude Code 对非 claude- 模型默认按 200k 算，这里按端点公布的窗口放宽。
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-1000000}"
-# 与官方订阅会话区分：不派 codex worker、不受 delegate-guard 行数限制（同 claude-glm）。
-export DELEGATE_GUARD_DISABLE=1
-case $1 in  # 管理子命令原样透传，只给会话注入 DeepSeek 专用设置
-  agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|project|respawn|rm|setup-token|stop|kill|ultrareview|review|update|upgrade) exec claude "$@" ;;
-esac
-exec claude "$@"
-```
+`claude-deepseek` 启动器由仓库提供：跑 `./install.sh` 就把它装到 `~/.local/bin`（见「阶段 4」的启动器说明），不需要自己写脚本。它和 `claude-glm` 同形态：子命令原样透传，普通会话走 DeepSeek 的 Anthropic 兼容端点、opus / sonnet / haiku 三档都映射到 `deepseek-flash`，不注入 settings 和 system prompt；key 先读环境变量 `DEEPSEEK_API_KEY`，没有就读 `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/deepseek`，两处都没有时退出非 0 并打印两种设置方法，不打印密钥。
 
 装好后的几点说明：
 
@@ -515,23 +494,19 @@ node -e 'console.log(JSON.stringify({tool_name:"Write",tool_input:{file_path:"C:
 
 ## 阶段 4：flash 模式（便宜主会话）
 
-日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.4 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）交给审查 / 诊断路由上的模型：默认出会话给官方订阅的 Opus，路由切到 GLM 时在会话内用只读子代理跑（`scripts/opus-review.sh --where` 决定在哪跑，票 #84；[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。本阶段只适配 mini6（macOS）。
+日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.4 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）交给审查 / 诊断路由上的模型：默认出会话给官方订阅的 Opus，路由切到 GLM 时在会话内用只读子代理跑（`scripts/opus-review.sh --where` 决定在哪跑，票 #84；[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。启动器由仓库提供，`./install.sh` 把它们装到 PATH（ADR 0005），macOS、Linux 和 Windows（Git Bash）走同一套启动器。
 
 **前提**
 
 - 阶段 0（`./install.sh` 已跑，`/grill-feature`、`/grill-map`、`/grill-router` 三个软链就位）和阶段 3（delegate-guard hook）已就绪。
-- `claude-glm` 已配好（阶段 2 的 GLM 端点与 API Key）：`claude-flash` 复用它的端点和 `~/ops/state/claude-glm/apikey`，不复制密钥。
-- 安装启动器（四件套在 `~/ops/services/claude-flash/`，详见其 README.md）：
-
-  ```bash
-  cd ~/ops/services/claude-flash && ./install.sh   # 建 /opt/homebrew/bin/claude-flash 软链
-  ```
+- 智谱的 key 已备好：`claude-glm` 和 `claude-flash` 共用一个，先读环境变量 `ZHIPU_API_KEY`，没有再读 `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/zhipu`（目录 700、文件 600，放在仓库外）。launchd 或计划任务拉起的进程读不到 shell 变量，用密钥文件；两处都没有时启动器退出非 0 并打印两种设置方法。
+- `./install.sh` 已把 `claude-glm`、`claude-flash`、`claude-deepseek` 装到 `~/.local/bin`（可用 `ISS_BIN_DIR` 换目录），并装一个指向 `claude-flash` 的 `openclaude` 垫片。目录不在 PATH 上时 install 会 WARN 并给出加 PATH 的方法。
 
 **开 flash 主会话**
 
 - 终端直接跑 `claude-flash`（它注入 `FLASH_ORCHESTRATOR=1`、flash 专用 settings 和系统提示词：白名单、判断上交 Opus、源码经派发模块交给 worker；排除官方会话的 Opus/codex 分工规则，关闭 codex 插件）。
 - 权限模式：启动器给普通会话自动补 `--dangerously-skip-permissions`（已带则不重复），flash 会话一律 bypass。Orca 的 OpenClaude 槽位不会替它加这个参数，缺了会落到 auto mode：无人值守的规格会话可能被分类器拦下，分类器请求走智谱网关还会弹计费通知。
-- 挂到 Orca 槽位：把 `/opt/homebrew/bin/openclaude` 软链改指 `~/ops/services/claude-flash/claude-flash`（Orca 设置 → Agents → OpenClaude 的命令覆盖填 `claude-flash` 绝对路径亦可）。此后 Orca 的 OpenClaude 槽位开出的就是 flash 主会话；原 `claude-glm` 会话不受影响，仍可手动使用。
+- 挂到 Orca 槽位：`./install.sh` 装的 `openclaude` 垫片已经指向 `claude-flash`，Orca 的 OpenClaude 槽位开出的就是 flash 主会话。PATH 上已有别人装的 `openclaude` 时 install 不会覆盖它，只 WARN 并给出改法：按它说的把 Orca 设置 → Agents → OpenClaude 的命令覆盖填成 `claude-flash` 的绝对路径。原 `claude-glm` 会话不受影响，仍可手动使用。
 - 冒烟验证：
 
   ```bash

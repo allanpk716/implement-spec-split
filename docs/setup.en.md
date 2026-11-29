@@ -110,7 +110,7 @@ This is a modified version of [Matt Pocock's `implement-spec`](https://github.co
 
 2. Run `/setup-matt-pocock-skills` once in the **target project**. It generates `docs/agents/issue-tracker.md` (which tells the skill where issues live and how to query them).
 
-3. Orca, and on PATH the launcher the 实现 route names (`claude-glm` by default, see `scripts/stage-route.sh`; change routes with `/grill-router`): a Ticket's implementing worker is an Orca worker, and without Orca none can be dispatched. The headless exploration before a Spec starts runs `codex-worker.sh` and needs Stage 2.
+3. Orca, and on PATH the launchers `./install.sh` puts there (`claude-glm`, `claude-flash`, `claude-deepseek`; `~/.local/bin` by default. The 实现 route uses `claude-glm` by default, see `scripts/stage-route.sh`; change routes with `/grill-router`): a Ticket's implementing worker is an Orca worker, and without Orca none can be dispatched. The headless exploration before a Spec starts runs `codex-worker.sh` and needs Stage 2.
 
 **Prepare a spec**
 
@@ -283,28 +283,7 @@ Add a `deepseek-flash` entry to `~/.codex/models.json` (measured by the worker: 
 
 The worker home's `~/.codex-worker/models.json` needs the same entry: re-running `scripts/setup-worker-home.sh` copies it over from `~/.codex/models.json`, or add it by hand.
 
-Install the `claude-deepseek` launcher: create a file named `claude-deepseek` in a directory on your PATH (for example `~/.local/bin`), `chmod +x` it, with the content below. It has the same shape as `claude-glm`: subcommands pass through unchanged, it only injects DeepSeek-specific settings into the session; the key is read from `DEEPSEEK_API_KEY` only and never written to disk.
-
-```zsh
-#!/bin/zsh
-KEY="${DEEPSEEK_API_KEY:-}"
-[[ -n $KEY ]] || { print -u2 "claude-deepseek: DEEPSEEK_API_KEY is not set"; exit 1; }
-export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
-export ANTHROPIC_AUTH_TOKEN="$KEY"
-unset ANTHROPIC_API_KEY
-# Claude Code's opus / sonnet / haiku tiers all map to deepseek-flash; --model still overrides.
-export ANTHROPIC_DEFAULT_OPUS_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-# 1M context: Claude Code assumes 200k for a non-claude- model; widen it to the endpoint's window.
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-1000000}"
-# Keep apart from official-subscription sessions: no codex workers, no delegate-guard line limit (same as claude-glm).
-export DELEGATE_GUARD_DISABLE=1
-case $1 in  # management subcommands pass through unchanged; only the session gets the DeepSeek settings
-  agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|project|respawn|rm|setup-token|stop|kill|ultrareview|review|update|upgrade) exec claude "$@" ;;
-esac
-exec claude "$@"
-```
+The `claude-deepseek` launcher is provided by the repository: `./install.sh` installs it into `~/.local/bin` (see the launcher notes in Stage 4), so there is no script to write. It has the same shape as `claude-glm`: subcommands pass through unchanged, an ordinary session runs on DeepSeek's Anthropic-compatible endpoint with the opus / sonnet / haiku tiers all mapped to `deepseek-flash`, and no settings or system prompt are injected. The key is read from `DEEPSEEK_API_KEY` first, then from `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/deepseek`; with neither it exits non-zero and prints both ways to set it, never the key itself.
 
 A few notes once it is installed:
 
@@ -516,23 +495,19 @@ Run records are stored in `~/.cache/codex-runs/<repository>-<time>-<task>/`, con
 
 ## Stage 4: flash mode (cheap Orchestrator)
 
-Everyday scheduling spends no subscription quota: the main session (Orchestrator) runs on Zhipu `glm-5.3-flash` and only executes and relays within a whitelist; source changes and bulk reading are dispatched by the Spec session through `scripts/stage-dispatch.sh` on the Stage route table (实现 / 调研起草) to glm-5.4 workers that work in their own worktrees (since 规格 #26 there are no in-session subagents for this: the hook denies them); every judgment call (review, root cause, trade-offs, landability, stop-or-go) goes to the model on the review or diagnosis Stage route: out of session to the official-subscription Opus by default, in session as read-only subagents when the route is switched to GLM (`scripts/opus-review.sh --where` decides where, 票 #84; [ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)). This stage targets mini6 (macOS) only.
+Everyday scheduling spends no subscription quota: the main session (Orchestrator) runs on Zhipu `glm-5.3-flash` and only executes and relays within a whitelist; source changes and bulk reading are dispatched by the Spec session through `scripts/stage-dispatch.sh` on the Stage route table (实现 / 调研起草) to glm-5.4 workers that work in their own worktrees (since 规格 #26 there are no in-session subagents for this: the hook denies them); every judgment call (review, root cause, trade-offs, landability, stop-or-go) goes to the model on the review or diagnosis Stage route: out of session to the official-subscription Opus by default, in session as read-only subagents when the route is switched to GLM (`scripts/opus-review.sh --where` decides where, 票 #84; [ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)). The launchers are provided by the repository and `./install.sh` puts them on PATH (ADR 0005): macOS, Linux and Windows (Git Bash) run the same launchers.
 
 **Prerequisites**
 
 - Stage 0 (`./install.sh` has run, so the `/grill-feature`, `/grill-map` and `/grill-router` symlinks are in place) and Stage 3 (the delegate-guard hook) are in place.
-- `claude-glm` is set up (the Stage 2 GLM endpoint and API key): `claude-flash` reuses its endpoint and `~/ops/state/claude-glm/apikey` and never copies the key.
-- Install the launcher (the four-piece set lives in `~/ops/services/claude-flash/`; see its README.md):
-
-  ```bash
-  cd ~/ops/services/claude-flash && ./install.sh   # creates the /opt/homebrew/bin/claude-flash symlink
-  ```
+- The Zhipu key is in place: `claude-glm` and `claude-flash` share one, read from `ZHIPU_API_KEY` first and then from `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/zhipu` (directory 700, file 600, outside the repository). A process started by launchd or a scheduled task reads no shell variable, so give it the key file; with neither, the launcher exits non-zero and prints both ways to set it.
+- `./install.sh` has installed `claude-glm`, `claude-flash` and `claude-deepseek` into `~/.local/bin` (`ISS_BIN_DIR` overrides the directory) and an `openclaude` shim pointing at `claude-flash`. When the directory is not on PATH, install prints a WARN with the way to add it.
 
 **Starting a flash main session**
 
 - Run `claude-flash` in a terminal (it sets `FLASH_ORCHESTRATOR=1` and injects flash-only settings and a system prompt: the whitelist, judgments go to Opus, source changes go to workers through the dispatch module; the official sessions' Opus/codex division rules are excluded and the codex plugin is disabled).
 - Permission mode: the launcher appends `--dangerously-skip-permissions` to ordinary sessions (never twice), so flash sessions always run in bypass. Orca's OpenClaude slot does not add the flag itself; without it a session falls into auto mode, where the classifier can stall an unattended spec session and, through the Zhipu gateway, triggers a billing notice.
-- To take over the Orca slot: repoint the `/opt/homebrew/bin/openclaude` symlink at `~/ops/services/claude-flash/claude-flash` (or fill Orca Settings → Agents → OpenClaude's command override with the absolute path of `claude-flash`). The OpenClaude slot then opens flash main sessions; the original `claude-glm` stays available side by side.
+- To take over the Orca slot: the `openclaude` shim install.sh made already points at `claude-flash`, so the OpenClaude slot opens flash main sessions. If PATH already has an `openclaude` somebody else installed, install leaves it alone with a WARN and says what to do: fill Orca Settings → Agents → OpenClaude's command override with the absolute path of `claude-flash`. The original `claude-glm` stays available side by side.
 - Smoke test:
 
   ```bash

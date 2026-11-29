@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本机安装脚本（规格 #58），两段：
+# 本机安装脚本（规格 #58、#104），三段：
 #   1. 技能软链（票 #63）：扫描 git 跟踪的、含 SKILL.md 的目录（根技能 + 子技能），
 #      逐个确保 $ISS_SKILLS_DIR/<name> 是指向主 checkout 对应目录的软链；仓库里已
 #      不存在的技能留下的悬空链删掉；同名真实目录不动、只警告。
@@ -40,6 +40,10 @@
 #     指向临时文件，绝不拿真实的试。
 #   ISS_CONFIG_EXPECTATIONS_FILE  换入一份期望项清单（JSON 数组），默认用下面内置的
 #     那份；测试用它指夹具。
+#   ISS_BIN_DIR  启动器的安装目录，默认 ~/.local/bin；测试与冒烟指向临时目录。
+#   ISS_LAUNCHER_DATA_DIR  启动器数据（每档案的 .env、settings、system prompt）的
+#     落点，默认 ${XDG_DATA_HOME:-~/.local/share}/implement-spec-split/launchers；
+#     测试与冒烟指向临时目录。
 #   ISS_INSTALL_FAULT  仅 scripts/test-install.sh 用：corrupt-settings = 写完 settings.json
 #     之后、校验之前把文件换成坏 JSON，走一遍「校验不过用备份还原」。
 #
@@ -59,10 +63,22 @@
 # 目录联接或副本算就位（未核对指向）；--check 对缺链报 WARN 而不是 FAIL。第二段
 # 只经 node 读写文件，各平台一样。
 #
+# 第三段：启动器（规格 #104 票 #109；ADR 0005）。仓库的 launchers/ 里是一个 bash
+# 模板（claude-launcher.sh）加每档案一份数据（glm / flash / deepseek 的端点、模型档位、
+# 子代理模型、上下文窗口、标记；前两个还有通用版 settings 与 system prompt）。本段把
+# 模板渲染成 <bin>/claude-<档案>（默认 <bin> = ~/.local/bin，ISS_BIN_DIR 覆盖），把数据
+# 装到 <data>/<档案>（默认 ${XDG_DATA_HOME:-~/.local/share}/implement-spec-split/
+# launchers，ISS_LAUNCHER_DATA_DIR 覆盖）；Windows 上另写 .cmd 垫片。settings 里的
+# @ISS_HOOKS_DIR@ 换成主 checkout 的 hooks/（仓库文件不带机器路径）。同名文件不是本仓库
+# 装的不覆盖，只 WARN。openclaude：PATH 上没有就装一个指向 claude-flash 的垫片；已有且
+# 是我们的（垫片里的标记行）算就位；已有但不是我们的不动，WARN 并给出 Orca 设置里命令
+# 覆盖的改法。启动器目录不在 PATH 上 WARN。--check 只报告，--json 的结果在这段是
+# group launchers 的行（doctor 不转译它们，由它自己的检查判）。
+#
 # --json 形状（#65 的 doctor 靠它读结果；键序固定，两次运行间稳定）：
 #   {"mode":"install"|"check","windows":bool,"mainCheckout":"<物理路径>","skillsDir":"<原样>",
 #    "claudeSettings":"<原样>",
-#    "checks":[{"group":"skills"|"config","level":"PASS|WARN|FAIL","status":…,"changed":bool,
+#    "checks":[{"group":"skills"|"config"|"launchers","level":"PASS|WARN|FAIL","status":…,"changed":bool,
 #               "name":…,"dir":…,"link":…,"target":…,"message":…,"hint":…}],
 #    "unexecutedLoosenings":[…checks 里 status 为 loosen 的行…],
 #    "summary":{"pass":n,"warn":n,"fail":n,"info":n,"changed":n,"drift":n}}
@@ -100,6 +116,13 @@ checkout this script runs from, removes dangling links left by skills the
 checkout no longer has, and never touches a real directory of the same name
 (it warns instead). Re-running changes nothing once everything is in place.
 
+Then the launchers (票 #109): renders launchers/claude-launcher.sh into
+<ISS_BIN_DIR>/claude-<profile> (default ~/.local/bin) with the profile's data
+under <ISS_LAUNCHER_DATA_DIR>, writes .cmd shims on Windows, warns when the
+directory is not on PATH, and installs an openclaude shim pointing at
+claude-flash unless an openclaude is already there (a foreign one is left
+alone with a warning).
+
 Then the local configuration: every expectation the checkout declares (v1: the
 delegate-guard PreToolUse matcher must cover Edit, Write and Bash; a hook that
 is not registered is left alone) is checked against settings.json. A tighten
@@ -108,6 +131,9 @@ backups/install-<timestamp>/ beside it, and the result is validated as JSON.
 A loosen item is never applied: it is listed under unexecuted loosenings.
 
 Environment:
+  ISS_BIN_DIR                  Where the launchers go (default ~/.local/bin).
+  ISS_LAUNCHER_DATA_DIR        Where the launcher data goes (default
+                               ${XDG_DATA_HOME:-~/.local/share}/implement-spec-split/launchers).
   ISS_SKILLS_DIR               Where the links go (default ~/.claude/skills).
   ISS_CLAUDE_SETTINGS          settings.json to check (default
                                ${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json).
@@ -666,6 +692,283 @@ fi
 
 # 第二段：本机配置期望项。各平台一样，只在 settings.json 存在时做事。
 config_segment
+
+# ---- 第三段：启动器（规格 #104 票 #109） ----
+
+# The checkout's launchers: launchers/claude-launcher.sh (the template) plus one
+# data file per profile (launchers/<profile>.env, and for a profile that injects
+# a settings JSON and a system prompt). install.sh renders the template into
+# <bin>/claude-<profile> and copies the data under
+# <data>/<profile>; the launcher reads it from there at run time. The
+# repository's files carry no machine path: the only one filled in is the
+# settings' hook directory, which the repository file carries as
+# @ISS_HOOKS_DIR@ and the installed copy names as this checkout's hooks/.
+
+# render_launcher <template> <profile> <data dir>: the launcher for <profile>,
+# with @ISS_PROFILE@ and @ISS_DATA_DIR@ filled in. Deterministic, so a reinstall
+# compares byte for byte and writes nothing.
+render_launcher() {
+  ISS_TEMPLATE=$1 ISS_PROFILE_NAME=$2 ISS_LAUNCHER_DATA=$3 node -e '
+    const fs = require("fs");
+    process.stdout.write(fs.readFileSync(process.env.ISS_TEMPLATE, "utf8")
+      .split("@ISS_PROFILE@").join(process.env.ISS_PROFILE_NAME)
+      .split("@ISS_DATA_DIR@").join(process.env.ISS_LAUNCHER_DATA));
+  '
+}
+
+# render_settings <source> <hooks dir>: the settings JSON with @ISS_HOOKS_DIR@
+# replaced by this checkout's hooks directory.
+render_settings() {
+  ISS_TEMPLATE=$1 ISS_HOOKS_DIR=$2 node -e '
+    const fs = require("fs");
+    process.stdout.write(fs.readFileSync(process.env.ISS_TEMPLATE, "utf8")
+      .split("@ISS_HOOKS_DIR@").join(process.env.ISS_HOOKS_DIR));
+  '
+}
+
+# launcher_cmd_text <profile>: the Windows shim beside the bash launcher. Git
+# Bash runs the bash file; cmd.exe and PowerShell run this one (ADR 0005).
+launcher_cmd_text() {
+  printf '@echo off\r\nrem installed by implement-spec-split: claude-%s\r\nbash "%%~dp0claude-%s" %%*\r\n' "$1" "$1"
+}
+
+# openclaude_text / openclaude_cmd_text: the shim Orca's OpenClaude slot opens.
+openclaude_text() {
+  cat <<'EOF'
+#!/usr/bin/env bash
+# installed by implement-spec-split: openclaude -> claude-flash
+# Orca's OpenClaude slot opens a flash main session (规格 #104 票 #109).
+exec claude-flash "$@"
+EOF
+}
+
+openclaude_cmd_text() {
+  printf '@echo off\r\nrem installed by implement-spec-split: openclaude -> claude-flash\r\nbash "%%~dp0claude-flash" %%*\r\n'
+}
+
+# put_file <path> <mode> <source file>: leave the file alone when it is already
+# byte for byte the source; otherwise replace it through a temporary file beside
+# it and give it <mode>. 0 = written, 1 = already identical, 2 = failed (the
+# reason in $ERR).
+put_file() {
+  local path=$1 mode=$2 source=$3 tmp
+  if [ -f "$path" ] && cmp -s "$source" "$path"; then
+    chmod "$mode" "$path" 2>/dev/null || true
+    return 1
+  fi
+  tmp=$path.iss-install-$$
+  if cp "$source" "$tmp" 2>"$ERR" && chmod "$mode" "$tmp" 2>"$ERR" && mv -f "$tmp" "$path" 2>"$ERR"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 2
+}
+
+# same_dir <a> <b>: whether two existing paths name the same directory,
+# compared physically (a symlinked spelling counts).
+same_dir() {
+  local a b
+  a=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  b=$(cd "$2" 2>/dev/null && pwd -P) || return 1
+  [ "$a" = "$b" ]
+}
+
+# dir_on_path <dir>: whether <dir> is on PATH, compared physically (a trailing
+# slash or a different but equivalent spelling still counts).
+dir_on_path() {
+  local want dirs dir phys
+  local -a entries
+  want=$(cd "$1" 2>/dev/null && pwd -P) || want=$1
+  IFS=: read -r -a entries <<< "${PATH:-}"
+  [ ${#entries[@]} -gt 0 ] || return 1
+  for dir in "${entries[@]}"; do
+    [ -n "$dir" ] || continue
+    phys=$(cd "$dir" 2>/dev/null && pwd -P) || phys=$dir
+    [ "$phys" = "$want" ] && return 0
+  done
+  return 1
+}
+
+# launcher_profile <profile>: one row for the profile's launcher and data. A
+# foreign file at the launcher's name is never overwritten (WARN, the way a real
+# openclaude is left alone); ours is kept in step with the checkout. In --check
+# a missing or stale file is a FAIL and nothing is written.
+launcher_profile() {
+  local p=$1 name=claude-$p
+  local launcher=$LAUNCHER_BIN_DIR/$name
+  local profile_data=$LAUNCHER_DATA_DIR/$p
+  local rendered=$TMP_ROOT/launcher-$p
+  local cmd_source=$TMP_ROOT/launcher-$p.cmd
+  local settings_source=$TMP_ROOT/settings-$p.json
+  local inject=0
+  local -a sources targets modes
+  local i missing=0 stale=0 rc had_launcher=0 status=ok
+
+  if ! render_launcher "$LAUNCHER_TEMPLATE" "$p" "$LAUNCHER_DATA_DIR" > "$rendered" 2>"$ERR"; then
+    add_row launchers FAIL error 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "" "$name 的启动器模板渲染失败：$(tr '\n' ' ' < "$ERR")" "检查 ${LAUNCHER_TEMPLATE}"
+    return
+  fi
+  if [ -e "$launcher" ] || [ -L "$launcher" ]; then
+    had_launcher=1
+    if ! cmp -s "$rendered" "$launcher" && ! grep -Fq 'installed by implement-spec-split' "$launcher" 2>/dev/null; then
+      add_row launchers WARN conflict 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "" "$name 已存在但不是本仓库装的，未动：${launcher}" "改名或删除它，或设 ISS_BIN_DIR 指到别的目录，再运行 ${REPO_ROOT}/install.sh"
+      return
+    fi
+  fi
+  sources+=("$rendered"); targets+=("$launcher"); modes+=("755")
+  if [ "$IS_WINDOWS" -eq 1 ]; then
+    launcher_cmd_text "$p" > "$cmd_source"
+    sources+=("$cmd_source"); targets+=("$LAUNCHER_BIN_DIR/$name.cmd"); modes+=("644")
+  fi
+  sources+=("$LAUNCHER_SRC/$p.env"); targets+=("$LAUNCHER_DATA_DIR/$p.env"); modes+=("644")
+  inject=$( . "$LAUNCHER_SRC/$p.env" 2>/dev/null; printf '%s' "${inject:-0}" )
+  if [ "$inject" = 1 ]; then
+    render_settings "$LAUNCHER_SRC/settings-$p.json" "$REPO_ROOT/hooks" > "$settings_source" 2>"$ERR" \
+      || { add_row launchers FAIL error 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "" "$name 的 settings 渲染失败：$(tr '\n' ' ' < "$ERR")" "检查 ${LAUNCHER_SRC}/settings-$p.json"; return; }
+    sources+=("$settings_source"); targets+=("$profile_data/settings.json"); modes+=("644")
+    sources+=("$LAUNCHER_SRC/system-prompt-$p.md"); targets+=("$profile_data/system-prompt.md"); modes+=("644")
+  fi
+  i=0
+  while [ "$i" -lt ${#targets[@]} ]; do
+    if [ ! -e "${targets[$i]}" ]; then
+      missing=1
+    elif ! cmp -s "${sources[$i]}" "${targets[$i]}"; then
+      stale=1
+    fi
+    i=$((i + 1))
+  done
+  if [ "$CHECK_MODE" -eq 1 ]; then
+    if [ "$missing" -eq 1 ]; then
+      add_row launchers FAIL missing 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "$profile_data" "$name 未安装：缺启动器或数据（--check 只报告）" "运行 ${REPO_ROOT}/install.sh 安装"
+    elif [ "$stale" -eq 1 ]; then
+      add_row launchers FAIL stale 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "$profile_data" "$name 与仓库不一致（--check 不写）：${launcher}" "运行 ${REPO_ROOT}/install.sh 更新"
+    else
+      add_row launchers PASS ok 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "$profile_data" "$name 已就位" ""
+    fi
+    return
+  fi
+  if [ "$missing" -eq 0 ] && [ "$stale" -eq 0 ]; then
+    add_row launchers PASS ok 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "$profile_data" "$name 已就位" ""
+    return
+  fi
+  if ! mkdir -p "$LAUNCHER_BIN_DIR" "$profile_data" 2>"$ERR"; then
+    add_row launchers FAIL error 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "$profile_data" "$name 安装失败，建目录失败：$(tr '\n' ' ' < "$ERR")" ""
+    return
+  fi
+  i=0
+  while [ "$i" -lt ${#targets[@]} ]; do
+    put_file "${targets[$i]}" "${modes[$i]}" "${sources[$i]}"
+    rc=$?
+    if [ "$rc" -eq 2 ]; then
+      add_row launchers FAIL error 0 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "$profile_data" "$name 安装失败：$(tr '\n' ' ' < "$ERR")" ""
+      return
+    fi
+    i=$((i + 1))
+  done
+  if [ "$had_launcher" -eq 1 ]; then status=updated; else status=created; fi
+  add_row launchers PASS "$status" 1 "$name" "$LAUNCHER_BIN_DIR" "$launcher" "$profile_data" "${name} 已安装（启动器与数据，${LAUNCHER_BIN_DIR}）" ""
+}
+
+# launcher_path_row: whether the directory the launchers are installed into is
+# on PATH. The ticket asks for a WARN with the way to add it.
+launcher_path_row() {
+  if dir_on_path "$LAUNCHER_BIN_DIR"; then
+    add_row launchers PASS ok 0 launcher-path "$LAUNCHER_BIN_DIR" "" "" "启动器目录 ${LAUNCHER_BIN_DIR} 在 PATH 上" ""
+  else
+    add_row launchers WARN path 0 launcher-path "$LAUNCHER_BIN_DIR" "" "" "启动器目录 ${LAUNCHER_BIN_DIR} 不在 PATH 上：装上的启动器直接敲名字找不到" "把 export PATH=\"${LAUNCHER_BIN_DIR}:\$PATH\" 加进 shell 的启动文件（Windows：把该目录加进用户 PATH 后重开终端），再运行 ${REPO_ROOT}/install.sh"
+  fi
+}
+
+# launcher_openclaude_row: the three situations of the openclaude name. Ours (the
+# marker line in the shim) counts as in place wherever PATH resolves it; a real
+# openclaude is never touched: WARN and the Orca command override. Without one
+# anywhere the shim is installed beside the launchers, pointing at claude-flash.
+launcher_openclaude_row() {
+  local shim=$LAUNCHER_BIN_DIR/openclaude cmd=$LAUNCHER_BIN_DIR/openclaude.cmd found rc
+  found=$(command -v openclaude 2>/dev/null) || found=
+  if [ -n "$found" ]; then
+    if grep -Fq 'installed by implement-spec-split' "$found" 2>/dev/null && grep -Fq 'claude-flash' "$found" 2>/dev/null; then
+      # Ours: in place wherever PATH resolves it. On Windows the bash shim also
+      # needs the .cmd beside it for cmd.exe and PowerShell; when it lives in the
+      # install directory, that half is part of the install.
+      if [ "$IS_WINDOWS" -eq 1 ] && same_dir "$(dirname "$found")" "$LAUNCHER_BIN_DIR" && [ ! -e "$cmd" ]; then
+        if [ "$CHECK_MODE" -eq 1 ]; then
+          add_row launchers FAIL missing 0 openclaude "$LAUNCHER_BIN_DIR" "$found" "" "openclaude 的 .cmd 垫片未安装（--check 只报告）" "运行 ${REPO_ROOT}/install.sh 安装"
+        else
+          openclaude_cmd_text > "$TMP_ROOT/openclaude.cmd"
+          put_file "$cmd" 644 "$TMP_ROOT/openclaude.cmd"; rc=$?
+          if [ "$rc" -eq 2 ]; then
+            add_row launchers FAIL error 0 openclaude "$LAUNCHER_BIN_DIR" "$found" "" "openclaude 的 .cmd 垫片安装失败：$(tr '\n' ' ' < "$ERR")" ""
+          else
+            add_row launchers PASS created 1 openclaude "$LAUNCHER_BIN_DIR" "$found" "" "openclaude 的 .cmd 垫片已安装：${cmd}" ""
+          fi
+        fi
+        return
+      fi
+      add_row launchers PASS ok 0 openclaude "$LAUNCHER_BIN_DIR" "$found" "" "openclaude 已接到 claude-flash：${found}" ""
+    else
+      add_row launchers WARN conflict 0 openclaude "$LAUNCHER_BIN_DIR" "$found" "" "openclaude 已存在但不是本仓库装的，未动：${found}" "Orca 设置 → Agents → OpenClaude 的命令覆盖填 ${LAUNCHER_BIN_DIR}/claude-flash；或删掉它后重跑 ${REPO_ROOT}/install.sh"
+    fi
+    return
+  fi
+  if [ -e "$shim" ] || [ -L "$shim" ]; then
+    if grep -Fq 'installed by implement-spec-split' "$shim" 2>/dev/null; then
+      add_row launchers PASS ok 0 openclaude "$LAUNCHER_BIN_DIR" "$shim" "" "openclaude 垫片已就位（目录不在 PATH 上，见上一条）：${shim}" ""
+    else
+      add_row launchers WARN conflict 0 openclaude "$LAUNCHER_BIN_DIR" "$shim" "" "openclaude 已存在但不是本仓库装的，未动：${shim}" "Orca 设置 → Agents → OpenClaude 的命令覆盖填 ${LAUNCHER_BIN_DIR}/claude-flash；或删掉它后重跑 ${REPO_ROOT}/install.sh"
+    fi
+    return
+  fi
+  if [ "$CHECK_MODE" -eq 1 ]; then
+    add_row launchers FAIL missing 0 openclaude "$LAUNCHER_BIN_DIR" "$shim" "" "openclaude 垫片未安装（--check 只报告）" "运行 ${REPO_ROOT}/install.sh 安装"
+    return
+  fi
+  if ! mkdir -p "$LAUNCHER_BIN_DIR" 2>"$ERR"; then
+    add_row launchers FAIL error 0 openclaude "$LAUNCHER_BIN_DIR" "$shim" "" "openclaude 垫片安装失败，建目录失败：$(tr '\n' ' ' < "$ERR")" ""
+    return
+  fi
+  openclaude_text > "$TMP_ROOT/openclaude"
+  put_file "$shim" 755 "$TMP_ROOT/openclaude"; rc=$?
+  if [ "$rc" -eq 2 ]; then
+    add_row launchers FAIL error 0 openclaude "$LAUNCHER_BIN_DIR" "$shim" "" "openclaude 垫片安装失败：$(tr '\n' ' ' < "$ERR")" ""
+    return
+  fi
+  if [ "$IS_WINDOWS" -eq 1 ]; then
+    openclaude_cmd_text > "$TMP_ROOT/openclaude.cmd"
+    put_file "$cmd" 644 "$TMP_ROOT/openclaude.cmd"; rc=$?
+    if [ "$rc" -eq 2 ]; then
+      add_row launchers FAIL error 0 openclaude "$LAUNCHER_BIN_DIR" "$shim" "" "openclaude .cmd 垫片安装失败：$(tr '\n' ' ' < "$ERR")" ""
+      return
+    fi
+  fi
+  add_row launchers PASS created 1 openclaude "$LAUNCHER_BIN_DIR" "$shim" "" "openclaude 垫片已安装，指向 claude-flash：${shim}" ""
+}
+
+# launcher_segment: the launchers, the PATH notice and the openclaude shim,
+# after the skills and the configuration. A checkout without launchers/ (such as
+# the fixtures of scripts/test-install.sh, which copy install.sh alone) has
+# nothing to install here and gets no rows.
+launcher_segment() {
+  LAUNCHER_SRC=$REPO_ROOT/launchers
+  LAUNCHER_TEMPLATE=$LAUNCHER_SRC/claude-launcher.sh
+  [ -f "$LAUNCHER_TEMPLATE" ] || return 0
+  if [ -z "${ISS_BIN_DIR:-}" ] && [ -z "${HOME:-}" ]; then
+    add_row launchers FAIL error 0 launcher-home "" "" "" "HOME 未设，无法确定启动器目录；设 ISS_BIN_DIR" ""
+    return
+  fi
+  LAUNCHER_BIN_DIR=${ISS_BIN_DIR:-$HOME/.local/bin}
+  LAUNCHER_DATA_DIR=${ISS_LAUNCHER_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/implement-spec-split/launchers}
+  local p
+  for p in glm flash deepseek; do
+    [ -f "$LAUNCHER_SRC/$p.env" ] || continue
+    launcher_profile "$p"
+  done
+  launcher_path_row
+  launcher_openclaude_row
+}
+
+# 第三段：启动器。数据随仓库提供；这段只在 checkout 带 launchers/ 时做事。
+launcher_segment
 
 if [ "$JSON_MODE" -eq 1 ]; then
   ROWS=$ROWS CHECK_MODE=$CHECK_MODE IS_WINDOWS=$IS_WINDOWS REPO_ROOT=$REPO_ROOT SKILLS_DIR=$SKILLS_DIR SETTINGS_JSON=$SETTINGS_JSON node <<'NODE'

@@ -179,6 +179,9 @@ const DETAILS_EN = 'Run bash install.sh --check in the skill directory for detai
 const readlink = link => { try { return fs.readlinkSync(link); } catch { return ''; } };
 const rows = [];
 for (const row of out.checks) {
+  // 票 #109: install.sh's launcher rows are judged by doctor's own launcher
+  // checks below, never translated here (an unknown status would become a FAIL).
+  if (row.group === 'launchers') continue;
   if (row.level === 'PASS') continue;
   const name = row.name || '', link = row.link || '', target = row.target || '';
   const where = readlink(link);
@@ -256,6 +259,45 @@ else
     [ -n "$level" ] || continue
     add basic "$level" "$zh" "$en" "$hint_zh" "$hint_en"
   done < "$INSTALL_ROWS"
+fi
+
+# 启动器与密钥（规格 #104 票 #109）。The launchers are installed by install.sh
+# into ~/.local/bin (ISS_BIN_DIR overrides it) and claude-flash is what Orca's
+# OpenClaude slot should run; the key of claude-glm / claude-flash comes from
+# ZHIPU_API_KEY or the conventional file. doctor only looks and points at the
+# repair: install.sh's own launcher rows are skipped above, so this is the one
+# place they are judged. The DeepSeek key is optional and only an INFO row.
+LAUNCHER_NAMES="claude-glm claude-flash claude-deepseek"
+MISSING_LAUNCHERS=
+for name in $LAUNCHER_NAMES; do
+  command -v "$name" >/dev/null 2>&1 || MISSING_LAUNCHERS="${MISSING_LAUNCHERS:+${MISSING_LAUNCHERS}、}$name"
+done
+LAUNCHER_BIN=${ISS_BIN_DIR:-$HOME/.local/bin}
+if [ -z "$MISSING_LAUNCHERS" ]; then
+  add basic PASS "启动器都在 PATH 上（claude-glm / claude-flash / claude-deepseek）" "The launchers are on PATH (claude-glm / claude-flash / claude-deepseek)"
+else
+  add basic WARN "启动器不在 PATH 上：缺 ${MISSING_LAUNCHERS}" "Launchers are not on PATH: ${MISSING_LAUNCHERS} missing" "运行 install.sh（装到 ${LAUNCHER_BIN}）；目录不在 PATH 上时按它打印的方法加" "Run install.sh (it installs them into ${LAUNCHER_BIN}); add that directory to PATH the way it prints"
+fi
+
+OPENCLAUDE_BIN=$(command -v openclaude 2>/dev/null || true)
+if [ -z "$OPENCLAUDE_BIN" ]; then
+  add basic WARN "openclaude 不在 PATH 上" "openclaude is not on PATH" "运行 install.sh 生成指向 claude-flash 的垫片" "Run install.sh; it installs a shim pointing at claude-flash"
+elif grep -Fq 'installed by implement-spec-split' "$OPENCLAUDE_BIN" 2>/dev/null && grep -Fq 'claude-flash' "$OPENCLAUDE_BIN" 2>/dev/null; then
+  add basic PASS "openclaude 接到 claude-flash（${OPENCLAUDE_BIN}）" "openclaude points at claude-flash (${OPENCLAUDE_BIN})"
+else
+  add basic WARN "openclaude 没有接到 claude-flash：${OPENCLAUDE_BIN}（不是本仓库装的，未动）" "openclaude does not point at claude-flash: ${OPENCLAUDE_BIN} (not installed by this repository; left alone)" "Orca 设置 → Agents → OpenClaude 的命令覆盖填 claude-flash 的绝对路径（或者删掉旧的 openclaude，再运行 install.sh）" "Set Orca Settings → Agents → OpenClaude's command override to the absolute path of claude-flash (or remove the old openclaude and run install.sh)"
+fi
+
+KEY_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/implement-spec-split/keys
+if [ -n "${ZHIPU_API_KEY:-}" ]; then
+  add basic PASS "claude-glm / claude-flash 的密钥来自 ZHIPU_API_KEY" "The claude-glm / claude-flash key comes from ZHIPU_API_KEY"
+elif [ -r "$KEY_DIR/zhipu" ] && [ -s "$KEY_DIR/zhipu" ]; then
+  add basic PASS "claude-glm / claude-flash 的密钥来自 ${KEY_DIR}/zhipu" "The claude-glm / claude-flash key comes from ${KEY_DIR}/zhipu"
+else
+  add basic WARN "claude-glm / claude-flash 没有可用密钥：ZHIPU_API_KEY 未设，${KEY_DIR}/zhipu 也没有" "claude-glm / claude-flash has no key: ZHIPU_API_KEY is unset and ${KEY_DIR}/zhipu is missing" "export ZHIPU_API_KEY=<key>，或把 key 写进 ${KEY_DIR}/zhipu（文件 600，目录 700，放在仓库外）" "export ZHIPU_API_KEY=<key>, or write the key into ${KEY_DIR}/zhipu (file 600, directory 700, outside the repository)"
+fi
+if [ -z "${DEEPSEEK_API_KEY:-}" ] && ! { [ -r "$KEY_DIR/deepseek" ] && [ -s "$KEY_DIR/deepseek" ]; }; then
+  add basic INFO "claude-deepseek 没有配置密钥（可选档案；DEEPSEEK_API_KEY 或 ${KEY_DIR}/deepseek）" "claude-deepseek has no key (an optional profile; DEEPSEEK_API_KEY or ${KEY_DIR}/deepseek)" "只在用 DeepSeek 路由时需要：export DEEPSEEK_API_KEY=<key>，或写进 ${KEY_DIR}/deepseek" "Needed only for a DeepSeek route: export DEEPSEEK_API_KEY=<key>, or write it into ${KEY_DIR}/deepseek"
 fi
 
 # 阶段 1
