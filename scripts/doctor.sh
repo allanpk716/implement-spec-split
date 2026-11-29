@@ -303,6 +303,32 @@ if [ -z "${DEEPSEEK_API_KEY:-}" ] && ! { [ -r "$KEY_DIR/deepseek" ] && [ -s "$KE
   add basic INFO "claude-deepseek 没有配置密钥（可选档案；DEEPSEEK_API_KEY 或 ${KEY_DIR}/deepseek）" "claude-deepseek has no key (an optional profile; DEEPSEEK_API_KEY or ${KEY_DIR}/deepseek)" "只在用 DeepSeek 路由时需要：export DEEPSEEK_API_KEY=<key>，或写进 ${KEY_DIR}/deepseek" "Needed only for a DeepSeek route: export DEEPSEEK_API_KEY=<key>, or write it into ${KEY_DIR}/deepseek"
 fi
 
+# keeper（规格 #104 票 #111）：无人值守落地用它定时拉起 Run，选装。doctor 只查
+# 有没有装：macOS 是本用户的 launchd plist（$HOME/Library/LaunchAgents/<label>.plist，
+# install.sh --keeper 写的那个），Windows 是 schtasks 里的同名计划任务。查不到只报
+# WARN 并给出安装命令，不报 FAIL——没装 keeper 不影响手动跑；别的平台 install.sh
+# 没有安装方式，记 INFO。
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+case "$(platform_name)" in
+  macos)
+    if [ -f "$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist" ]; then
+      add basic PASS "keeper 定时任务已安装（launchd：${KEEPER_LABEL}）" "keeper's scheduled task is installed (launchd: $KEEPER_LABEL)"
+    else
+      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+    fi
+    ;;
+  windows)
+    if MSYS2_ARG_CONV_EXCL='*' schtasks /Query /TN "$KEEPER_LABEL" >/dev/null 2>&1; then
+      add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
+    else
+      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+    fi
+    ;;
+  *)
+    add basic INFO "keeper 只在 macOS 和 Windows 上有安装方式，本机不检查" "keeper can only be installed on macOS and Windows; not checked here"
+    ;;
+esac
+
 # 阶段 1
 PLUGIN_FILE=$CLAUDE_DIR/plugins/installed_plugins.json
 if PLUGIN_FILE=$PLUGIN_FILE node -e 'const f=process.env.PLUGIN_FILE;try{const p=JSON.parse(require("fs").readFileSync(f,"utf8")).plugins;process.exit(Object.keys(p||{}).some(k=>k.startsWith("mattpocock-skills@"))?0:1)}catch{process.exit(1)}'; then

@@ -74,6 +74,8 @@ English: [setup.en.md](setup.en.md)
 
    `./install.sh --check` 只报告不改（不建链、不写 `settings.json`、不建备份）：全部就位退出 0，有漂移退出 1。`./install.sh --json` 只输出一个 JSON 对象（形状沿用 `scripts/doctor.sh`：`checks` 数组 + `summary`），给脚本读。Windows（Git Bash）上技能落点是目录联接（junction）不是软链，安装时同样自动就位：缺的用 `cmd //c mklink /J` 建（不需要管理员权限），已有的 junction 经 PowerShell 的 `(Get-Item).Target` 核对指向、指错或悬空就改指，仓库里已没有的技能留下的悬空 junction 删掉；同名的真实目录不动、只 WARN。只有建不出 junction 时才打印手工步骤（`mklink /J`，或者直接复制）记 WARN。期望项那段只经 node 读写文件，各平台一样。
 
+   无人值守落地用的 keeper 是选装的：`./install.sh --keeper` 在 macOS 写本用户的 launchd plist（`~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist`，每 10 分钟一次），在 Windows 用 `schtasks` 建每 10 分钟一次的计划任务，两者都跑本 checkout 的 `scripts/keeper.sh --once`；`./install.sh --keeper --uninstall` 卸掉，重复运行零修改。keeper 的状态和日志默认在 `~/.local/state/implement-spec-split/`（`state.json`、`actions.log`，`KEEPER_STATE` / `KEEPER_LOG` / `KEEPER_PAUSED` 可覆盖）。没装时 `scripts/doctor.sh` 只报一条 WARN 建议装 keeper，不报 FAIL。
+
    不想用脚本时，手工等价于在 macOS / Linux 上建这四条链（Windows 上 `install.sh` 自动建的是 junction，手工建则用 `mklink /J`，或者直接复制；技能新增、改名、退役时要自己跟着改）：
 
    ```bash
