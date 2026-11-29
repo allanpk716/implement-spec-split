@@ -174,6 +174,10 @@
 # as the backstop, find-next's report puts the Spec in group B, and GLOSSARY's
 # Loose source ticket says where it waits. Pinned whole, one `has` each (the
 # review's Spec (a)1, the fifth consumer place of the issue).
+# 票 #106 pins the No-subscription preset in grill-router's SKILL.md: one
+# command moves every route on the official claude profile to claude-glm on
+# glm-5.4, the other routes stay, and the way back is the existing
+# `use <stage>=<default>` per stage — never a new subcommand.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1724,6 +1728,22 @@ has 'B. 有规格、未拆票 → /to-tickets（含开票全是散源票的规�
   'find-next report group B lists the source-only Specs under 有规格、未拆票' "$FIND_NEXT"
 has 'A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec.' \
   'GLOSSARY: a source-only Spec is kept out of 可以实现 and listed under 有规格、未拆票' "$GLOSSARY"
+
+# --- the No-subscription preset of grill-router's SKILL.md (票 #106) ---
+
+# grill-router's SKILL.md tells the user what the preset does and how to undo
+# it with the existing reset (each stage back to its default), never a new
+# subcommand; the step 2 command line names the preset command next to use and
+# migrate. Pinned whole, so a later edit cannot quietly drop the reset.
+GRILL_ROUTER=$ROOT/grill-router/SKILL.md
+has '「没有 Claude 订阅」「无订阅预设」「no-claude-subscription」：运行 `stage-route.sh preset no-claude-subscription`。它把档案为 `claude` 的路由（讨论、审查、诊断的默认，以及表里其它的 `claude` 行）一律改成 `claude-glm/glm-5.4/high`，其他路由不动，仍受已验证目录约束；没有 Claude 订阅的机器用它，讨论、审查、诊断不会去调 Opus。' \
+  'grill-router: the skill says what the No-subscription preset does' "$GRILL_ROUTER"
+has '还原就是对讨论、审查、诊断逐个设回各阶段默认：`use design=claude/opus/high`、`use review=claude/opus/high`、`use diagnosis=claude/opus/high`，其它自定义路由不动。' \
+  'grill-router: the skill gives the reset as use to each default' "$GRILL_ROUTER"
+has '没有 Claude 订阅时换成 `preset no-claude-subscription`，它不带阶段，也不带 `--until`/`--for`。' \
+  'grill-router: step 2 names the preset command next to use and migrate' "$GRILL_ROUTER"
+has 'No-subscription preset 也这样还原：对讨论、审查、诊断各设一次默认。' \
+  'grill-router: the 切回 rule covers the preset' "$GRILL_ROUTER"
 
 summary
 exit "$FAILED"
