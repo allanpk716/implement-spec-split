@@ -342,27 +342,27 @@ orca_terminal_show() { # handle: prints `terminal show --json`, the metadata and
 
 # --- launch script ------------------------------------------------------------
 
-# orca_launch_script <dir> <exit_code_file> <command...>: writes <dir>/launch.sh
-# and prints the terminal command that runs it. The script is one bash
-# invocation of <command...>, every argument quoted for bash (a model name can
-# carry a glob character), followed by a record of the launcher's exit status in
-# <exit_code_file>: an Orca terminal outlives what was typed into it, so
+# orca_launch_script <dir> <command...>: writes <dir>/launch.sh and prints the
+# terminal command that runs it. The script is one bash invocation of
+# <command...>, every argument quoted for bash (a model name can carry a glob
+# character), followed by a record of the launcher's exit status in
+# <dir>/exit-code: an Orca terminal outlives what was typed into it, so
 # `terminal wait --for exit` alone would not notice the session ending. The
 # printed command is `bash "<launch.sh>"`, its path converted the way a native
 # program reads it (ADR 0005: the same path on every platform, no shell syntax
 # typed into a terminal that may not be bash). Returns nonzero when the script
 # cannot be written; a missing argument is a usage error (64).
-orca_launch_script() { # <dir> <exit_code_file> <command...>
-  local dir=${1:-} exit_code=${2:-} script command
-  [ -n "$dir" ] && [ -n "$exit_code" ] && [ $# -ge 3 ] || {
-    printf 'lib-orca: launch_script: needs a directory, an exit-code file and a command\n' >&2
+orca_launch_script() { # <dir> <command...>
+  local dir=${1:-} script command
+  [ -n "$dir" ] && [ $# -ge 2 ] || {
+    printf 'lib-orca: launch_script: needs a directory and a command\n' >&2
     return 64
   }
-  shift 2
+  shift
   script=$dir/launch.sh
   command=$(printf ' %q' "$@") || return 1
   command=${command# }
-  printf '%s; echo $? > %q\n' "$command" "$exit_code" > "$script" || return 1
+  printf '%s; echo $? > %q\n' "$command" "$dir/exit-code" > "$script" || return 1
   printf 'bash "%s"' "$(platform_native_path "$script")"
 }
 

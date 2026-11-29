@@ -719,7 +719,7 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
   # way a native program reads it. The Task is delivered by worker-start below.
   permission_args=(--dangerously-skip-permissions)
   launch_script=$dispatch_dir/launch.sh
-  launch_command=$(orca_launch_script "$dispatch_dir" "$dispatch_dir/exit-code" \
+  launch_command=$(orca_launch_script "$dispatch_dir" \
     "${LAUNCH_ARGS[0]}" "${permission_args[@]}" "${LAUNCH_ARGS[@]:1}" ${lean_args[@]+"${lean_args[@]}"}) ||
     die 6 "could not write the launch script $launch_script (sidecar: $sidecar)"
   launch_json=$(orca_terminal_create "$worktree" "$title" "$launch_command" 2>"$dispatch_dir/terminal-create.err") ||

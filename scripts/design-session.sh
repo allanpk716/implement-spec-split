@@ -504,7 +504,7 @@ EOF
   # stops a Design session that dispatches mock workers or files issues.
   PERMISSION_ARGS=(--dangerously-skip-permissions)
   LAUNCH_SCRIPT=$RUN_DIR/launch.sh
-  LAUNCH_COMMAND=$(orca_launch_script "$RUN_DIR" "$RUN_DIR/exit-code" \
+  LAUNCH_COMMAND=$(orca_launch_script "$RUN_DIR" \
     "${LAUNCH_ARGS[0]}" "${PERMISSION_ARGS[@]}" "${LAUNCH_ARGS[@]:1}") ||
     die 6 "could not write the launch script $LAUNCH_SCRIPT"
   LAUNCH_JSON=$(orca_terminal_create "$REPO_ROOT" "Design session $KIND" "$LAUNCH_COMMAND" --focus \
