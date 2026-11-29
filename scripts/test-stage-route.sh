@@ -1448,4 +1448,6 @@ if [ "$FAILED" -gt 0 ]; then
   printf 'Artifacts: %s\n' "$WORK"
 fi
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'STAGE_ROUTE_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'STAGE_ROUTE_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

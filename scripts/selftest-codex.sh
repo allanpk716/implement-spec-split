@@ -254,6 +254,12 @@ EOF
     const at = p.indexOf(efficiency), brief = p.indexOf("Say hello.");
     process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
   ' "$ROOT/mcp-default-run/prompt-1.md"
+  check "implement prompt states run dir before Brief" node -e '
+    const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
+    const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
+    const brief = p.findIndex(l => l.includes("Say hello."));
+    process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
+  ' "$ROOT/mcp-default-run/prompt-1.md" "$(cd "$ROOT/mcp-default-run" && pwd)"
 
   free_port() {
     node -e 'const n=require("net"),s=n.createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'
@@ -327,6 +333,7 @@ EOF
   R=$?; check "429 retry exit code (got $R)" test "$R" -eq 0
   check "429 retry succeeds with 3 attempts" test "$(json "$ROOT/retry-run/status.json" attempts)" -eq 3
   check "retry prompt omits efficiency preamble" bash -c "! grep -q '^效率要求：' '$ROOT/retry-run/prompt-2.md'"
+  check "retry prompt omits run dir" bash -c "! grep -q '^运行目录：' '$ROOT/retry-run/prompt-2.md'"
   run_case 429-forever 429-forever quota-run
   check "429 forever exit code (got $CASE_EXIT)" test "$CASE_EXIT" -eq 4
   check "429 final error names quota ambiguity" bash -c "grep -q 'quota exhausted' '$ROOT/quota-run/status.json'"
@@ -356,6 +363,7 @@ EOF
   RESUME_ID="$OLD_SESSION" node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const id=process.env.RESUME_ID,r=a.indexOf("resume");if(r<0||a[r+1]!==id||a.slice(r+2).join(" ")!=="-")process.exit(1);for(const f of ["--json","-m","-o","-C","--dangerously-bypass-approvals-and-sandbox","--disable"])if(a.indexOf(f)>r)process.exit(1)' "$ROOT/resume-args.jsonl"
   check "resume argv order and thread are valid" test $? -eq 0
   check "default resume prompt omits efficiency preamble" bash -c "! grep -q '^效率要求：' '$ROOT/time-run/prompt-2.md'"
+  check "default resume prompt omits run dir" bash -c "! grep -q '^运行目录：' '$ROOT/time-run/prompt-2.md'"
 
   FAKE_CODEX_SCENARIO=busy-forever "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/mcp-resume-run" \
     --model "$MODEL" --retries 0 --time-limit 6 --idle-timeout 20 --mcp beta-two >/dev/null
@@ -394,6 +402,12 @@ EOF
     const at = [p.indexOf("本任务只读"), p.indexOf("效率要求："), p.indexOf("Say hello.")];
     process.exit(at.slice(1).every((value, i) => value >= 0 && value > at[i]) ? 0 : 1);
   ' "$ROOT/ro-clean-run/prompt-1.md"
+  check "read-only prompt states run dir before Brief" node -e '
+    const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
+    const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
+    const brief = p.findIndex(l => l.includes("Say hello."));
+    process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
+  ' "$ROOT/ro-clean-run/prompt-1.md" "$(cd "$ROOT/ro-clean-run" && pwd)"
 
   new_readonly_repo ro-large-repo
   for i in $(seq 1 2000); do
@@ -828,6 +842,21 @@ EOF
   check "codex-deepseek resume exit code (got $RR)" test "$RR" -eq 0
   check "codex-deepseek resume keeps model_provider=deepseek" ran_has deepseek-resume model_provider=deepseek
   check "codex-deepseek resume keeps the model" test "$(ran_model deepseek-resume)" = deepseek-flash
+  ROUTE_ENV=
+
+  # A claude-deepseek implementation route (the Orca workers' launcher) runs here as
+  # codex-deepseek: same model and effort on the deepseek provider, while status.json
+  # keeps the table's entry. Before this, it fell to codex-glm and exited 64.
+  ROUTE_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key)
+  route_run claude-deepseek "$ROUTE_FILE" implementation=claude-deepseek/deepseek-flash/high
+  RO=$ROUTE_EXIT
+  check "a claude-deepseek route runs codex on deepseek-flash (exit $RO)" test "$RO" -eq 0 -a "$(ran_model claude-deepseek)" = deepseek-flash -a "$(ran_effort claude-deepseek)" = high
+  check "claude-deepseek passes model_provider=deepseek" ran_has claude-deepseek model_provider=deepseek
+  check "claude-deepseek passes no model_provider=custom" bash -c "! grep -q 'model_provider=custom' '$ROUTE_DIR/claude-deepseek.args.jsonl'"
+  check "claude-deepseek status.json records the table's profile" test "$(json "$ROUTE_DIR/claude-deepseek/status.json" profile)" = claude-deepseek -a "$(json "$ROUTE_DIR/claude-deepseek/status.json" model)" = deepseek-flash
+  ROUTE_ENV=(-u DEEPSEEK_API_KEY)
+  route_run claude-deepseek-no-key "$ROUTE_FILE" implementation=claude-deepseek/deepseek-flash/high
+  check "a claude-deepseek route without DEEPSEEK_API_KEY exits 64 without starting codex (got $ROUTE_EXIT)" bash -c "test $ROUTE_EXIT -eq 64 && ! test -e '$ROUTE_DIR/claude-deepseek-no-key/fake-codex-args.jsonl'"
   ROUTE_ENV=
 
   # The codex-glm path is untouched: the cases above still run on the custom provider.

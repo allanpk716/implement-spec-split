@@ -1486,4 +1486,6 @@ expect_gh_none "a counter collision closes nothing"
 expect_clean "the --close-ticket cases leave a clean worktree"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'MERGE_TICKET_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'MERGE_TICKET_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

@@ -102,6 +102,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # The one Orca call is made by the node code, which runs scripts/lib-orca.sh
 # instead of spawning orca; ISS_LIB_ORCA (pipeline_node) hands it the library.
 PID_START="$HERE/pid-start.sh"
+# shellcheck source=lib-labels.sh
+source "$HERE/lib-labels.sh"
 
 REPO=
 ALL=0
@@ -218,6 +220,7 @@ pipeline_node() {
   mode=$1
   shift
   ISS_PID_START_SCRIPT="$PID_START" ISS_LIB_ORCA="$HERE/lib-orca.sh" \
+    ISS_HOLD_LABELS="${HOLD_LABELS[*]}" \
     node - "$mode" "$@" <<'NODE'
 const fs = require('fs');
 const path = require('path');
@@ -245,8 +248,12 @@ function hasLabel(issue, label) {
 // The triage labels that hold a Ticket for a person — a reporter's information,
 // a maintainer's triage, or the decision not to fix it — before any agent may
 // take it, whatever else the Ticket carries (票 #86; GLOSSARY.md "Pending
-// ticket"). The graph reports them as one flag, `on_hold`.
-const HOLD_LABELS = ['needs-info', 'needs-triage', 'wontfix'];
+// ticket"). The graph reports them as one flag, `on_hold`. The list itself is
+// defined once in scripts/lib-labels.sh; the shell sources it and passes it
+// down as ISS_HOLD_LABELS (票 #124).
+const HOLD_LABELS = (process.env.ISS_HOLD_LABELS || '')
+  .split(/\s+/)
+  .filter(Boolean);
 
 function hasHoldLabel(issue) {
   return HOLD_LABELS.some((label) => hasLabel(issue, label));

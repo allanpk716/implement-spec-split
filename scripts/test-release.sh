@@ -9,7 +9,7 @@
 
 set -u
 # A flash session's FLASH_ORCHESTRATOR=1 must not decide every scenario: the
-# inherited flag is dropped here, and only scenario 15 sets it again.
+# inherited flag is dropped here, and only scenario 19 sets it again.
 unset FLASH_ORCHESTRATOR
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -98,188 +98,7 @@ expect_tag_present() { # repo tag kind name
 
 mkdir -p "$BIN"
 
-cat > "$BIN/gh" <<'FAKE_GH'
-#!/usr/bin/env bash
-set -u
-: "${CR_GH_DATA:?CR_GH_DATA is required}"
-issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
-issue_var() {
-  file=$(issue_file "$1")
-  value=$(grep -m1 "^$2=" "$file" 2>/dev/null | cut -d= -f2-)
-  printf '%s' "${value:-$3}"
-}
-issue_failed() { [ "$(issue_var "$1" FAIL 0)" = 1 ]; }
-list_csv() { printf '%s' "$1" | tr ',' ' '; }
-json_str() {
-  local s=$1
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  s=${s//$'\t'/\\t}
-  s=${s//$'\n'/\\n}
-  printf '"%s"' "$s"
-}
-issue_json() {
-  local n=$1 state title body labels closed_at subs sub total=0 completed=0
-  local labels_json='[' first=true closed_json=null
-  if [ ! -f "$(issue_file "$n")" ]; then
-    printf '{"number":%s,"state":"open","title":"","labels":[],"body":""}' "$n"
-    return 0
-  fi
-  state=$(issue_var "$n" STATE open)
-  title=$(issue_var "$n" TITLE '')
-  body=$(issue_var "$n" BODY '')
-  body=${body//\\n/$'\n'}
-  closed_at=$(issue_var "$n" CLOSED_AT '')
-  subs=$(issue_var "$n" SUBS '')
-  for sub in $(list_csv "$subs"); do
-    [ -n "$sub" ] || continue
-    total=$((total + 1))
-    [ "$(issue_var "$sub" STATE open)" = closed ] && completed=$((completed + 1))
-  done
-  for labels in $(list_csv "$(issue_var "$n" LABELS '')"); do
-    [ -n "$labels" ] || continue
-    if [ "$first" = true ]; then first=false; else labels_json="$labels_json,"; fi
-    labels_json="$labels_json{\"name\":\"$labels\"}"
-  done
-  labels_json="$labels_json]"
-  [ -n "$closed_at" ] && closed_json=$(json_str "$closed_at")
-  printf '{"number":%s,"title":%s,"state":"%s","body":%s,"labels":%s,"sub_issues_summary":{"total":%s,"completed":%s,"percent_completed":0},"issue_dependencies_summary":{"blocked_by":0,"total_blocked_by":0,"blocking":0,"total_blocking":0},"assignees":[],"updated_at":"2026-11-25T12:00:00Z","closed_at":%s}' \
-    "$n" "$(json_str "$title")" "$state" "$(json_str "$body")" "$labels_json" \
-    "$total" "$completed" "$closed_json"
-}
-json_array() {
-  local out='[' first=true n
-  for n in "$@"; do
-    [ -n "$n" ] || continue
-    if [ "$first" = true ]; then first=false; else out="$out,"; fi
-    out="$out$(issue_json "$n")"
-  done
-  printf '%s]\n' "$out"
-}
-if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then
-  if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
-    printf 'fake gh: simulated graph failure\n' >&2
-    exit 1
-  fi
-  printf 'release-demo/proxy-hub\n'
-  exit 0
-fi
-if [ "${1:-}" = api ]; then
-  path= jq_prog= number=
-  shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --paginate) shift ;;
-      --jq) jq_prog=$2; shift 2 ;;
-      -*) shift ;;
-      *) [ -z "$path" ] && path=$1; shift ;;
-    esac
-  done
-  number=$(printf '%s' "$path" | sed -n 's#.*/issues/\([0-9][0-9]*\).*#\1#p')
-  case "$path" in
-    *'issues?state=all'*)
-      if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
-        printf 'fake gh: simulated graph failure\n' >&2
-        exit 1
-      fi
-      out='['
-      first=true
-      for file in "$CR_GH_DATA"/issue-*.env; do
-        [ -f "$file" ] || continue
-        n=${file##*/issue-}
-        n=${n%.env}
-        if [ "$first" = true ]; then first=false; else out="$out,"; fi
-        out="$out$(issue_json "$n")"
-      done
-      printf '%s]\n' "$out"
-      exit 0
-      ;;
-    */sub_issues)
-      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
-        printf 'fake gh: issue %s failed\n' "$number" >&2
-        exit 1
-      fi
-      subs=$(issue_var "$number" SUBS '')
-      if [ -n "$jq_prog" ]; then
-        for sub in $(list_csv "$subs"); do printf '%s\n' "$sub"; done
-        exit 0
-      fi
-      json_array $(list_csv "$subs")
-      exit 0
-      ;;
-    */dependencies/blocked_by)
-      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
-        printf 'fake gh: issue %s failed\n' "$number" >&2
-        exit 1
-      fi
-      blocked=$(issue_var "$number" BLOCKED_BY '')
-      if [ -n "$jq_prog" ]; then
-        for blocker in $(list_csv "$blocked"); do
-          [ "$(issue_var "$blocker" STATE open)" = open ] && printf '%s\n' "$blocker"
-        done
-        exit 0
-      fi
-      json_array $(list_csv "$blocked")
-      exit 0
-      ;;
-  esac
-  if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
-    printf 'fake gh: issue %s failed\n' "$number" >&2
-    exit 1
-  fi
-  state=$(issue_var "$number" STATE open)
-  title=$(issue_var "$number" TITLE '')
-  closed_at=$(issue_var "$number" CLOSED_AT '')
-  assignees=$(issue_var "$number" ASSIGNEES 0)
-  completed=0
-  total=0
-  subs=$(issue_var "$number" SUBS '')
-  IFS=',' read -ra sub_array <<<"$subs"
-  for sub in ${sub_array[@]+"${sub_array[@]}"}; do
-    total=$((total + 1))
-    sub_state=$(issue_var "$sub" STATE open)
-    [ "$sub_state" = closed ] && completed=$((completed + 1))
-  done
-  case "$jq_prog" in
-    .title)
-      printf '%s\n' "$title"
-      ;;
-    *closed_at*)
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$state" "$title" "$completed" "$total" "$closed_at" "$assignees"
-      ;;
-    *)
-      printf '%s\t%s\t%s\t%s\n' "$state" "$title" "$completed" "$total"
-      ;;
-  esac
-  exit 0
-fi
-if [ "${1:-}" = issue ] && [ "${2:-}" = list ]; then
-  labels_mode=false
-  for arg in "$@"; do
-    [ "$arg" = number,title,labels ] && labels_mode=true
-  done
-  for file in "$CR_GH_DATA"/issue-*.env; do
-    [ -f "$file" ] || continue
-    n=${file##*/issue-}
-    n=${n%.env}
-    state=$(issue_var "$n" STATE open)
-    [ "$state" = open ] || continue
-    title=$(issue_var "$n" TITLE '')
-    if [ "$labels_mode" = true ]; then
-      # The real --jq sorts the label names; so does the fixture.
-      labels=$(issue_var "$n" LABELS '')
-      [ -n "$labels" ] && labels=$(printf '%s' "$labels" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
-      printf '%s\t%s\t%s\n' "$n" "$title" "$labels"
-    else
-      printf '%s\t%s\n' "$n" "$title"
-    fi
-  done | sort -n
-  exit 0
-fi
-printf 'fake gh: unsupported invocation: %s\n' "$*" >&2
-exit 70
-FAKE_GH
+cp "$ROOT/scripts/testing/fake-gh.sh" "$BIN/gh"
 chmod +x "$BIN/gh"
 
 commit_at() {
@@ -287,6 +106,27 @@ commit_at() {
   message=$2
   GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
     git commit -q --allow-empty -m "$message"
+}
+
+# Records whether origin/HEAD is gone, under the caller's name.
+origin_head_gone() { # clone name [failure message]
+  if git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+    record FAIL "$2" "${3:-origin/HEAD still exists}"
+  else
+    record PASS "$2"
+  fi
+}
+
+# Takes origin/HEAD away: the bare remote's own HEAD names no branch, so a
+# `git fetch` cannot put it back (Git rebuilds origin/HEAD from the remote's
+# HEAD since 2.56), and the local remote-tracking ref is dropped. Records
+# whether it is gone, under the caller's name.
+remove_origin_head() { # origin clone name
+  git -C "$1" symbolic-ref HEAD refs/heads/nonexistent
+  if git -C "$2" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+    git -C "$2" remote set-head origin -d
+  fi
+  origin_head_gone "$2" "$3"
 }
 
 make_issue() { # data-dir n key=value...
@@ -305,7 +145,7 @@ make_issue() { # data-dir n key=value...
 # names the one that fails; RELEASE_STUB_FAIL_ONCE the bash one that fails on
 # its first run only (RELEASE_STUB_ONCE_MARKER, a file, tells the runs apart);
 # RELEASE_STUB_LOG, when set, records each run.
-bash "$RELEASE" --print-tests > "$WORK/tests.txt"
+bash "$RELEASE" --print-tests "$ROOT" > "$WORK/tests.txt"
 TEST_COUNT=$(wc -l < "$WORK/tests.txt" | tr -d ' ')
 
 install_stubs() { # clone
@@ -324,6 +164,7 @@ install_stubs() { # clone
 #!/usr/bin/env bash
 echo "stub: $path"
 [ -n "\${RELEASE_STUB_LOG:-}" ] && printf '%s\n' "$path" >> "\$RELEASE_STUB_LOG"
+[ -n "\${RELEASE_STUB_ARG_LOG:-}" ] && printf '%s:%s\n' "$path" "\$*" >> "\$RELEASE_STUB_ARG_LOG"
 if [ "\${RELEASE_STUB_FAIL:-}" = "$path" ]; then
   echo "stub: simulated failure in $path"
   echo "stub: second context line"
@@ -344,10 +185,11 @@ STUB
   done < "$WORK/tests.txt"
 }
 
-# make_repo <name> — a local bare origin and a clone whose base commit carries
-# the stubs and the annotated tag v0.4.0; sets ORIGIN and CLONE.
-make_repo() {
-  name=$1
+# make_bare_clone <name> — the local bare origin and a clone of it, configured
+# with a test identity; sets ORIGIN and CLONE. The fixture adds its own content,
+# then commits the base with commit_base.
+make_bare_clone() {
+  local name=$1
   ORIGIN=$WORK/repos/$name/origin.git
   CLONE=$WORK/repos/$name/main
   mkdir -p "$ORIGIN"
@@ -355,15 +197,70 @@ make_repo() {
   git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
   git -C "$CLONE" config user.name test
   git -C "$CLONE" config user.email test@example.com
-  install_stubs "$CLONE"
+}
+
+# commit_base <message> — commit everything in CLONE at the fixture date, tag
+# the annotated v0.4.0 and push both to the bare origin.
+commit_base() {
   (
     cd "$CLONE"
     git add -A
-    commit_at 2026-11-20T00:00:00Z 'base with test stubs'
+    commit_at 2026-11-20T00:00:00Z "$1"
     git tag -a v0.4.0 -m 'v0.4.0：base'
     git push -q origin main
     git push -q origin v0.4.0
   )
+}
+
+# make_repo <name> [<release-tests file>] — a local bare origin and a clone
+# whose base commit carries the stubs, the annotated tag v0.4.0 and, when a path
+# is given, a .release-tests copied from it (by default the 32 stub commands, so
+# the existing scenarios run the same stubs through the managed-repository
+# branch); sets ORIGIN and CLONE. `none` is the sentinel make_repo_without_tests
+# passes, not a mode other callers use.
+make_repo() {
+  local name=$1
+  local release_tests=${2-default}
+  make_bare_clone "$name"
+  install_stubs "$CLONE"
+  case "$release_tests" in
+    none) ;;
+    default) cp "$WORK/tests.txt" "$CLONE/.release-tests" ;;
+    *) cp "$release_tests" "$CLONE/.release-tests" ;;
+  esac
+  commit_base 'base with test stubs'
+}
+
+# make_repo_without_tests <name> — a managed fixture with no .release-tests at
+# all (the missing-file branch), so calls read as what they mean.
+make_repo_without_tests() {
+  make_repo "$1" none
+}
+
+# A skill-repository fixture for the branch that must behave as this skill's own
+# repository: release.sh and its $HERE closure copied into the clone's scripts/
+# (exec bits kept), the stubs installed on top, and — deliberately — no
+# .release-tests, so a missing pwd -P would send it into the managed branch and
+# the missing-list block (scenario 22 catches exactly that).
+# This list is hand-copied. release.sh names six of the eleven directly — itself
+# (the script under test), completion-report.sh, pipeline-status.sh, claim.sh,
+# lib-git.sh and lib-labels.sh — and the other five arrive through them:
+# completion-report.sh → grill-status.sh and claim.sh; pipeline-status.sh →
+# pid-start.sh and lib-orca.sh (it sources lib-labels.sh too); claim.sh →
+# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. Add every new source of any
+# of these scripts here too, or scenarios 19–21 and 22 go red without saying
+# why.
+HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh'
+
+make_skill_repo() { # name → sets ORIGIN and CLONE
+  local name=$1 path
+  make_bare_clone "$name"
+  mkdir -p "$CLONE/scripts"
+  for path in $HERE_CLOSURE; do
+    cp -p "$ROOT/scripts/$path" "$CLONE/scripts/$path"
+  done
+  install_stubs "$CLONE"
+  commit_base 'base: release.sh closure and test stubs'
 }
 
 post_commits() { # clone messages...
@@ -379,24 +276,29 @@ post_commits() { # clone messages...
   )
 }
 
-run_release() { # out stderr -- args...
-  out=$1
-  err=$2
-  shift 2
+run_release_as() { # script out stderr -- args...
+  local script=$1 out=$2 err=$3
+  shift 3
   (
     cd "$CLONE" &&
       PATH="$BIN:$PATH" \
       DESIGN_SESSION_ROOT="$DESIGN_ROOT" \
       CR_GH_DATA="$GH_DATA" \
+      CR_GH_REPO="release-demo/proxy-hub" \
       FLASH_ORCHESTRATOR="${FLASH_ORCHESTRATOR:-}" \
       RELEASE_STUB_LOG="${STUB_LOG:-}" \
+      RELEASE_STUB_ARG_LOG="${STUB_ARG_LOG:-}" \
       RELEASE_STUB_FAIL="${STUB_FAIL:-}" \
       RELEASE_STUB_FAIL_ONCE="${STUB_FAIL_ONCE:-}" \
       RELEASE_STUB_ONCE_MARKER="${STUB_ONCE_MARKER:-}" \
       RELEASE_STUB_PUSH="${STUB_PUSH:-}" \
-        bash "$RELEASE" "$@"
+        bash "$script" "$@"
   ) > "$out" 2> "$err"
   RUN_EXIT=$?
+}
+
+run_release() { # out stderr -- args...
+  run_release_as "$RELEASE" "$@"
 }
 
 PS='## Problem Statement'
@@ -604,7 +506,7 @@ expect_has '本地 main 比 origin/main 多 1 个没推送的提交' 'being ahea
 expect_tag_absent "$CLONE" v0.4.1 'no tag while ahead'
 
 # Scenario 7: a failing self-test blocks and its tail is shown; only
-# test-design-session.sh is ever rerun (scenario 16), so this one ran once.
+# test-design-session.sh is ever rerun (scenario 20), so this one ran once.
 make_repo g
 post_commits "$CLONE" 'post one'
 STUB_FAIL=scripts/test-board.sh
@@ -661,6 +563,49 @@ expect_exit 1 'another branch blocks the release'
 expect_has '当前在分支 other，不在 main' 'the branch is named' "$WORK/s11.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag from another branch'
 
+# Scenario 11b: origin/HEAD is gone — the bare remote's own HEAD names no
+# branch, so `git fetch` cannot put it back (Git rebuilds origin/HEAD from the
+# remote's HEAD since 2.56) — and the default branch falls back to origin/main,
+# then, in a remote with only master, to origin/master. Both must release
+# exactly as they do with origin/HEAD present (票 #121).
+make_repo s11b
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+remove_origin_head "$ORIGIN" "$CLONE" 'origin/HEAD is gone before the main-fallback run'
+run_release "$WORK/s11b-main.out" "$WORK/s11b-main.err" "$CLONE"
+expect_exit 0 'without origin/HEAD the release falls back to origin/main'
+expect_has '：main 比 v0.4.0' 'the main fallback names the default branch' "$WORK/s11b-main.out"
+expect_has '✅ 已发布 v0.4.1' 'the main fallback releases' "$WORK/s11b-main.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the main fallback pushed the tag to origin'
+origin_head_gone "$CLONE" 'origin/HEAD stays gone after the main-fallback run' 'origin/HEAD was recreated'
+
+# The master-only remote, built by hand because make_repo's fixture is main.
+ORIGIN=$WORK/repos/s11bm/origin.git
+CLONE=$WORK/repos/s11bm/work
+mkdir -p "$ORIGIN"
+git init -q --bare -b master "$ORIGIN"
+git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
+git -C "$CLONE" config user.name test
+git -C "$CLONE" config user.email test@example.com
+install_stubs "$CLONE"
+cp "$WORK/tests.txt" "$CLONE/.release-tests"
+(
+  cd "$CLONE"
+  git add -A
+  commit_at 2026-11-20T00:00:00Z 'base with test stubs'
+  git tag -a v0.4.0 -m 'v0.4.0：base'
+  git push -q origin master
+  git push -q origin v0.4.0
+  commit_at 2026-11-28T00:00:00Z 'post one'
+  git push -q origin master
+)
+remove_origin_head "$ORIGIN" "$CLONE" 'origin/HEAD is gone before the master-fallback run'
+run_release "$WORK/s11b-master.out" "$WORK/s11b-master.err" "$CLONE"
+expect_exit 0 'without origin/HEAD or origin/main the release falls back to origin/master'
+expect_has '：master 比 v0.4.0' 'the master fallback names the default branch' "$WORK/s11b-master.out"
+expect_has '✅ 已发布 v0.4.1' 'the master fallback releases' "$WORK/s11b-master.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the master fallback pushed the tag to origin'
+
 # Scenario 12: the computed version already exists as a tag (here on a side
 # branch main never reached, so describe does not see it) → no same-named tag.
 make_repo l
@@ -697,78 +642,231 @@ expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after origin moved'
 STUB_PUSH=
 expect_has '自测 8/32：bash scripts/test-board.sh' 'test progress goes to stderr' "$WORK/s14.err"
 
-# Scenario 15: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
-# the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
-# to start a worker there, V1 would fail wholesale — and the other entries run
-# in their order; the release goes through (review r2, 取舍 1 = B).
-make_repo o
+# Scenario 15 (①): a managed repository with a .release-tests of its own —
+# comments and blank lines skipped — runs those commands in file order, split on
+# whitespace without a shell (a line-end comment reaches the command as
+# arguments), and releases; the section header names the source, and
+# --print-tests prints the same entries in the same order.
+cat > "$WORK/custom1.release-tests" <<'EOF'
+# managed repository self-tests
+  # note
+	# note
+
+bash scripts/test-board.sh --flag # 尾注
+bash scripts/test-pipeline-status.sh
+EOF
+make_repo t1 "$WORK/custom1.release-tests"
 post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
-STUB_LOG=$WORK/stub-o.log
+STUB_LOG=$WORK/stub-t1.log
 : > "$STUB_LOG"
-FLASH_ORCHESTRATOR=1
+STUB_ARG_LOG=$WORK/args-t1.log
+: > "$STUB_ARG_LOG"
 run_release "$WORK/s15.out" "$WORK/s15.err" "$CLONE"
-FLASH_ORCHESTRATOR=
-expect_exit 0 'a flash session releases past the skipped V1 entry'
-expect_not_has 'scripts/selftest-codex.sh' 'the V1 entry did not run in a flash session' "$STUB_LOG"
-expect_count "$((TEST_COUNT - 1))" 'every other self-test ran in a flash session' "$STUB_LOG"
-grep -v '^scripts/selftest-codex.sh$' "$WORK/expected-order.txt" > "$WORK/expected-order-flash.txt"
-if cmp -s "$WORK/expected-order-flash.txt" "$STUB_LOG"; then
-  record PASS 'the other self-tests kept their order in a flash session'
+STUB_ARG_LOG=
+expect_exit 0 'a managed repository runs its .release-tests and releases'
+expect_has '✅ 已发布 v0.4.1' 'a managed repository release names the version' "$WORK/s15.out"
+expect_has '自测 2 项（仓库根的 .release-tests' 'the header names .release-tests as the source' "$WORK/s15.out"
+expect_has '自测 2 项全部通过' 'the managed summary counts its two entries' "$WORK/s15.out"
+expect_count 2 'a managed repository ran its two listed commands' "$STUB_LOG"
+printf 'scripts/test-board.sh\nscripts/test-pipeline-status.sh\n' > "$WORK/expected-t1.txt"
+if cmp -s "$WORK/expected-t1.txt" "$STUB_LOG"; then
+  record PASS 'a managed repository ran its commands in file order'
 else
-  record FAIL 'the other self-tests kept their order in a flash session' "log $STUB_LOG vs $WORK/expected-order-flash.txt"
+  record FAIL 'a managed repository ran its commands in file order' "log $STUB_LOG vs $WORK/expected-t1.txt"
 fi
-expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s15.out"
-expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s15.out"
-expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s15.out"
-expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
+expect_has 'scripts/test-board.sh:--flag # 尾注' 'a line-end comment reaches the command as arguments, not a comment' "$WORK/args-t1.log"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the managed release tagged the remote'
+run_release "$WORK/s15p.out" "$WORK/s15p.err" --print-tests "$CLONE"
+expect_exit 0 '--print-tests on a managed repository exits zero'
+expect_count 2 '--print-tests lists the managed entries' "$WORK/s15p.out"
+printf 'bash scripts/test-board.sh --flag # 尾注\nbash scripts/test-pipeline-status.sh\n' > "$WORK/expected-t1-print.txt"
+if cmp -s "$WORK/expected-t1-print.txt" "$WORK/s15p.out"; then
+  record PASS '--print-tests prints the managed entries in order, comments and blanks skipped'
+else
+  record FAIL '--print-tests prints the managed entries in order, comments and blanks skipped' \
+    "diff: $(diff "$WORK/expected-t1-print.txt" "$WORK/s15p.out" | head -n 6 | tr '\n' '|')"
+fi
+expect_not_has 'managed repository self-tests' '--print-tests skips comment lines' "$WORK/s15p.out"
 
-# Scenario 16: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
-# records — and is rerun once as it stands; the rerun passes, both results are
-# shown and the release goes through (review r2, 取舍 2 = ii).
-make_repo p
+# Scenario 16 (②): a managed entry that fails runs once only — the flash skip
+# and the rerun are the skill's own list's exceptions and do not leak here — is
+# named with its output tail, and nothing after it runs.
+cat > "$WORK/custom2.release-tests" <<'EOF'
+bash find-next/scripts/test-publish-batch.sh
+bash scripts/test-design-session.sh
+bash scripts/test-board.sh
+EOF
+make_repo t2 "$WORK/custom2.release-tests"
 post_commits "$CLONE" 'post one'
-STUB_LOG=$WORK/stub-p.log
-: > "$STUB_LOG"
-STUB_FAIL_ONCE=scripts/test-design-session.sh
-STUB_ONCE_MARKER=$WORK/once-p.marker
-run_release "$WORK/s16.out" "$WORK/s16.err" "$CLONE"
-STUB_FAIL_ONCE=
-expect_exit 0 'a flaky suite that passes on its rerun does not block'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s16.out"
-expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s16.out"
-expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s16.out"
-expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s16.out"
-expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s16.out"
-expect_count "$((TEST_COUNT + 1))" 'the flaky suite ran twice, every other entry once' "$STUB_LOG"
-expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s16.out"
-expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s16.out"
-expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
-
-# Scenario 17: the same suite fails twice → blocked like any other failure,
-# both results shown, nothing after it run.
-make_repo q
-post_commits "$CLONE" 'post one'
-STUB_LOG=$WORK/stub-q.log
+GH_DATA=$GH_A
+STUB_LOG=$WORK/stub-t2.log
 : > "$STUB_LOG"
 STUB_FAIL=scripts/test-design-session.sh
-run_release "$WORK/s17.out" "$WORK/s17.err" "$CLONE"
+run_release "$WORK/s16.out" "$WORK/s16.err" "$CLONE"
 STUB_FAIL=
-expect_exit 1 'a flaky suite that fails twice blocks the release'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s17.out"
-expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s17.out"
-expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s17.out"
-expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s17.out"
-expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
-expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
-expect_has '自测 18/32 重跑：bash scripts/test-design-session.sh' 'the rerun is announced on stderr' "$WORK/s17.err"
+expect_exit 1 'a failing managed self-test blocks the release'
+expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1' 'the failing managed test is named' "$WORK/s16.out"
+expect_has 'stub: simulated failure in scripts/test-design-session.sh' "the failing managed test's output tail is shown" "$WORK/s16.out"
+expect_not_has '重跑' 'a managed .release-tests entry is never rerun' "$WORK/s16.out"
+expect_count 2 'the failing managed test ran once and nothing after it ran' "$STUB_LOG"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a managed failure'
+
+# Scenario 17 (③): a managed repository with no .release-tests is blocked
+# before any self-test runs, named among the reasons (with the version it would
+# have released), by --dry-run too, and --print-tests prints nothing on stdout,
+# says why on stderr and exits 1.
+make_repo_without_tests t3
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=$WORK/stub-t3.log
+: > "$STUB_LOG"
+run_release "$WORK/s17.out" "$WORK/s17.err" "$CLONE"
+expect_exit 1 'a managed repository with no .release-tests is blocked'
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' 'the missing list is named as a blocking reason, with the repository name' "$WORK/s17.out"
+expect_has '（已有挡住的原因，自测没有跑）' 'the blocked release skipped the self-tests' "$WORK/s17.out"
+expect_has '会发布的版本：v0.4.1' 'the blocked path names the version it would release' "$WORK/s17.out"
+expect_count 0 'no stub ran when the list is missing' "$STUB_LOG"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the list is missing'
+run_release "$WORK/s17b.out" "$WORK/s17b.err" "$CLONE" --dry-run
+expect_exit 1 'a dry-run with a missing list is blocked too'
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' 'a blocked dry-run names the missing list' "$WORK/s17b.out"
+expect_has '会发布的版本：v0.4.1（被挡住，没有打 tag）' 'a blocked dry-run names the version it would release' "$WORK/s17b.out"
+expect_tag_absent "$CLONE" v0.4.1 'a dry-run with a missing list tags nothing'
+run_release "$WORK/s17p.out" "$WORK/s17p.err" --print-tests "$CLONE"
+expect_exit 1 '--print-tests with a missing list exits 1'
+expect_count 0 '--print-tests prints nothing on stdout when the list is missing' "$WORK/s17p.out"
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' '--print-tests says why on stderr, with the repository name' "$WORK/s17p.err"
+
+# Scenario 18 (④): a .release-tests of only comments and blank lines is empty
+# after the filter and blocks exactly like a missing one; --print-tests prints
+# nothing on stdout, says why on stderr and exits 1, as for the missing one.
+printf '# nothing to run\n\n   \n# still nothing\n  # note\n' > "$WORK/empty.release-tests"
+make_repo t4 "$WORK/empty.release-tests"
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=$WORK/stub-t4.log
+: > "$STUB_LOG"
+run_release "$WORK/s18.out" "$WORK/s18.err" "$CLONE"
+expect_exit 1 'a .release-tests with only comments and blanks is blocked like a missing one'
+expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' 'an effectively empty list is named as a blocking reason' "$WORK/s18.out"
+expect_count 0 'no stub ran for an effectively empty list' "$STUB_LOG"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an effectively empty list'
+run_release "$WORK/s18p.out" "$WORK/s18p.err" --print-tests "$CLONE"
+expect_exit 1 '--print-tests for an effectively empty list exits 1'
+expect_count 0 '--print-tests prints nothing on stdout for an effectively empty list' "$WORK/s18p.out"
+expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' '--print-tests says why on stderr for an effectively empty list' "$WORK/s18p.err"
+
+# The skill's own repository, recognized by real path. These run only where a
+# symlink is a symlink (macOS/Linux); on Git Bash `ln -s` deep-copies, so the
+# program cannot be reached through a linked path there and they SKIP.
+mkdir -p "$WORK/probe-src"
+ln -s "$WORK/probe-src" "$WORK/probe-link" 2>/dev/null
+if [ -L "$WORK/probe-link" ]; then
+  # Scenario 19: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
+  # the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
+  # to start a worker there, V1 would fail wholesale — and the other entries run
+  # in their order; the release goes through (review r2, 取舍 1 = B).
+  make_skill_repo o
+  post_commits "$CLONE" 'post one'
+  GH_DATA=$GH_A
+  STUB_LOG=$WORK/stub-o.log
+  : > "$STUB_LOG"
+  FLASH_ORCHESTRATOR=1
+  run_release_as "$CLONE/scripts/release.sh" "$WORK/s19.out" "$WORK/s19.err" "$CLONE"
+  FLASH_ORCHESTRATOR=
+  expect_exit 0 'a flash session releases past the skipped V1 entry'
+  expect_not_has 'scripts/selftest-codex.sh' 'the V1 entry did not run in a flash session' "$STUB_LOG"
+  expect_count "$((TEST_COUNT - 1))" 'every other self-test ran in a flash session' "$STUB_LOG"
+  grep -v '^scripts/selftest-codex.sh$' "$WORK/expected-order.txt" > "$WORK/expected-order-flash.txt"
+  if cmp -s "$WORK/expected-order-flash.txt" "$STUB_LOG"; then
+    record PASS 'the other self-tests kept their order in a flash session'
+  else
+    record FAIL 'the other self-tests kept their order in a flash session' "log $STUB_LOG vs $WORK/expected-order-flash.txt"
+  fi
+  expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s19.out"
+  expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s19.out"
+  expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s19.out"
+  expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
+
+  # Scenario 20: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
+  # records — and is rerun once as it stands; the rerun passes, both results are
+  # shown and the release goes through (review r2, 取舍 2 = ii).
+  make_skill_repo p
+  post_commits "$CLONE" 'post one'
+  STUB_LOG=$WORK/stub-p.log
+  : > "$STUB_LOG"
+  STUB_FAIL_ONCE=scripts/test-design-session.sh
+  STUB_ONCE_MARKER=$WORK/once-p.marker
+  run_release_as "$CLONE/scripts/release.sh" "$WORK/s20.out" "$WORK/s20.err" "$CLONE"
+  STUB_FAIL_ONCE=
+  expect_exit 0 'a flaky suite that passes on its rerun does not block'
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s20.out"
+  expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s20.out"
+  expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s20.out"
+  expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s20.out"
+  expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s20.out"
+  expect_count "$((TEST_COUNT + 1))" 'the flaky suite ran twice, every other entry once' "$STUB_LOG"
+  expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s20.out"
+  expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s20.out"
+  expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
+
+  # Scenario 21: the same suite fails twice → blocked like any other failure,
+  # both results shown, nothing after it run.
+  make_skill_repo q
+  post_commits "$CLONE" 'post one'
+  STUB_LOG=$WORK/stub-q.log
+  : > "$STUB_LOG"
+  STUB_FAIL=scripts/test-design-session.sh
+  run_release_as "$CLONE/scripts/release.sh" "$WORK/s21.out" "$WORK/s21.err" "$CLONE"
+  STUB_FAIL=
+  expect_exit 1 'a flaky suite that fails twice blocks the release'
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s21.out"
+  expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s21.out"
+  expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s21.out"
+  expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s21.out"
+  expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
+  expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
+  expect_has '自测 18/32 重跑：bash scripts/test-design-session.sh' 'the rerun is announced on stderr' "$WORK/s21.err"
+
+  # Scenario 22 (⑤): this skill's repository reached through a symlinked path,
+  # with no .release-tests — the real-path comparison must still recognize it.
+  # --print-tests lists 32 and exits 0; --dry-run releases and never names the
+  # missing-list reason (a literal comparison would send it into the managed
+  # branch and block).
+  make_skill_repo r
+  post_commits "$CLONE" 'post one'
+  GH_DATA=$GH_A
+  SKILL_LINK=$WORK/skill-link-r
+  ln -s "$CLONE" "$SKILL_LINK"
+  run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22p.out" "$WORK/s22p.err" --print-tests "$CLONE"
+  expect_exit 0 '--print-tests through a symlinked path exits zero'
+  expect_count "$TEST_COUNT" '--print-tests through a symlinked path lists every self-test' "$WORK/s22p.out"
+  run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22.out" "$WORK/s22.err" --dry-run "$CLONE"
+  expect_exit 0 'a symlinked dry-run of the skill repository is not blocked'
+  expect_has '👉 会发布 v0.4.1' 'a symlinked dry-run names the version it would release' "$WORK/s22.out"
+  expect_not_has '没有 .release-tests' 'a symlinked run is not sent to the managed branch' "$WORK/s22.out"
+else
+  printf 'SKIP skill-repository branch (ln -s is not a link here; Windows Git Bash deep-copies)\n'
+fi
+
+# Scenario 23 (⑥): --print-tests resolves the repository first, so in a
+# non-git directory it is the usual usage error (exit 64) and prints no list.
+mkdir -p "$WORK/not-a-repo"
+(
+  cd "$WORK/not-a-repo" && PATH="$BIN:$PATH" bash "$RELEASE" --print-tests
+) > "$WORK/s23.out" 2> "$WORK/s23.err"
+RUN_EXIT=$?
+expect_exit 64 '--print-tests in a non-git directory exits 64'
+expect_count 0 '--print-tests in a non-git directory prints no list' "$WORK/s23.out"
+expect_has 'run this script from a git repository' '--print-tests in a non-git directory says so' "$WORK/s23.err"
 
 # ---------------------------------------------------------------- --print-tests
 # The list is MAINTAINING「自测」's, in that section's order (第 66 条 (e) names
 # the section as the source; review r2, 取舍 5): every bullet's first command,
 # entry by entry. The codex self-test's bullet names the script with its
 # options — release.sh runs it at V1; the manual L3 bullet names no command.
-bash "$RELEASE" --print-tests > "$WORK/print.out"
+bash "$RELEASE" --print-tests "$ROOT" > "$WORK/print.out"
 RUN_EXIT=$?
 expect_exit 0 '--print-tests exits zero'
 expect_count "$TEST_COUNT" '--print-tests lists every self-test' "$WORK/print.out"
@@ -796,5 +894,7 @@ run_release "$WORK/u4.out" "$WORK/u4.err" "$WORK/no-such-repo"
 expect_exit 64 'a directory that is no repository exits 64'
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'RELEASE_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'RELEASE_FAILED=%d\n' "$FAILED"
 printf 'Scratch retained: %s\n' "$WORK"
 [ "$FAILED" -eq 0 ]

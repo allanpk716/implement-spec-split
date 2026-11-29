@@ -170,6 +170,8 @@ const stateDir = env.ISS_STATE_DIR || path.join(os.homedir(), ".cache", "impleme
 const boardDir = env.BOARD_DIR || path.join(stateDir, "board");
 const pipelineScript = env.BOARD_PIPELINE_STATUS || path.join(scriptDir, "pipeline-status.sh");
 const progressScript = path.join(scriptDir, "progress.sh");
+// The HTML renderer, whose pure helpers the terminal views share too (below).
+const renderer = require(path.join(scriptDir, "board-render.js"));
 
 function readJson(file) {
   try {
@@ -322,7 +324,6 @@ function selectHomeRepos(snapshots, days) {
 function runRender() {
   const machine = readJson(path.join(boardDir, "snapshot.json"));
   if (!machine || !Array.isArray(machine.repos)) fail("没有可用的快照：先运行 board.sh snapshot", 1);
-  const renderer = require(path.join(scriptDir, "board-render.js"));
   // snapshot.json is slim; the home cards also need next_wave from the repo file.
   const repoFile = (name) => path.join(boardDir, "repos", `${repoKey(name)}.json`);
   const full = machine.repos.map((entry) => ({...entry, next_wave: readJson(repoFile(entry.repo))?.next_wave ?? null}));
@@ -908,6 +909,12 @@ function refreshGraph(job) {
     return `  地图：${c.maps.total}｜规格：${c.specs.total}（已落地 ${c.specs.landed}，实现中 ${c.specs.running}，中断 ${c.specs.interrupted}，待拆 ${c.specs.needs_tickets}，可实现 ${c.specs.ready}）｜Ticket 已关 ${c.tickets.closed}/${c.tickets.total}`;
   }
 
+  // A Pending ticket is board-render.js's isPendingTicket — the same rule as
+  // isPending in scripts/lib-graph.sh, kept in the exported module so the HTML
+  // and the terminal views cannot drift. Callers add the state guard: the rule
+  // itself does not read `state`.
+  const isPendingTicket = renderer.isPendingTicket;
+
   if (!selectedRepo) {
     const days = args.all ? Infinity : (args.since || 7);
     const selection = selectHomeRepos(snapshots, days);
@@ -952,7 +959,7 @@ function refreshGraph(job) {
       } else {
         process.stdout.write(`  #${spec.number} ${spec.title}［${spec.status}${spec.claim ? `／${spec.claim.state}` : ""}］\n`);
         for (const ticket of spec.tickets) {
-          process.stdout.write(`    ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ""}\n`);
+          process.stdout.write(`    ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ticket.state !== "closed" && isPendingTicket(ticket) ? "（待定）" : ""}\n`);
         }
       }
     }
@@ -963,7 +970,7 @@ function refreshGraph(job) {
     for (const spec of value.loose_specs) {
       process.stdout.write(`#${spec.number} ${spec.title}［${spec.status}${spec.claim ? `／${spec.claim.state}` : ""}］\n`);
       for (const ticket of spec.tickets) {
-        process.stdout.write(`  ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ""}\n`);
+        process.stdout.write(`  ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ticket.state !== "closed" && isPendingTicket(ticket) ? "（待定）" : ""}\n`);
       }
     }
   }

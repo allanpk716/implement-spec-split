@@ -954,7 +954,7 @@ terminal list --include-visual-layouts（交接后）: activeTabId = ead08247-�
 
 #### 2.3 这一轮另外看到的
 
-- **Design session 停下等人时主会话没有任何提示。** `design-session.sh` 的等待循环用 `check --run … --take` 取走 Run 的全部邮件，只认 reportPath 等于 handoff.md 的 worker_done，其余的不打印就继续等。这次 Design session 自己的 escalation、Orca 的「Worker stopped without reporting」、它讨论第一轮发给协调者的 question（`msg_d97079cd4dd3`）三封都是这样被取走的（Run 信箱里三封都是已读，收件人是 `run:run_d2d62237290e`；`check.json` 每轮覆盖，`check.err` 只有 keepalive）；后台任务的 stderr 只在任务结束时出现在主会话屏幕上。`stage-dispatch.sh` 对同类邮件是逐条打印并退出 8，`design-session.sh` 没有对应处理。发现问题的唯一途径是用户正看着 Design session 标签（这次正是风险 3 保证了这一点）。
+- **Design session 停下等人时主会话没有任何提示。** `design-session.sh` 的等待循环用 `check --run … --take` 取走 Run 的全部邮件，只认 reportPath 等于 handoff.md 的 worker_done，其余的不打印就继续等。这次 Design session 自己的 escalation、Orca 的「Worker stopped without reporting」、它讨论第一轮发给协调者的 question（`msg_d97079cd4dd3`）三封都是这样被取走的（Run 信箱里三封都是已读，收件人是 `run:run_d2d62237290e`；`check.json` 每轮覆盖，`check.err` 只有 keepalive）；后台任务的 stderr 只在任务结束时出现在主会话屏幕上。`stage-dispatch.sh` 对同类邮件是逐条打印并退出 8，`design-session.sh` 没有对应处理。发现问题的唯一途径是用户正看着 Design session 标签（这次正是风险 3 保证了这一点）。（2026-11-29 注：F2 已按 #119 T5 改为逐条打印并退出 8，假 orca 用例验证，真机未复验。）
 - **交接约定第 5 条把 `--outcome` 写死成 `succeeded`**，失败时无法如实上报（Design session 自己在 handoff 里提的）。
 - 刚建好的后台终端在 `terminal show` 里是 `orphaned: true`，也不在 `--include-visual-layouts` 的 `visualLayouts` 里；`orca terminal switch` 到它一次之后才正常。判断「当前标签」前要先确认这个工作区的布局已经出现过。
 - 主会话有后台 shell 在跑时 `terminal wait --for tui-idle` 一直不满足（等 handoff 的那几分钟都是这样），不能用等它来判断「主会话这一轮说完了」。

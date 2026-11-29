@@ -1409,4 +1409,6 @@ expect_has "~/.local/state/implement-spec-split/state.json" "usage: the default 
 expect_without "~/ops" "usage: the old ~/ops default is gone" "$WORK/help.out"
 
 printf '\n%s\n' "passed=$PASSED failed=$FAILED"
+printf 'KEEPER_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'KEEPER_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

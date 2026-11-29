@@ -1049,4 +1049,6 @@ expect_exit 64 "launch script without a command exits 64"
 expect_has 'command' "launch script without a command says what is missing" "$WORK/launch-usage.out.err"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'LIB_ORCA_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'LIB_ORCA_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

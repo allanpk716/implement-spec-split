@@ -148,5 +148,7 @@ fi
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"
+printf 'SETUP_WORKER_HOME_COUNT=%d\n' "$PASS"
+[ "$FAIL" -eq 0 ] || printf 'SETUP_WORKER_HOME_FAILED=%d\n' "$FAIL"
 echo "WORK=$WORK (left in place: the Brief forbids recursive cleanup)"
 [ "$FAIL" -eq 0 ]

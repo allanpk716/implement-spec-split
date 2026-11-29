@@ -264,6 +264,12 @@ case "\$command" in
           REPORT_DIR=\$(sed -n 's/^运行目录：//p' "\$PROMPT_LOG" | head -1)
           REPORT_PATH="\$REPORT_DIR/handoff.md"
         fi
+        if [ "\${DESIGN_TEST_HANDOFF_WITH_NOISE:-0}" = 1 ]; then
+          printf 'Spec #15, tickets #18.\\n' > "\$REPORT_PATH"
+          printf '%s\\n' "\$REPORT_PATH" > "\$REPORT_LOG"
+          printf '%s\\n' "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-1\",\"payload\":{\"reportPath\":\"\$REPORT_PATH\"}},{\"id\":\"noise\",\"payload\":{\"body\":\"not a handoff\"}}]}}"
+          exit 0
+        fi
         if [ "\${DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT:-0}" = 1 ]; then
           if [ "\$attempts" = 1 ]; then
             printf '%s\\n' '{"ok":true,"result":{"messages":[{"id":"wrong","payload":{"reportPath":"'$WORK'/wrong-handoff.md"}}]}}'
@@ -402,6 +408,7 @@ run_design_session() {
   DESIGN_TEST_CHECK_SLEEP=${DESIGN_TEST_CHECK_SLEEP:-0} \
   DESIGN_TEST_UNRELATED_FIRST=${DESIGN_TEST_UNRELATED_FIRST:-0} \
   DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT=${DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT:-0} \
+  DESIGN_TEST_HANDOFF_WITH_NOISE=${DESIGN_TEST_HANDOFF_WITH_NOISE:-0} \
   DESIGN_TEST_REPORT_PATH=${DESIGN_TEST_REPORT_PATH:-} \
   DESIGN_TEST_HANDOFF_FILE=${DESIGN_TEST_HANDOFF_FILE:-} \
   DESIGN_TEST_FAKE_ROUTE_EXIT=${DESIGN_TEST_FAKE_ROUTE_EXIT:-0} \
@@ -488,6 +495,8 @@ expect_file_has '30 行' 'prompt limits handoff length' "$PROMPT_LOG"
 expect_file_has 'worker_done' 'prompt reports the handoff as worker_done' "$PROMPT_LOG"
 expect_file_has '--task-id' 'worker_done carries the Task id' "$PROMPT_LOG"
 expect_file_has '--report-path' 'worker_done carries the report path' "$PROMPT_LOG"
+expect_file_has '--outcome succeeded（没完成就 failed）' \
+  'worker_done tells the session to report failure truthfully' "$PROMPT_LOG"
 expect_file_has 'brief-mock.md' 'feature prompt includes the mock brief' "$PROMPT_LOG"
 expect_file_has '交给 codex-worker.sh 出页面并自检' \
   'on the claude profile mock pages still go to a worker' "$PROMPT_LOG"
@@ -890,19 +899,75 @@ fi
 rm -f "$CHECK_ATTEMPTS"
 DESIGN_TEST_UNRELATED_FIRST=1
 run_design_session "$WORK/unrelated-message.out" feature 'Noisy feature' --timeout 2
-expect_exit 0 'unrelated message is ignored while waiting'
-if [ "$(cat "$CHECK_ATTEMPTS" 2>/dev/null)" -ge 2 ]; then
-  record PASS 'unrelated message was consumed by check'
+expect_exit 8 'mail that is no worker_done exits 8'
+expect_file_has '{"id":"noise","payload":{"body":"not a handoff"}}' \
+  'each taken message is printed on stdout as one line of JSON' "$WORK/unrelated-message.out"
+expect_file_has '续等' 'stderr tells the caller to attach again after handling the mail' "$RUN_STDERR"
+if grep -qx 'close' "$ORCA_LOG"; then
+  record FAIL 'exit 8 keeps the Design session terminal open' "log=$(cat "$ORCA_LOG")"
 else
-  record FAIL 'unrelated message was consumed by check' "attempts=$(cat "$CHECK_ATTEMPTS" 2>/dev/null)"
+  record PASS 'exit 8 keeps the Design session terminal open'
 fi
-WAIT_CALLS=$(grep -c '^wait$' "$ORCA_LOG")
-if [ "$WAIT_CALLS" = 1 ]; then
-  record PASS 'a second check does not start a second terminal wait'
+UNRELATED_ATTEMPTS=$(cat "$CHECK_ATTEMPTS" 2>/dev/null)
+if [ "$UNRELATED_ATTEMPTS" = 1 ]; then
+  record PASS 'exit 8 does not start a second check'
 else
-  record FAIL 'a second check does not start a second terminal wait' "wait calls=$WAIT_CALLS"
+  record FAIL 'exit 8 does not start a second check' "attempts=$UNRELATED_ATTEMPTS"
 fi
+UNRELATED_RUN_DIR=$(sed -n 's/^运行目录：//p' "$PROMPT_LOG" | head -1)
+expect_file_has '"noise"' 'the taken batch is kept in check.json' "$UNRELATED_RUN_DIR/check.json"
 unset DESIGN_TEST_UNRELATED_FIRST
+
+# A batch that carries the handoff but also other mail: the handoff is already
+# on disk, yet the mail must not hide behind it, so the wait still exits 8.
+: > "$ORCA_LOG"
+: > "$CHECK_LOG"
+rm -f "$CHECK_ATTEMPTS"
+DESIGN_TEST_HANDOFF_WITH_NOISE=1
+run_design_session "$WORK/handoff-with-noise.out" feature 'Noisy handoff' --timeout 2
+expect_exit 8 'a batch with the handoff and other mail still exits 8'
+expect_file_has '{"id":"noise","payload":{"body":"not a handoff"}}' \
+  'only the mail that is no worker_done is printed' "$WORK/handoff-with-noise.out"
+if grep -Fq '"reportPath"' "$WORK/handoff-with-noise.out"; then
+  record FAIL 'the handoff message itself is not printed on stdout'
+else
+  record PASS 'the handoff message itself is not printed on stdout'
+fi
+HANDOFF_WITH_NOISE_RUN_DIR=$(sed -n 's/^运行目录：//p' "$PROMPT_LOG" | head -1)
+if [ -f "$HANDOFF_WITH_NOISE_RUN_DIR/handoff.md" ]; then
+  record PASS 'the handoff is on disk in the run directory'
+else
+  record FAIL 'the handoff is on disk in the run directory' "dir=$HANDOFF_WITH_NOISE_RUN_DIR"
+fi
+if grep -qx 'close' "$ORCA_LOG"; then
+  record FAIL 'a batch with the handoff and other mail keeps the terminal open' \
+    "log=$(cat "$ORCA_LOG")"
+else
+  record PASS 'a batch with the handoff and other mail keeps the terminal open'
+fi
+HANDOFF_WITH_NOISE_ATTEMPTS=$(cat "$CHECK_ATTEMPTS" 2>/dev/null)
+if [ "$HANDOFF_WITH_NOISE_ATTEMPTS" = 1 ]; then
+  record PASS 'a batch with the handoff and other mail does not start a second check'
+else
+  record FAIL 'a batch with the handoff and other mail does not start a second check' \
+    "attempts=$HANDOFF_WITH_NOISE_ATTEMPTS"
+fi
+unset DESIGN_TEST_HANDOFF_WITH_NOISE
+: > "$ORCA_LOG"
+: > "$CHECK_LOG"
+rm -f "$CHECK_ATTEMPTS"
+run_design_session "$WORK/handoff-with-noise-attach.out" --attach "$HANDOFF_WITH_NOISE_RUN_DIR" --timeout 1
+expect_exit 0 'attaching after exit 8 accepts the handoff already on disk'
+if [ "$(cat "$WORK/handoff-with-noise-attach.out")" = "$HANDOFF_WITH_NOISE_RUN_DIR/handoff.md" ]; then
+  record PASS 'that attach prints the handoff path'
+else
+  record FAIL 'that attach prints the handoff path' "stdout=$(cat "$WORK/handoff-with-noise-attach.out")"
+fi
+if [ -e "$CHECK_ATTEMPTS" ]; then
+  record FAIL 'that attach consumes no message' "attempts=$(cat "$CHECK_ATTEMPTS")"
+else
+  record PASS 'that attach consumes no message'
+fi
 
 rm -f "$CHECK_ATTEMPTS"
 DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT=1
@@ -1489,4 +1554,6 @@ if [ "$FAILED" -gt 0 ]; then
   printf 'Artifacts: %s\n' "$WORK"
 fi
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'DESIGN_SESSION_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'DESIGN_SESSION_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

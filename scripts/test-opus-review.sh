@@ -1399,4 +1399,6 @@ if [ "$FAIL" -gt 0 ]; then
   echo "Artifacts: $WORK"
 fi
 echo "Summary: $PASS passed, $FAIL failed"
+printf 'OPUS_REVIEW_COUNT=%d\n' "$PASS"
+[ "$FAIL" -eq 0 ] || printf 'OPUS_REVIEW_FAILED=%d\n' "$FAIL"
 [ "$FAIL" -eq 0 ]
