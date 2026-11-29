@@ -1148,6 +1148,7 @@ while :; do
       if $READ_ONLY; then printf '%s\n\n' "$READ_ONLY_PROMPT" >> "$PROMPT_FILE"; fi
       printf '%s\n\n' "$EFFICIENCY_PROMPT" >> "$PROMPT_FILE"
       for s in ${SKILLS[@]+"${SKILLS[@]}"}; do printf 'Before starting, read %s/SKILL.md and follow it.\n\n' "$(winpath "$s")" >> "$PROMPT_FILE"; done
+      printf '运行目录：%s\n' "$RUN_DIR" >> "$PROMPT_FILE"
       cat "$RUN_DIR/brief.md" >> "$PROMPT_FILE"
       printf '\nDo the task described above. Finish with the report it asks for.\n' >> "$PROMPT_FILE"
     fi

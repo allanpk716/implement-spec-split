@@ -234,5 +234,7 @@ expect_exit 0 'help succeeds'
 expect_file_has 'Usage: grill-status.sh' 'help prints usage' "$WORK/help.out"
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'GRILL_STATUS_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'GRILL_STATUS_FAILED=%d\n' "$FAILED"
 printf 'Scratch retained: %s\n' "$WORK"
 [ "$FAILED" -eq 0 ]

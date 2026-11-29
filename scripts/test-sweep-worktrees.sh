@@ -923,4 +923,6 @@ else
 fi
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'SWEEP_WORKTREES_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'SWEEP_WORKTREES_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

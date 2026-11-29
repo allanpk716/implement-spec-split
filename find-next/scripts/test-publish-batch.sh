@@ -942,4 +942,6 @@ if [ "$FAILED" -eq 0 ]; then
 else
   printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 fi
+printf 'PUBLISH_BATCH_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'PUBLISH_BATCH_FAILED=%d\n' "$FAILED"
 exit "$FAILED"

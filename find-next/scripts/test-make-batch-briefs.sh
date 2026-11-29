@@ -582,6 +582,8 @@ else
 fi
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'MAKE_BATCH_BRIEFS_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'MAKE_BATCH_BRIEFS_FAILED=%d\n' "$FAILED"
 if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi

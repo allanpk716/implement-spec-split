@@ -98,188 +98,7 @@ expect_tag_present() { # repo tag kind name
 
 mkdir -p "$BIN"
 
-cat > "$BIN/gh" <<'FAKE_GH'
-#!/usr/bin/env bash
-set -u
-: "${CR_GH_DATA:?CR_GH_DATA is required}"
-issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
-issue_var() {
-  file=$(issue_file "$1")
-  value=$(grep -m1 "^$2=" "$file" 2>/dev/null | cut -d= -f2-)
-  printf '%s' "${value:-$3}"
-}
-issue_failed() { [ "$(issue_var "$1" FAIL 0)" = 1 ]; }
-list_csv() { printf '%s' "$1" | tr ',' ' '; }
-json_str() {
-  local s=$1
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  s=${s//$'\t'/\\t}
-  s=${s//$'\n'/\\n}
-  printf '"%s"' "$s"
-}
-issue_json() {
-  local n=$1 state title body labels closed_at subs sub total=0 completed=0
-  local labels_json='[' first=true closed_json=null
-  if [ ! -f "$(issue_file "$n")" ]; then
-    printf '{"number":%s,"state":"open","title":"","labels":[],"body":""}' "$n"
-    return 0
-  fi
-  state=$(issue_var "$n" STATE open)
-  title=$(issue_var "$n" TITLE '')
-  body=$(issue_var "$n" BODY '')
-  body=${body//\\n/$'\n'}
-  closed_at=$(issue_var "$n" CLOSED_AT '')
-  subs=$(issue_var "$n" SUBS '')
-  for sub in $(list_csv "$subs"); do
-    [ -n "$sub" ] || continue
-    total=$((total + 1))
-    [ "$(issue_var "$sub" STATE open)" = closed ] && completed=$((completed + 1))
-  done
-  for labels in $(list_csv "$(issue_var "$n" LABELS '')"); do
-    [ -n "$labels" ] || continue
-    if [ "$first" = true ]; then first=false; else labels_json="$labels_json,"; fi
-    labels_json="$labels_json{\"name\":\"$labels\"}"
-  done
-  labels_json="$labels_json]"
-  [ -n "$closed_at" ] && closed_json=$(json_str "$closed_at")
-  printf '{"number":%s,"title":%s,"state":"%s","body":%s,"labels":%s,"sub_issues_summary":{"total":%s,"completed":%s,"percent_completed":0},"issue_dependencies_summary":{"blocked_by":0,"total_blocked_by":0,"blocking":0,"total_blocking":0},"assignees":[],"updated_at":"2026-11-25T12:00:00Z","closed_at":%s}' \
-    "$n" "$(json_str "$title")" "$state" "$(json_str "$body")" "$labels_json" \
-    "$total" "$completed" "$closed_json"
-}
-json_array() {
-  local out='[' first=true n
-  for n in "$@"; do
-    [ -n "$n" ] || continue
-    if [ "$first" = true ]; then first=false; else out="$out,"; fi
-    out="$out$(issue_json "$n")"
-  done
-  printf '%s]\n' "$out"
-}
-if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then
-  if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
-    printf 'fake gh: simulated graph failure\n' >&2
-    exit 1
-  fi
-  printf 'release-demo/proxy-hub\n'
-  exit 0
-fi
-if [ "${1:-}" = api ]; then
-  path= jq_prog= number=
-  shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --paginate) shift ;;
-      --jq) jq_prog=$2; shift 2 ;;
-      -*) shift ;;
-      *) [ -z "$path" ] && path=$1; shift ;;
-    esac
-  done
-  number=$(printf '%s' "$path" | sed -n 's#.*/issues/\([0-9][0-9]*\).*#\1#p')
-  case "$path" in
-    *'issues?state=all'*)
-      if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
-        printf 'fake gh: simulated graph failure\n' >&2
-        exit 1
-      fi
-      out='['
-      first=true
-      for file in "$CR_GH_DATA"/issue-*.env; do
-        [ -f "$file" ] || continue
-        n=${file##*/issue-}
-        n=${n%.env}
-        if [ "$first" = true ]; then first=false; else out="$out,"; fi
-        out="$out$(issue_json "$n")"
-      done
-      printf '%s]\n' "$out"
-      exit 0
-      ;;
-    */sub_issues)
-      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
-        printf 'fake gh: issue %s failed\n' "$number" >&2
-        exit 1
-      fi
-      subs=$(issue_var "$number" SUBS '')
-      if [ -n "$jq_prog" ]; then
-        for sub in $(list_csv "$subs"); do printf '%s\n' "$sub"; done
-        exit 0
-      fi
-      json_array $(list_csv "$subs")
-      exit 0
-      ;;
-    */dependencies/blocked_by)
-      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
-        printf 'fake gh: issue %s failed\n' "$number" >&2
-        exit 1
-      fi
-      blocked=$(issue_var "$number" BLOCKED_BY '')
-      if [ -n "$jq_prog" ]; then
-        for blocker in $(list_csv "$blocked"); do
-          [ "$(issue_var "$blocker" STATE open)" = open ] && printf '%s\n' "$blocker"
-        done
-        exit 0
-      fi
-      json_array $(list_csv "$blocked")
-      exit 0
-      ;;
-  esac
-  if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
-    printf 'fake gh: issue %s failed\n' "$number" >&2
-    exit 1
-  fi
-  state=$(issue_var "$number" STATE open)
-  title=$(issue_var "$number" TITLE '')
-  closed_at=$(issue_var "$number" CLOSED_AT '')
-  assignees=$(issue_var "$number" ASSIGNEES 0)
-  completed=0
-  total=0
-  subs=$(issue_var "$number" SUBS '')
-  IFS=',' read -ra sub_array <<<"$subs"
-  for sub in ${sub_array[@]+"${sub_array[@]}"}; do
-    total=$((total + 1))
-    sub_state=$(issue_var "$sub" STATE open)
-    [ "$sub_state" = closed ] && completed=$((completed + 1))
-  done
-  case "$jq_prog" in
-    .title)
-      printf '%s\n' "$title"
-      ;;
-    *closed_at*)
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$state" "$title" "$completed" "$total" "$closed_at" "$assignees"
-      ;;
-    *)
-      printf '%s\t%s\t%s\t%s\n' "$state" "$title" "$completed" "$total"
-      ;;
-  esac
-  exit 0
-fi
-if [ "${1:-}" = issue ] && [ "${2:-}" = list ]; then
-  labels_mode=false
-  for arg in "$@"; do
-    [ "$arg" = number,title,labels ] && labels_mode=true
-  done
-  for file in "$CR_GH_DATA"/issue-*.env; do
-    [ -f "$file" ] || continue
-    n=${file##*/issue-}
-    n=${n%.env}
-    state=$(issue_var "$n" STATE open)
-    [ "$state" = open ] || continue
-    title=$(issue_var "$n" TITLE '')
-    if [ "$labels_mode" = true ]; then
-      # The real --jq sorts the label names; so does the fixture.
-      labels=$(issue_var "$n" LABELS '')
-      [ -n "$labels" ] && labels=$(printf '%s' "$labels" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
-      printf '%s\t%s\t%s\n' "$n" "$title" "$labels"
-    else
-      printf '%s\t%s\n' "$n" "$title"
-    fi
-  done | sort -n
-  exit 0
-fi
-printf 'fake gh: unsupported invocation: %s\n' "$*" >&2
-exit 70
-FAKE_GH
+cp "$ROOT/scripts/testing/fake-gh.sh" "$BIN/gh"
 chmod +x "$BIN/gh"
 
 commit_at() {
@@ -287,6 +106,27 @@ commit_at() {
   message=$2
   GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
     git commit -q --allow-empty -m "$message"
+}
+
+# Records whether origin/HEAD is gone, under the caller's name.
+origin_head_gone() { # clone name [failure message]
+  if git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+    record FAIL "$2" "${3:-origin/HEAD still exists}"
+  else
+    record PASS "$2"
+  fi
+}
+
+# Takes origin/HEAD away: the bare remote's own HEAD names no branch, so a
+# `git fetch` cannot put it back (Git rebuilds origin/HEAD from the remote's
+# HEAD since 2.56), and the local remote-tracking ref is dropped. Records
+# whether it is gone, under the caller's name.
+remove_origin_head() { # origin clone name
+  git -C "$1" symbolic-ref HEAD refs/heads/nonexistent
+  if git -C "$2" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+    git -C "$2" remote set-head origin -d
+  fi
+  origin_head_gone "$2" "$3"
 }
 
 make_issue() { # data-dir n key=value...
@@ -402,13 +242,15 @@ make_repo_without_tests() {
 # (exec bits kept), the stubs installed on top, and — deliberately — no
 # .release-tests, so a missing pwd -P would send it into the managed branch and
 # the missing-list block (scenario 22 catches exactly that).
-# This list is hand-copied. release.sh names four of the nine directly — itself
-# (the script under test), completion-report.sh, pipeline-status.sh and claim.sh
-# — and the other five arrive through them: completion-report.sh → grill-status.sh
-# and claim.sh; pipeline-status.sh → pid-start.sh and lib-orca.sh; claim.sh →
+# This list is hand-copied. release.sh names six of the eleven directly — itself
+# (the script under test), completion-report.sh, pipeline-status.sh, claim.sh,
+# lib-git.sh and lib-labels.sh — and the other five arrive through them:
+# completion-report.sh → grill-status.sh and claim.sh; pipeline-status.sh →
+# pid-start.sh and lib-orca.sh (it sources lib-labels.sh too); claim.sh →
 # lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. Add every new source of any
-# of these scripts here too, or scenarios 19–21 and 22 go red without saying why.
-HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh'
+# of these scripts here too, or scenarios 19–21 and 22 go red without saying
+# why.
+HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh'
 
 make_skill_repo() { # name → sets ORIGIN and CLONE
   local name=$1 path
@@ -442,6 +284,7 @@ run_release_as() { # script out stderr -- args...
       PATH="$BIN:$PATH" \
       DESIGN_SESSION_ROOT="$DESIGN_ROOT" \
       CR_GH_DATA="$GH_DATA" \
+      CR_GH_REPO="release-demo/proxy-hub" \
       FLASH_ORCHESTRATOR="${FLASH_ORCHESTRATOR:-}" \
       RELEASE_STUB_LOG="${STUB_LOG:-}" \
       RELEASE_STUB_ARG_LOG="${STUB_ARG_LOG:-}" \
@@ -719,6 +562,49 @@ run_release "$WORK/s11.out" "$WORK/s11.err" "$CLONE"
 expect_exit 1 'another branch blocks the release'
 expect_has '当前在分支 other，不在 main' 'the branch is named' "$WORK/s11.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag from another branch'
+
+# Scenario 11b: origin/HEAD is gone — the bare remote's own HEAD names no
+# branch, so `git fetch` cannot put it back (Git rebuilds origin/HEAD from the
+# remote's HEAD since 2.56) — and the default branch falls back to origin/main,
+# then, in a remote with only master, to origin/master. Both must release
+# exactly as they do with origin/HEAD present (票 #121).
+make_repo s11b
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+remove_origin_head "$ORIGIN" "$CLONE" 'origin/HEAD is gone before the main-fallback run'
+run_release "$WORK/s11b-main.out" "$WORK/s11b-main.err" "$CLONE"
+expect_exit 0 'without origin/HEAD the release falls back to origin/main'
+expect_has '：main 比 v0.4.0' 'the main fallback names the default branch' "$WORK/s11b-main.out"
+expect_has '✅ 已发布 v0.4.1' 'the main fallback releases' "$WORK/s11b-main.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the main fallback pushed the tag to origin'
+origin_head_gone "$CLONE" 'origin/HEAD stays gone after the main-fallback run' 'origin/HEAD was recreated'
+
+# The master-only remote, built by hand because make_repo's fixture is main.
+ORIGIN=$WORK/repos/s11bm/origin.git
+CLONE=$WORK/repos/s11bm/work
+mkdir -p "$ORIGIN"
+git init -q --bare -b master "$ORIGIN"
+git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
+git -C "$CLONE" config user.name test
+git -C "$CLONE" config user.email test@example.com
+install_stubs "$CLONE"
+cp "$WORK/tests.txt" "$CLONE/.release-tests"
+(
+  cd "$CLONE"
+  git add -A
+  commit_at 2026-11-20T00:00:00Z 'base with test stubs'
+  git tag -a v0.4.0 -m 'v0.4.0：base'
+  git push -q origin master
+  git push -q origin v0.4.0
+  commit_at 2026-11-28T00:00:00Z 'post one'
+  git push -q origin master
+)
+remove_origin_head "$ORIGIN" "$CLONE" 'origin/HEAD is gone before the master-fallback run'
+run_release "$WORK/s11b-master.out" "$WORK/s11b-master.err" "$CLONE"
+expect_exit 0 'without origin/HEAD or origin/main the release falls back to origin/master'
+expect_has '：master 比 v0.4.0' 'the master fallback names the default branch' "$WORK/s11b-master.out"
+expect_has '✅ 已发布 v0.4.1' 'the master fallback releases' "$WORK/s11b-master.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the master fallback pushed the tag to origin'
 
 # Scenario 12: the computed version already exists as a tag (here on a side
 # branch main never reached, so describe does not see it) → no same-named tag.
@@ -1008,5 +894,7 @@ run_release "$WORK/u4.out" "$WORK/u4.err" "$WORK/no-such-repo"
 expect_exit 64 'a directory that is no repository exits 64'
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'RELEASE_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'RELEASE_FAILED=%d\n' "$FAILED"
 printf 'Scratch retained: %s\n' "$WORK"
 [ "$FAILED" -eq 0 ]

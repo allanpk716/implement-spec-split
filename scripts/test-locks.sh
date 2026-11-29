@@ -756,5 +756,7 @@ check "failed slot acquisition removes queued marker" test ! -e "$TEST_ROOT/work
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"
+printf 'LOCKS_COUNT=%d\n' "$PASS"
+[ "$FAIL" -eq 0 ] || printf 'LOCKS_FAILED=%d\n' "$FAIL"
 echo "TEST_ROOT=$TEST_ROOT (left in place: the Brief forbids recursive cleanup)"
 [ "$FAIL" -eq 0 ]
