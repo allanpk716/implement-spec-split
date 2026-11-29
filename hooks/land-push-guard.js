@@ -9,8 +9,12 @@
 // ancestor process (plus its recorded start time), so a lock held by another
 // Run does not satisfy the check.
 //
-// Fail open: a missing transcript, a missing claude ancestor, or any internal
-// error allows the push. LAND_PUSH_GUARD_DISABLE=1 disables the hook entirely.
+// Fail open for a missing transcript, a missing claude ancestor, or any
+// internal error -- except a process tree that cannot be read: that is a
+// failure on every platform and denies the push (票 #108). Windows (Git Bash)
+// is judged and read exactly as scripts/lib-platform.sh does it; the two
+// halves must stay one rule. LAND_PUSH_GUARD_DISABLE=1 disables the hook
+// entirely.
 
 'use strict';
 
@@ -45,6 +49,14 @@ const DENY_REASON =
   `${SKILL_DIR}/scripts/lock.sh acquire land --scope repo` +
   '`（不要包 echo 或 `|| true`），确认退出码 0 后再 push；' +
   '退出码 2 表示别的 Run 正持锁，按 SKILL.md 继续等，不要绕过。';
+
+// The process tree could not be read, so the lock's owner cannot be compared
+// with this session. Denying is the failure semantics on every platform (票
+// #108): Windows is no longer allowed to pass the guard silently.
+const TREE_FAILURE_DENY_REASON =
+  'land-push-guard 读不到进程树，无法确认本会话是否持有本仓库的 land 锁；' +
+  '这次落地 push 按安全默认拒绝。先确认 `ps` 能用（macOS / Linux 与 Git Bash ' +
+  '都应能列出进程），再重试 push；不要绕过这个守卫。';
 
 const GIT_GLOBAL_VALUE_OPTIONS = new Set([
   '-c',
@@ -178,24 +190,97 @@ function pidStartFor(pid) {
   }
 }
 
+// The process tree is read the same way on both sides of the repository. The
+// rule lives in scripts/lib-platform.sh (票 #105, #108); this file cannot
+// source bash, so it implements the same two answers here:
+//   - Windows means `uname -s` starts with MINGW or MSYS.
+//   - Git Bash's ps has no -o: a pid's parent is the second column of its
+//     default output and its command is the trailing COMMAND column. Other
+//     platforms ask `ps -o ppid=` and `ps -o comm=`.
+// Change one side and the other must follow.
+class ProcessTreeError extends Error {}
+
+let windowsPlatform;
+function platformIsWindows() {
+  if (windowsPlatform === undefined) {
+    const value = run('uname', ['-s']);
+    windowsPlatform =
+      value !== null && /^(?:MINGW|MSYS)/.test(value.trim());
+  }
+  return windowsPlatform;
+}
+
+// Git Bash's ps default output: PID PPID PGID WINPID TTY UID STIME COMMAND.
+// The COMMAND column can contain spaces, so it is every field from the
+// eighth on; anything that is not a numeric pid row (the header) is skipped.
+function windowsProcessTable() {
+  const output = run('ps', []);
+  if (output === null) {
+    throw new ProcessTreeError('ps failed to list the processes');
+  }
+  const table = new Map();
+  for (const line of output.split('\n')) {
+    const fields = line.trim().split(/[ \t]+/);
+    if (fields.length < 2) continue;
+    if (!/^[0-9]+$/.test(fields[0]) || !/^[0-9]+$/.test(fields[1])) {
+      continue;
+    }
+    table.set(Number(fields[0]), {
+      parent: Number(fields[1]),
+      command: fields.length > 7 ? fields.slice(7).join(' ') : '',
+    });
+  }
+  return table;
+}
+
+function resolveOwnerPidWindows() {
+  const table = windowsProcessTable();
+  let pid = process.pid;
+  for (let visited = 0; visited < MAX_PARENT_VISITS; visited += 1) {
+    const entry = table.get(pid);
+    if (entry === undefined) {
+      throw new ProcessTreeError(`the ps output has no row for pid ${pid}`);
+    }
+    if (baseNameOf(entry.command) === 'claude') return pid;
+
+    const parent = entry.parent;
+    if (!Number.isSafeInteger(parent) || parent <= 0 || parent === pid) break;
+    pid = parent;
+  }
+  return null;
+}
+
+function resolveOwnerPidPosix() {
+  let pid = process.pid;
+  for (let visited = 0; visited < MAX_PARENT_VISITS; visited += 1) {
+    const comm = psValue(['-o', 'comm=', '-p', String(pid)]);
+    if (comm === null || comm === '') {
+      throw new ProcessTreeError(`ps could not read the command of pid ${pid}`);
+    }
+    if (baseNameOf(comm) === 'claude') return pid;
+
+    const parentValue = psValue(['-o', 'ppid=', '-p', String(pid)]);
+    if (parentValue === null || parentValue === '') {
+      throw new ProcessTreeError(`ps could not read the parent of pid ${pid}`);
+    }
+    const parent = Number(parentValue);
+    if (!Number.isSafeInteger(parent) || parent <= 0 || parent === pid) break;
+    pid = parent;
+  }
+  return null;
+}
+
+// Returns the nearest `claude` ancestor's pid, or null when the chain was read
+// to its top and no claude is in it. A process tree that cannot be read at
+// all throws ProcessTreeError: main() denies the push for it, on every
+// platform (票 #108).
 function resolveOwnerPid() {
   const injected = process.env[OWNER_PID_ENV];
   if (typeof injected === 'string' && injected !== '') {
     return /^[1-9][0-9]*$/.test(injected) ? Number(injected) : null;
   }
 
-  let pid = process.pid;
-  for (let visited = 0; visited < MAX_PARENT_VISITS; visited += 1) {
-    const comm = psValue(['-o', 'comm=', '-p', String(pid)]);
-    if (comm !== null && baseNameOf(comm) === 'claude') return pid;
-
-    const parentValue = psValue(['-o', 'ppid=', '-p', String(pid)]);
-    if (parentValue === null) break;
-    const parent = Number(parentValue);
-    if (!Number.isSafeInteger(parent) || parent <= 0 || parent === pid) break;
-    pid = parent;
-  }
-  return null;
+  return platformIsWindows() ? resolveOwnerPidWindows() : resolveOwnerPidPosix();
 }
 
 function ownsLandLock(dir, ownerPid) {
@@ -612,7 +697,16 @@ function main() {
     const targets = pushes.filter(push => pushTargetsDefault(push));
     if (targets.length === 0) return;
 
-    const ownerPid = resolveOwnerPid();
+    let ownerPid;
+    try {
+      ownerPid = resolveOwnerPid();
+    } catch (error) {
+      if (!(error instanceof ProcessTreeError)) throw error;
+      // An unreadable process tree is its own failure, not an internal
+      // error: deny it instead of the fail-open below (票 #108).
+      deny(TREE_FAILURE_DENY_REASON);
+      return;
+    }
     if (ownerPid === null) {
       note('no claude ancestor process found; allowing the push');
       return;
@@ -625,7 +719,9 @@ function main() {
       }
     }
   } catch (_error) {
-    // Fail open so the guard can never block the session.
+    // Any other internal error still fails open (a missing transcript, a bad
+    // payload, ...), so a broken hook never blocks the session. The process
+    // tree's own failure does not come here: main() denies it above.
   }
 }
 

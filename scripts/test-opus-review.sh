@@ -64,6 +64,8 @@ fi
   for arg in "$@"; do printf 'ARG\t%s\n' "$arg"; done
 } > "$FAKE_CLAUDE_LOG"
 pwd -P > "$FAKE_CLAUDE_CWD"
+if [ -n "${FAKE_CLAUDE_SELF_PID:-}" ]; then printf '%s\n' "$$" > "$FAKE_CLAUDE_SELF_PID"; fi
+if [ -n "${FAKE_CLAUDE_PARENT_PID:-}" ]; then printf '%s\n' "$PPID" > "$FAKE_CLAUDE_PARENT_PID"; fi
 scenario=${FAKE_CLAUDE_SCENARIO:-ok}
 if [ "$calls" -ge 2 ] && [ -n "${FAKE_CLAUDE_SCENARIO_2:-}" ]; then
   scenario=$FAKE_CLAUDE_SCENARIO_2
@@ -387,6 +389,87 @@ expect_rc "timeout exits 5" 5 "$RUN_RC"
 check "timeout writes no findings" test ! -e "$WORK/timeout-findings.md"
 TIMEOUT_CHILD=$(cat "$FAKE_CLAUDE_CHILD_PID" 2>/dev/null || true)
 check "timeout kills claude descendants" bash -c "! kill -0 '${TIMEOUT_CHILD:-0}' 2>/dev/null"
+
+# ---- Windows (Git Bash) process tree (票 #108) ----
+#
+# A Git Bash ps: -o and -A are unknown options; the default output is
+# PID PPID PGID WINPID TTY UID STIME COMMAND. The rows name the fake claude's
+# own pid (the fixture's root) and its child, so the same fixture works on any
+# machine the tests run on.
+
+run_review_with_path() { # <path prefix> [review args...]
+  PATH="$1:$PATH" "$REVIEW" "${@:2}" >"$WORK/run.out" 2>"$WORK/run.err"
+  RUN_RC=$?
+}
+
+MSYS_BIN="$WORK/msys-bin"
+mkdir -p "$MSYS_BIN"
+cat > "$MSYS_BIN/uname" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-s" ]; then printf '%s\n' 'MINGW64_NT-10.0-19045'; exit 0; fi
+exec /bin/uname "$@"
+FAKE
+cat > "$MSYS_BIN/ps" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "${1:-<default>}" >> "$FAKE_PS_ARGS_LOG"
+case "${1:-}" in
+  -o|-A|--*) echo "ps: unknown option" >&2; exit 1 ;;
+esac
+root=$(cat "$FAKE_CLAUDE_PARENT_PID" 2>/dev/null || true)
+self=$(cat "$FAKE_CLAUDE_SELF_PID" 2>/dev/null || true)
+child=$(cat "$FAKE_CLAUDE_CHILD_PID" 2>/dev/null || true)
+printf '%s\n' '  PID  PPID  PGID  WINPID   TTY  UID    STIME COMMAND'
+printf '  %s  1  0  4241  pty  100  00:00:00  /usr/bin/bash\n' "${root:-0}"
+printf '  %s  %s  0  4242  pty  100  00:00:00  claude\n' "${self:-0}" "${root:-0}"
+printf '  %s  %s  0  4243  pty  100  00:00:00  sleep\n' "${child:-0}" "${self:-0}"
+FAKE
+chmod +x "$MSYS_BIN/uname" "$MSYS_BIN/ps"
+
+export FAKE_CLAUDE_SELF_PID="$WORK/timeout-self.pid"
+export FAKE_CLAUDE_PARENT_PID="$WORK/timeout-parent.pid"
+export FAKE_CLAUDE_CHILD_PID="$WORK/timeout-child-msys.pid"
+export FAKE_PS_ARGS_LOG="$WORK/msys-ps-args.log"
+rm -f "$FAKE_CLAUDE_SELF_PID" "$FAKE_CLAUDE_PARENT_PID" \
+  "$FAKE_CLAUDE_CHILD_PID" "$FAKE_PS_ARGS_LOG"
+export FAKE_CLAUDE_LOG="$WORK/timeout-msys.log" FAKE_CLAUDE_SCENARIO=sleep
+run_review_with_path "$MSYS_BIN" --kind draft --input "$WORK/draft.md" \
+  --out "$WORK/msys-findings.md" --cwd "$REPO" --timeout 1
+expect_rc "MSYS-style timeout exits 5" 5 "$RUN_RC"
+check "MSYS-style timeout writes no findings" test ! -e "$WORK/msys-findings.md"
+MSYS_CHILD=$(cat "$FAKE_CLAUDE_CHILD_PID" 2>/dev/null || true)
+check "MSYS-style ps collects the whole tree, so the grandchild dies" \
+  bash -c "! kill -0 '${MSYS_CHILD:-0}' 2>/dev/null"
+check "the MSYS ps is read in its default form, never with -o or -A" \
+  bash -c "! grep -qvx '<default>' '$FAKE_PS_ARGS_LOG' 2>/dev/null"
+
+# The same MSYS shape, but ps cannot be read: the tree is a failure, and it is
+# reported instead of looking like a one-process tree.
+FAIL_BIN="$WORK/msys-fail-bin"
+mkdir -p "$FAIL_BIN"
+cat > "$FAIL_BIN/uname" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-s" ]; then printf '%s\n' 'MINGW64_NT-10.0-19045'; exit 0; fi
+exec /bin/uname "$@"
+FAKE
+cat > "$FAIL_BIN/ps" <<'FAKE'
+#!/usr/bin/env bash
+exit 1
+FAKE
+chmod +x "$FAIL_BIN/uname" "$FAIL_BIN/ps"
+
+export FAKE_CLAUDE_SELF_PID="$WORK/timeout-self-fail.pid"
+export FAKE_CLAUDE_PARENT_PID="$WORK/timeout-parent-fail.pid"
+export FAKE_CLAUDE_CHILD_PID="$WORK/timeout-child-fail.pid"
+rm -f "$FAKE_CLAUDE_SELF_PID" "$FAKE_CLAUDE_PARENT_PID" \
+  "$FAKE_CLAUDE_CHILD_PID"
+export FAKE_CLAUDE_LOG="$WORK/timeout-fail.log" FAKE_CLAUDE_SCENARIO=sleep
+run_review_with_path "$FAIL_BIN" --kind draft --input "$WORK/draft.md" \
+  --out "$WORK/msys-fail-findings.md" --cwd "$REPO" --timeout 1
+expect_rc "Windows: an unreadable process tree still ends the pass" 5 "$RUN_RC"
+check "Windows: an unreadable process tree is reported, not silent" \
+  grep -Fq 'cannot read the process tree' "$WORK/run.err"
+FAIL_CHILD=$(cat "$FAKE_CLAUDE_CHILD_PID" 2>/dev/null || true)
+if [ -n "$FAIL_CHILD" ]; then kill -KILL "$FAIL_CHILD" 2>/dev/null || true; fi
 
 run_review --kind nonsense --input "$WORK/draft.md" --out "$WORK/bad-kind.md" --cwd "$REPO"
 expect_rc "invalid kind is a usage error" 64 "$RUN_RC"
