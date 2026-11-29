@@ -345,6 +345,33 @@ STUB
   done < "$WORK/tests.txt"
 }
 
+# make_bare_clone <name> — the local bare origin and a clone of it, configured
+# with a test identity; sets ORIGIN and CLONE. The fixture adds its own content,
+# then commits the base with commit_base.
+make_bare_clone() {
+  local name=$1
+  ORIGIN=$WORK/repos/$name/origin.git
+  CLONE=$WORK/repos/$name/main
+  mkdir -p "$ORIGIN"
+  git init -q --bare -b main "$ORIGIN"
+  git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
+  git -C "$CLONE" config user.name test
+  git -C "$CLONE" config user.email test@example.com
+}
+
+# commit_base <message> — commit everything in CLONE at the fixture date, tag
+# the annotated v0.4.0 and push both to the bare origin.
+commit_base() {
+  (
+    cd "$CLONE"
+    git add -A
+    commit_at 2026-11-20T00:00:00Z "$1"
+    git tag -a v0.4.0 -m 'v0.4.0：base'
+    git push -q origin main
+    git push -q origin v0.4.0
+  )
+}
+
 # make_repo <name> [<release-tests file>|none] — a local bare origin and a clone
 # whose base commit carries the stubs, the annotated tag v0.4.0 and, unless
 # `none` is given, a .release-tests (by default the 32 stub commands, so the
@@ -353,27 +380,14 @@ STUB
 make_repo() {
   name=$1
   local tests_mode=${2-default}
-  ORIGIN=$WORK/repos/$name/origin.git
-  CLONE=$WORK/repos/$name/main
-  mkdir -p "$ORIGIN"
-  git init -q --bare -b main "$ORIGIN"
-  git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
-  git -C "$CLONE" config user.name test
-  git -C "$CLONE" config user.email test@example.com
+  make_bare_clone "$name"
   install_stubs "$CLONE"
   case "$tests_mode" in
     none) ;;
     default) cp "$WORK/tests.txt" "$CLONE/.release-tests" ;;
     *) cp "$tests_mode" "$CLONE/.release-tests" ;;
   esac
-  (
-    cd "$CLONE"
-    git add -A
-    commit_at 2026-11-20T00:00:00Z 'base with test stubs'
-    git tag -a v0.4.0 -m 'v0.4.0：base'
-    git push -q origin main
-    git push -q origin v0.4.0
-  )
+  commit_base 'base with test stubs'
 }
 
 # A skill-repository fixture for the branch that must behave as this skill's own
@@ -385,26 +399,13 @@ HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh
 
 make_skill_repo() { # name → sets ORIGIN and CLONE
   local name=$1 path
-  ORIGIN=$WORK/repos/$name/origin.git
-  CLONE=$WORK/repos/$name/main
-  mkdir -p "$ORIGIN"
-  git init -q --bare -b main "$ORIGIN"
-  git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
-  git -C "$CLONE" config user.name test
-  git -C "$CLONE" config user.email test@example.com
+  make_bare_clone "$name"
   mkdir -p "$CLONE/scripts"
   for path in $HERE_CLOSURE; do
     cp -p "$ROOT/scripts/$path" "$CLONE/scripts/$path"
   done
   install_stubs "$CLONE"
-  (
-    cd "$CLONE"
-    git add -A
-    commit_at 2026-11-20T00:00:00Z 'base: release.sh closure and test stubs'
-    git tag -a v0.4.0 -m 'v0.4.0：base'
-    git push -q origin main
-    git push -q origin v0.4.0
-  )
+  commit_base 'base: release.sh closure and test stubs'
 }
 
 post_commits() { # clone messages...
