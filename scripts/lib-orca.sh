@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Orca public library: the one place this repository talks to Orca.
 #
-# Source it and call a function; never run `orca` directly. Every function goes
-# through orca_run, the only line that starts Orca, so a change in Orca's
-# Experimental API is fixed here once.
+# Source it and call a function; never run `orca` directly. Every function that
+# talks to Orca goes through orca_run, the only line that starts Orca, so a
+# change in Orca's Experimental API is fixed here once; orca_launch_script is
+# the one function that starts nothing, writing only the script a terminal runs.
 #
 # Replacement variable: ISS_ORCA names the Orca executable (default `orca` on
 # PATH). It is the only one in this repository; tests fake Orca by setting it,
 # or by putting a fake `orca` on PATH the way test-design-session.sh does.
 #
-# Three groups:
+# Four groups:
 #   worktree       orca_repo_list, orca_worktree_list, orca_worktree_ps,
 #                  orca_worktree_create, orca_worktree_create_child,
 #                  orca_worktree_rm
@@ -22,6 +23,8 @@
 #                  orca_orchestration_worker_dispatch, orca_orchestration_worker_stop,
 #                  orca_orchestration_worker_show, orca_orchestration_worker_release,
 #                  orca_orchestration_worker_list
+#   launch script  orca_launch_script, which writes the one bash invocation a
+#                  terminal is handed; it creates a file and never starts Orca
 # plus the two top-level Orca commands that belong to no group, orca_status and
 # orca_agent_launch.
 #
@@ -52,6 +55,19 @@
 #
 # A missing required argument is a usage error: the function prints one line
 # to stderr and exits 64 without starting Orca.
+
+# Every path a native Orca reads travels as a `path:<path>` selector (--repo,
+# --worktree, --parent-worktree); the platform library turns it into the form
+# Orca's own program reads (C:/... on Windows), and nowhere else. A path on
+# macOS or Linux comes back unchanged.
+LIB_ORCA_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$LIB_ORCA_DIR/lib-platform.sh"
+
+# orca_path: prints a path as a `path:` selector's value.
+orca_path() { # <path>
+  platform_native_path "$1"
+}
 
 # --- plumbing -----------------------------------------------------------------
 
@@ -89,7 +105,7 @@ orca_opt_count() { # value option what caller: exits 64 unless value is a positi
 }
 
 # --- status and agent ---------------------------------------------------------
-# Top-level Orca commands that belong to none of the three groups.
+# Top-level Orca commands that belong to none of the four groups.
 
 orca_status() { # prints `status --json`: whether Orca is up
   orca_run status --json
@@ -99,7 +115,7 @@ orca_agent_launch() { # agent worktree_path prompt: starts the agent in an exist
   orca_require_value "${1:-}" 'an agent' agent_launch
   orca_require_value "${2:-}" 'a worktree path' agent_launch
   orca_require_value "${3:-}" 'a prompt' agent_launch
-  orca_run agent launch --agent "$1" --worktree "path:$2" --prompt "$3" --json
+  orca_run agent launch --agent "$1" --worktree "path:$(orca_path "$2")" --prompt "$3" --json
 }
 
 # --- worktree -----------------------------------------------------------------
@@ -150,13 +166,13 @@ orca_worktree_create() { # repo_path name branch base_branch issue agent prompt
   orca_require_value "${5:-}" 'an issue number' worktree_create
   orca_require_value "${6:-}" 'an agent' worktree_create
   orca_require_value "${7:-}" 'a prompt' worktree_create
-  orca_run worktree create --repo "path:$1" --name "$2" --branch "$3" \
+  orca_run worktree create --repo "path:$(orca_path "$1")" --name "$2" --branch "$3" \
     --base-branch "$4" --issue "$5" --no-parent --agent "$6" --prompt "$7" --json
 }
 
 orca_worktree_rm() { # path: removes that worktree, forced, with its branch
   orca_require_value "${1:-}" 'a worktree path' worktree_rm
-  orca_run worktree rm --worktree "path:$1" --force --delete-branch
+  orca_run worktree rm --worktree "path:$(orca_path "$1")" --force --delete-branch
 }
 
 # The nested form, for the worktrees of the three-level tree (ADR 0004: main
@@ -175,8 +191,8 @@ orca_worktree_create_child() { # repo_path name branch base_branch issue parent_
   orca_require_value "${4:-}" 'a base branch' worktree_create_child
   orca_require_value "${5:-}" 'an issue number' worktree_create_child
   orca_require_value "${6:-}" 'a parent worktree' worktree_create_child
-  orca_run worktree create --repo "path:$1" --name "$2" --branch "$3" \
-    --base-branch "$4" --issue "$5" --parent-worktree "path:$6" --json
+  orca_run worktree create --repo "path:$(orca_path "$1")" --name "$2" --branch "$3" \
+    --base-branch "$4" --issue "$5" --parent-worktree "path:$(orca_path "$6")" --json
 }
 
 # --- terminal -----------------------------------------------------------------
@@ -192,7 +208,7 @@ orca_terminal_create() { # worktree_path title command [--focus]: opens a termin
   orca_require_value "${worktree:-}" 'a worktree path' terminal_create
   orca_require_value "${title:-}" 'a title' terminal_create
   orca_require_value "${command:-}" 'a command' terminal_create
-  local args=(terminal create --worktree "path:$worktree" --title "$title" --command "$command")
+  local args=(terminal create --worktree "path:$(orca_path "$worktree")" --title "$title" --command "$command")
   shift 3
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -322,6 +338,32 @@ orca_terminal_read() { # handle [--screen] [--limit <positive integer>]: prints 
 orca_terminal_show() { # handle: prints `terminal show --json`, the metadata and the preview
   orca_require_value "${1:-}" 'a terminal handle' terminal_show
   orca_run terminal show --terminal "$1" --json
+}
+
+# --- launch script ------------------------------------------------------------
+
+# orca_launch_script <dir> <command...>: writes <dir>/launch.sh and prints the
+# terminal command that runs it. The script is one bash invocation of
+# <command...>, every argument quoted for bash (a model name can carry a glob
+# character), followed by a record of the launcher's exit status in
+# <dir>/exit-code: an Orca terminal outlives what was typed into it, so
+# `terminal wait --for exit` alone would not notice the session ending. The
+# printed command is `bash "<launch.sh>"`, its path converted the way a native
+# program reads it (ADR 0005: the same path on every platform, no shell syntax
+# typed into a terminal that may not be bash). Returns nonzero when the script
+# cannot be written; a missing argument is a usage error (64).
+orca_launch_script() { # <dir> <command...>
+  local dir=${1:-} script command
+  [ -n "$dir" ] && [ $# -ge 2 ] || {
+    printf 'lib-orca: launch_script: needs a directory and a command\n' >&2
+    return 64
+  }
+  shift
+  script=$dir/launch.sh
+  command=$(printf ' %q' "$@") || return 1
+  command=${command# }
+  printf '%s; echo $? > %q\n' "$command" "$dir/exit-code" > "$script" || return 1
+  printf 'bash "%s"' "$(platform_native_path "$script")"
 }
 
 # --- orchestration -------------------------------------------------------------
@@ -522,7 +564,7 @@ orca_orchestration_worker_dispatch() { # run_id --worktree <path> --agent <slot>
     printf 'lib-orca: worker_dispatch: --retry-of needs --task <task_id>: the Task already carries the spec\n' >&2
     exit 64
   fi
-  local args=(orchestration worker-start --run "$run" --worktree "path:$worktree" --agent "$agent")
+  local args=(orchestration worker-start --run "$run" --worktree "path:$(orca_path "$worktree")" --agent "$agent")
   if [ -n "$task" ]; then
     args+=(--task "$task")
     [ -z "$retry_of" ] || args+=(--retry-of "$retry_of")
