@@ -18,6 +18,10 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/stage-dispatch-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd -P)
 BIN=$WORK/bin
 ORCA_BIN=$WORK/orca-bin
+# A Windows-flavoured PATH prefix: Git Bash's uname -s and a fake cygpath. Only
+# a case that sets EXTRA_PATH_PREFIX puts them ahead of BIN, so every other
+# case reads the host's real platform.
+WIN_BIN=$WORK/win-bin
 ORCA_LOG=$WORK/orca.log
 GUARD_LOG=$WORK/guard.log
 LAUNCHER_LOG=$WORK/launcher.log
@@ -115,6 +119,54 @@ value_after() { # flag n file
   awk -v flag="ARG $1" -v wanted="$2" '$0 == flag { seen++; if (seen == wanted) { getline; sub(/^ARG /, ""); print; exit } }' "$3"
 }
 
+# The command the fake orca was last told to run in a terminal.
+terminal_command() { value_after --command 1 "$ORCA_LOG"; }
+
+# The launch.sh path that command names (`bash "<path>"`), or nothing. Since
+# ADR 0005 the terminal command is one bash invocation of the generated script.
+launch_script() {
+  local command
+  command=$(terminal_command)
+  case "$command" in
+    'bash "'*'"') command=${command#bash \"}; printf '%s' "${command%\"}" ;;
+    *) printf '' ;;
+  esac
+}
+
+# The terminal command is `bash "<launch.sh>"` and that file exists.
+expect_terminal_bash() { # name
+  local command script
+  command=$(terminal_command)
+  script=$(launch_script)
+  if [ -n "$script" ] && [ "$command" = "bash \"$script\"" ] && [ -f "$script" ]; then
+    record PASS "$1"
+  else
+    record FAIL "$1" "command=[$command]"
+  fi
+}
+
+# The generated launch.sh contains <text> (the launcher line, quoted for bash).
+expect_launch_script() { # text name
+  local script
+  script=$(launch_script)
+  if [ -n "$script" ] && grep -Fq -- "$1" "$script" 2>/dev/null; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "launch script [${script:-none}] has no [$1]"
+  fi
+}
+
+# The generated launch.sh records the exit code where the dispatch reads it.
+expect_launch_exit_code() { # name
+  local script
+  script=$(launch_script)
+  if [ -n "$script" ] && grep -Fq -- "$(dirname "$script")/exit-code" "$script"; then
+    record PASS "$1"
+  else
+    record FAIL "$1" "launch script [${script:-none}]"
+  fi
+}
+
 # One field of a JSON file, or nothing when the file has no such field.
 json_field() { # file dotted.path
   node -e '
@@ -156,7 +208,20 @@ printf 'test repository\n' > "$REPO/README.md"
 git -C "$REPO" add README.md
 git -C "$REPO" commit --quiet -m 'initial commit'
 git -C "$REPO" worktree add --quiet -b spec-26 "$SPEC_WT" main || exit 1
-mkdir -p "$RUN_DIR" "$BIN" "$ORCA_BIN" || exit 1
+mkdir -p "$RUN_DIR" "$BIN" "$ORCA_BIN" "$WIN_BIN" || exit 1
+# Git Bash reports MINGW; the fake cygpath -m turns an absolute POSIX path into
+# the C:/ form a native program reads.
+cat > "$WIN_BIN/uname" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-s" ]; then printf 'MINGW64_NT-10.0-19045\n'; exit 0; fi
+printf 'MINGW64_NT-10.0-19045\n'
+EOF
+cat > "$WIN_BIN/cygpath" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-m" ]; then printf 'C:%s\n' "${2:-}"; exit 0; fi
+printf '%s\n' "${2:-}"
+EOF
+chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
 printf '# Ticket 41\n\nImplement the Stage dispatch module.\n' > "$WORK/brief-41.md"
 
 cat > "$ORCA_BIN/orca" <<'EOF'
@@ -340,7 +405,7 @@ run_module() {
       STAGE_DISPATCH_CODEX_WORKER="$STAGE_DISPATCH_CODEX_WORKER" \
       STAGE_DISPATCH_OPUS_REVIEW="$STAGE_DISPATCH_OPUS_REVIEW" \
       STAGE_DISPATCH_STAGE_ROUTE="$STAGE_DISPATCH_STAGE_ROUTE" \
-      PATH="$BIN:$PATH" \
+      PATH="${EXTRA_PATH_PREFIX:+$EXTRA_PATH_PREFIX:}$BIN:$PATH" \
       bash "$SCRIPT" "$@" >"$RUN_STDOUT" 2>"$RUN_STDERR" </dev/null
   RUN_EXIT=$?
 }
@@ -389,6 +454,7 @@ fresh_case() {
   set_route review=claude/opus/high
   set_route diagnosis=claude/opus/high
   ORCA_TEST_CREATE_ROOT=$WORK/wt/case-$CASE_N
+  EXTRA_PATH_PREFIX=
   ORCA_TEST_FAIL=
   ORCA_TEST_CREATE_NO_HANDLE=0
   ORCA_TEST_START_NO_DISPATCH=0
@@ -612,9 +678,11 @@ else
 fi
 expect_file_has 'ARG spec-26 t41' 'the terminal title is spec-<n> t<m>' "$ORCA_LOG"
 expect_file_without 'ARG --focus' 'the worker terminal opens in the background' "$ORCA_LOG"
-expect_file_has 'ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
-  'the typed command runs the default route: claude-glm, its model in the [1m] form, and the effort' "$ORCA_LOG"
-expect_file_has '/implement-41/exit-code' 'the typed command records the launcher exit code' "$ORCA_LOG"
+expect_terminal_bash 'the terminal command is one bash invocation of launch.sh'
+expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
+  'the launch script runs the default route: claude-glm, its model in the [1m] form, and the effort, then records the exit code'
+expect_launch_exit_code 'the launch script records the exit code where the dispatch reads it'
+expect_file_without 'ARG claude-glm' 'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
 expect_file_without 'ARG --bare' 'with no rules file the default start is a normal one' "$ORCA_LOG"
 expect_file_has 'ARG --run' 'worker-start names its Run' "$ORCA_LOG"
 expect_file_has 'ARG run_spec26' 'worker-start targets the given Run' "$ORCA_LOG"
@@ -679,8 +747,8 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
 expect_exit 0 'a dispatch after a route change exits 0'
 AFTER=$RUN_DIR/dispatch-implement-42.json
 expect_json medium 'the next dispatch uses the new route effort' "$AFTER" route.effort
-expect_file_has 'ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort medium; echo $? > ' \
-  'the next dispatch runs the launcher with the new effort' "$ORCA_LOG"
+expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort medium; echo $? > ' \
+  'the next dispatch runs the launcher with the new effort'
 expect_file_without '--effort high' 'the next dispatch no longer runs the old effort' "$ORCA_LOG"
 expect_file_has '本次派发路由：实现（implementation）：claude-glm / glm-5.4 / medium' \
   'the new route is reported on stderr' "$RUN_STDERR"
@@ -699,8 +767,8 @@ STAGE_DISPATCH_STAGE_ROUTE=$WORK/fake-stage-route.sh
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 43
 expect_exit 0 'an implementation dispatch on the official claude profile exits 0'
-expect_file_has 'ARG claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
-  'the official claude route runs claude with --model opus; an unattended worker skips permission prompts' "$ORCA_LOG"
+expect_launch_script 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
+  'the official claude route runs claude with --model opus; an unattended worker skips permission prompts'
 expect_file_without '\[1m\]' 'the official claude profile passes its model without the [1m] suffix' "$ORCA_LOG"
 STAGE_DISPATCH_STAGE_ROUTE=$ROOT/scripts/stage-route.sh
 
@@ -770,9 +838,8 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
   --mcp-config "$WORK/mcp.json"
 expect_exit 0 'a dispatch with the lean start on by default exits 0'
-expect_file_has "ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md --mcp-config $WORK/mcp.json; echo \$? > " \
-  'the lean start adds --bare, the rules file and the MCP config after the route arguments' \
-  "$ORCA_LOG"
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md --mcp-config $WORK/mcp.json; echo \$? > " \
+  'the lean start adds --bare, the rules file and the MCP config after the route arguments'
 expect_json true 'the sidecar says the start was a lean one' "$RUN_DIR/dispatch-implement-41.json" bare
 expect_file_has "$WORK/lean-rules.md" 'the sidecar bare_note names the rules file' "$RUN_DIR/dispatch-implement-41.json"
 
@@ -782,8 +849,8 @@ ISS_DISPATCH_LEAN_RULES=$WORK/no-such-rules.md
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 42
 expect_exit 0 'a dispatch with the lean start on but no rules file exits 0'
-expect_file_has 'ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
-  'no rules file means a normal start' "$ORCA_LOG"
+expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
+  'no rules file means a normal start'
 expect_file_without 'ARG --bare' 'no rules file means no --bare' "$ORCA_LOG"
 expect_json false 'the sidecar says the start was not a lean one' "$RUN_DIR/dispatch-implement-42.json" bare
 expect_file_has 'was not found' 'the sidecar bare_note says the rules file is missing' "$RUN_DIR/dispatch-implement-42.json"
@@ -824,8 +891,8 @@ ISS_DISPATCH_BARE=1
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 45
 expect_exit 0 'a dispatch with ISS_DISPATCH_BARE=1 exits 0'
-expect_file_has "ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
-  'ISS_DISPATCH_BARE=1 is on, like the default' "$ORCA_LOG"
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
+  'ISS_DISPATCH_BARE=1 is on, like the default'
 expect_json true 'ISS_DISPATCH_BARE=1 records a lean start' "$RUN_DIR/dispatch-implement-45.json" bare
 
 # A fix role gets the lean arguments too, on the same route.
@@ -833,8 +900,8 @@ expect_json true 'ISS_DISPATCH_BARE=1 records a lean start' "$RUN_DIR/dispatch-i
 run_module dispatch --stage implementation --role fix --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26
 expect_exit 0 'a fix dispatch with the lean start on exits 0'
-expect_file_has "ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
-  'a fix role gets the lean arguments as well' "$ORCA_LOG"
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
+  'a fix role gets the lean arguments as well'
 
 # The merge role never starts lean, whatever the switch and the rules file
 # (spec #26, review round 3, trade-off 1 B): it resolves conflicts on the
@@ -846,8 +913,8 @@ run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 \
   --mcp-config "$WORK/mcp.json"
 expect_exit 0 'a merge dispatch with the lean start on and a rules file exits 0'
-expect_file_has "ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --mcp-config $WORK/mcp.json; echo \$? > " \
-  'the merge role starts normally: no --bare and no rules file, the MCP config still passed' "$ORCA_LOG"
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --mcp-config $WORK/mcp.json; echo \$? > " \
+  'the merge role starts normally: no --bare and no rules file, the MCP config still passed'
 expect_file_without 'ARG --bare' 'the merge dispatch carries no --bare' "$ORCA_LOG"
 expect_file_without 'ARG --append-system-prompt-file' 'the merge dispatch carries no rules file' "$ORCA_LOG"
 expect_json false 'the merge sidecar says the start was not a lean one' "$RUN_DIR/dispatch-merge-41.json" bare
@@ -2186,7 +2253,7 @@ run_module dispatch --stage implementation --brief brief-41.md \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 45 \
   --mcp-config wt/../mcp.json
 expect_exit 0 'an implement dispatch with a relative --mcp-config exits 0'
-expect_file_has "--mcp-config $WORK/mcp.json; echo" 'the MCP config reaches the terminal command as a physical absolute path' "$ORCA_LOG"
+expect_launch_script "--mcp-config $WORK/mcp.json; echo" 'the MCP config reaches the launch script as a physical absolute path'
 cd "$ROOT"
 
 # A claude-deepseek implementation route opens an interactive worker like the other
@@ -2196,9 +2263,41 @@ set_route implementation=claude-deepseek/deepseek-flash/medium
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 56
 expect_exit 0 'a claude-deepseek implementation route exits 0'
-expect_file_has 'ARG claude-deepseek --dangerously-skip-permissions --model deepseek-flash --effort medium; echo $? > ' \
-  'the claude-deepseek route runs its launcher with --model and --effort' "$ORCA_LOG"
+expect_launch_script 'claude-deepseek --dangerously-skip-permissions --model deepseek-flash --effort medium; echo $? > ' \
+  'the claude-deepseek route runs its launcher with --model and --effort'
 set_route implementation=claude-glm/glm-5.4/high
+
+# --- Windows (Git Bash): the launch path and every path: go through cygpath -m ---
+# `uname -s` says MINGW and cygpath -m turns /… into C:/…, the form Orca's own
+# program reads. The launch script itself stays on disk at the MSYS path bash
+# executes; only the path handed to Orca is converted, and so is every `path:`
+# argument (--repo, --worktree, --parent-worktree).
+fresh_case
+EXTRA_PATH_PREFIX=$WIN_BIN
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 57
+expect_exit 0 'a MINGW dispatch exits 0'
+if [ "$(terminal_command)" = "bash \"C:$RUN_DIR/implement-57/launch.sh\"" ]; then
+  record PASS 'the terminal command names launch.sh in the C:/ form cygpath -m gives'
+else
+  record FAIL 'the terminal command names launch.sh in the C:/ form cygpath -m gives' "command=[$(terminal_command)]"
+fi
+expect_file_has 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
+  'the launch script is written where bash will run it: the MSYS path, with the route line' \
+  "$RUN_DIR/implement-57/launch.sh"
+expect_file_has "$RUN_DIR/implement-57/exit-code" \
+  'the launch script records the exit code at the MSYS path the dispatch reads' \
+  "$RUN_DIR/implement-57/launch.sh"
+if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:C:$REPO" ]; then
+  record PASS 'the repository path: argument is converted to the C:/ form'
+else
+  record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
+fi
+expect_file_has "ARG path:C:$SPEC_WT" 'the parent worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
+expect_file_has "ARG path:C:$ORCA_TEST_CREATE_ROOT/spec-26-t57" \
+  'the terminal worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
+expect_file_without 'ARG path:/' 'no path: argument is left in the MSYS form' "$ORCA_LOG"
+EXTRA_PATH_PREFIX=
 
 # --- the header, the docs and the library rules --------------------------------------
 
