@@ -46,6 +46,9 @@
 #  6  Orca run creation/terminal/worker-start/check failed, the route's launcher
 #      was not found, or the handoff was unusable
 #  7  Design session ended before handing off
+#  8  the wait took mail of the Run that is no worker_done (stdout: each
+#      message as a line of JSON; the batch is kept in check.json): handle it,
+#      then `--attach <run-dir>` to wait again
 
 set -u
 SCRIPT_PATH=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
@@ -482,7 +485,7 @@ $KIND_INSTRUCTIONS
 2. 上下文过重、一次要产出多份规格，或 main 已经变化时，提示用户另开 Design session，不要硬塞进本次会话。
 3. GLOSSARY、ADR 等文档改动由你自己 commit 并 push。
 4. 写不超过 30 行的 $RUN_DIR/handoff.md，包含：规格号、票号、新增或改动的 ADR 与术语、给 Orchestrator 的待办。实现类待办只写「实现规格 #N」（多份写各自规格号和先后顺序），不写由谁、用 worker 还是子代理、串行还是并行去做：执行方式由 /implement-spec-split 决定。
-5. 最后按 Orca 前言给的完整命令上报 worker_done：必须带 --task-id，--outcome succeeded，--report-path 指向 $RUN_DIR/handoff.md。发送后本会话会被自动关闭，发送就是最后一步；不要用别的命令上报。
+5. 最后按 Orca 前言给的完整命令上报 worker_done：必须带 --task-id，--outcome succeeded（没完成就 failed），--report-path 指向 $RUN_DIR/handoff.md。发送后本会话会被自动关闭，发送就是最后一步；不要用别的命令上报。
 ${EARLY_HANDOFF}
 EOF
   )
@@ -553,6 +556,29 @@ matching_report_path() {
       }
     }
   ' "$2"
+}
+
+# The messages of the taken batch that are no worker_done of this wait, one
+# line of JSON each, as Orca gave them. A worker_done is a message that names a
+# report path (the same shape matching_report_path reads); the others — a
+# Design session's escalation or question, Orca's "Worker stopped without
+# reporting" — name none. The type is not parsed: any message carrying the
+# report path is a worker_done, whether it is this run's handoff or another's.
+other_messages() {
+  printf '%s\n' "$1" | node -e '
+    const fs = require("fs");
+    const root = JSON.parse(fs.readFileSync(0, "utf8"));
+    const messages = root.result?.messages ?? root.messages ?? [];
+    for (const message of messages) {
+      let payload = message.payload;
+      if (typeof payload === "string") {
+        try { payload = JSON.parse(payload); } catch (_) { payload = {}; }
+      }
+      const reportPath = payload?.reportPath ?? payload?.report_path;
+      if (typeof reportPath === "string") continue;
+      process.stdout.write(JSON.stringify(message) + "\n");
+    }
+  '
 }
 
 # Whether handoff.md opens with the marker. A Markdown heading or bullet
@@ -658,8 +684,8 @@ while :; do
   if [ "$REMAINING_MS" -le 0 ]; then
     wait_timed_out
   fi
-  # The coordinator of this Run takes its mail: the handoff message is addressed
-  # to this wait and to nothing else.
+  # The coordinator of this Run takes its mail: the batch is the whole FIFO, so
+  # it can hold mail of this Run that is no handoff too (classified below).
   orca_orchestration_check "$RUN_ID" --take --timeout-ms "$REMAINING_MS" \
     > "$RUN_DIR/check.out" 2> "$RUN_DIR/check.err" &
   CHECK_PID=$!
@@ -672,6 +698,21 @@ while :; do
   if [ "$CHECK_STATUS" -ne 0 ]; then
     die 6 "orca orchestration check failed: $(cat "$RUN_DIR/check.err")"
   fi
+
+  # Mail of this Run that is no worker_done — the Design session's escalation
+  # or question, Orca's "Worker stopped without reporting" — was taken by the
+  # same check and is now in no mailbox but check.json. It goes to the caller
+  # on stdout, one line of JSON each, with exit 8, before anything else: a
+  # session waiting for an answer must not wait unseen. A handoff in the same
+  # batch does not hide it; handoff.md is already on disk, so the next --attach
+  # accepts the report before this wait would (the Design session stays open,
+  # it is the one waiting for an answer).
+  OTHERS=$(other_messages "$CHECK_JSON" || true)
+  if [ -n "$OTHERS" ]; then
+    printf '%s\n' "$OTHERS"
+    die 8 "等待中取到了非 worker_done 的邮件（每条已在 stdout 逐行打印 JSON；批次留在 $RUN_DIR/check.json）：处理后再用 --attach $RUN_DIR 续等"
+  fi
+
   if printf '%s\n' "$CHECK_JSON" | node -e '
     const fs = require("fs");
     const root = JSON.parse(fs.readFileSync(0, "utf8"));
