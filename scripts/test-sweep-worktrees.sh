@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Isolated fake-dependency tests for scripts/sweep-worktrees.sh.
 # No network, no Orca: orca is a fake outside PATH named by ISS_ORCA (the one
-# Orca replacement variable) answering repo list, worktree list, worker-list
-# and worker-show from fixture files and really removing git worktrees on
+# Orca replacement variable) answering repo list, worktree list, worker-list,
+# worker-show and worktree ps (--json --limit <n>, through the library's
+# orca_worktree_ps) from fixture files and really removing git worktrees on
 # worktree rm; claim.sh is a fake on PATH answering status from a fixture. The
 # orca on PATH refuses every call.
 
@@ -142,8 +143,11 @@ EOF
 # with $FIXTURE/orca-worktrees.json (or fails when orca-worktree-list-fail
 # exists); worker-list walks the pages $FIXTURE/workers.json and
 # workers-<cursor>.json (or fails when orca-worker-list-fail exists);
-# worker-show answers with $FIXTURE/worker-show-<dispatch>.json; worktree rm
-# really removes the git worktree and its branch from $REPO_PATH, as Orca does.
+# worker-show answers with $FIXTURE/worker-show-<dispatch>.json; worktree ps
+# with $FIXTURE/ps.json whatever --limit it was asked for (or fails when
+# orca-ps-fail exists, and when there is no ps.json: every ps case names its
+# fixture); worktree rm really removes the git worktree and its branch from
+# $REPO_PATH, as Orca does.
 cat > "$ORCA_BIN/orca" <<'EOF'
 #!/usr/bin/env bash
 set -u
@@ -161,6 +165,19 @@ case "${1:-} ${2:-}" in
     fi
     cat "$FIXTURE/orca-worktrees.json"
     exit 0
+    ;;
+  "worktree ps")
+    printf '%s\n' "$*" >> "$QUERY_LOG"
+    if [ -f "$FIXTURE/orca-ps-fail" ]; then
+      printf '%s\n' 'orca offline' >&2
+      exit 1
+    fi
+    if [ -f "$FIXTURE/ps.json" ]; then
+      cat "$FIXTURE/ps.json"
+      exit 0
+    fi
+    printf 'fake orca: no ps.json fixture\n' >&2
+    exit 1
     ;;
   "orchestration worker-list")
     printf '%s\n' "$*" >> "$QUERY_LOG"
@@ -235,14 +252,17 @@ write_orca_worktrees() {
   node -e '
     const fs = require("fs");
     const [file, main, orphan, spec22, stale, staleEntry] = process.argv.slice(1);
+    // every entry sits on this machine, the host Orca names "local" (the ps
+    // fixture covers the same host)
     const entry = (path, branch, extra) => Object.assign(
-      {id: "repo-1::" + path, repoId: "repo-1", path, branch, isMainWorktree: false, parentWorktreeId: "wt_main", childWorktreeIds: []}, extra);
+      {id: "repo-1::" + path, repoId: "repo-1", hostId: "local", identity: {executionHostId: "local"},
+       path, branch, isMainWorktree: false, parentWorktreeId: "wt_main", childWorktreeIds: []}, extra);
     const worktrees = [
       entry(main, "refs/heads/main", {isMainWorktree: true, parentWorktreeId: null}),
       entry(orphan, "refs/heads/spec-22-t3", {parentWorktreeId: null}),
       entry(spec22, "refs/heads/spec-22", {})];
     if (staleEntry) worktrees.push(entry(stale, "refs/heads/spec-26", {parentWorktreeId: null}));
-    fs.writeFileSync(file, JSON.stringify({ok: true, result: {worktrees}}));
+    fs.writeFileSync(file, JSON.stringify({ok: true, result: {worktrees, hostScope: {hostIds: ["local"], omittedHostIds: []}}}));
   ' "$FIXTURE/orca-worktrees.json" "$REPO" "$WT_22T3" "$WT_22" "$STALE" "${1:-1}"
 }
 
@@ -267,12 +287,54 @@ write_worker_show() { # dispatch liveness
   ' "$@"
 }
 
+# The answer of `orca worktree ps --json`, in the shape Orca 1.4.274 gives
+# (verified against the real command): a worktrees list where each row carries
+# path, hostId, liveTerminalCount, hasAttachedPty and its agents' state (JSON
+# "done" is the idle agent at its prompt; the human-readable output prints it
+# "idle"), a hostScope naming the hosts the page covered, and truncated. Orca
+# keeps a done row after the terminal closed (liveTerminalCount 0,
+# hasAttachedPty false, agent address null).
+# write_ps [covered hosts] <path>|<states>[|<live>:<pty>]...
+#   lists one worktree per argument on host local with one claude agent per
+#   state (comma-separated; none = no agent open). The third field sets the
+#   worktree's liveTerminalCount and hasAttachedPty ("1:true": a live terminal;
+#   "0:false": the terminal closed, and the agents get no address, as Orca
+#   gives them); left out, the row has neither field.
+write_ps() {
+  node -e '
+    const fs = require("fs");
+    const [file, hosts, ...rows] = process.argv.slice(1);
+    const worktrees = rows.map((row) => {
+      const [path, states, live] = row.split("|");
+      const [count, pty] = (live || "").split(":");
+      const closed = live && Number(count) === 0;
+      const agents = (states || "").split(",").filter(Boolean).map((state, i) => ({
+        state, agentType: "claude", hasLivePty: closed ? null : true,
+        address: state === "exited" || closed ? null : "term_ps" + i + "_" + path.length}));
+      const liveness = live ? {liveTerminalCount: Number(count), hasAttachedPty: pty === "true"} : {};
+      return Object.assign({worktreeId: "repo-1::" + path, repoId: "repo-1", hostId: "local", path, branch: "refs/heads/spec-x", agents}, liveness);
+    });
+    const hostIds = hosts ? hosts.split(",") : [];
+    fs.writeFileSync(file, JSON.stringify({ok: true, id: "ps-1", result: {
+      worktrees, hostScope: {hostIds, omittedHostIds: []}, totalCount: worktrees.length, truncated: false}}));
+  ' "$@"
+}
+
+# A worker-list scoped to the calling terminal's Run (scope.source bound): the
+# case GitHub #100 is about, where ps is the witness once it answers.
+bound_fixture() {
+  new_fixture
+  write_workers "$FIXTURE/workers.json" "$WT_21" "$WT_25" bound
+}
+
 new_fixture() {
   rm -rf "$FIXTURE"
   # the worktrees a real run removed, back where they were (same paths: the
-  # Orca fixtures name them)
+  # Orca fixtures name them; spec-25 goes too once the ps path judges it
+  # abandoned instead of unverifiable)
   [ -d "$WT_22" ] || git -C "$REPO" worktree add --quiet -b spec-22 "$WT_22" origin/main
   [ -d "$WT_22T3" ] || git -C "$REPO" worktree add --quiet -b spec-22-t3 "$WT_22T3" spec-22
+  [ -d "$WT_25" ] || git -C "$REPO" worktree add --quiet -b spec-25 "$WT_25" origin/main
   mkdir -p "$FIXTURE"
   : > "$ORCA_LOG"
   : > "$QUERY_LOG"
@@ -405,17 +467,341 @@ expect_has 'orchestration worker-show --dispatch ctx_gone2 --json' "the other ex
 expect_has '无法确认' "the unverifiable one is still kept" "$OUT"
 expect_without "无法确认 worker 状态（exited" "an exited verdict is never read as unverifiable" "$OUT"
 
-# --- Orca that cannot answer keeps everything ---------------------------------
-# worker-list scoped to the calling terminal's Run, or Orca down: "no live
-# worker" is a claim about every worker, so nothing is removed and the exit
-# code says the round could not judge.
-new_fixture
-write_workers "$FIXTURE/workers.json" "$WT_21" "$WT_25" bound
+# --- scope=bound + ps 失败 → 保守 keep，exit 1 ---------------------------------
+# worker-list scoped to the calling terminal's Run says nothing about the other
+# Runs, and "no live worker" is a claim about every worker: without a second
+# witness nothing is removed and the exit code says the round could not judge.
+# The bound list alone used to keep everything (the blind spot GitHub #100 is
+# about); now it has a second witness, and only when ps cannot answer either
+# does the round fall back to that. Here the fake has no ps.json, so ps fails
+# too; the next case fails it with Orca's own error.
+bound_fixture
 run_sweep "$WORK/bound.out" --dry-run
 
-expect_exit 1 "a worker-list scoped to a Run exits 1"
-expect_line keep "$WT_22" "a scoped list keeps the abandoned worktree"
-expect_has '无法确认' "a scoped list says it could not confirm" "$OUT"
+expect_exit 1 "bound + ps 失败 → 保守 keep，exit 1"
+expect_line keep "$WT_22" "bound + ps failing keeps the abandoned worktree"
+expect_has '无法确认' "bound + ps failing says it could not confirm" "$OUT"
+expect_has 'scope.source=bound' "the reason names the scoped list" "$OUT"
+expect_has 'orca worktree ps 失败' "the reason names the ps that failed" "$OUT"
+expect_has 'worktree ps --json --limit 1000' "ps is asked as JSON with a row cap no machine reaches" "$QUERY_LOG"
+expect_without 'worktree rm' "bound + ps failing removes nothing" "$ORCA_LOG"
+expect_dir "$WT_22" "bound + ps failing leaves the worktree"
+
+bound_fixture
+write_ps "$FIXTURE/ps.json" local
+touch "$FIXTURE/orca-ps-fail"
+run_sweep "$WORK/bound-ps-fail.out" --dry-run
+expect_exit 1 "a scoped list with a failing ps exits 1"
+expect_line keep "$WT_22" "a failing ps keeps the abandoned worktree"
+expect_has 'orca worktree ps 失败：orca offline' "a failing ps names Orca's error" "$OUT"
+expect_line keep "$WT_25" "a failing ps keeps the worktree worker-list could not vouch for"
+expect_has '无法确认' "a failing ps keeps it as unverifiable, not as live" "$OUT"
+expect_without 'worktree rm' "a failing ps removes nothing" "$ORCA_LOG"
+
+# --- scope=bound: orca worktree ps is the second witness (GitHub #100) --------
+# worker-list covers only the Run bound to the calling terminal, so from an
+# interactive session it says nothing about the workers of a Spec's own Run;
+# `orca worktree ps` is bound to no Run and lists every worktree with its open
+# agents. A candidate ps lists with a live agent is kept; one ps does not list
+# is judged on the remaining conditions like a worktree worker-list listed
+# nobody for; ps showing nothing for a worktree worker-list had an
+# unverifiable worker for (spec-25) is evidence too -- the ps is complete.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$REPO|" "$WT_21|working" "$WT_19|working"
+run_sweep "$WORK/bound-ps.out" --dry-run
+
+expect_exit 0 "a scoped list with a ps that answers exits 0"
+expect_has 'worktree ps --json' "the scoped list asks ps, as JSON" "$QUERY_LOG"
+expect_without 'worker-show' "the ps path does not ask worker-show" "$QUERY_LOG"
+expect_line keep "$WT_21" "a worktree ps shows working is kept"
+expect_has "有活跃 worker（orca worktree ps）：claude working (term_ps0_" "the kept one says it is ps's evidence and names the agent" "$OUT"
+expect_line keep "$WT_19" "a claimed worktree ps shows working is kept all the same"
+expect_line would-remove "$WT_22" "a clean merged worktree ps does not list would be removed"
+expect_line would-remove "$WT_22T3" "an orphan ticket worktree ps does not list would be removed"
+expect_line would-remove "$STALE" "a registration ps does not list would be removed"
+expect_line would-remove "$WT_25" "a worktree ps does not list is not held by worker-list's unverifiable worker"
+expect_line keep "$WT_20" "a parked worktree is kept on the ps path too"
+expect_line keep "$WT_23T4" "a dirty ticket worktree is kept on the ps path too"
+expect_line keep "$WT_24T5" "an unmerged ticket worktree is kept on the ps path too"
+expect_line keep "$REPO" "the main worktree is kept on the ps path too"
+expect_has 'summary' "the ps path prints a summary" "$OUT"
+expect_without '无法确认' "nothing is unverifiable once ps answered" "$OUT"
+expect_without 'worktree rm' "--dry-run on the ps path removes nothing" "$ORCA_LOG"
+expect_dir "$WT_22" "--dry-run on the ps path leaves the worktree"
+if [ "$(awk -F'\t' '$2 == "would-remove"' "$OUT" | wc -l | tr -d ' ')" -eq 4 ]; then
+  ok "the ps path would remove exactly the four abandoned ones"
+else
+  bad "the ps path would remove exactly the four abandoned ones" "$(awk -F'\t' '$2 == "would-remove"' "$OUT")"
+fi
+
+# --- scope=bound + ps 正常 + 无活跃 worker → 进 would-remove --------------------
+# The acceptance box of #100: from an interactive session the bound list alone
+# kept every worktree; with ps answering and listing no live agent, each
+# candidate goes through to the remaining conditions and the abandoned ones
+# are removed. The bound list's own live worker (spec-21) is not asked of
+# worker-show: once ps answers, it is the witness and the list is not.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$REPO|"
+run_sweep "$WORK/bound-ps-quiet.out" --dry-run
+
+expect_exit 0 "bound + ps 正常 + 无活跃 worker exits 0"
+expect_line would-remove "$WT_22" "bound + no live agent: the abandoned Spec worktree would be removed"
+expect_line would-remove "$WT_22T3" "bound + no live agent: the orphan Ticket worktree would be removed"
+expect_line would-remove "$STALE" "bound + no live agent: the registration would be removed"
+expect_line would-remove "$WT_21" "bound + no live agent: the bound list's live worker does not keep its worktree"
+expect_line would-remove "$WT_25" "bound + no live agent: the unverifiable worker does not keep its worktree"
+expect_line keep "$WT_19" "bound + no live agent: the claimed worktree is still kept"
+expect_line keep "$WT_20" "bound + no live agent: the parked worktree is still kept"
+expect_line keep "$WT_23T4" "bound + no live agent: the dirty ticket worktree is still kept"
+expect_line keep "$WT_24T5" "bound + no live agent: the unmerged ticket worktree is still kept"
+expect_without 'worker-show' "bound + no live agent: worker-show is never asked" "$QUERY_LOG"
+expect_without '无法确认' "bound + no live agent: nothing is unverifiable" "$OUT"
+expect_without 'worktree rm' "bound + no live agent: --dry-run removes nothing" "$ORCA_LOG"
+if [ "$(awk -F'\t' '$2 == "would-remove"' "$OUT" | wc -l | tr -d ' ')" -eq 5 ]; then
+  ok "bound + no live agent would remove exactly the five abandoned ones"
+else
+  bad "bound + no live agent would remove exactly the five abandoned ones" "$(awk -F'\t' '$2 == "would-remove"' "$OUT")"
+fi
+
+# --- which done agents are live (GitHub #100 review, P6) -----------------------
+# idle counts as in while its worktree has a live terminal (an agent at its
+# prompt is a live session: JSON "done", liveTerminalCount 1, hasAttachedPty
+# true); exited does not (that is the one state the brief lets through).
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_22|done|1:true" "$WT_22T3|exited,done|2:true" "$STALE|exited"
+run_sweep "$WORK/bound-ps-idle.out" --dry-run
+expect_exit 0 "a ps with idle and exited agents exits 0"
+expect_line keep "$WT_22" "a worktree whose only agent is idle (done) with a live terminal is kept"
+expect_has "有活跃 worker（orca worktree ps）：claude done (term_ps0_" "the idle agent is named with its state" "$OUT"
+expect_line keep "$WT_22T3" "an exited agent next to an idle one still keeps the worktree"
+expect_line would-remove "$STALE" "a worktree whose only agent exited is judged on the rest"
+
+# A done row whose worktree has no live terminal any more is not a live worker:
+# Orca 1.4.274 keeps the row after the terminal closed (liveTerminalCount 0,
+# hasAttachedPty false, agent address null), and that agent is gone. The
+# worktree is judged on the rest like one ps listed nobody for.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_22|done|0:false" "$WT_22T3|exited,done|0:false" "$WT_19|done|0:false"
+run_sweep "$WORK/bound-ps-done-closed.out" --dry-run
+expect_exit 0 "a ps with done agents whose terminals closed exits 0"
+expect_line would-remove "$WT_22" "a worktree whose only agent is done with its terminal closed would be removed"
+expect_line would-remove "$WT_22T3" "an exited agent next to a closed done one does not keep the worktree"
+expect_line keep "$WT_19" "a claimed worktree is kept regardless of its closed done agent"
+expect_has '有认领（claim.sh status #19：active）' "and it is the claim that keeps it" "$OUT"
+expect_without '有活跃 worker' "no done agent of a closed terminal is named as live" "$OUT"
+
+# A done row whose worktree does not say whether it has a live terminal (either
+# field missing) is read as live -- the conservative side; the real command
+# gives both fields today. Next to it, a done agent on a row that does say the
+# terminal closed is judged on the rest.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_22|done" "$WT_22T3|done|0:false"
+run_sweep "$WORK/bound-ps-done-unknown.out" --dry-run
+expect_exit 0 "a ps with a done agent on a row without the terminal fields exits 0"
+expect_line keep "$WT_22" "a done agent on a row without liveTerminalCount is kept as live"
+expect_has "有活跃 worker（orca worktree ps）：claude done (term_ps0_" "the done agent is named with its state" "$OUT"
+expect_line would-remove "$WT_22T3" "a done agent on a row that says the terminal closed is judged on the rest"
+
+# --- which exited agents are live (GitHub #100 r3 review) ----------------------
+# The terminal check comes before the agent's state, for every state: an agent
+# whose process exited while its worktree still has a live terminal (a human's
+# shell left open: liveTerminalCount 1, hasAttachedPty true) is not a gone
+# worker, and the worktree is kept -- the r2 predicate tested "exited" first
+# and let this candidate through to would-remove and rm --force. Either field
+# alone says the terminal is live (0:true: no counted terminal, a pty
+# attached); an exited agent on a worktree that says its terminal closed is
+# judged on the rest, as before.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_22|exited|1:true" "$WT_22T3|exited|0:true" "$STALE|exited|0:false"
+run_sweep "$WORK/bound-ps-exited-live.out" --dry-run
+expect_exit 0 "a ps with exited agents on live terminals exits 0"
+expect_line keep "$WT_22" "an exited agent whose worktree has a live terminal keeps it"
+expect_has "有活跃 worker（orca worktree ps）：claude exited" "the kept one names the exited state, not a live one" "$OUT"
+expect_line keep "$WT_22T3" "hasAttachedPty true with no counted terminal keeps it too"
+expect_line would-remove "$STALE" "an exited agent on a worktree whose terminal closed is judged on the rest"
+expect_without 'worktree rm' "--dry-run with an exited agent on a live terminal removes nothing" "$ORCA_LOG"
+
+# The same in a real run: the worktree with the human's shell is never handed
+# to `orca worktree rm --force`; the abandoned ones around it go as usual
+# (spec-21 is listed as working so that it stays for the cases after, which
+# new_fixture does not bring back).
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_22|exited|1:true" "$WT_21|working"
+run_sweep "$WORK/bound-ps-exited-live-real.out"
+expect_exit 0 "a real run with an exited agent on a live terminal exits 0"
+expect_line keep "$WT_22" "the real run keeps the worktree of the exited agent"
+expect_dir "$WT_22" "the worktree with the human's shell is still there"
+expect_without "worktree rm --worktree path:$WT_22 " "the real run never asks Orca to remove it" "$ORCA_LOG"
+expect_line removed "$WT_22T3" "the orphan Ticket worktree around it is removed as usual"
+
+# a real run on the ps path removes what the dry-run listed, nothing else
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_21|working" "$WT_19|working"
+run_sweep "$WORK/bound-ps-real.out"
+expect_exit 0 "a real run on the ps path exits 0"
+expect_line removed "$WT_22" "the ps path removes the abandoned Spec worktree"
+expect_line removed "$WT_22T3" "the ps path removes the orphan Ticket worktree"
+expect_line removed "$STALE" "the ps path removes the stale registration"
+expect_has "worktree rm --worktree path:$WT_22 --force --delete-branch" "the ps path removes through orca with the branch" "$ORCA_LOG"
+if [ "$(grep -Fc 'worktree rm' "$ORCA_LOG")" -eq 4 ]; then
+  ok "the ps path removes nothing else"
+else
+  bad "the ps path removes nothing else" "$(grep -F 'worktree rm' "$ORCA_LOG")"
+fi
+expect_no_dir "$WT_22" "the ps path removed the abandoned Spec worktree"
+expect_dir "$WT_21" "the ps path left the working worktree alone"
+expect_line removed "$WT_25" "the ps path removed the worktree only worker-list doubted"
+expect_no_dir "$WT_25" "the ps path removed the worktree only worker-list doubted (dir)"
+
+# ps output that cannot be read as ps JSON, or a page cut short at its row
+# limit, is no evidence: nothing is removed and the round says so.
+bound_fixture
+printf '%s\n' 'not json at all' > "$FIXTURE/ps.json"
+run_sweep "$WORK/bound-ps-garbage.out" --dry-run
+expect_exit 1 "a ps that is not JSON exits 1"
+expect_line keep "$WT_22" "a ps that is not JSON keeps the abandoned worktree"
+expect_has 'orca worktree ps 的输出无法解析' "a ps that is not JSON says so" "$OUT"
+expect_without 'worktree rm' "a ps that is not JSON removes nothing" "$ORCA_LOG"
+
+# A ps that names no host scope (hostScope absent, or without a hostIds list)
+# is a schema gap of its own, not unparseable output: the whole repository is
+# kept the same way, with a reason that says what is missing, and the round
+# exits 1 as for an uncovered host.
+bound_fixture
+printf '%s\n' '{"ok": true, "result": {"worktrees": []}}' > "$FIXTURE/ps.json"
+run_sweep "$WORK/bound-ps-noscope.out" --dry-run
+expect_exit 1 "a ps without hostScope exits 1"
+expect_has 'ps 输出缺 hostScope 字段，无法确认覆盖范围，整仓不删（worker-list 只覆盖本终端绑定的 Run（scope.source=bound））' "a ps without hostScope says so, as its own sentence with the scoped list after it" "$OUT"
+expect_without '无法确认 worker 状态（worker-list 只覆盖本终端绑定的 Run（scope.source=bound）；ps 输出缺 hostScope' "a ps without hostScope is not dressed up as a ps that could not be read" "$OUT"
+expect_without '输出无法解析' "a ps without hostScope is not disguised as unparseable" "$OUT"
+expect_line keep "$WT_22" "a ps without hostScope keeps the abandoned worktree"
+expect_line keep "$WT_25" "a ps without hostScope keeps every other candidate too"
+expect_without 'worktree rm' "a ps without hostScope removes nothing" "$ORCA_LOG"
+
+bound_fixture
+printf '%s\n' '{"ok": true, "result": {"worktrees": [], "hostScope": {}}}' > "$FIXTURE/ps.json"
+run_sweep "$WORK/bound-ps-nohostids.out" --dry-run
+expect_exit 1 "a ps whose hostScope has no hostIds list exits 1"
+expect_has 'ps 输出缺 hostScope 字段，无法确认覆盖范围，整仓不删' "a hostScope without hostIds is reported as missing" "$OUT"
+
+# The page is asked for 1000 rows (orca_worktree_ps), so a machine has to have
+# more worktrees than that for the row cap to cut it; a cut page (truncated)
+# is still kept as the fallback, since a worktree missing from it proves
+# nothing, and the reason says the coverage cannot be trusted.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_21|working"
+node -e '
+  const fs = require("fs");
+  const value = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  value.result.truncated = true;
+  fs.writeFileSync(process.argv[1], JSON.stringify(value));
+' "$FIXTURE/ps.json"
+run_sweep "$WORK/bound-ps-truncated.out" --dry-run
+expect_exit 1 "a ps cut short at its row limit exits 1"
+expect_line keep "$WT_22" "a truncated ps keeps the worktree it did not list"
+expect_has 'orca worktree ps 输出被截断（truncated），覆盖范围不可信' "a truncated ps says so" "$OUT"
+expect_line keep "$WT_21" "a truncated ps still keeps the worktree it listed as working"
+expect_without 'worktree rm' "a truncated ps removes nothing" "$ORCA_LOG"
+
+# --- ps and hosts: a host the page left out is not evidence --------------------
+# Each ps row carries its host and the trailing scope names the hosts the page
+# covered (`orca worktree ps --help`: the scope line names every host the page
+# covers plus the ones it does not, a host under "not covered" may still have
+# workspaces, and a paired server or SSH target is reached only through
+# --environment / --pairing-code, which the library never passes). A candidate
+# on a host the page did not cover is kept, the host and the page's coverage
+# are named, whether the host is read off Orca's worktree list entry (spec-22
+# here) or, for a git worktree Orca never registered, off the repository's
+# checkout (spec-25); a host that cannot be named at all is kept the same
+# way. A single-host machine (hostIds covers local) is not affected: see the
+# ps cases above.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$REPO|"
+node -e '
+  const fs = require("fs");
+  const [file, spec22] = process.argv.slice(1);
+  const value = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const item of value.result.worktrees) if (item.path === spec22) item.hostId = "runtime:other-host";
+  fs.writeFileSync(file, JSON.stringify(value));
+' "$FIXTURE/orca-worktrees.json" "$WT_22"
+run_sweep "$WORK/bound-ps-host.out" --dry-run
+expect_exit 1 "a candidate on a host ps did not cover exits 1"
+expect_line keep "$WT_22" "a candidate on a host ps did not cover is kept"
+expect_has 'ps 未覆盖 runtime:other-host（覆盖范围：local），无法确认 worker 状态，不删' "the uncovered host is named with the page's coverage" "$OUT"
+expect_line would-remove "$WT_22T3" "a covered candidate is still judged when another host is left out"
+expect_line would-remove "$WT_25" "a git worktree on the checkout's covered host is judged all the same"
+expect_without 'worktree rm' "an uncovered host removes nothing in dry-run" "$ORCA_LOG"
+
+# A page that covers several hosts but not the candidate's: the covered hosts
+# are listed comma-separated, and only the candidate on the left-out host is
+# kept for that reason -- the candidates on the covered hosts are judged by
+# the workers ps lists for them.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local,runtime:second "$REPO|" "$WT_22T3|working"
+node -e '
+  const fs = require("fs");
+  const [file, spec22, spec25] = process.argv.slice(1);
+  const value = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const item of value.result.worktrees) if (item.path === spec22) item.hostId = "runtime:third";
+  value.result.worktrees.push({id: "repo-1::" + spec25, repoId: "repo-1", hostId: "runtime:second", identity: {executionHostId: "runtime:second"},
+    path: spec25, branch: "refs/heads/spec-25", isMainWorktree: false, parentWorktreeId: "wt_main", childWorktreeIds: []});
+  fs.writeFileSync(file, JSON.stringify(value));
+' "$FIXTURE/orca-worktrees.json" "$WT_22" "$WT_25"
+run_sweep "$WORK/bound-ps-multihost.out" --dry-run
+expect_exit 1 "a candidate on a host a multi-host page left out exits 1"
+expect_line keep "$WT_22" "the candidate on the left-out host is kept"
+expect_has 'ps 未覆盖 runtime:third（覆盖范围：local,runtime:second），无法确认 worker 状态，不删' "the reason lists every host the page covered" "$OUT"
+expect_line keep "$WT_22T3" "a candidate on a covered host is judged by its ps agents: working keeps it"
+expect_line would-remove "$WT_25" "a candidate on the other covered host is judged: nothing listed, so removed"
+expect_without 'ps 未覆盖 runtime:second' "a covered host is never reported as uncovered" "$OUT"
+expect_without 'worktree rm' "a multi-host page removes nothing in dry-run" "$ORCA_LOG"
+
+# Exit code: an uncovered host makes the round exit 1 only when that is why a
+# candidate was kept. A candidate a claim or a parking keeps first never gets
+# to ps, so the coverage gap decides nothing and the round exits 0.
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$REPO|"
+node -e '
+  const fs = require("fs");
+  const [file, claimed, parked] = process.argv.slice(1);
+  const value = JSON.parse(fs.readFileSync(file, "utf8"));
+  const entry = (path, branch, host) => ({id: "repo-1::" + path, repoId: "repo-1", hostId: host, identity: {executionHostId: host},
+    path, branch, isMainWorktree: false, parentWorktreeId: "wt_main", childWorktreeIds: []});
+  value.result.worktrees.push(entry(claimed, "refs/heads/spec-19", "runtime:other-host"), entry(parked, "refs/heads/spec-20", "runtime:parked-host"));
+  fs.writeFileSync(file, JSON.stringify(value));
+' "$FIXTURE/orca-worktrees.json" "$WT_19" "$WT_20"
+run_sweep "$WORK/bound-ps-uncovered-claimed.out" --dry-run
+expect_exit 0 "an uncovered host whose candidates are kept by claim and parking first exits 0"
+expect_line keep "$WT_19" "the claimed candidate on an uncovered host is kept"
+expect_has '有认领（claim.sh status #19：active）' "by its claim, not by the coverage" "$OUT"
+expect_line keep "$WT_20" "the parked candidate on an uncovered host is kept"
+expect_has '停车规格（run.json phase=parked）' "by its parking, not by the coverage" "$OUT"
+expect_without 'ps 未覆盖' "an uncovered host is not reported when a claim or parking decided first" "$OUT"
+expect_line would-remove "$WT_22" "the covered candidates are judged as usual"
+
+bound_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_21|working"
+node -e '
+  const fs = require("fs");
+  const value = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  for (const item of value.result.worktrees) { delete item.hostId; delete item.identity; }
+  fs.writeFileSync(process.argv[1], JSON.stringify(value));
+' "$FIXTURE/orca-worktrees.json"
+run_sweep "$WORK/bound-ps-nohost.out" --dry-run
+expect_exit 1 "a candidate whose host cannot be named exits 1"
+expect_line keep "$WT_25" "a git worktree with no Orca entry and no checkout host is kept"
+expect_has 'ps 未覆盖 本机（Orca 的工作区列表里没有该仓库的 checkout，无法得知它的 host；覆盖范围：local），无法确认 worker 状态，不删' "the unnamed host is reported as this machine, with the coverage" "$OUT"
+expect_line keep "$WT_22" "an Orca entry with no host is kept too"
+
+# --- scope=all never asks ps: that path is unchanged --------------------------
+new_fixture
+write_ps "$FIXTURE/ps.json" local "$WT_22|working"
+run_sweep "$WORK/all-no-ps.out" --dry-run
+expect_exit 0 "scope=all exits 0"
+expect_line would-remove "$WT_22" "scope=all still judges on worker-list alone"
+expect_has 'orchestration worker-list --json' "scope=all asks worker-list" "$QUERY_LOG"
+expect_without 'worktree ps' "scope=all never asks ps" "$QUERY_LOG"
+expect_has 'ctx_live' "scope=all still names the worker-show dispatch" "$OUT"
 
 new_fixture
 touch "$FIXTURE/orca-worker-list-fail"

@@ -30,7 +30,20 @@
 #      that fails, a list Orca cannot answer or that cannot be read, a list cut
 #      short at SWEEP_PAGES, and a list scoped to the Run bound to the calling
 #      terminal (scope.source bound: it says nothing about the other Runs) --
-#      since "no live worker" is a claim about every worker;
+#      since "no live worker" is a claim about every worker. That last one has
+#      a second witness, though (GitHub #100): `orca worktree ps --json` is
+#      bound to no Run and lists every worktree Orca knows with its open
+#      agents. A candidate it lists with a live agent is kept: one working, or
+#      one idle (JSON "done") or exited whose worktree still has a live
+#      terminal -- Orca keeps a done row after the terminal closed
+#      (liveTerminalCount 0, hasAttachedPty false), and that agent is gone.
+#      One it does not list, on a host its page says it covered, has no live
+#      worker and is judged like one worker-list listed nobody for. A ps that
+#      fails, cannot be read, is cut short at its row limit (--limit asks for
+#      1000 rows so that it is not) or names no host scope keeps everything
+#      like a list Orca cannot answer; so does, for that candidate, a host the
+#      page left out ("ps 未覆盖 <host>（覆盖范围：...）": an empty answer for a
+#      host is not evidence that it has no workers);
 #   7. it is clean (no uncommitted or untracked change) and its branch is an
 #      ancestor of origin's default branch (origin/HEAD, else origin/main, else
 #      main), or the branch is already gone: nothing unlanded is ever removed.
@@ -73,8 +86,10 @@
 # Exit codes: 0 round finished (also when nothing was swept, and when a worker
 # could not be vouched for: only that worktree was kept; each worktree is
 # judged on its own), 64 usage error, 1 the worker list could not be trusted
-# for some repository (nothing of it was removed), claim.sh could not answer
-# for a candidate (only that candidate was kept), or a removal failed.
+# for some repository -- or, for a list scoped to the calling terminal's Run,
+# the ps that speaks for it could not (nothing of it was removed) --, claim.sh
+# could not answer for a candidate (only that candidate was kept), or a
+# removal failed.
 
 set -u
 
@@ -219,23 +234,28 @@ origin_slug() { # path -> owner/name of origin, or nothing
 
 # The candidates of one repository: git's worktrees plus Orca's entries for it,
 # joined on the real path. One row per worktree: path<US>branch<US>isMain
-# <US>orphan<US>exists<US>inOrca<US>here (US is the unit separator, \x1f: a
-# detached worktree has an empty branch column, which a tab would collapse and
-# so shift every flag one column left). A Ticket branch Orca lists with
-# no parent is an orphan. Orca's list is filtered by the repository's id; when
-# Orca's repo list did not give one (the checkout was found through ~/orca)
-# the list is every repository's, and an entry counts only when git already
-# lists its path -- the path is then the evidence that it is this repository's
-# -- so a left-over registration git does not know is out of reach.
+# <US>orphan<US>exists<US>inOrca<US>here<US>host (US is the unit separator,
+# \x1f: a detached worktree has an empty branch column, which a tab would
+# collapse and so shift every flag one column left). host is the execution host
+# Orca's list gives the worktree; a git worktree Orca does not list takes the
+# host of the repository's checkout (its main worktree), since it sits on the
+# same machine -- empty only when the checkout itself is not listed. A Ticket
+# branch Orca lists with no parent is an orphan. Orca's list is filtered by the
+# repository's id; when Orca's repo list did not give one (the checkout was
+# found through ~/orca) the list is every repository's, and an entry counts
+# only when git already lists its path -- the path is then the evidence that it
+# is this repository's -- so a left-over registration git does not know is out
+# of reach.
 candidates() { # repo id
   REPO_ID=${1:-} HERE_WT=${HERE_WT:-} node -e '
     const fs = require("fs");
     const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
+    const hostOf = (item) => String(item.hostId || (item.identity && item.identity.executionHostId) || "");
     const rows = new Map();
     const add = (path, branch, flags) => {
       if (!path) return;
       const key = real(path);
-      const row = rows.get(key) || {path: key, branch: "", isMain: 0, orphan: 0, exists: 0, inOrca: 0};
+      const row = rows.get(key) || {path: key, branch: "", isMain: 0, orphan: 0, exists: 0, inOrca: 0, host: ""};
       if (branch) row.branch = branch;
       for (const name of flags) row[name] = 1;
       row.exists = fs.existsSync(key) ? 1 : 0;
@@ -267,11 +287,16 @@ candidates() { # repo id
       if (item.isMainWorktree === true) flags.push("isMain");
       if (ticket && item.parentWorktreeId == null) flags.push("orphan");
       add(item.path, branch, flags);
+      const row = rows.get(real(item.path));
+      if (row && !row.host) row.host = hostOf(item);
     }
+    // A git worktree Orca never registered sits on the machine of the checkout.
+    let anchor = "";
+    for (const row of rows.values()) if (row.isMain && row.host) anchor = row.host;
     const here = process.env.HERE_WT ? real(process.env.HERE_WT) : "";
     for (const row of rows.values()) {
       const marks = [row.isMain, row.orphan, row.exists, row.inOrca, here && row.path === here ? 1 : 0];
-      process.stdout.write([row.path, row.branch, ...marks].join("\x1f") + "\n");
+      process.stdout.write([row.path, row.branch, ...marks, row.host || anchor].join("\x1f") + "\n");
     }
   ' "$WORK/worktrees.txt" "$WORK/orca-worktrees.json"
 }
@@ -339,6 +364,97 @@ worker_verdict() { # worktree realpath
   if [ "$verdict" = exited ]; then printf 'exited'; else printf 'unverifiable\t%s' "${evidence# }"; fi
 }
 
+# `orca worktree ps --json`, indexed -- the witness for a worker-list scoped to
+# the calling terminal's Run, since ps is bound to no Run and lists every
+# worktree Orca knows with its open agents. WORK/ps.tsv gets one row per
+# worktree, realpath<TAB>live agents ("<type> <state> (<terminal>)",
+# comma-separated); a candidate's host is the one its candidate row carries
+# (candidates()), not read off this index. Liveness is judged the same way for
+# every agent state (GitHub #100 r3): a worktree with a live terminal
+# (liveTerminalCount > 0 or hasAttachedPty true) keeps every agent it lists
+# live, exited and done included -- the agent's process may be gone while a
+# human's shell sits in the worktree. Without a live terminal an exited agent
+# is not live, and neither is a done one (JSON for the idle agent at its
+# prompt: Orca keeps a done row after the terminal closed, liveTerminalCount 0
+# and hasAttachedPty false, and that agent is gone); a done row whose worktree
+# does not say (either field missing) counts as live, and any other state
+# counts as live. On success prints the hosts the page covered
+# (result.hostScope.hostIds, comma-separated) and exits
+# 0; otherwise prints why the page is no evidence and exits 1 when Orca fails,
+# 2 when its output is not ps JSON (no worktrees list), 3 when the page was cut
+# short at its row limit (truncated: a worktree missing from a cut page proves
+# nothing), 4 when it names no host scope (a candidate on a host the page left
+# out cannot be told from one it covered).
+ps_index() {
+  orca_worktree_ps > "$WORK/ps.json" 2>"$WORK/ps.err" || {
+    printf 'orca worktree ps 失败：%s' "$(head -n 1 "$WORK/ps.err" 2>/dev/null)"
+    return 1
+  }
+  node -e '
+    const fs = require("fs");
+    const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
+    const source = process.argv[1], rows = process.argv[2];
+    let value;
+    try { value = JSON.parse(fs.readFileSync(source, "utf8")); } catch { process.stdout.write("orca worktree ps 的输出无法解析"); process.exit(2); }
+    const result = value && value.result;
+    if (!result || !Array.isArray(result.worktrees)) { process.stdout.write("orca worktree ps 的输出无法解析"); process.exit(2); }
+    if (result.truncated === true) { process.stdout.write("orca worktree ps 输出被截断（truncated），覆盖范围不可信"); process.exit(3); }
+    const scope = result.hostScope;
+    if (!scope || !Array.isArray(scope.hostIds)) { process.stdout.write("ps 输出缺 hostScope 字段，无法确认覆盖范围，整仓不删"); process.exit(4); }
+    // A live terminal in the worktree -- either field saying so -- keeps every
+    // agent in it live, whatever Orca says of the state of the agent: its
+    // process may have exited while the shell of a person stays (checked
+    // before the state, for exited too: the r2 predicate let exited through
+    // first).
+    const hasLiveTerminal = (w) => (typeof w.liveTerminalCount === "number" && w.liveTerminalCount > 0) || w.hasAttachedPty === true;
+    // No live terminal left in the worktree: both fields must say so. A done
+    // row without them is read as live (the conservative side).
+    const noLiveTerminal = (w) => typeof w.liveTerminalCount === "number" && w.liveTerminalCount <= 0 && w.hasAttachedPty === false;
+    const live = (agent, w) => {
+      const state = String((agent && agent.state) || "");
+      if (hasLiveTerminal(w)) return true;
+      if (state === "exited") return false;
+      if (state === "done") return !noLiveTerminal(w);
+      return true;
+    };
+    const lines = [];
+    for (const worktree of result.worktrees) {
+      if (!worktree || !worktree.path) continue;
+      const open = (Array.isArray(worktree.agents) ? worktree.agents : [])
+        .filter((agent) => agent && live(agent, worktree))
+        .map((agent) => String(agent.agentType || "agent") + " " + String(agent.state || "unknown") +
+          (agent.address ? " (" + agent.address + ")" : ""));
+      lines.push([real(worktree.path), open.join(", ")].join("\t"));
+    }
+    fs.writeFileSync(rows, lines.join("\n") + (lines.length ? "\n" : ""));
+    process.stdout.write(scope.hostIds.map(String).join(","));
+  ' "$WORK/ps.json" "$WORK/ps.tsv"
+}
+
+# What the ps index says of one worktree: none | ps-live<TAB>agents |
+# uncovered<TAB>reason. A worktree in the index is judged by its live agents
+# (none = no live one). One that is not in it has no live worker only on a host
+# the page covered; its host is the one the candidate row carries (Orca's entry,
+# else the checkout's). A host the page left out, or one that cannot be named
+# at all, is not evidence: the worktree is kept, the host and the page's
+# coverage are named.
+ps_verdict() { # worktree realpath, its host
+  local want=$1 row
+  row=$(awk -F'\t' -v w="$want" '$1 == w { print "listed\t" $2; exit }' "$WORK/ps.tsv")
+  if [ -n "$row" ]; then
+    if [ -n "${row#listed$'\t'}" ]; then printf 'ps-live\t%s' "${row#listed$'\t'}"; else printf 'none'; fi
+    return 0
+  fi
+  if [ -z "${2:-}" ]; then
+    printf 'uncovered\tps 未覆盖 本机（Orca 的工作区列表里没有该仓库的 checkout，无法得知它的 host；覆盖范围：%s），无法确认 worker 状态，不删' "${PS_HOSTS:-无}"
+    return 0
+  fi
+  case ",${PS_HOSTS}," in
+    *",$2,"*) printf 'none' ;;
+    *) printf 'uncovered\tps 未覆盖 %s（覆盖范围：%s），无法确认 worker 状态，不删' "$2" "${PS_HOSTS:-无}" ;;
+  esac
+}
+
 # Whether the Spec's newest run directory says the Spec is parked.
 parked() { # repo name, spec -> 0 when parked
   RUNS_ROOT=$RUNS_ROOT node -e '
@@ -394,24 +510,41 @@ emit() { # repo action path reason
 sweep_repo() { # repo path orca repo id
   local repo=$1 path=$2 orca_id=$3 name=${1#*/}
   local removed=0 would=0 keep=0 skip=0 failed=0 judgement=0
-  local cpath cbranch cisMain corphan cexists corca chere spec
-  local claim word verdict base reason
+  local cpath cbranch cisMain corphan cexists corca chere chost spec
+  local claim word verdict base reason witness why ps_note unsure keep_reason
   "$GIT" -C "$path" worktree list --porcelain > "$WORK/worktrees.txt" 2>/dev/null || : > "$WORK/worktrees.txt"
   orca_worktree_list > "$WORK/orca-worktrees.json" 2>/dev/null || : > "$WORK/orca-worktrees.json"
   local walk=0
   walk_workers || walk=$?
-  local unsure= why=
+  # Which witness speaks for the workers of this repository: worker-list (it
+  # covers every Run), worktree ps (worker-list speaks only for the calling
+  # terminal's Run, and ps is bound to no Run: GitHub #100), or none -- nothing
+  # Orca said can be trusted, every candidate is kept with UNSURE for its
+  # reason and the round exits 1. The three worker-list failures never reach
+  # ps; when ps does not answer either, the unsure verdict stands and the
+  # round says so, like for a list Orca cannot answer.
+  witness=list unsure=
   if [ "$walk" -ne 0 ] || [ "$SCOPE" != all ]; then
-    judgement=1
     case "$walk" in
       1) why="worker-list 失败：$(head -n 1 "$WORK/worker-list.err" 2>/dev/null)" ;;
       2) why='worker-list 的输出无法解析' ;;
       3) why="worker-list 超过 $PAGES 页" ;;
       *) why="worker-list 只覆盖本终端绑定的 Run（scope.source=${SCOPE}）" ;;
     esac
+    witness=none
     unsure="无法确认 worker 状态（${why}），不删"
+    if [ "$walk" -eq 0 ]; then
+      # ps prints the covered hosts when it answers, else why it does not.
+      ps_note=$(ps_index)
+      case $? in
+        0) PS_HOSTS=$ps_note; witness=ps; unsure= ;;
+        4) unsure="${ps_note}（${why}）" ;;
+        *) unsure="无法确认 worker 状态（${why}；${ps_note:-orca worktree ps 读不了}），不删" ;;
+      esac
+    fi
   fi
-  while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere; do
+  [ "$witness" != none ] || judgement=1
+  while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost; do
     [ -n "$cpath" ] || continue
     if [ "$cisMain" = 1 ]; then
       emit "$repo" keep "$cpath" '主工作区，绝不删'
@@ -432,7 +565,7 @@ sweep_repo() { # repo path orca repo id
       keep=$((keep + 1))
       continue
     fi
-    if [ -n "$unsure" ]; then
+    if [ "$witness" = none ]; then
       emit "$repo" keep "$cpath" "$unsure"
       keep=$((keep + 1))
       continue
@@ -458,20 +591,26 @@ sweep_repo() { # repo path orca repo id
       keep=$((keep + 1))
       continue
     fi
-    verdict=$(worker_verdict "$cpath")
+    if [ "$witness" = ps ]; then
+      verdict=$(ps_verdict "$cpath" "$chost")
+    else
+      verdict=$(worker_verdict "$cpath")
+    fi
+    # A verdict that keeps the worktree carries its reason whole; an empty
+    # keep_reason lets the candidate on to the remaining conditions.
+    keep_reason=
     case "$verdict" in
       none|exited) ;;
-      live$'\t'*)
-        emit "$repo" keep "$cpath" "有活跃 worker（dispatch ${verdict#live$'\t'}），不删"
-        keep=$((keep + 1))
-        continue
-        ;;
-      *)
-        emit "$repo" keep "$cpath" "无法确认 worker 状态（${verdict#unverifiable$'\t'}），不删"
-        keep=$((keep + 1))
-        continue
-        ;;
+      live$'\t'*) keep_reason="有活跃 worker（dispatch ${verdict#live$'\t'}），不删" ;;
+      ps-live$'\t'*) keep_reason="有活跃 worker（orca worktree ps）：${verdict#ps-live$'\t'}，不删" ;;
+      uncovered$'\t'*) keep_reason=${verdict#uncovered$'\t'}; judgement=1 ;;
+      *) keep_reason="无法确认 worker 状态（${verdict#unverifiable$'\t'}），不删" ;;
     esac
+    if [ -n "$keep_reason" ]; then
+      emit "$repo" keep "$cpath" "$keep_reason"
+      keep=$((keep + 1))
+      continue
+    fi
     if [ "$cexists" = 1 ] && ! worktree_clean "$cpath"; then
       emit "$repo" keep "$cpath" '有未提交或未跟踪的更改，不删'
       keep=$((keep + 1))
