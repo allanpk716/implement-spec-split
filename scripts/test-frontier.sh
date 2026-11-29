@@ -687,4 +687,6 @@ expect_has '3  fail closed for good: the graph has no such Spec' '--help lists e
 
 echo "Artifacts: $WORK"
 echo "Summary: $PASSED passed, $FAILED failed"
+printf 'FRONTIER_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'FRONTIER_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

@@ -874,4 +874,6 @@ else
 fi
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'CLOSE_SELF_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'CLOSE_SELF_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

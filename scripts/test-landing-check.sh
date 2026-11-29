@@ -998,4 +998,6 @@ expect_has '3  fail closed for good: the graph has no such Spec' '--help lists e
 
 echo "Artifacts: $WORK"
 echo "Summary: $PASSED passed, $FAILED failed"
+printf 'LANDING_CHECK_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'LANDING_CHECK_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

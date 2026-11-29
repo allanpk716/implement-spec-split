@@ -1464,4 +1464,6 @@ if [ "$FAILED" -gt 0 ]; then
   printf 'Artifacts: %s\n' "$WORK"
 fi
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'DESIGN_SESSION_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'DESIGN_SESSION_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

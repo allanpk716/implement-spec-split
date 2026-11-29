@@ -70,4 +70,6 @@ out=$("$RP" done --run-dir "$WORK/ro" 2>&1); rc=$?
 chmod 755 "$WORK/ro"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'RUN_PHASE_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'RUN_PHASE_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]
