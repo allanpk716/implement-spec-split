@@ -598,9 +598,11 @@ TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
 if [ "$IS_SKILL_REPO" = true ]; then
   ACTIVE_TESTS=("${TESTS[@]}")
   TEST_SOURCE='MAINTAINING「自测」'
+  APPLY_EXCEPTIONS=true
 else
   ACTIVE_TESTS=(${MANAGED_TESTS[@]+"${MANAGED_TESTS[@]}"})
   TEST_SOURCE='仓库根的 .release-tests'
+  APPLY_EXCEPTIONS=false
 fi
 say "   自测 ${#ACTIVE_TESTS[@]} 项（${TEST_SOURCE}；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
 # In a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own) codex-worker.sh
@@ -634,13 +636,13 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   # The two exceptions hold for this skill's own list only: a managed
   # repository's .release-tests runs in file order, first failure stopping, with
   # neither the flash skip nor the rerun.
-  if [ "$IS_SKILL_REPO" = true ] && [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
+  if [ "$APPLY_EXCEPTIONS" = true ] && [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
     SKIPPED_TESTS+=("$cmd")
     say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在这里不起 worker，V1 只会全败；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
     continue
   fi
   run_test "$log" $cmd || rc=$?
-  if [ "$IS_SKILL_REPO" = true ] && [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
+  if [ "$APPLY_EXCEPTIONS" = true ] && [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
     # MAINTAINING 第 62 条: under load this suite's attach case flaps on four
     # assertions and passes on a rerun. It alone is rerun once, as it stands;
     # both results are printed and a second failure blocks like any other.
