@@ -32,6 +32,20 @@ record() {
   fi
 }
 
+# The summary line every test script prints, then the count this script reports
+# for itself (ticket #87, MAINTAINING 第 65 条): PIPELINE_STATUS_COUNT=<passed>,
+# and PIPELINE_STATUS_FAILED=<failed> when anything failed. Called on every exit,
+# including the early one below when the fixture generation fails.
+summary() {
+  if [ "$FAILED" -eq 0 ]; then
+    printf 'Summary: %d passed, 0 failed\n' "$PASSED"
+  else
+    printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+  fi
+  printf 'PIPELINE_STATUS_COUNT=%d\n' "$PASSED"
+  [ "$FAILED" -eq 0 ] || printf 'PIPELINE_STATUS_FAILED=%d\n' "$FAILED"
+}
+
 expect_exit() {
   expected=$1
   name=$2
@@ -335,7 +349,9 @@ NODE
 
 if [ ! -s "$FIXTURE/issues.json" ]; then
   printf 'FAIL fixture generation\n' >&2
-  exit 1
+  FAILED=$((FAILED + 1))
+  summary
+  exit "$FAILED"
 fi
 
 # The fake gh is one shared file, scripts/testing/fake-gh.sh, installed into
@@ -2714,11 +2730,5 @@ else
   record PASS 'no run calls the orca on PATH instead of ISS_ORCA'
 fi
 
-if [ "$FAILED" -eq 0 ]; then
-  printf 'Summary: %d passed, 0 failed\n' "$PASSED"
-else
-  printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
-fi
-printf 'PIPELINE_STATUS_COUNT=%d\n' "$PASSED"
-[ "$FAILED" -eq 0 ] || printf 'PIPELINE_STATUS_FAILED=%d\n' "$FAILED"
+summary
 exit "$FAILED"
