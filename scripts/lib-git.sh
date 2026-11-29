@@ -22,12 +22,6 @@
 # or exits — that stays with the caller. Nothing here runs a tool while it is
 # sourced.
 
-# The directory of this file, read without a tool (a bare file name means the
-# current directory). Kept to line up with lib-graph.sh's structure (the
-# precedent); nothing reads it today.
-GIT_LIB_DIR=${BASH_SOURCE[0]%/*}
-[ "$GIT_LIB_DIR" != "${BASH_SOURCE[0]}" ] || GIT_LIB_DIR=.
-
 # --- reads -------------------------------------------------------------------
 
 git_default_branch() { # <repo dir>: sets GIT_DEFAULT_BRANCH
