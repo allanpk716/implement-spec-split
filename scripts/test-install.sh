@@ -1761,6 +1761,10 @@ fi
 run_install "$ROOT" --keeper --check --json
 expect_exit 0 "keeper (macOS): --check on an installed keeper exits 0"
 expect_json "keeper (macOS): --check reports the keeper as in place" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+run_install "$ROOT" --keeper --uninstall --check --json
+expect_exit 1 "keeper (macOS): --check --uninstall on an installed keeper exits 1"
+expect_json "keeper (macOS): --check --uninstall only reports the installed keeper" 'out.checks.find(c => c.group === "keeper").status === "installed" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): --check --uninstall leaves the plist alone"; else record FAIL "keeper (macOS): --check --uninstall leaves the plist alone"; fi
 rm -f "$KEEPER_PLIST"
 run_install "$ROOT" --keeper --check --json
 expect_exit 1 "keeper (macOS): --check with the plist removed exits 1"

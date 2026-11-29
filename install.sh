@@ -248,7 +248,7 @@ EVAL=$TMP_ROOT/expect.tsv
 LOOSEN=$TMP_ROOT/loosen.txt
 ERR=$TMP_ROOT/err
 cleanup() {
-  rm -f "$ROWS" "$EVAL" "$LOOSEN" "$ERR"
+  rm -f "$ROWS" "$EVAL" "$LOOSEN" "$ERR" "$TMP_ROOT/keeper.plist"
   rmdir "$TMP_ROOT" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
