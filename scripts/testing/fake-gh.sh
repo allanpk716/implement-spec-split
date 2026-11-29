@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# A fake `gh` shared by the shell tests, following the fake-codex.sh precedent:
+# a file under scripts/testing/ that each test installs into its own bin/ as
+# `gh` (the script under test calls the bare name `gh` through PATH).
+#
+# One file, no per-test branches. Its behaviour is the union of the two fake
+# `gh` heredocs that used to be inlined in test-release.sh and
+# test-completion-report.sh; it dispatches only on the argv it receives and on
+# the CR_GH_DATA fixtures. The one thing that differed by test was the repo
+# name: it comes from CR_GH_REPO (default example/repo), never from a
+# test-name branch.
+#
+# Exit codes: this file is meant to serve two fixture protocols. The CR_GH_DATA
+# protocol (the release and completion-report tests) exits 70 for an invocation
+# it does not understand. The FIXTURE_DIR protocol (the three graph tests, moved
+# here later by #123) keeps its own exit 2 for an unsupported invocation. Each
+# protocol uses its own code at the branch point below. Nothing touches the
+# network.
+set -u
+: "${CR_GH_DATA:?CR_GH_DATA is required}"
+GH_REPO=${CR_GH_REPO:-example/repo}
+issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
+issue_var() {
+  file=$(issue_file "$1")
+  value=$(grep -m1 "^$2=" "$file" 2>/dev/null | cut -d= -f2-)
+  printf '%s' "${value:-$3}"
+}
+issue_failed() { [ "$(issue_var "$1" FAIL 0)" = 1 ]; }
+list_csv() { printf '%s' "$1" | tr ',' ' '; }
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\n'/\\n}
+  printf '"%s"' "$s"
+}
+# One GitHub issue object as pipeline-status.sh reads it from the issues list.
+issue_json() {
+  local n=$1 state title body labels closed_at subs sub total=0 completed=0
+  local labels_json='[' first=true closed_json=null
+  if [ ! -f "$(issue_file "$n")" ]; then
+    printf '{"number":%s,"state":"open","title":"","labels":[],"body":""}' "$n"
+    return 0
+  fi
+  state=$(issue_var "$n" STATE open)
+  title=$(issue_var "$n" TITLE '')
+  body=$(issue_var "$n" BODY '')
+  body=${body//\\n/$'\n'}
+  closed_at=$(issue_var "$n" CLOSED_AT '')
+  subs=$(issue_var "$n" SUBS '')
+  for sub in $(list_csv "$subs"); do
+    [ -n "$sub" ] || continue
+    total=$((total + 1))
+    [ "$(issue_var "$sub" STATE open)" = closed ] && completed=$((completed + 1))
+  done
+  for labels in $(list_csv "$(issue_var "$n" LABELS '')"); do
+    [ -n "$labels" ] || continue
+    if [ "$first" = true ]; then first=false; else labels_json="$labels_json,"; fi
+    labels_json="$labels_json{\"name\":\"$labels\"}"
+  done
+  labels_json="$labels_json]"
+  [ -n "$closed_at" ] && closed_json=$(json_str "$closed_at")
+  printf '{"number":%s,"title":%s,"state":"%s","body":%s,"labels":%s,"sub_issues_summary":{"total":%s,"completed":%s,"percent_completed":0},"issue_dependencies_summary":{"blocked_by":0,"total_blocked_by":0,"blocking":0,"total_blocking":0},"assignees":[],"updated_at":"2026-11-25T12:00:00Z","closed_at":%s}' \
+    "$n" "$(json_str "$title")" "$state" "$(json_str "$body")" "$labels_json" \
+    "$total" "$completed" "$closed_json"
+}
+json_array() { # numbers... → JSON array of those issues
+  local out='[' first=true n
+  for n in "$@"; do
+    [ -n "$n" ] || continue
+    if [ "$first" = true ]; then first=false; else out="$out,"; fi
+    out="$out$(issue_json "$n")"
+  done
+  printf '%s]\n' "$out"
+}
+if [ "${1:-}" = repo ] && [ "${2:-}" = view ]; then
+  if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
+    printf 'fake gh: simulated graph failure\n' >&2
+    exit 1
+  fi
+  printf '%s\n' "$GH_REPO"
+  exit 0
+fi
+if [ "${1:-}" = api ]; then
+  path= jq_prog= number=
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --paginate) shift ;;
+      --jq) jq_prog=$2; shift 2 ;;
+      -*) shift ;;
+      *) [ -z "$path" ] && path=$1; shift ;;
+    esac
+  done
+  number=$(printf '%s' "$path" | sed -n 's#.*/issues/\([0-9][0-9]*\).*#\1#p')
+  case "$path" in
+    *'issues?state=all'*)
+      # The issue list pipeline-status.sh --graph starts from.
+      if [ "${CR_GH_GRAPH_FAIL:-0}" = 1 ]; then
+        printf 'fake gh: simulated graph failure\n' >&2
+        exit 1
+      fi
+      out='['
+      first=true
+      for file in "$CR_GH_DATA"/issue-*.env; do
+        [ -f "$file" ] || continue
+        n=${file##*/issue-}
+        n=${n%.env}
+        if [ "$first" = true ]; then first=false; else out="$out,"; fi
+        out="$out$(issue_json "$n")"
+      done
+      printf '%s]\n' "$out"
+      exit 0
+      ;;
+    */sub_issues)
+      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
+        printf 'fake gh: issue %s failed\n' "$number" >&2
+        exit 1
+      fi
+      subs=$(issue_var "$number" SUBS '')
+      if [ -n "$jq_prog" ]; then
+        for sub in $(list_csv "$subs"); do printf '%s\n' "$sub"; done
+        exit 0
+      fi
+      json_array $(list_csv "$subs")
+      exit 0
+      ;;
+    */dependencies/blocked_by)
+      if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
+        printf 'fake gh: issue %s failed\n' "$number" >&2
+        exit 1
+      fi
+      blocked=$(issue_var "$number" BLOCKED_BY '')
+      if [ -n "$jq_prog" ]; then
+        for blocker in $(list_csv "$blocked"); do
+          [ "$(issue_var "$blocker" STATE open)" = open ] && printf '%s\n' "$blocker"
+        done
+        exit 0
+      fi
+      json_array $(list_csv "$blocked")
+      exit 0
+      ;;
+  esac
+  if issue_failed "$number" || [ ! -f "$(issue_file "$number")" ]; then
+    printf 'fake gh: issue %s failed\n' "$number" >&2
+    exit 1
+  fi
+  state=$(issue_var "$number" STATE open)
+  title=$(issue_var "$number" TITLE '')
+  closed_at=$(issue_var "$number" CLOSED_AT '')
+  assignees=$(issue_var "$number" ASSIGNEES 0)
+  completed=0
+  total=0
+  subs=$(issue_var "$number" SUBS '')
+  IFS=',' read -ra sub_array <<<"$subs"
+  for sub in ${sub_array[@]+"${sub_array[@]}"}; do
+    total=$((total + 1))
+    sub_state=$(issue_var "$sub" STATE open)
+    [ "$sub_state" = closed ] && completed=$((completed + 1))
+  done
+  case "$jq_prog" in
+    .title)
+      printf '%s\n' "$title"
+      ;;
+    *closed_at*)
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$state" "$title" "$completed" "$total" "$closed_at" "$assignees"
+      ;;
+    *)
+      printf '%s\t%s\t%s\t%s\n' "$state" "$title" "$completed" "$total"
+      ;;
+  esac
+  exit 0
+fi
+if [ "${1:-}" = issue ] && [ "${2:-}" = list ]; then
+  labels_mode=false
+  ready_mode=false
+  body_mode=false
+  for arg in "$@"; do
+    [ "$arg" = number,title,labels ] && labels_mode=true
+    [ "$arg" = ready-for-agent ] && ready_mode=true
+    [ "$arg" = number,title,body ] && body_mode=true
+  done
+  for file in "$CR_GH_DATA"/issue-*.env; do
+    [ -f "$file" ] || continue
+    n=${file##*/issue-}
+    n=${n%.env}
+    state=$(issue_var "$n" STATE open)
+    [ "$state" = open ] || continue
+    title=$(issue_var "$n" TITLE '')
+    if [ "$labels_mode" = true ]; then
+      # The real --jq sorts the label names; so does the fixture.
+      labels=$(issue_var "$n" LABELS '')
+      [ -n "$labels" ] && labels=$(printf '%s' "$labels" | tr ',' '\n' | sort | tr '\n' ',' | sed 's/,$//')
+      printf '%s\t%s\t%s\n' "$n" "$title" "$labels"
+    elif [ "$ready_mode" = true ]; then
+      labels=$(issue_var "$n" LABELS '')
+      case ",$labels," in
+        *,ready-for-agent,*) printf '%s\t%s\n' "$n" "$title" ;;
+      esac
+    elif [ "$body_mode" = true ]; then
+      timing=$(issue_var "$n" TIMING '')
+      printf '%s\t%s\t%s\n' "$n" "$title" "$timing"
+    else
+      printf '%s\t%s\n' "$n" "$title"
+    fi
+  done | sort -n
+  exit 0
+fi
+printf 'fake gh: unsupported invocation: %s\n' "$*" >&2
+exit 70
