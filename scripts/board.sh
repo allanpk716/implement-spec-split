@@ -170,6 +170,8 @@ const stateDir = env.ISS_STATE_DIR || path.join(os.homedir(), ".cache", "impleme
 const boardDir = env.BOARD_DIR || path.join(stateDir, "board");
 const pipelineScript = env.BOARD_PIPELINE_STATUS || path.join(scriptDir, "pipeline-status.sh");
 const progressScript = path.join(scriptDir, "progress.sh");
+// The HTML renderer, whose pure helpers the terminal views share too (below).
+const renderer = require(path.join(scriptDir, "board-render.js"));
 
 function readJson(file) {
   try {
@@ -322,7 +324,6 @@ function selectHomeRepos(snapshots, days) {
 function runRender() {
   const machine = readJson(path.join(boardDir, "snapshot.json"));
   if (!machine || !Array.isArray(machine.repos)) fail("没有可用的快照：先运行 board.sh snapshot", 1);
-  const renderer = require(path.join(scriptDir, "board-render.js"));
   // snapshot.json is slim; the home cards also need next_wave from the repo file.
   const repoFile = (name) => path.join(boardDir, "repos", `${repoKey(name)}.json`);
   const full = machine.repos.map((entry) => ({...entry, next_wave: readJson(repoFile(entry.repo))?.next_wave ?? null}));
@@ -908,16 +909,11 @@ function refreshGraph(job) {
     return `  地图：${c.maps.total}｜规格：${c.specs.total}（已落地 ${c.specs.landed}，实现中 ${c.specs.running}，中断 ${c.specs.interrupted}，待拆 ${c.specs.needs_tickets}，可实现 ${c.specs.ready}）｜Ticket 已关 ${c.tickets.closed}/${c.tickets.total}`;
   }
 
-  // A Pending ticket (GLOSSARY「Pending ticket（待定票）」): no ready-for-agent
-  // flag, or one of needs-info / needs-triage / wontfix (the graph folds those
-  // three into on_hold), unless it is a human, shelved or loose-source ticket.
-  // Same rule as isPending in scripts/lib-graph.sh, restated because this node
-  // program does not run through graph_node. Callers add the state guard: the
-  // rule itself does not read `state`.
-  function isPendingTicket(ticket) {
-    return (ticket.ready_for_agent !== true || ticket.on_hold === true) &&
-      ticket.human !== true && ticket.shelved !== true && ticket.source !== true;
-  }
+  // A Pending ticket is board-render.js's isPendingTicket — the same rule as
+  // isPending in scripts/lib-graph.sh, kept in the exported module so the HTML
+  // and the terminal views cannot drift. Callers add the state guard: the rule
+  // itself does not read `state`.
+  const isPendingTicket = renderer.isPendingTicket;
 
   if (!selectedRepo) {
     const days = args.all ? Infinity : (args.since || 7);

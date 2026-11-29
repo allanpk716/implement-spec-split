@@ -215,7 +215,9 @@ function leaf(text, small) {
 // wontfix (the graph folds those three into on_hold), unless it is a human,
 // shelved or loose-source ticket. This is the same rule as isPending in
 // scripts/lib-graph.sh; the board's node code does not run through graph_node,
-// so the rule is restated here rather than shared.
+// so the rule is restated here rather than shared with it. board.sh's terminal
+// views require this export instead of keeping their own copy. Callers add the
+// state guard: the rule itself does not read `state`.
 function isPendingTicket(t) {
   return (t.ready_for_agent !== true || t.on_hold === true) &&
     t.human !== true && t.shelved !== true && t.source !== true;
@@ -675,4 +677,4 @@ const REPO_CSS = `
     @media (max-width:370px) { .cards { grid-template-columns: 1fr; } .stage em { font-size: 9px; } }
 `;
 
-module.exports = {renderHome, renderRepo, repoSlug, esc, pct};
+module.exports = {renderHome, renderRepo, repoSlug, esc, pct, isPendingTicket};
