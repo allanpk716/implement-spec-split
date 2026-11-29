@@ -834,21 +834,15 @@ run_claude() {
   )
 }
 
-# Prints the pid and every live descendant of it, space separated. The parent
-# of each process is read the way scripts/lib-platform.sh's platform_ppid
-# reads it (#105, #108): Git Bash's ps has no -o/--format, so its default
-# output's first two columns are PID and PPID; other platforms ask
-# `ps -A -o pid= -o ppid=`. The two sides keep one rule: change one and the
-# other follows. Exits 1 when the table cannot be read or does not contain the
-# pid -- "cannot find out" is a failure, never an empty tree.
+# Prints the pid and every live descendant of it, space separated. The table it
+# reads comes from scripts/lib-platform.sh's platform_ps_table (#105, #108): the
+# first two columns are PID and PPID on every platform, so this side and
+# platform_ppid read one rule. Exits 1 when the table cannot be read or does not
+# contain the pid -- "cannot find out" is a failure, never an empty tree.
 tree_pids() { # <pid>
   local root=$1 table
   [[ "$root" =~ ^[1-9][0-9]*$ ]] || return 1
-  if platform_is_windows; then
-    table=$(ps 2>/dev/null) || return 1
-  else
-    table=$(ps -A -o pid= -o ppid= 2>/dev/null) || return 1
-  fi
+  table=$(platform_ps_table) || return 1
   printf '%s\n' "$table" | awk -v root="$root" '
     $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { parent[$1] = $2; known[$1] = 1 }
     END {

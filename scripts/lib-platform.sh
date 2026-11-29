@@ -3,18 +3,25 @@
 # Windows through Git Bash (ADR 0005). Scripts under scripts/ and the top-level
 # install.sh source it instead of testing `uname` themselves.
 #
-# Three things, each kept here so the answer is the same everywhere:
+# The answers, each kept here so the same question gets the same answer
+# everywhere:
 #   1. platform_is_windows: whether this shell is Git Bash on Windows. The
 #      rule is the one install.sh and doctor.sh already used -- `uname -s`
 #      starts with MINGW or MSYS -- and it lives here now, not in the callers.
-#   2. platform_native_path: the form of a path handed to a program that is
+#   2. platform_name: windows | macos | other, for a caller that names the
+#      platform once (doctor.sh).
+#   3. platform_native_path: the form of a path handed to a program that is
 #      not MSYS-aware (orca.exe, an installed native node, codex). On Windows
 #      that is `cygpath -m` (C:/...); everywhere else the path is returned
 #      unchanged. A caller passes every path a native program will read through
 #      this, never a hand-built translation.
-#   3. platform_ppid: pid -> ppid, for walking the process tree. Git Bash's ps
-#      takes no -o, so the PPID is read from its default output's second
-#      column; other platforms ask `ps -A -o pid=,ppid=`.
+#   4. platform_msys_path: the other direction -- a Windows program's path (the
+#      Target PowerShell reports for a junction) as this Git Bash shell spells
+#      it (`cygpath -u`); unchanged when cygpath cannot translate it.
+#   5. platform_ps_table: the process table with PID then PPID in its first two
+#      columns, the one form both process-tree walkers read.
+#   6. platform_ppid: pid -> ppid, the single step platform_ps_table makes
+#      possible.
 #
 # The node side (hooks/) cannot source bash. It implements the same two answers
 # by the same rule -- Windows when it runs under Git Bash, a path converted the
@@ -59,18 +66,39 @@ platform_native_path() { # <path>
   fi
 }
 
-# platform_ppid <pid>: prints that process's parent pid, or nothing (exit 1)
-# when the pid is not a positive integer or ps does not report it. Git Bash's
-# ps has no -o/--format: its default output lists PID then PPID, so the second
-# column is the parent. Other platforms name the two columns explicitly.
-platform_ppid() { # <pid>
-  local pid=${1:-} parent=
-  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
-  if platform_is_windows; then
-    parent=$(ps 2>/dev/null | awk -v pid="$pid" '$1 == pid { print $2; exit }')
+# platform_msys_path <path>: prints the path as this Git Bash shell spells it
+# (`cygpath -u`), so a Windows program's path -- a junction's Target -- compares
+# with a path the shell built. Returns the path unchanged when cygpath is missing
+# or cannot translate it, so a caller never loses it.
+platform_msys_path() { # <path>
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -u "$1" 2>/dev/null || printf '%s' "$1"
   else
-    parent=$(ps -A -o pid=,ppid= 2>/dev/null | awk -v pid="$pid" '$1 == pid { print $2; exit }')
+    printf '%s' "$1"
   fi
+}
+
+# platform_ps_table: prints the process table with the PID in the first column
+# and its PPID in the second, and exits nonzero when ps cannot be read. Git Bash's
+# ps has no -o/--format: its default output already lists PID then PPID. Other
+# platforms ask `ps -A -o pid=,ppid=`. Both process-tree walkers (platform_ppid
+# and opus-review.sh's tree_pids) read this one table, so the rule lives here.
+platform_ps_table() {
+  if platform_is_windows; then
+    ps 2>/dev/null
+  else
+    ps -A -o pid=,ppid= 2>/dev/null
+  fi
+}
+
+# platform_ppid <pid>: prints that process's parent pid, or nothing (exit 1)
+# when the pid is not a positive integer, the table cannot be read, or ps does
+# not report it.
+platform_ppid() { # <pid>
+  local pid=${1:-} parent= table
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  table=$(platform_ps_table) || return 1
+  parent=$(printf '%s\n' "$table" | awk -v pid="$pid" '$1 == pid { print $2; exit }')
   [ -n "$parent" ] || return 1
   printf '%s' "$parent"
 }

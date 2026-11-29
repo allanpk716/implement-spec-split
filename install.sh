@@ -330,17 +330,6 @@ junction_target() {
   printf '%s' "$out"
 }
 
-# msys_path <windows path>: <path> as this shell spells it (cygpath -u), so a
-# junction's Target can be compared with the checkout's path; unchanged when
-# cygpath cannot translate it.
-msys_path() {
-  if command -v cygpath >/dev/null 2>&1; then
-    cygpath -u "$1" 2>/dev/null || printf '%s' "$1"
-  else
-    printf '%s' "$1"
-  fi
-}
-
 # windows_junction <link> <target>: make the directory junction at <link> with
 # `cmd //c mklink /J` (`//c` is what Git Bash passes so /c is not taken for a
 # path). mklink /J needs no administrator rights; a symlink would. The command
@@ -429,7 +418,7 @@ windows_skill() {
   fi
   jt=$(junction_target "$link")
   if [ -n "$jt" ]; then
-    actual=$(msys_path "$jt")
+    actual=$(platform_msys_path "$jt")
     actual=${actual%/}
     if [ "$actual" = "${target%/}" ] || { [ -e "$link" ] && [ "$(phys "$link")" = "$target" ]; }; then
       add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} junction 已指向主 checkout" "$target"
@@ -557,7 +546,7 @@ stale_links() {
     [ "$IS_WINDOWS" -eq 1 ] || continue
     jt=$(junction_target "$entry")
     [ -n "$jt" ] || continue
-    target=$(msys_path "$jt")
+    target=$(platform_msys_path "$jt")
     target=${target%/}
     [ -e "$target" ] && continue
     inside_repo "$target" || continue
