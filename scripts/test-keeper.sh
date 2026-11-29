@@ -355,6 +355,38 @@ run_keeper() { # out [keeper arguments]
   RUN_EXIT=$?
 }
 
+# run_keeper_at <home> <out> [keeper arguments]: run_keeper without --state, so
+# keeper falls back to its default state and log directories under <home>.
+# KEEPER_EXTRA_ENV, when a case sets it, adds space-separated VAR=value
+# assignments (values without spaces) for the KEEPER_STATE / KEEPER_LOG
+# overrides.
+run_keeper_at() {
+  local home=$1 out=$2
+  shift 2
+  env HOME="$home" \
+      FIXTURE_DIR="$FIXTURE" GH_LOG="$WORK/gh.log" ORCA_LOG="$WORK/orca.log" \
+      ORCA_QUERY_LOG="$WORK/orca-query.log" \
+      CLAIM_LOG="$WORK/claim.log" LAUNCH_LOG="$WORK/launch.log" \
+      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" \
+      KEEPER_SWEEP="$SWEEP_SCRIPT" \
+      KEEPER_CLAUDE_PROJECTS="$WORK/projects" \
+      KEEPER_RUNS_DIR="$WORK/runs" \
+      KEEPER_CODEX_RUNS="$WORK/codex-runs" \
+      KEEPER_LAUNCH_STATE_DIR="$WORK/launch-state" \
+      KEEPER_CLAIM="$BIN/claim.sh" \
+      KEEPER_LAUNCH_WAVE="$BIN/launch-wave.sh" \
+      KEEPER_LOCK="$BIN/lock.sh" \
+      ISS_ORCA="$ORCA_BIN/orca" \
+      KEEPER_GH="$BIN/gh" \
+      KEEPER_NOTIFY_CMD='printf "%s\n" "$KEEPER_NOTIFY_MESSAGE" >>"$NOTIFY_LOG"' \
+      KEEPER_STALL_MIN="${STALL_MIN:-45}" \
+      KEEPER_WORKER_PAGES="${WORKER_PAGES:-10}" \
+      ${KEEPER_EXTRA_ENV:-} \
+      PATH="$BIN:$PATH" \
+      bash "$SCRIPT" --once "$@" >"$out" 2>&1
+  RUN_EXIT=$?
+}
+
 write_transcript() { # mtime-epoch
   local dir=$WORK/projects/$(encoded_path "$WT")
   mkdir -p "$dir"
@@ -1312,6 +1344,69 @@ SWEEP_SCRIPT=$BIN/sweep-worktrees.sh
 expect_exit 0 "sweep missing: exits 0"
 expect_has "sweep-worktrees.sh" "sweep missing: is reported" "$WORK/sweep-missing.out"
 expect_has $'\tSKIP\t' "sweep missing: is a skip" "$WORK/sweep-missing.out"
+
+# --- default state and log directories (规格 #104 票 #111) -------------------
+# Without --state, keeper writes its state to
+# ~/.local/state/implement-spec-split/state.json and its action log beside it
+# (actions.log) -- never ~/ops. KEEPER_STATE / KEEPER_LOG still win over the
+# default, and --state still wins over KEEPER_STATE. The old default is gone
+# from the usage text too.
+
+new_fixture default-state
+DEFAULT_HOME=$WORK/home-default
+rm -rf "$DEFAULT_HOME"
+mkdir -p "$DEFAULT_HOME"
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：2026-11-25T00:00:00+0800'
+run_keeper_at "$DEFAULT_HOME" "$WORK/default-state.out"
+expect_exit 0 "default state: exits 0"
+expect_has $'\tRESUME\t' "default state: a due quota park is resumed" "$WORK/default-state.out"
+expect_file "$DEFAULT_HOME/.local/state/implement-spec-split/state.json" "default state file lands in ~/.local/state/implement-spec-split/state.json"
+expect_file "$DEFAULT_HOME/.local/state/implement-spec-split/actions.log" "default log lands in ~/.local/state/implement-spec-split/actions.log"
+expect_has $'\tRESUME\t' "default log: the resumed action is in actions.log" "$DEFAULT_HOME/.local/state/implement-spec-split/actions.log"
+expect_no_file "$DEFAULT_HOME/ops/state/spec-keeper/state.json" "default state: nothing is written under ~/ops"
+expect_no_file "$DEFAULT_HOME/ops/var/log/spec-keeper.actions.log" "default log: nothing is written under ~/ops"
+expect_no_file "$DEFAULT_HOME/.cache/implement-spec-split/keeper-state.json" "default state: the old fallback location is not used"
+
+# The environment overrides still win over the default.
+new_fixture default-override
+OVERRIDE_HOME=$WORK/home-override
+rm -rf "$OVERRIDE_HOME" "$WORK/override"
+mkdir -p "$OVERRIDE_HOME"
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：2026-11-25T00:00:00+0800'
+KEEPER_EXTRA_ENV="KEEPER_STATE=$WORK/override/state.json KEEPER_LOG=$WORK/override/actions.log" \
+  run_keeper_at "$OVERRIDE_HOME" "$WORK/default-override.out"
+KEEPER_EXTRA_ENV=
+expect_exit 0 "KEEPER_STATE / KEEPER_LOG: exits 0"
+expect_file "$WORK/override/state.json" "KEEPER_STATE still overrides the default state file"
+expect_file "$WORK/override/actions.log" "KEEPER_LOG still overrides the default action log"
+expect_no_file "$OVERRIDE_HOME/.local/state/implement-spec-split/state.json" "KEEPER_STATE: nothing lands in the default directory"
+
+# --state wins over KEEPER_STATE.
+new_fixture default-precedence
+PRECEDENCE_HOME=$WORK/home-precedence
+rm -rf "$PRECEDENCE_HOME" "$WORK/explicit" "$WORK/override"
+mkdir -p "$PRECEDENCE_HOME"
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：2026-11-25T00:00:00+0800'
+KEEPER_EXTRA_ENV="KEEPER_STATE=$WORK/override/wrong.json" \
+  run_keeper_at "$PRECEDENCE_HOME" "$WORK/default-precedence.out" --state "$WORK/explicit/state.json"
+KEEPER_EXTRA_ENV=
+expect_exit 0 "--state over KEEPER_STATE: exits 0"
+expect_file "$WORK/explicit/state.json" "--state still wins over KEEPER_STATE"
+expect_no_file "$WORK/override/wrong.json" "--state over KEEPER_STATE: the override path is not written"
+
+# The usage text names the new default and no longer the old ~/ops one.
+bash "$SCRIPT" --help > "$WORK/help.out" 2>&1
+expect_has "~/.local/state/implement-spec-split/state.json" "usage: the default state file is the new directory" "$WORK/help.out"
+expect_without "~/ops" "usage: the old ~/ops default is gone" "$WORK/help.out"
 
 printf '\n%s\n' "passed=$PASSED failed=$FAILED"
 [ "$FAILED" -eq 0 ]
