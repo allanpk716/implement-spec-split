@@ -1904,7 +1904,7 @@ hook 直接喂载荷（Explore）：无输出（放行）；clone 与已安装�
 规格会话自己的 transcript：Agent 调用 4 次，全是 subagent_type=Explore（Standards 轴、Spec 轴各两次：审查 + 聚合），没有任何 guard 拒绝
 ```
 
-**判据：不通过（本机配置）。** hook 的逻辑在、拒绝理由如上，但 `~/.claude/settings.json` 没注册它，真实 flash 会话里会写代码的子代理照样放行——这是本机阶段 3 只配置了一半的旧状态（第三轮 doctor 同一条 WARN），不是分支的问题；本票不碰 hooks，照实记录。
+**判据：通过（2026-11-29 更新，票 #92）。** 首轮记录为「不通过（本机配置）」——hook 的逻辑在、拒绝理由如上，但 `~/.claude/settings.json` 当时没注册它，是本机阶段 3 只配置了一半的旧状态（第三轮 doctor 同一条 WARN），不是分支的问题；本票不碰 hooks，照实记录。#92 拍板 A 后已按 `docs/setup.md` 阶段 3 注册，并在真实 flash 会话（`FLASH_ORCHESTRATOR=1`）实测：general-purpose 子代理被 PreToolUse 拒绝、理由正确；Explore 只读子代理照常放行；`scripts/doctor.sh` 的 subagent-guard 四项全 PASS（「已注册」「matcher 覆盖 Agent」「js 存在」「冒烟拒绝」）。
 
 #### 6.4 停车（模拟）：规格工作区被保留
 
