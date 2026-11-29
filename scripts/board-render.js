@@ -210,10 +210,20 @@ const phaseLabel = (phase) => PHASE_LABEL[phase] || phase;
 function leaf(text, small) {
   return `<div class="leaf"><span>${text}</span>${small ? `<small>${esc(small)}</small>` : ""}</div>`;
 }
+// A Pending ticket (GLOSSARY「Pending ticket（待定票）」) waits for a person's
+// triage: no ready-for-agent flag, or one of needs-info / needs-triage /
+// wontfix (the graph folds those three into on_hold), unless it is a human,
+// shelved or loose-source ticket. This is the same rule as isPending in
+// scripts/lib-graph.sh; the board's node code does not run through graph_node,
+// so the rule is restated here rather than shared.
+function isPendingTicket(t) {
+  return (t.ready_for_agent !== true || t.on_hold === true) &&
+    t.human !== true && t.shelved !== true && t.source !== true;
+}
 function ticketLeaves(tickets) {
   const open = tickets.filter((t) => t.state !== "closed");
   const closed = tickets.length - open.length;
-  const out = open.map((t) => leaf(esc(`#${t.number} ${t.title}`), t.human ? "人工" : t.shelved ? "搁置" : "待做"));
+  const out = open.map((t) => leaf(esc(`#${t.number} ${t.title}`), t.human ? "人工" : t.shelved ? "搁置" : isPendingTicket(t) ? "待定" : "待做"));
   if (closed) out.push(leaf(`已关 Ticket ${closed} 张`, `${closed}/${tickets.length}`));
   return out;
 }

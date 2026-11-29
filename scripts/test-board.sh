@@ -173,16 +173,21 @@ cat > "$ALPHA_COMMON/implement-spec-split/claims/spec-103.json" <<EOF
 {"spec":103,"branch":"spec-103","worktree":"$WORK/alpha-wt/spec-103","pid":123,"pid_start":"old","claimed_at":"$(iso_ago 864000)"}
 EOF
 
-spec_json() { # number status claimState map
-  number=$1 status=$2 claim=$3 map=${4:-null}
-  node - "$number" "$status" "$claim" "$map" <<'NODE'
-const [number, status, claim, map] = process.argv.slice(2);
+spec_json() { # number status claimState map [ticketsJson]
+  number=$1 status=$2 claim=$3 map=${4:-null} tickets=${5:-}
+  node - "$number" "$status" "$claim" "$map" "$tickets" <<'NODE'
+const [number, status, claim, map, ticketsJson] = process.argv.slice(2);
 const claimState = claim === 'none' ? null : {state: claim, branch: `spec-${number}`, worktree: ''};
+// Every ticket spells out all five flags the pending rule reads: it tests
+// `ready_for_agent !== true`, so a missing flag would read as pending.
+const tickets = ticketsJson ? JSON.parse(ticketsJson)
+  : [{number: +number + 100, title: `Ticket ${number}`, state: 'open', shelved: false,
+      ready_for_agent: true, on_hold: false, human: false, source: false}];
+const closed = tickets.filter((t) => t.state === 'closed').length;
 process.stdout.write(JSON.stringify({
   number: +number, title: `Spec ${number}`, kind: 'spec', state: status === 'landed' ? 'closed' : 'open',
   status, map: map === 'null' ? null : +map, has_tickets: true,
-  tickets: [{number: +number + 100, title: `Ticket ${number}`, state: 'open', shelved: false}],
-  tickets_total: 1, tickets_closed: 0, claim: claimState, depends_on: [], extra_blockers: []
+  tickets, tickets_total: tickets.length, tickets_closed: closed, claim: claimState, depends_on: [], extra_blockers: []
 }));
 NODE
 }
@@ -194,15 +199,15 @@ cat > "$GRAPHS/alpha.json" <<EOF
   "repo": "owner/alpha", "counts": {"maps": {"total":2,"closed":1,"shelved":0,"empty":0,"exploring":0,"fog_pending":0,"unconverted":0}, "specs": {"total":6,"landed":1,"needs_tickets":0,"ready":2,"running":2,"interrupted":1,"shelved":0}, "tickets": {"total":7,"closed":2}},
   "maps": [
     {"number":10,"title":"Alpha map","state":"open","shelved":false,"has_fog":false,"status":"converted","decisions_total":1,"decisions_open":0,"spec_numbers":[101,102,103,107],"tickets":[]},
-    {"number":11,"title":"Closed map","state":"closed","shelved":false,"has_fog":false,"status":"closed","decisions_total":1,"decisions_open":0,"spec_numbers":[105],"tickets":[{"number":206,"title":"Old map ticket","state":"closed","shelved":false},{"number":208,"title":"Open map ticket","state":"open","shelved":false}]}
+    {"number":11,"title":"Closed map","state":"closed","shelved":false,"has_fog":false,"status":"closed","decisions_total":1,"decisions_open":0,"spec_numbers":[105],"tickets":[{"number":206,"title":"Old map ticket","state":"closed","shelved":false,"ready_for_agent":true,"on_hold":false,"human":false,"source":false},{"number":208,"title":"Open map ticket","state":"open","shelved":false,"ready_for_agent":true,"on_hold":false,"human":false,"source":false}]}
   ],
   "specs": [
     $(spec_json 101 running active 10),
-    $(spec_json 102 ready idle 10),
+    $(spec_json 102 ready idle 10 '[{"number":520,"title":"待定票PENDTICKET","state":"open","shelved":false,"ready_for_agent":false,"on_hold":false,"human":false,"source":false},{"number":521,"title":"分诊票HOLDTICKET","state":"open","shelved":false,"ready_for_agent":true,"on_hold":true,"human":false,"source":false},{"number":522,"title":"人工票HUMANTICKET","state":"open","shelved":false,"ready_for_agent":false,"on_hold":false,"human":true,"source":false},{"number":523,"title":"搁置票SHELVEDTICKET","state":"open","shelved":true,"ready_for_agent":false,"on_hold":false,"human":false,"source":false},{"number":524,"title":"普通待做票NORMALTICKET","state":"open","shelved":false,"ready_for_agent":true,"on_hold":false,"human":false,"source":false},{"number":525,"title":"已关待定票CLOSEDPEND","state":"closed","shelved":false,"ready_for_agent":false,"on_hold":false,"human":false,"source":false}]'),
     $(spec_json 103 interrupted interrupted 10),
     $(spec_json 104 ready reserved),
     $(spec_json 107 running active 10),
-    {"number":105,"title":"Landed spec","kind":"spec","state":"closed","status":"landed","map":11,"has_tickets":true,"tickets":[{"number":205,"title":"Old ticket","state":"closed","shelved":false}],"tickets_total":1,"tickets_closed":1,"claim":null,"depends_on":[],"extra_blockers":[]}
+    {"number":105,"title":"Landed spec","kind":"spec","state":"closed","status":"landed","map":11,"has_tickets":true,"tickets":[{"number":205,"title":"Old ticket","state":"closed","shelved":false,"ready_for_agent":true,"on_hold":false,"human":false,"source":false}],"tickets_total":1,"tickets_closed":1,"claim":null,"depends_on":[],"extra_blockers":[]}
   ],
   "loose_specs": [104],
   "next_wave": {"parallel_specs":2,"workers":4,"per_spec_parallel":2,"resume":[],"active":[],"wave1":[{"spec":104,"title":"Spec 104","command":"/implement-spec-split 104","note":""}],"later":[],"cycles":[],"standalone":[]}
@@ -523,6 +528,16 @@ expect_without '#105 ' "closed map hides closed specs" "$WORK/repo-owner.out"
 expect_without '#206 ' "closed map hides direct tickets" "$WORK/repo-owner.out"
 expect_without '#208 ' "closed map hides open direct tickets" "$WORK/repo-owner.out"
 expect_has '#101 Spec 101' "single repo shows open spec" "$WORK/repo-owner.out"
+expect_has 'o #520 待定票PENDTICKET（待定）' "terminal marks ticket without ready-for-agent pending" "$WORK/repo-owner.out"
+expect_has 'o #521 分诊票HOLDTICKET（待定）' "terminal marks ready-for-agent plus needs-info ticket pending" "$WORK/repo-owner.out"
+expect_has 'o #522 人工票HUMANTICKET' "terminal lists human ticket" "$WORK/repo-owner.out"
+expect_without '人工票HUMANTICKET（待定）' "terminal does not mark a human ticket pending" "$WORK/repo-owner.out"
+expect_has 'o #523 搁置票SHELVEDTICKET（搁置）' "terminal keeps shelved ticket label" "$WORK/repo-owner.out"
+expect_without '搁置票SHELVEDTICKET（待定）' "terminal does not call a shelved ticket pending" "$WORK/repo-owner.out"
+expect_has 'o #524 普通待做票NORMALTICKET' "terminal lists ordinary open ticket" "$WORK/repo-owner.out"
+expect_without '普通待做票NORMALTICKET（待定）' "terminal does not call an ordinary ticket pending" "$WORK/repo-owner.out"
+expect_has 'x #525 已关待定票CLOSEDPEND' "terminal lists closed ticket" "$WORK/repo-owner.out"
+expect_without '已关待定票CLOSEDPEND（待定）' "terminal does not mark a closed ticket pending" "$WORK/repo-owner.out"
 expect_has '实现 implement（第 1 波）' "single repo shows run phase" "$WORK/repo-owner.out"
 expect_has 'impl-401' "single repo shows abnormal worker" "$WORK/repo-owner.out"
 expect_has 'fix-406' "single repo shows quota worker" "$WORK/repo-owner.out"
@@ -590,12 +605,15 @@ RB_BOARD=$RB RB_SNAP=$RB_SNAP node -e '
     snapshot_at: at, github_fetched_at: at, github_error: null, error: null, unused: false,
     needs_attention: false, attention: [], last_activity: null, next_wave: null,
     claims: {active: 0, reserved: 0, interrupted: 0}, maps: [], specs: [], loose_specs: []}, o);
-  const t = (n, title, state) => ({number: n, title, state, shelved: false});
+  // All five pending flags are explicit: `ready_for_agent !== true` would treat
+  // a missing flag as pending, so the fixtures never leave them out.
+  const t = (n, title, state, flags = {}) => Object.assign(
+    {number: n, title, state, shelved: false, ready_for_agent: false, on_hold: false, human: false, source: false}, flags);
   const run = spec => ({dir: "/r", phase: "integrate", wave: 2, tickets: {merged: 3, in_progress: 1, todo: 2}, updated: at});
   const spec65 = {number: 65, title: "<b>Evil</b> & \"quote\"", kind: "spec", state: "open", status: "running",
     claim: {state: "active", branch: "spec-65", worktree: "/w", claimed_at: at}, depends_on: [],
     tickets_total: 3, tickets_closed: 1,
-    tickets: [t(66, "已做票CLOSEDTICKET", "closed"), t(67, "进行中票<script>alert(1)</script>", "open"), t(68, "待做票OPENTICKET", "open")],
+    tickets: [t(66, "已做票CLOSEDTICKET", "closed"), t(67, "进行中票<script>alert(1)</script>", "open", {ready_for_agent: true}), t(68, "待做票OPENTICKET", "open", {ready_for_agent: true})],
     run: run(), workers: [
       {name: "impl-67", role: "impl", ticket: 67, state: "finished", status: "error", started_at: 1, duration_s: 4000, idle_s: 3800, anomalous: true, anomaly_reason: "worker 结束状态为 error"},
       {name: "impl-68", role: "impl", ticket: 68, state: "running", status: null, started_at: 1, duration_s: 100, idle_s: 5, anomalous: false, anomaly_reason: null}]};
@@ -603,7 +621,12 @@ RB_BOARD=$RB RB_SNAP=$RB_SNAP node -e '
     tickets_total: 2, tickets_closed: 2, tickets: [t(12, "老票", "closed"), t(13, "老票二", "closed")], run: null, workers: []};
   const loose = {number: 80, title: "散规格LOOSESPEC", kind: "spec", state: "open", status: "needs_tickets", claim: null, depends_on: [], tickets_total: 0, tickets_closed: 0, tickets: [], run: null, workers: []};
   const pend = {number: 81, title: "待定规格PENDSPEC", kind: "spec", state: "open", status: "pending", claim: null, depends_on: [],
-    tickets_total: 1, tickets_closed: 0, tickets: [t(82, "待定票PENDTICKET", "open")], run: null, workers: []};
+    tickets_total: 5, tickets_closed: 0, tickets: [
+      t(82, "待定票PENDTICKET", "open"),
+      t(83, "分诊票HOLDTICKET", "open", {ready_for_agent: true, on_hold: true}),
+      t(84, "人工票HUMANTICKET", "open", {human: true}),
+      t(85, "搁置票SHELVEDTICKET", "open", {shelved: true}),
+      t(86, "普通待做票NORMALTICKET", "open", {ready_for_agent: true})], run: null, workers: []};
   const alpha = base("owner/alpha", {
     needs_attention: true, attention: [{kind: "worker", spec: 65, detail: "impl-67: worker 结束状态为 error"}],
     last_activity: "2026-11-19T01:20:00.000Z", counts: c(3, 1, 4, 2, 10, 4),
@@ -681,6 +704,12 @@ expect_has '地图 #58 · 新地图NEWMAP' "repo open map node" "$ALPHA_HTML"
 expect_has '已关闭 · 1 Spec · 2 Ticket' "closed map collapsed to counts" "$ALPHA_HTML"
 expect_without '老票二' "closed map hides children" "$ALPHA_HTML"
 expect_has '待做票OPENTICKET' "open ticket listed" "$ALPHA_HTML"
+expect_has '<span>#68 待做票OPENTICKET</span><small>待做</small>' "ordinary open ticket reads 待做" "$ALPHA_HTML"
+expect_has '<span>#82 待定票PENDTICKET</span><small>待定</small>' "ticket without ready-for-agent reads 待定" "$ALPHA_HTML"
+expect_has '<span>#83 分诊票HOLDTICKET</span><small>待定</small>' "ready-for-agent plus needs-info ticket reads 待定" "$ALPHA_HTML"
+expect_has '<span>#84 人工票HUMANTICKET</span><small>人工</small>' "human ticket reads 人工" "$ALPHA_HTML"
+expect_has '<span>#85 搁置票SHELVEDTICKET</span><small>搁置</small>' "shelved ticket reads 搁置" "$ALPHA_HTML"
+expect_has '<span>#86 普通待做票NORMALTICKET</span><small>待做</small>' "ordinary open ticket in pending spec reads 待做" "$ALPHA_HTML"
 expect_without '已做票CLOSEDTICKET' "closed ticket collapsed" "$ALPHA_HTML"
 expect_has '已关 Ticket 1 张' "closed tickets show count" "$ALPHA_HTML"
 expect_has 'Run 阶段 <b>integrate</b> · 第 2 波' "run phase and wave" "$ALPHA_HTML"
