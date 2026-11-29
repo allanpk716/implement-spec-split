@@ -108,6 +108,22 @@ commit_at() {
     git commit -q --allow-empty -m "$message"
 }
 
+# Takes origin/HEAD away: the bare remote's own HEAD names no branch, so a
+# `git fetch` cannot put it back (Git rebuilds origin/HEAD from the remote's
+# HEAD since 2.56), and the local remote-tracking ref is dropped. Records
+# whether it is gone, under the caller's name.
+remove_origin_head() { # origin clone name
+  git -C "$1" symbolic-ref HEAD refs/heads/nonexistent
+  if git -C "$2" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+    git -C "$2" remote set-head origin -d
+  fi
+  if git -C "$2" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+    record FAIL "$3" 'origin/HEAD still exists'
+  else
+    record PASS "$3"
+  fi
+}
+
 make_issue() { # data-dir n key=value...
   dir=$1
   n=$2
@@ -550,15 +566,7 @@ expect_tag_absent "$CLONE" v0.4.1 'no tag from another branch'
 make_repo s11b
 post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
-git -C "$ORIGIN" symbolic-ref HEAD refs/heads/nonexistent
-if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
-  git -C "$CLONE" remote set-head origin -d
-fi
-if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
-  record FAIL 'origin/HEAD is gone before the main-fallback run' 'origin/HEAD still exists'
-else
-  record PASS 'origin/HEAD is gone before the main-fallback run'
-fi
+remove_origin_head "$ORIGIN" "$CLONE" 'origin/HEAD is gone before the main-fallback run'
 run_release "$WORK/s11b-main.out" "$WORK/s11b-main.err" "$CLONE"
 expect_exit 0 'without origin/HEAD the release falls back to origin/main'
 expect_has '：main 比 v0.4.0' 'the main fallback names the default branch' "$WORK/s11b-main.out"
@@ -590,15 +598,7 @@ cp "$WORK/tests.txt" "$CLONE/.release-tests"
   commit_at 2026-11-28T00:00:00Z 'post one'
   git push -q origin master
 )
-git -C "$ORIGIN" symbolic-ref HEAD refs/heads/nonexistent
-if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
-  git -C "$CLONE" remote set-head origin -d
-fi
-if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
-  record FAIL 'origin/HEAD is gone before the master-fallback run' 'origin/HEAD still exists'
-else
-  record PASS 'origin/HEAD is gone before the master-fallback run'
-fi
+remove_origin_head "$ORIGIN" "$CLONE" 'origin/HEAD is gone before the master-fallback run'
 run_release "$WORK/s11b-master.out" "$WORK/s11b-master.err" "$CLONE"
 expect_exit 0 'without origin/HEAD or origin/main the release falls back to origin/master'
 expect_has '：master 比 v0.4.0' 'the master fallback names the default branch' "$WORK/s11b-master.out"
