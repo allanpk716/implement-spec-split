@@ -908,6 +908,17 @@ function refreshGraph(job) {
     return `  地图：${c.maps.total}｜规格：${c.specs.total}（已落地 ${c.specs.landed}，实现中 ${c.specs.running}，中断 ${c.specs.interrupted}，待拆 ${c.specs.needs_tickets}，可实现 ${c.specs.ready}）｜Ticket 已关 ${c.tickets.closed}/${c.tickets.total}`;
   }
 
+  // A Pending ticket (GLOSSARY「Pending ticket（待定票）」): no ready-for-agent
+  // flag, or one of needs-info / needs-triage / wontfix (the graph folds those
+  // three into on_hold), unless it is a human, shelved or loose-source ticket.
+  // Same rule as isPending in scripts/lib-graph.sh, restated because this node
+  // program does not run through graph_node. Callers add the state guard: the
+  // rule itself does not read `state`.
+  function isPendingTicket(ticket) {
+    return (ticket.ready_for_agent !== true || ticket.on_hold === true) &&
+      ticket.human !== true && ticket.shelved !== true && ticket.source !== true;
+  }
+
   if (!selectedRepo) {
     const days = args.all ? Infinity : (args.since || 7);
     const selection = selectHomeRepos(snapshots, days);
@@ -952,7 +963,7 @@ function refreshGraph(job) {
       } else {
         process.stdout.write(`  #${spec.number} ${spec.title}［${spec.status}${spec.claim ? `／${spec.claim.state}` : ""}］\n`);
         for (const ticket of spec.tickets) {
-          process.stdout.write(`    ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ""}\n`);
+          process.stdout.write(`    ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ticket.state !== "closed" && isPendingTicket(ticket) ? "（待定）" : ""}\n`);
         }
       }
     }
@@ -963,7 +974,7 @@ function refreshGraph(job) {
     for (const spec of value.loose_specs) {
       process.stdout.write(`#${spec.number} ${spec.title}［${spec.status}${spec.claim ? `／${spec.claim.state}` : ""}］\n`);
       for (const ticket of spec.tickets) {
-        process.stdout.write(`  ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ""}\n`);
+        process.stdout.write(`  ${ticket.state === "closed" ? "x" : "o"} #${ticket.number} ${ticket.title}${ticket.shelved ? "（搁置）" : ticket.state !== "closed" && isPendingTicket(ticket) ? "（待定）" : ""}\n`);
       }
     }
   }
