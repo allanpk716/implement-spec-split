@@ -821,7 +821,7 @@ STUB_LOG=$WORK/stub-t3.log
 : > "$STUB_LOG"
 run_release "$WORK/s20.out" "$WORK/s20.err" "$CLONE"
 expect_exit 1 'a managed repository with no .release-tests is blocked'
-expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' 'the missing list is named as a blocking reason' "$WORK/s20.out"
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' 'the missing list is named as a blocking reason, with the repository name' "$WORK/s20.out"
 expect_has '（已有挡住的原因，自测没有跑）' 'the blocked release skipped the self-tests' "$WORK/s20.out"
 expect_has '会发布的版本：v0.4.1' 'the blocked path names the version it would release' "$WORK/s20.out"
 expect_count 0 'no stub ran when the list is missing' "$STUB_LOG"
@@ -829,7 +829,7 @@ expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the list is missing'
 run_release "$WORK/s20p.out" "$WORK/s20p.err" --print-tests "$CLONE"
 expect_exit 1 '--print-tests with a missing list exits 1'
 expect_count 0 '--print-tests prints nothing on stdout when the list is missing' "$WORK/s20p.out"
-expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' '--print-tests says why on stderr' "$WORK/s20p.err"
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' '--print-tests says why on stderr, with the repository name' "$WORK/s20p.err"
 
 # Scenario 21 (④): a .release-tests of only comments and blank lines is empty
 # after the filter and blocks exactly like a missing one.
