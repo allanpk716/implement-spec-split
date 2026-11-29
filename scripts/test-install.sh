@@ -64,8 +64,11 @@ write_skill() { # dir name
 make_repo() { # dir [sub-skill...]
   local dir=$1 skill
   shift
-  mkdir -p "$dir"
+  mkdir -p "$dir/scripts"
   cp "$INSTALL" "$dir/install.sh"
+  # install.sh sources the shared platform library; the scratch checkout keeps
+  # it in the layout the script expects.
+  cp "$ROOT/scripts/lib-platform.sh" "$dir/scripts/lib-platform.sh"
   write_skill "$dir" implement-spec-split
   for skill in "$@"; do
     write_skill "$dir/$skill" "$skill"
