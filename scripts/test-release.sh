@@ -379,7 +379,7 @@ commit_base() {
 # branch); sets ORIGIN and CLONE. `none` is the sentinel make_repo_without_tests
 # passes, not a mode other callers use.
 make_repo() {
-  name=$1
+  local name=$1
   local release_tests=${2-default}
   make_bare_clone "$name"
   install_stubs "$CLONE"
@@ -401,7 +401,7 @@ make_repo_without_tests() {
 # repository: release.sh and its $HERE closure copied into the clone's scripts/
 # (exec bits kept), the stubs installed on top, and — deliberately — no
 # .release-tests, so a missing pwd -P would send it into the managed branch and
-# the missing-list block (scenario ⑤ catches exactly that).
+# the missing-list block (scenario 22 catches exactly that).
 # This list is hand-copied. release.sh names four of the nine directly — itself
 # (the script under test), completion-report.sh, pipeline-status.sh and claim.sh
 # — and the other five arrive through them: completion-report.sh → grill-status.sh
@@ -776,12 +776,12 @@ STUB_LOG=$WORK/stub-t1.log
 : > "$STUB_LOG"
 STUB_ARG_LOG=$WORK/args-t1.log
 : > "$STUB_ARG_LOG"
-run_release "$WORK/s18.out" "$WORK/s18.err" "$CLONE"
+run_release "$WORK/s15.out" "$WORK/s15.err" "$CLONE"
 STUB_ARG_LOG=
 expect_exit 0 'a managed repository runs its .release-tests and releases'
-expect_has '✅ 已发布 v0.4.1' 'a managed repository release names the version' "$WORK/s18.out"
-expect_has '自测 2 项（仓库根的 .release-tests' 'the header names .release-tests as the source' "$WORK/s18.out"
-expect_has '自测 2 项全部通过' 'the managed summary counts its two entries' "$WORK/s18.out"
+expect_has '✅ 已发布 v0.4.1' 'a managed repository release names the version' "$WORK/s15.out"
+expect_has '自测 2 项（仓库根的 .release-tests' 'the header names .release-tests as the source' "$WORK/s15.out"
+expect_has '自测 2 项全部通过' 'the managed summary counts its two entries' "$WORK/s15.out"
 expect_count 2 'a managed repository ran its two listed commands' "$STUB_LOG"
 printf 'scripts/test-board.sh\nscripts/test-pipeline-status.sh\n' > "$WORK/expected-t1.txt"
 if cmp -s "$WORK/expected-t1.txt" "$STUB_LOG"; then
@@ -791,17 +791,17 @@ else
 fi
 expect_has 'scripts/test-board.sh:--flag # 尾注' 'a line-end comment reaches the command as arguments, not a comment' "$WORK/args-t1.log"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the managed release tagged the remote'
-run_release "$WORK/s18p.out" "$WORK/s18p.err" --print-tests "$CLONE"
+run_release "$WORK/s15p.out" "$WORK/s15p.err" --print-tests "$CLONE"
 expect_exit 0 '--print-tests on a managed repository exits zero'
-expect_count 2 '--print-tests lists the managed entries' "$WORK/s18p.out"
+expect_count 2 '--print-tests lists the managed entries' "$WORK/s15p.out"
 printf 'bash scripts/test-board.sh --flag # 尾注\nbash scripts/test-pipeline-status.sh\n' > "$WORK/expected-t1-print.txt"
-if cmp -s "$WORK/expected-t1-print.txt" "$WORK/s18p.out"; then
+if cmp -s "$WORK/expected-t1-print.txt" "$WORK/s15p.out"; then
   record PASS '--print-tests prints the managed entries in order, comments and blanks skipped'
 else
   record FAIL '--print-tests prints the managed entries in order, comments and blanks skipped' \
-    "diff: $(diff "$WORK/expected-t1-print.txt" "$WORK/s18p.out" | head -n 6 | tr '\n' '|')"
+    "diff: $(diff "$WORK/expected-t1-print.txt" "$WORK/s15p.out" | head -n 6 | tr '\n' '|')"
 fi
-expect_not_has 'managed repository self-tests' '--print-tests skips comment lines' "$WORK/s18p.out"
+expect_not_has 'managed repository self-tests' '--print-tests skips comment lines' "$WORK/s15p.out"
 
 # Scenario 16 (②): a managed entry that fails runs once only — the flash skip
 # and the rerun are the skill's own list's exceptions and do not leak here — is
@@ -817,12 +817,12 @@ GH_DATA=$GH_A
 STUB_LOG=$WORK/stub-t2.log
 : > "$STUB_LOG"
 STUB_FAIL=scripts/test-design-session.sh
-run_release "$WORK/s19.out" "$WORK/s19.err" "$CLONE"
+run_release "$WORK/s16.out" "$WORK/s16.err" "$CLONE"
 STUB_FAIL=
 expect_exit 1 'a failing managed self-test blocks the release'
-expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1' 'the failing managed test is named' "$WORK/s19.out"
-expect_has 'stub: simulated failure in scripts/test-design-session.sh' "the failing managed test's output tail is shown" "$WORK/s19.out"
-expect_not_has '重跑' 'a managed .release-tests entry is never rerun' "$WORK/s19.out"
+expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1' 'the failing managed test is named' "$WORK/s16.out"
+expect_has 'stub: simulated failure in scripts/test-design-session.sh' "the failing managed test's output tail is shown" "$WORK/s16.out"
+expect_not_has '重跑' 'a managed .release-tests entry is never rerun' "$WORK/s16.out"
 expect_count 2 'the failing managed test ran once and nothing after it ran' "$STUB_LOG"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a managed failure'
 
@@ -835,17 +835,17 @@ post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
 STUB_LOG=$WORK/stub-t3.log
 : > "$STUB_LOG"
-run_release "$WORK/s20.out" "$WORK/s20.err" "$CLONE"
+run_release "$WORK/s17.out" "$WORK/s17.err" "$CLONE"
 expect_exit 1 'a managed repository with no .release-tests is blocked'
-expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' 'the missing list is named as a blocking reason, with the repository name' "$WORK/s20.out"
-expect_has '（已有挡住的原因，自测没有跑）' 'the blocked release skipped the self-tests' "$WORK/s20.out"
-expect_has '会发布的版本：v0.4.1' 'the blocked path names the version it would release' "$WORK/s20.out"
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' 'the missing list is named as a blocking reason, with the repository name' "$WORK/s17.out"
+expect_has '（已有挡住的原因，自测没有跑）' 'the blocked release skipped the self-tests' "$WORK/s17.out"
+expect_has '会发布的版本：v0.4.1' 'the blocked path names the version it would release' "$WORK/s17.out"
 expect_count 0 'no stub ran when the list is missing' "$STUB_LOG"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the list is missing'
-run_release "$WORK/s20p.out" "$WORK/s20p.err" --print-tests "$CLONE"
+run_release "$WORK/s17p.out" "$WORK/s17p.err" --print-tests "$CLONE"
 expect_exit 1 '--print-tests with a missing list exits 1'
-expect_count 0 '--print-tests prints nothing on stdout when the list is missing' "$WORK/s20p.out"
-expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' '--print-tests says why on stderr, with the repository name' "$WORK/s20p.err"
+expect_count 0 '--print-tests prints nothing on stdout when the list is missing' "$WORK/s17p.out"
+expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' '--print-tests says why on stderr, with the repository name' "$WORK/s17p.err"
 
 # Scenario 18 (④): a .release-tests of only comments and blank lines is empty
 # after the filter and blocks exactly like a missing one.
@@ -855,9 +855,9 @@ post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
 STUB_LOG=$WORK/stub-t4.log
 : > "$STUB_LOG"
-run_release "$WORK/s21.out" "$WORK/s21.err" "$CLONE"
+run_release "$WORK/s18.out" "$WORK/s18.err" "$CLONE"
 expect_exit 1 'a .release-tests with only comments and blanks is blocked like a missing one'
-expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' 'an effectively empty list is named as a blocking reason' "$WORK/s21.out"
+expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' 'an effectively empty list is named as a blocking reason' "$WORK/s18.out"
 expect_count 0 'no stub ran for an effectively empty list' "$STUB_LOG"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an effectively empty list'
 
@@ -877,7 +877,7 @@ if [ -L "$WORK/probe-link" ]; then
   STUB_LOG=$WORK/stub-o.log
   : > "$STUB_LOG"
   FLASH_ORCHESTRATOR=1
-  run_release_as "$CLONE/scripts/release.sh" "$WORK/s15.out" "$WORK/s15.err" "$CLONE"
+  run_release_as "$CLONE/scripts/release.sh" "$WORK/s19.out" "$WORK/s19.err" "$CLONE"
   FLASH_ORCHESTRATOR=
   expect_exit 0 'a flash session releases past the skipped V1 entry'
   expect_not_has 'scripts/selftest-codex.sh' 'the V1 entry did not run in a flash session' "$STUB_LOG"
@@ -888,9 +888,9 @@ if [ -L "$WORK/probe-link" ]; then
   else
     record FAIL 'the other self-tests kept their order in a flash session' "log $STUB_LOG vs $WORK/expected-order-flash.txt"
   fi
-  expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s15.out"
-  expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s15.out"
-  expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s15.out"
+  expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s19.out"
+  expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s19.out"
+  expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s19.out"
   expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
 
   # Scenario 20: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
@@ -902,17 +902,17 @@ if [ -L "$WORK/probe-link" ]; then
   : > "$STUB_LOG"
   STUB_FAIL_ONCE=scripts/test-design-session.sh
   STUB_ONCE_MARKER=$WORK/once-p.marker
-  run_release_as "$CLONE/scripts/release.sh" "$WORK/s16.out" "$WORK/s16.err" "$CLONE"
+  run_release_as "$CLONE/scripts/release.sh" "$WORK/s20.out" "$WORK/s20.err" "$CLONE"
   STUB_FAIL_ONCE=
   expect_exit 0 'a flaky suite that passes on its rerun does not block'
-  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s16.out"
-  expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s16.out"
-  expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s16.out"
-  expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s16.out"
-  expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s16.out"
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s20.out"
+  expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s20.out"
+  expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s20.out"
+  expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s20.out"
+  expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s20.out"
   expect_count "$((TEST_COUNT + 1))" 'the flaky suite ran twice, every other entry once' "$STUB_LOG"
-  expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s16.out"
-  expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s16.out"
+  expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s20.out"
+  expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s20.out"
   expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
 
   # Scenario 21: the same suite fails twice → blocked like any other failure,
@@ -922,16 +922,16 @@ if [ -L "$WORK/probe-link" ]; then
   STUB_LOG=$WORK/stub-q.log
   : > "$STUB_LOG"
   STUB_FAIL=scripts/test-design-session.sh
-  run_release_as "$CLONE/scripts/release.sh" "$WORK/s17.out" "$WORK/s17.err" "$CLONE"
+  run_release_as "$CLONE/scripts/release.sh" "$WORK/s21.out" "$WORK/s21.err" "$CLONE"
   STUB_FAIL=
   expect_exit 1 'a flaky suite that fails twice blocks the release'
-  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s17.out"
-  expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s17.out"
-  expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s17.out"
-  expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s17.out"
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s21.out"
+  expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s21.out"
+  expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s21.out"
+  expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s21.out"
   expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
   expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
-  expect_has '自测 18/32 重跑：bash scripts/test-design-session.sh' 'the rerun is announced on stderr' "$WORK/s17.err"
+  expect_has '自测 18/32 重跑：bash scripts/test-design-session.sh' 'the rerun is announced on stderr' "$WORK/s21.err"
 
   # Scenario 22 (⑤): this skill's repository reached through a symlinked path,
   # with no .release-tests — the real-path comparison must still recognize it.
@@ -954,7 +954,7 @@ else
   printf 'SKIP skill-repository branch (ln -s is not a link here; Windows Git Bash deep-copies)\n'
 fi
 
-# Scenario 23 (⑥): --print-tests now resolves the repository first, so in a
+# Scenario 23 (⑥): --print-tests resolves the repository first, so in a
 # non-git directory it is the usual usage error (exit 64) and prints no list.
 mkdir -p "$WORK/not-a-repo"
 (
