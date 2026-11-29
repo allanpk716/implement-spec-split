@@ -17,13 +17,20 @@
 # 不看链接文字：README 里经 ~/.claude/skills/implement-spec-split/<name> 写的链
 # 解析到同一目录，同样算就位。
 #
-# 用法：./install.sh [--check] [--json] [--help]（-h 等同 --help；与未知参数时
-#   打印的 usage 行同一个写法）
+# 用法：./install.sh [--check] [--json] [--help] [--keeper [--uninstall]]
+#   （-h 等同 --help；与未知参数时打印的 usage 行同一个写法）
 #   默认    安装：建缺的链、改指错的链、删悬空链、补不满足的 tighten 项，每处修改
 #           打印一行；重复运行零修改
-#   --check 只报告不改（两段都是：不写文件、不建备份）；退出码 0 = 全部就位，1 = 还有
+#   --check 只报告不改（各段都是：不写文件、不建备份）；退出码 0 = 全部就位，1 = 还有
 #           未就位的
 #   --json  只输出一个 JSON 对象，形状沿用 scripts/doctor.sh（checks 数组 + summary）
+#   --keeper  选装 keeper（规格 #104 票 #111）：macOS 在本用户下写一份 launchd plist
+#           （~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist，
+#           Label 不含作者名，StartInterval 600），Windows 用 schtasks 建每 10 分钟
+#           一次的用户级计划任务；两者都跑本 checkout 的 scripts/keeper.sh --once。
+#           重复安装零修改（plist / 计划任务一致时不碰 launchctl / schtasks）。
+#   --uninstall 只与 --keeper 一起用：卸掉 keeper（launchctl bootout + 删 plist /
+#           schtasks /Delete），已经是未安装状态时零修改。
 #
 # 退出码：0 全部就位；1 仍有未就位的（另一份 clone 的真实目录、建链失败、Windows 上
 #   建不出 junction 时的手工步骤、--check 下不满足的 tighten 项、未执行的放宽项、
@@ -79,10 +86,21 @@
 # 覆盖的改法。启动器目录不在 PATH 上 WARN。--check 只报告，--json 的结果在这段是
 # group launchers 的行（doctor 不转译它们，由它自己的检查判）。
 #
+# 第四段：keeper（规格 #104 票 #111，选装）。只有给了 --keeper 才跑。macOS 在本用户
+# 名下写一份 launchd plist（~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist：
+# Label 不含作者名，StartInterval 600 即每 10 分钟一次，RunAtLoad，PATH 取安装时的，
+# 命令是本 checkout 的 /bin/bash scripts/keeper.sh --once），再 launchctl bootstrap
+# gui/<uid>；Windows（Git Bash）用 `schtasks /Create /SC MINUTE /MO 10` 建同名的
+# 用户级计划任务，命令是本 checkout 的 keeper。--keeper --uninstall 对称地卸掉
+# （launchctl bootout + 删 plist / schtasks /Delete）。安装与卸载都幂等：已经一致时
+# 不写文件、不调 launchctl / schtasks。--check 只报告（缺了 / 不一致记 FAIL）。不给
+# --keeper 时这一段不跑，install 的行为、输出和退出码与加这一段之前逐字相同。
+# keeper 的状态和日志默认在 ~/.local/state/implement-spec-split/（scripts/keeper.sh）。
+#
 # --json 形状（#65 的 doctor 靠它读结果；键序固定，两次运行间稳定）：
 #   {"mode":"install"|"check","windows":bool,"mainCheckout":"<物理路径>","skillsDir":"<原样>",
 #    "claudeSettings":"<原样>",
-#    "checks":[{"group":"skills"|"config"|"launchers","level":"PASS|WARN|FAIL","status":…,"changed":bool,
+#    "checks":[{"group":"skills"|"config"|"launchers"|"keeper","level":"PASS|WARN|FAIL","status":…,"changed":bool,
 #               "name":…,"dir":…,"link":…,"target":…,"message":…,"hint":…}],
 #    "unexecutedLoosenings":[…checks 里 status 为 loosen 的行…],
 #    "summary":{"pass":n,"warn":n,"fail":n,"info":n,"changed":n,"drift":n}}
@@ -101,18 +119,32 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 CHECK_MODE=0
 JSON_MODE=0
+KEEPER_MODE=0
+KEEPER_UNINSTALL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK_MODE=1; shift ;;
     --json) JSON_MODE=1; shift ;;
+    --keeper) KEEPER_MODE=1; shift ;;
+    --uninstall) KEEPER_UNINSTALL=1; shift ;;
     -h|--help)
       cat <<'EOF'
 Usage: ./install.sh [options]
 
 Options:
   --check      Report only; change nothing (no link, no settings.json, no
-               backup). Exit 1 when anything is not in place.
+               backup, no plist, no scheduled task). Exit 1 when anything is
+               not in place.
   --json       Output one JSON object only
+  --keeper     Also install the keeper (规格 #104 票 #111): a per-user launchd
+               plist on macOS (~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist,
+               every 10 minutes) or a per-user scheduled task on Windows
+               (schtasks, every 10 minutes), either running this checkout's
+               scripts/keeper.sh --once. Re-running changes nothing once it is
+               in place.
+  --uninstall  With --keeper: remove the keeper again (launchctl bootout and
+               the plist; schtasks /Delete). Removing an absent one changes
+               nothing.
   -h, --help   Show this help
 
 For every directory git tracks with a SKILL.md (the root skill and the
@@ -157,9 +189,14 @@ Exit codes: 0 all in place; 1 something is not in place; 2 could not run;
 EOF
       exit 0
       ;;
-    *) echo "unknown argument: $1" >&2; echo "usage: ./install.sh [--check] [--json] [--help]" >&2; exit 64 ;;
+    *) echo "unknown argument: $1" >&2; echo "usage: ./install.sh [--check] [--json] [--help] [--keeper [--uninstall]]" >&2; exit 64 ;;
   esac
 done
+if [ "$KEEPER_UNINSTALL" -eq 1 ] && [ "$KEEPER_MODE" -eq 0 ]; then
+  echo "--uninstall goes with --keeper: ./install.sh --keeper --uninstall" >&2
+  echo "usage: ./install.sh [--check] [--json] [--help] [--keeper [--uninstall]]" >&2
+  exit 64
+fi
 
 for tool in node git; do
   command -v "$tool" >/dev/null 2>&1 || { echo "required command not found: $tool" >&2; exit 2; }
@@ -1101,6 +1138,223 @@ launcher_segment() {
 
 # 第三段：启动器。数据随仓库提供；这段只在 checkout 带 launchers/ 时做事。
 launcher_segment
+
+# ---- 第四段：keeper（规格 #104 票 #111，选装） ----
+
+# The keeper's schedule is the repository's, and opt-in: without --keeper this
+# segment does nothing (no row, no file, no launchctl/schtasks), so the install
+# is exactly the one it was before the ticket. With --keeper it leaves a per-user
+# schedule that runs this checkout's scripts/keeper.sh --once every 10 minutes --
+# a launchd plist on macOS, a schtasks task on Windows -- and --keeper
+# --uninstall removes it. Both sides are idempotent: an identical plist/task is
+# left alone and the scheduler is not called at all.
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+
+# xml_escape <text>: <text> safe inside an XML text node.
+xml_escape() {
+  printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
+# keeper_plist <script> [PATH]: the launchd plist of the keeper, one job per
+# user. The rhythm is 600 seconds -- the one the author's private service ran --
+# and RunAtLoad picks up a missed round after a login. PATH is the installer's,
+# because launchd hands a job only /usr/bin:/bin:/usr/sbin:/sbin otherwise and
+# keeper needs node, git and gh; an empty PATH leaves the key out.
+keeper_plist() {
+  local script=$1 path=${2:-}
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${KEEPER_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>$(xml_escape "$script")</string>
+    <string>--once</string>
+  </array>
+  <key>StartInterval</key>
+  <integer>600</integer>
+  <key>RunAtLoad</key>
+  <true/>
+EOF
+  if [ -n "$path" ]; then
+    cat <<EOF
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>$(xml_escape "$path")</string>
+  </dict>
+EOF
+  fi
+  cat <<EOF
+</dict>
+</plist>
+EOF
+}
+
+# keeper_task_command <script>: the command line schtasks stores for the task --
+# Git Bash's bash and this checkout's keeper script, both as native Windows
+# paths, then --once.
+keeper_task_command() {
+  local bash_bin
+  bash_bin=$(command -v bash 2>/dev/null) || bash_bin=/bin/bash
+  printf '"%s" "%s" --once' "$(win_path "$bash_bin")" "$(win_path "$1")"
+}
+
+# run_schtasks <args...>: schtasks with every argument taken literally. Git Bash
+# rewrites an argument that starts with / (it reads it as a path), which would
+# turn /Create into C:/Program Files/Git/Create; the conversion is switched off
+# for the call instead of every switch written //Create. Which spelling reaches
+# a real schtasks is what the real-machine smoke test settles.
+run_schtasks() {
+  MSYS2_ARG_CONV_EXCL='*' schtasks "$@"
+}
+
+# keeper_task_state <script>: absent | ok | other, read back through
+# `schtasks /Query /TN <name> /XML`. The XML splits a command line into
+# elements, so the test is the keeper path and --once rather than one exact
+# line; a task this checkout did not write counts as other (stale).
+keeper_task_state() {
+  local out
+  out=$(run_schtasks /Query /TN "$KEEPER_LABEL" /XML 2>/dev/null) || { printf 'absent'; return 0; }
+  if printf '%s' "$out" | grep -Fq -- "$(win_path "$1")" &&
+     printf '%s' "$out" | grep -Fq -- '--once'; then
+    printf 'ok'
+  else
+    printf 'other'
+  fi
+}
+
+# keeper_macos <script> <plist>
+keeper_macos() {
+  local script=$1 plist=$2 dir text state
+  dir=$(dirname -- "$plist")
+  text=$TMP_ROOT/keeper.plist
+  keeper_plist "$script" "${PATH:-}" > "$text"
+  if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
+    if [ ! -f "$plist" ]; then
+      add_row keeper PASS ok 0 keeper "$dir" "$plist" "$script" "keeper 未安装（已是未安装状态）：${plist}" ""
+      return
+    fi
+    if [ "$CHECK_MODE" -eq 1 ]; then
+      add_row keeper FAIL installed 0 keeper "$dir" "$plist" "$script" "keeper 已安装（--check 只报告，不卸载）：${plist}" "运行 ${REPO_ROOT}/install.sh --keeper --uninstall 卸载"
+      return
+    fi
+    if command -v launchctl >/dev/null 2>&1; then
+      launchctl bootout "gui/$(id -u)/$KEEPER_LABEL" 2>"$ERR" || true
+    fi
+    if rm -f "$plist" 2>"$ERR"; then
+      add_row keeper PASS removed 1 keeper "$dir" "$plist" "$script" "keeper 已卸载：${plist}" ""
+    else
+      add_row keeper FAIL error 0 keeper "$dir" "$plist" "$script" "keeper 卸载失败：$(tr '\n' ' ' < "$ERR")" ""
+    fi
+    return
+  fi
+  if [ -f "$plist" ] && cmp -s "$text" "$plist"; then
+    add_row keeper PASS ok 0 keeper "$dir" "$plist" "$script" "keeper 已就位：${plist}" ""
+    return
+  fi
+  if [ -f "$plist" ]; then state=other; else state=absent; fi
+  if [ "$CHECK_MODE" -eq 1 ]; then
+    if [ "$state" = absent ]; then
+      add_row keeper FAIL missing 0 keeper "$dir" "$plist" "$script" "keeper 未安装：缺 ${plist}" "运行 ${REPO_ROOT}/install.sh --keeper 安装"
+    else
+      add_row keeper FAIL stale 0 keeper "$dir" "$plist" "$script" "keeper 与仓库不一致（--check 不写）：${plist}" "运行 ${REPO_ROOT}/install.sh --keeper 更新"
+    fi
+    return
+  fi
+  if ! command -v launchctl >/dev/null 2>&1; then
+    add_row keeper FAIL error 0 keeper "$dir" "$plist" "$script" "找不到 launchctl，装不了 keeper（${plist}）" ""
+    return
+  fi
+  if ! mkdir -p "$dir" 2>"$ERR" || ! cp "$text" "$plist.iss-install-$$" 2>"$ERR" || ! mv -f "$plist.iss-install-$$" "$plist" 2>"$ERR"; then
+    rm -f "$plist.iss-install-$$"
+    add_row keeper FAIL error 0 keeper "$dir" "$plist" "$script" "keeper 安装失败，写不了 ${plist}：$(tr '\n' ' ' < "$ERR")" ""
+    return
+  fi
+  launchctl bootout "gui/$(id -u)/$KEEPER_LABEL" >/dev/null 2>&1 || true
+  if launchctl bootstrap "gui/$(id -u)" "$plist" 2>"$ERR"; then
+    if [ "$state" = absent ]; then
+      add_row keeper PASS created 1 keeper "$dir" "$plist" "$script" "keeper 已安装：每 10 分钟运行 ${script} --once（${plist}）" "$plist"
+    else
+      add_row keeper PASS updated 1 keeper "$dir" "$plist" "$script" "keeper 已更新指向本 checkout：${plist}" "$plist"
+    fi
+  else
+    add_row keeper FAIL error 1 keeper "$dir" "$plist" "$script" "keeper 的 plist 已写，但 launchctl bootstrap 失败：$(tr '\n' ' ' < "$ERR")" "手工运行 launchctl bootstrap gui/$(id -u) \"$plist\""
+  fi
+}
+
+# keeper_windows <script>
+keeper_windows() {
+  local script=$1 task=schtasks:$KEEPER_LABEL tr state
+  tr=$(keeper_task_command "$script")
+  state=$(keeper_task_state "$script")
+  if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
+    if [ "$state" = absent ]; then
+      add_row keeper PASS ok 0 keeper "" "$task" "$script" "keeper 未安装（已是未安装状态）：计划任务 ${KEEPER_LABEL}" ""
+      return
+    fi
+    if [ "$CHECK_MODE" -eq 1 ]; then
+      add_row keeper FAIL installed 0 keeper "" "$task" "$script" "keeper 已安装（--check 只报告，不卸载）：计划任务 ${KEEPER_LABEL}" "运行 ${REPO_ROOT}/install.sh --keeper --uninstall 卸载"
+      return
+    fi
+    if run_schtasks /Delete /TN "$KEEPER_LABEL" /F >/dev/null 2>"$ERR"; then
+      add_row keeper PASS removed 1 keeper "" "$task" "$script" "keeper 已卸载：计划任务 ${KEEPER_LABEL}" ""
+    else
+      add_row keeper FAIL error 0 keeper "" "$task" "$script" "keeper 卸载失败：$(tr '\n' ' ' < "$ERR")" ""
+    fi
+    return
+  fi
+  if [ "$state" = ok ]; then
+    add_row keeper PASS ok 0 keeper "" "$task" "$script" "keeper 已就位：计划任务 ${KEEPER_LABEL}" ""
+    return
+  fi
+  if [ "$CHECK_MODE" -eq 1 ]; then
+    if [ "$state" = absent ]; then
+      add_row keeper FAIL missing 0 keeper "" "$task" "$script" "keeper 未安装：没有计划任务 ${KEEPER_LABEL}" "运行 ${REPO_ROOT}/install.sh --keeper 安装"
+    else
+      add_row keeper FAIL stale 0 keeper "" "$task" "$script" "keeper 的计划任务与仓库不一致（--check 不写）：${KEEPER_LABEL}" "运行 ${REPO_ROOT}/install.sh --keeper 更新"
+    fi
+    return
+  fi
+  if ! command -v schtasks >/dev/null 2>&1; then
+    add_row keeper FAIL error 0 keeper "" "$task" "$script" "找不到 schtasks，装不了 keeper" ""
+    return
+  fi
+  if run_schtasks /Create /SC MINUTE /MO 10 /TN "$KEEPER_LABEL" /TR "$tr" /F >/dev/null 2>"$ERR"; then
+    if [ "$state" = absent ]; then
+      add_row keeper PASS created 1 keeper "" "$task" "$script" "keeper 已安装：计划任务每 10 分钟运行 ${script} --once（${KEEPER_LABEL}）" "$task"
+    else
+      add_row keeper PASS updated 1 keeper "" "$task" "$script" "keeper 已更新指向本 checkout：计划任务 ${KEEPER_LABEL}" "$task"
+    fi
+  else
+    add_row keeper FAIL error 0 keeper "" "$task" "$script" "keeper 的计划任务建不出来：$(tr '\n' ' ' < "$ERR")" ""
+  fi
+}
+
+# keeper_segment: the opt-in scheduled keeper, after the launchers.
+keeper_segment() {
+  local script=$REPO_ROOT/scripts/keeper.sh
+  [ "$KEEPER_MODE" -eq 1 ] || return 0
+  if [ -z "${HOME:-}" ]; then
+    add_row keeper FAIL error 0 keeper "" "" "$script" "HOME 未设，不知道 keeper 的 plist 该放哪；设 HOME 再运行 ${REPO_ROOT}/install.sh --keeper" ""
+    return
+  fi
+  if [ ! -f "$script" ]; then
+    add_row keeper FAIL error 0 keeper "" "" "$script" "本 checkout 没有 scripts/keeper.sh：${script}" ""
+    return
+  fi
+  case "$(platform_name)" in
+    macos) keeper_macos "$script" "$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist" ;;
+    windows) keeper_windows "$script" ;;
+    *) add_row keeper WARN unsupported 0 keeper "" "" "$script" "keeper 只在 macOS 和 Windows 上有安装方式（本机是 $(uname -s 2>/dev/null)）" "无人值守落地需要 keeper 时，在 macOS 或 Windows 上运行 ${REPO_ROOT}/install.sh --keeper" ;;
+  esac
+}
+
+keeper_segment
 
 if [ "$JSON_MODE" -eq 1 ]; then
   ROWS=$ROWS CHECK_MODE=$CHECK_MODE IS_WINDOWS=$IS_WINDOWS REPO_ROOT=$REPO_ROOT SKILLS_DIR=$SKILLS_DIR SETTINGS_JSON=$SETTINGS_JSON node <<'NODE'

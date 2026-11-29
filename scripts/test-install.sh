@@ -172,6 +172,92 @@ EOF
   chmod +x "$CASE_BIN/powershell.exe"
 }
 
+# fake_launchctl: the fake launchctl the macOS keeper cases put on PATH. It
+# records every call in launchctl.log, keeps the labels it was bootstrapped with
+# in `loaded` (bootout drops one) and answers `print <domain>/<label>` from that
+# file, the way launchctl tells a loaded job from an unloaded one. Nothing on
+# the real machine is touched.
+fake_launchctl() {
+  cat > "$CASE_BIN/launchctl" <<'EOF'
+#!/usr/bin/env bash
+# fake launchctl: bootstrap <domain> <plist> | bootout <domain>/<label> | print <domain>/<label>
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/launchctl.log"
+touch "$FAKE_STATE_DIR/loaded"
+case "${1:-}" in
+  bootstrap)
+    label=$(basename "${3:-}" .plist)
+    printf '%s\n' "$label" >> "$FAKE_STATE_DIR/loaded"
+    ;;
+  bootout)
+    label=${2:-}; label=${label##*/}
+    grep -Fxv -- "$label" "$FAKE_STATE_DIR/loaded" > "$FAKE_STATE_DIR/loaded.next" 2>/dev/null || true
+    mv "$FAKE_STATE_DIR/loaded.next" "$FAKE_STATE_DIR/loaded"
+    ;;
+  print)
+    label=${2:-}; label=${label##*/}
+    grep -Fxq -- "$label" "$FAKE_STATE_DIR/loaded" && exit 0
+    printf 'Could not find service "%s" in domain\n' "$label" >&2
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "$CASE_BIN/launchctl"
+}
+
+# fake_schtasks: the fake schtasks the Windows keeper cases put on PATH. /Create
+# stores the /TR value under <state>/tasks/<name>, /Delete removes it and
+# /Query answers from it (exit 1 when there is no such task, as schtasks does),
+# every call recorded in schtasks.log.
+fake_schtasks() {
+  cat > "$CASE_BIN/schtasks" <<'EOF'
+#!/usr/bin/env bash
+# fake schtasks: /Create /SC MINUTE /MO 10 /TN <name> /TR <command> /F | /Delete /TN <name> /F | /Query /TN <name> /XML
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/schtasks.log"
+action= name= tr=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    /Create|//Create) action=create ;;
+    /Delete|//Delete) action=delete ;;
+    /Query|//Query) action=query ;;
+    /TN|//TN) name=${2:-}; shift ;;
+    /TR|//TR) tr=${2:-}; shift ;;
+  esac
+  shift
+done
+[ -n "$name" ] || { printf 'fake schtasks: no /TN given\n' >&2; exit 1; }
+mkdir -p "$FAKE_STATE_DIR/tasks"
+file=$FAKE_STATE_DIR/tasks/$name
+case "$action" in
+  create)
+    printf '%s\n' "$tr" > "$file"
+    printf 'SUCCESS: The scheduled task "%s" has successfully been created.\n' "$name"
+    ;;
+  delete)
+    if [ -f "$file" ]; then
+      rm -f "$file"
+      printf 'SUCCESS: The scheduled task "%s" was successfully deleted.\n' "$name"
+    else
+      printf 'ERROR: The system cannot find the file specified.\n' >&2
+      exit 1
+    fi
+    ;;
+  query)
+    if [ -f "$file" ]; then cat "$file"; else
+      printf 'ERROR: The system cannot find the file specified.\n' >&2
+      exit 1
+    fi
+    ;;
+  *)
+    printf 'fake schtasks: unexpected arguments: %s\n' "$*" >&2
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "$CASE_BIN/schtasks"
+}
+
 # junctions: the `link<TAB>target` lines the fake cmd and powershell share.
 junctions() {
   [ -f "$CASE_DIR/junctions" ] && cat "$CASE_DIR/junctions"
@@ -223,6 +309,40 @@ expect_call_count() {
     record PASS "$3"
   else
     record FAIL "$3" "expected $1 calls with [$2], got $n: $(tr '\n' '|' < "$CASE_DIR/cmd.log" 2>/dev/null | head -c 400)"
+  fi
+}
+
+# expect_file_has <file> <text> <name>: the file exists and holds the text.
+expect_file_has() {
+  if grep -Fq -- "$2" "$1" 2>/dev/null; then
+    record PASS "$3"
+  else
+    record FAIL "$3" "missing [$2] in $1: $(head -c 400 "$1" 2>&1 | tr '\n' '|')"
+  fi
+}
+
+# scheduler_calls <tool>: how often the fake launchctl / schtasks was called.
+scheduler_calls() { # launchctl|schtasks
+  local log=$CASE_DIR/$1.log
+  if [ -f "$log" ]; then wc -l < "$log" | tr -d ' '; else printf '0'; fi
+}
+
+# scheduler_count <tool> <text>: how often <text> appears in the calls.
+scheduler_count() {
+  local n
+  n=$(grep -Fc -- "$2" "$CASE_DIR/$1.log" 2>/dev/null) || n=0
+  printf '%s' "$n"
+}
+
+# expect_scheduler_call <tool> <n> <text> <name>: <text> appears in the calls
+# exactly <n> times.
+expect_scheduler_call() { # tool n text name
+  local n
+  n=$(grep -Fc -- "$3" "$CASE_DIR/$1.log" 2>/dev/null) || n=0
+  if [ "$n" -eq "$2" ]; then
+    record PASS "$4"
+  else
+    record FAIL "$4" "expected $2 calls with [$3], got $n: $(tr '\n' '|' < "$CASE_DIR/$1.log" 2>/dev/null | head -c 400)"
   fi
 }
 
@@ -1603,6 +1723,149 @@ if cmp -s "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"; then
 else
   record FAIL "a foreign claude-glm is left alone" "$(cat "$CASE_BIN/claude-glm")"
 fi
+
+# 39. keeper (规格 #104 票 #111), macOS: ./install.sh --keeper leaves a per-user
+# launchd plist under ~/Library/LaunchAgents whose Label carries no author name
+# and whose command is this checkout's scripts/keeper.sh --once every 10
+# minutes; launchctl bootstraps it. A second run changes nothing and does not
+# call launchctl again (idempotent); --check only reports; --check on an absent
+# plist is FAIL; --keeper --uninstall boots it out, removes the plist and is
+# itself idempotent.
+new_case
+fake_uname Darwin
+fake_launchctl
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (macOS): the install exits 0"
+expect_json "keeper (macOS): one keeper row, created" 'out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
+expect_json "keeper (macOS): the row names the plist and the keeper script" 'out.checks.find(c => c.group === "keeper").link === process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" && out.checks.find(c => c.group === "keeper").target === "'"$ROOT"'/scripts/keeper.sh"'
+if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): the plist is written"; else record FAIL "keeper (macOS): the plist is written"; fi
+expect_file_has "$KEEPER_PLIST" "<string>$KEEPER_LABEL</string>" "keeper (macOS): the Label carries no author name"
+expect_file_has "$KEEPER_PLIST" '<key>StartInterval</key>' "keeper (macOS): the plist sets StartInterval"
+expect_file_has "$KEEPER_PLIST" '<integer>600</integer>' "keeper (macOS): the keeper runs every 10 minutes"
+expect_file_has "$KEEPER_PLIST" "<string>$ROOT/scripts/keeper.sh</string>" "keeper (macOS): the command points at this checkout's keeper"
+expect_file_has "$KEEPER_PLIST" '<string>--once</string>' "keeper (macOS): the command runs one round with --once"
+expect_file_has "$KEEPER_PLIST" '<key>RunAtLoad</key>' "keeper (macOS): the job runs at load"
+expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (macOS): launchctl bootstraps the plist"
+KEEPER_CALLS=$(scheduler_calls launchctl)
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (macOS): a second install exits 0"
+expect_json "keeper (macOS): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
+  record PASS "keeper (macOS): a second install calls launchctl not at all"
+else
+  record FAIL "keeper (macOS): a second install calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+run_install "$ROOT" --keeper --check --json
+expect_exit 0 "keeper (macOS): --check on an installed keeper exits 0"
+expect_json "keeper (macOS): --check reports the keeper as in place" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+rm -f "$KEEPER_PLIST"
+run_install "$ROOT" --keeper --check --json
+expect_exit 1 "keeper (macOS): --check with the plist removed exits 1"
+expect_json "keeper (macOS): --check reports the missing plist as FAIL" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): --check writes no plist"; else record PASS "keeper (macOS): --check writes no plist"; fi
+run_install "$ROOT" --keeper
+expect_exit 0 "keeper (macOS): the install puts the plist back"
+expect_out_has '[PASS] keeper 已安装' "keeper (macOS): the human output names the installed keeper"
+KEEPER_BOOTOUTS=$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (macOS): uninstall exits 0"
+expect_json "keeper (macOS): uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
+if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): uninstall removes the plist file"; else record PASS "keeper (macOS): uninstall removes the plist file"; fi
+if [ "$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")" -eq $((KEEPER_BOOTOUTS + 1)) ]; then
+  record PASS "keeper (macOS): uninstall boots the job out once more"
+else
+  record FAIL "keeper (macOS): uninstall boots the job out once more" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+KEEPER_CALLS=$(scheduler_calls launchctl)
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (macOS): a second uninstall exits 0"
+expect_json "keeper (macOS): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
+  record PASS "keeper (macOS): a second uninstall calls launchctl not at all"
+else
+  record FAIL "keeper (macOS): a second uninstall calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+
+# 40. keeper, Windows (a fake uname): a per-user scheduled task through
+# schtasks, every 10 minutes, running this checkout's keeper through Git Bash.
+# Install, idempotence and uninstall the same way.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (Windows): the install exits 0"
+expect_json "keeper (Windows): one keeper row, created" 'out.windows === true && out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true'
+expect_scheduler_call schtasks 1 "/Create /SC MINUTE /MO 10 /TN $KEEPER_LABEL" "keeper (Windows): schtasks creates a task every 10 minutes"
+expect_scheduler_call schtasks 1 '/F' "keeper (Windows): creation overwrites an existing task with /F"
+if [ -f "$KEEPER_TASK" ]; then record PASS "keeper (Windows): the task is recorded"; else record FAIL "keeper (Windows): the task is recorded"; fi
+expect_file_has "$KEEPER_TASK" "$ROOT/scripts/keeper.sh" "keeper (Windows): the task runs this checkout's keeper"
+expect_file_has "$KEEPER_TASK" '--once' "keeper (Windows): the task runs one round with --once"
+KEEPER_CREATES=$(scheduler_count schtasks '/Create')
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (Windows): a second install exits 0"
+expect_json "keeper (Windows): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
+  record PASS "keeper (Windows): a second install does not recreate the task"
+else
+  record FAIL "keeper (Windows): a second install does not recreate the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+run_install "$ROOT" --keeper --check --json
+expect_exit 0 "keeper (Windows): --check on an installed keeper exits 0"
+expect_json "keeper (Windows): --check reports the keeper as in place" 'out.checks.find(c => c.group === "keeper").status === "ok"'
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (Windows): uninstall exits 0"
+expect_json "keeper (Windows): uninstall removes the task" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true'
+expect_scheduler_call schtasks 1 "/Delete /TN $KEEPER_LABEL /F" "keeper (Windows): uninstall deletes the task with /F"
+if [ -f "$KEEPER_TASK" ]; then record FAIL "keeper (Windows): uninstall removes the task file"; else record PASS "keeper (Windows): uninstall removes the task file"; fi
+KEEPER_DELETES=$(scheduler_count schtasks '/Delete')
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (Windows): a second uninstall exits 0"
+expect_json "keeper (Windows): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count schtasks '/Delete')" = "$KEEPER_DELETES" ]; then
+  record PASS "keeper (Windows): a second uninstall deletes nothing"
+else
+  record FAIL "keeper (Windows): a second uninstall deletes nothing" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+
+# 41. Without --keeper nothing changes: no keeper row, no plist, no launchctl
+# call -- the install is the one it was before the ticket.
+new_case
+fake_uname Darwin
+fake_launchctl
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$ROOT" --json
+expect_exit 0 "without --keeper: the install exits 0"
+expect_json "without --keeper: no keeper row at all" '!out.checks.some(c => c.group === "keeper")'
+if [ -e "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" ]; then
+  record FAIL "without --keeper: no plist is written"
+else
+  record PASS "without --keeper: no plist is written"
+fi
+if [ "$(scheduler_calls launchctl)" -eq 0 ]; then
+  record PASS "without --keeper: launchctl is not called"
+else
+  record FAIL "without --keeper: launchctl is not called" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 300)"
+fi
+
+# 42. keeper on a platform the install cannot schedule (Linux): one WARN saying
+# so, exit 1, nothing written; and --uninstall without --keeper is a usage
+# error (64).
+new_case
+fake_uname Linux
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$ROOT" --keeper --json
+expect_exit 1 "keeper on Linux: the install exits 1"
+expect_json "keeper on Linux: one WARN row saying the platform has no schedule" 'out.checks.find(c => c.group === "keeper").level === "WARN" && out.checks.find(c => c.group === "keeper").changed === false && out.checks.find(c => c.group === "keeper").message.includes("macOS")'
+run_install "$ROOT" --uninstall
+expect_exit 64 "keeper: --uninstall without --keeper exits 64"
+expect_err_has 'usage' "keeper: --uninstall without --keeper prints a usage line"
 
 # MAINTAINING registers the test in its self-test list.
 if grep -Fq 'bash scripts/test-install.sh' "$MAINTAINING"; then
