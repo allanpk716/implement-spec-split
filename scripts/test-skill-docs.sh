@@ -178,6 +178,12 @@
 # command moves every route on the official claude profile to claude-glm on
 # glm-5.4, the other routes stay, and the way back is the existing
 # `use <stage>=<default>` per stage — never a new subcommand.
+# 票 #132 pins the one-off cleanup of a claim=interrupted worktree: the checklist
+# in docs/interrupted-worktree-cleanup.md and the find-next 总控 line that points
+# at it — the five section titles, the key sentences of steps 1, 2, 3, 7 and 8,
+# the no-bypass sentence, both rollback commands and the -fix / branch-only
+# scope, pinned whole so an edit cannot drop them silently. The 本机现状 note of
+# MAINTAINING 第 68 条 is left unpinned there by 拍板 i.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -194,6 +200,7 @@ BRIEF_ROOT_TEMPLATE=$ROOT/templates/brief-implement.md
 HOOKS=$ROOT/hooks/README.md
 GLOSSARY=$ROOT/GLOSSARY.md
 FIND_NEXT=$ROOT/find-next/SKILL.md
+CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
 # What a user or a session reads as current wording. MAINTAINING's numbered
@@ -202,7 +209,7 @@ DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
 USER_DOCS="README.md docs/setup.md docs/setup.en.md GLOSSARY.md docs/ai-agents.md hooks/README.md \
   find-next/SKILL.md grill-feature/SKILL.md grill-map/SKILL.md templates/brief-implement.md \
   templates/brief-investigate.md templates/brief-mock.md templates/global-claude-md.md \
-  templates/global-claude-md.en.md"
+  templates/global-claude-md.en.md docs/interrupted-worktree-cleanup.md"
 
 PASSED=0
 FAILED=0
@@ -234,7 +241,7 @@ count_at_least() { # text n name file -- a rule several places must each carry
   if [ "$n" -ge "$2" ]; then ok "$3"; else bad "$3" "expected at least $2 occurrences of [$1] in ${4#$ROOT/}, found $n"; fi
 }
 
-for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD"; do
+for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$CLEANUP_DOC" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD"; do
   [ -f "$file" ] || { bad "file exists" "$file"; summary; exit "$FAILED"; }
 done
 
@@ -1742,6 +1749,56 @@ has 'B. 有规格、未拆票 → /to-tickets（含开票全是散源票的规�
   'find-next report group B lists the source-only Specs under 有规格、未拆票' "$FIND_NEXT"
 has 'A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec.' \
   'GLOSSARY: a source-only Spec is kept out of 可以实现 and listed under 有规格、未拆票' "$GLOSSARY"
+
+# --- the one-off cleanup of a claim=interrupted worktree (票 #132; 规格 #131) ---
+
+# 规格 #131 (拍板 B) left the cleanup of a Spec whose `claim.sh status` still
+# reads interrupted as a procedure rather than code: `sweep-worktrees.sh` and
+# `claim.sh` keep their behaviour, so the exit is a one-page checklist a person
+# runs by hand. Those worktrees sit behind the claim keep line and never reach
+# the sweep; the keeper cannot clear them. The checklist is discoverable from
+# find-next's 总控 section (one line, next to the 用途 paragraph and outside
+# the numbered steps, since it is not part of the advance loop) and from
+# MAINTAINING 第 68 条's 本机现状 (a dated note -- not pinned here, by 拍板 i;
+# the only MAINTAINING reads in this script are 票 #111's keeper three).
+# Pinned whole: the five section
+# titles (证据格式 heads the seven-field table), the key sentences of steps 1,
+# 2, 3, 7 and 8, the no-bypass sentence, both rollback commands and the -fix /
+# branch-only scope, so that an edit cannot drop them silently. The 数量 is
+# deliberately not pinned as a number: the checklist says it is taken from the
+# dry run each time.
+has '按 `docs/interrupted-worktree-cleanup.md` 的一页清单手工做' \
+  'find-next 总控 points a claim=interrupted cleanup at the checklist' "$FIND_NEXT"
+has 'claim=interrupted' 'find-next 总控 line names the claim=interrupted trigger' "$FIND_NEXT"
+for section in '## 盘点来源|the checklist has the 盘点来源 section' \
+  '## 证据格式|the checklist has the 证据格式 section' \
+  '## 清理顺序|the checklist has the 清理顺序 section' \
+  '## 回滚|the checklist has the 回滚 section' \
+  '## -fix 与无工作区分支|the checklist has the -fix and branch-only section'; do
+  has "${section%%|*}" "${section#*|}" "$CLEANUP_DOC"
+done
+has '`result.truncated === true` → 输出被截断、覆盖范围不可信，保留并报告' \
+  'the checklist keeps everything when orca worktree ps is truncated' "$CLEANUP_DOC"
+has '有认领（claim.sh status #N：interrupted），不删' \
+  'the checklist takes its list from the dry run keep line of a claim=interrupted Spec' "$CLEANUP_DOC"
+has '本文不写死工作区数量，每次执行现取' 'the checklist says the count is taken each time, never written down' "$CLEANUP_DOC"
+has '**`status --porcelain` 全空**：工作区里没有未提交或未跟踪的更改' \
+  'the checklist gates step 1 on an empty status --porcelain' "$CLEANUP_DOC"
+has '`liveTerminalCount > 0` 或 `hasAttachedPty === true`' \
+  'the checklist carries the worktree-level liveness rule' "$CLEANUP_DOC"
+has '`run.json` 若写 `phase=parked`，不在范围、保留并报告' \
+  'the checklist keeps a parked Spec Run root out of scope in step 3' "$CLEANUP_DOC"
+has '一律 `git symbolic-ref refs/remotes/origin/HEAD`' \
+  'the checklist reads the default branch through origin/HEAD only' "$CLEANUP_DOC"
+has '不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 fetch' \
+  'the checklist forbids bypassing a check, -D, force and fetch' "$CLEANUP_DOC"
+has 'git branch <分支> <删除前 SHA>' 'the checklist gives the first rollback command' "$CLEANUP_DOC"
+has 'git worktree add <路径> <分支>' 'the checklist gives the second rollback command' "$CLEANUP_DOC"
+has '出现未列过的该规格号 interrupted keep 行，就意味着同一认领下另有工作区存活' \
+  'the checklist gives step 7 a sweep self-check that can fail' "$CLEANUP_DOC"
+has '在目标仓主检出里跑 `bash <skill>/scripts/claim.sh release <n>` 清掉记录文件' \
+  'the checklist offers the optional claim.sh release step' "$CLEANUP_DOC"
+has '无工作区、不在本次范围' 'the checklist leaves a branch-only spec-* out of scope explicitly' "$CLEANUP_DOC"
 
 # --- the No-subscription preset of grill-router's SKILL.md (票 #106) ---
 
