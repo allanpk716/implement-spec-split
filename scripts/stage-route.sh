@@ -72,9 +72,24 @@
 #                                                            has to be typed by the user)
 #   claude-glm / glm-5.4        implementation               docs/orca-smoke-2026-11-27.md 2.1
 #   claude-flash / glm-5.4      design                      docs/orca-smoke-2026-11-27.md 2.2
+#   claude-deepseek / deepseek-flash
+#                                implementation               docs/orca-smoke-2026-11-29.md
+#                                                            section 3 (the same hello.sh
+#                                                            through the claude-deepseek
+#                                                            launcher, headless, on
+#                                                            2026-11-29; design, review and
+#                                                            diagnosis are not smoke-tested
+#                                                            on it yet, so they are not listed)
 #   codex-glm / glm-5.4         research, implementation     codex worker's current default
 #   codex-glm / glm-5.3         research, implementation     codex worker's default before
 #                                                            2026-11-23
+#   codex-deepseek / deepseek-flash
+#                                research, implementation    docs/orca-smoke-2026-11-29.md
+#                                                            section 2 (a hello.sh written
+#                                                            and run on 2026-11-29; the
+#                                                            wrapper's own fake-codex
+#                                                            cases in scripts/selftest-codex.sh
+#                                                            V1 cover the provider choice)
 #   claude-flash / glm-5.3-flash orchestration               the locked default, nothing else
 # codex-glm / glm-5.3-flash is not listed (docs/codex-backend.md E17) and
 # neither is anything else without evidence.
@@ -82,20 +97,29 @@
 # Launcher profiles (GLOSSARY.md "Launcher profile"). The table names a profile,
 # never an Orca agent. `claude` is the bare official launcher; there is no
 # claude-official command.
-#   profile      launcher       model passed as        effort passed as    forms
-#   claude       claude         --model <model>         --effort <effort>   interactive, headless (-p)
-#   claude-glm   claude-glm     --model <model>[1m]     --effort <effort>   interactive, headless (-p)
-#   claude-flash claude-flash   --model <model>[1m]     --effort <effort>   interactive, headless (-p)
-#   codex-glm    codex          -m <model>              -c model_reasoning_effort=<effort>
-#                                                            interactive, headless (exec)
-# claude, claude-glm and claude-flash accept low, medium, high, xhigh and max;
-# codex-glm accepts low, medium, high and xhigh (codex has no max). The [1m]
-# suffix is the GLM launchers' own convention for their 1M-context models
-# (glm-5.4, glm-5.3-flash): Claude Code assumes 200k for a model it does not
-# recognise, so the suffix keeps the 1M window these launchers already give
-# their opus and sonnet tiers. codex-glm has no launcher of its own: it is codex
-# on the GLM provider, run headless through scripts/codex-worker.sh, which adds
-# the provider and worker-home settings around the two arguments above.
+#   profile          launcher        model passed as         effort passed as       forms
+#   claude           claude          --model <model>         --effort <effort>      interactive, headless (-p)
+#   claude-glm       claude-glm      --model <model>[1m]     --effort <effort>      interactive, headless (-p)
+#   claude-deepseek  claude-deepseek --model <model>         --effort <effort>      interactive, headless (-p)
+#   claude-flash     claude-flash    --model <model>[1m]     --effort <effort>      interactive, headless (-p)
+#   codex-glm        codex           -m <model>              -c model_reasoning_effort=<effort>
+#                                                             interactive, headless (exec)
+#   codex-deepseek   codex           -m <model>              -c model_reasoning_effort=<effort>
+#                                                        and -c model_provider=deepseek (the provider block in
+#                                                            ~/.codex/config.toml, copied into the worker home by
+#                                                            scripts/setup-worker-home.sh)    interactive, headless (exec)
+# claude, claude-glm, claude-deepseek and claude-flash accept low, medium, high,
+# xhigh and max; codex-glm and codex-deepseek accept low, medium, high and xhigh
+# (codex has no max). The [1m] suffix is the GLM launchers' own convention for
+# their 1M-context models (glm-5.4, glm-5.3-flash): Claude Code assumes 200k for a
+# model it does not recognise, so the suffix keeps the 1M window these launchers
+# already give their opus and sonnet tiers. codex-glm has no launcher of its own:
+# it is codex on the GLM provider, run headless through scripts/codex-worker.sh,
+# which adds the provider and worker-home settings around the two arguments above.
+# codex-deepseek is the same codex on the DeepSeek provider: scripts/codex-worker.sh
+# selects the provider from the route's profile and takes the key from
+# DEEPSEEK_API_KEY in the environment; the provider block itself lives in the
+# machine's config.toml, never in this repository.
 #
 # --launch prints the command that starts a stage's profile with its model and
 # effort, one argument per line: the launcher on the first line, then its
@@ -164,7 +188,7 @@ set -u
 
 STATE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}
 STAGES='orchestration design research implementation review diagnosis'
-PROFILES='claude claude-glm claude-flash codex-glm'
+PROFILES='claude claude-glm claude-deepseek claude-flash codex-glm codex-deepseek'
 LOCKED=orchestration
 
 # The default routes, one per line, in the syntax of `use`.
@@ -181,8 +205,10 @@ diagnosis=claude/opus/high'
 CATALOG='claude/opus design review diagnosis
 claude-glm/glm-5.4 design review diagnosis implementation
 claude-flash/glm-5.4 design
+claude-deepseek/deepseek-flash implementation
 codex-glm/glm-5.4 research implementation
 codex-glm/glm-5.3 research implementation
+codex-deepseek/deepseek-flash research implementation
 claude-flash/glm-5.3-flash orchestration'
 
 # Migration (see the header). The settings of each old switch file and the
@@ -269,7 +295,7 @@ is_verified() {
 # Prints the efforts a profile takes, space separated.
 profile_efforts() {
   case "$1" in
-    codex-glm) printf 'low medium high xhigh' ;;
+    codex-glm|codex-deepseek) printf 'low medium high xhigh' ;;
     *) printf 'low medium high xhigh max' ;;
   esac
 }
@@ -459,7 +485,7 @@ launch_command() {
   local stage=$1 form=$2 profile model effort
   eval "profile=\$E_${stage}_PROFILE; model=\$E_${stage}_MODEL; effort=\$E_${stage}_EFFORT"
   case "$profile" in
-    claude|claude-glm|claude-flash)
+    claude|claude-glm|claude-flash|claude-deepseek)
       if [ "$form" = headless ]; then
         printf '%s\n' "$profile" -p --model "$(model_arg "$profile" "$model")" --effort "$effort"
       else
@@ -471,6 +497,13 @@ launch_command() {
         printf '%s\n' codex exec -m "$model" -c "model_reasoning_effort=$effort"
       else
         printf '%s\n' codex -m "$model" -c "model_reasoning_effort=$effort"
+      fi
+      ;;
+    codex-deepseek)
+      if [ "$form" = headless ]; then
+        printf '%s\n' codex exec -m "$model" -c model_provider=deepseek -c "model_reasoning_effort=$effort"
+      else
+        printf '%s\n' codex -m "$model" -c model_provider=deepseek -c "model_reasoning_effort=$effort"
       fi
       ;;
   esac

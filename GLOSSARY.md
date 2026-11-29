@@ -71,7 +71,7 @@ The executor assigned to one Stage: a Launcher profile, a model and a reasoning 
 _Avoid_: model switch, model mapping
 
 **Launcher profile**:
-A named way to start an executor that this project maintains (for example the official Claude launcher, the GLM launcher, the flash launcher, codex on GLM): how it starts, how a model and reasoning effort are passed to it, and whether it has a headless form. Stage routes name Launcher profiles rather than Orca agents, because Orca cannot register custom launchers.
+A named way to start an executor that this project maintains (for example the official Claude launcher, the GLM launcher, the flash launcher, codex on GLM, codex on DeepSeek): how it starts, how a model and reasoning effort are passed to it, and whether it has a headless form. Stage routes name Launcher profiles rather than Orca agents, because Orca cannot register custom launchers. The profiles are `claude`, `claude-glm`, `claude-flash`, `claude-deepseek`, `codex-glm` and `codex-deepseek`. `claude-deepseek` is the `claude-deepseek` launcher on PATH, Claude Code on DeepSeek's Anthropic-compatible endpoint (the key from `DEEPSEEK_API_KEY`; its install step is in docs/setup.md); `codex-deepseek` is codex on the DeepSeek provider through `scripts/codex-worker.sh` (`[model_providers.deepseek]` in the worker home's config.toml, the key from `DEEPSEEK_API_KEY`). Neither changes a default: the six default routes stay on GLM and Opus (票 #102).
 _Avoid_: harness (when meaning the route entry), agent slot
 
 ## Work

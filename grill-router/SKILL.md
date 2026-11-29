@@ -13,10 +13,10 @@ disable-model-invocation: true
 1. 把用户写在命令后面的文字翻译成 `阶段=档案/模型/思考强度`：
    - 「迁移旧开关」「迁移」「把旧开关的设置拿过来」「migrate」：运行 `stage-route.sh migrate`（第 2 步的命令，把 `use …` 换成 `migrate`，不带别的参数）。它把两个旧开关的状态文件 `~/.claude/state/judgment-model`（旧 grill → 讨论，旧 review → 审查和诊断）和 `~/.claude/state/worker-model`（旧 worker → 调研起草和实现）里未到期的设置迁进路由表：思考强度取 `high`，到期时间照搬；迁不进的（模型不在已验证目录，例如 worker 的 glm-5.3-flash）保留旧文件；新表里已经设过且仍在生效的阶段不覆盖。脚本第一次运行（路由表文件还不存在时，跑的是哪条命令都算）会自己先这样迁移一次，之后只有 `migrate` 会迁。不要自己去读、改或删那两个旧文件，也不运行旧开关的脚本。
    - 阶段的说法：「编排」是 `orchestration`（锁定，不能设，用户要改就说明这一点）；「讨论」「设计讨论」「grill」是 `design`；「调研」「起草」「调研起草」「研究」是 `research`；「实现」「写代码」是 `implementation`；「审查」「审核」「review」是 `review`；「诊断」「排查失败」是 `diagnosis`。用户说「审查和诊断」就两个都写。
-   - 档案的说法：「官方」「opus 订阅」「claude」是 `claude`；「glm 启动器」「claude-glm」是 `claude-glm`；「flash 启动器」「claude-flash」是 `claude-flash`；「codex」「codex-glm」是 `codex-glm`。
-   - 模型的说法：`opus`；`glm-5.4`（「glm 5.4」「glm5.4」「用 glm 顶上」）；`glm-5.3`。`glm-5.3-flash` 只作编排的锁定默认，不给别的阶段设。用户只说模型没说档案：`opus` 配 `claude`，`glm-5.3` 配 `codex-glm`，`glm-5.4` 配该阶段当前的档案，当前档案的目录里没有它就配 `claude-glm`。
+   - 档案的说法：「官方」「opus 订阅」「claude」是 `claude`；「glm 启动器」「claude-glm」是 `claude-glm`；「flash 启动器」「claude-flash」是 `claude-flash`；「codex」「codex-glm」是 `codex-glm`；「deepseek」「codex-deepseek」是 `codex-deepseek`；「claude-deepseek」是 `claude-deepseek`。
+   - 模型的说法：`opus`；`glm-5.4`（「glm 5.4」「glm5.4」「用 glm 顶上」）；`glm-5.3`；`deepseek-flash`。`glm-5.3-flash` 只作编排的锁定默认，不给别的阶段设。用户只说模型没说档案：`opus` 配 `claude`，`glm-5.3` 配 `codex-glm`，`deepseek-flash` 配 `codex-deepseek`，`glm-5.4` 配该阶段当前的档案，当前档案的目录里没有它就配 `claude-glm`。
    - 思考强度的说法：`low`、`medium`、`high`、`xhigh`、`max`；「强度」「思考强度」「effort」都指它。用户没说强度：沿用该阶段当前的强度，新档案不接受时（codex 没有 `max`）用 `high`。
-   - 用户只说了档案没说模型：用那个档案最顺的模型——`claude` 配 `opus`，其余三个配 `glm-5.4`。
+   - 用户只说了档案没说模型：用那个档案最顺的模型——`claude` 配 `opus`，`codex-deepseek` 和 `claude-deepseek` 配 `deepseek-flash`，其余两个配 `glm-5.4`。
    - 时间（可选，对这次设的所有阶段生效）：「到 <某个时间>」或 `until <time>` 写成 `--until <ISO 8601 含时区>`，例如 `--until 2026-11-28T10:00:00+08:00`；「<多久>」或 `for <duration>` 写成 `--for <时长>`，例如 5 小时是 `5h`、半小时是 `30m`、两天是 `2d`、一天半是 `1d12h`。换算前先用 Bash 运行 `date '+%Y-%m-%d %H:%M:%S %z'` 看今天的日期和时区。用户说的时间定不下是哪一天，或者写不成这两种形式，就问一句再运行。
    - 「切回」「恢复默认」：把该阶段设回默认路由——六行状态里该行「切回用 /grill-router use」后面那串就是。
    - 认不出阶段、档案或模型：不运行脚本，告诉用户可以这么写：`/grill-router`、`/grill-router 审查用 glm 5.4`、`/grill-router 讨论用 claude-glm 的 glm-5.4，强度 medium`、`/grill-router 审查切到 glm-5.4 到 11-28 10:00`、`/grill-router 实现用 glm-5.3 持续 5 小时`。不要猜。

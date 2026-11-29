@@ -15,19 +15,22 @@
 # The model (-m) and the reasoning effort (model_reasoning_effort) come from the Stage
 # route table (GLOSSARY.md "Stage route", ADR 0004; scripts/stage-route.sh,
 # ~/.claude/state/stage-route): a dispatch with --read-only is the research stage, any
-# other the implementation stage. The wrapper always runs the codex-glm Launcher
-# profile whatever profile the route names, and takes from the route only its model
-# and effort; a route whose model or effort codex-glm does not take is a usage error
-# (exit 64) that names the route and its reset command (/grill-router). Priority: the
-# route when it is not the stage's default (its model or effort differs from the
-# default's), then an explicit --model / --thinking, then the default route. On every
-# fresh run one line on stderr (also appended to the run dir's stderr.log) names the
-# route; off the default it also names any overridden --model / --thinking, the expiry
-# and the reset command. status.json and resume.json record the route in effect, as
-# the table names it (profile, model, effort): the codex worker always runs through
-# codex-glm and takes only the route's model and effort, so profile is the table's
-# entry (claude-glm by default), not the launcher that ran. A Resume does not read the
-# table: it keeps what the first segment saved.
+# other the implementation stage. The wrapper runs the codex-glm Launcher profile for
+# every route but codex-deepseek, which runs codex on the DeepSeek provider
+# (`[model_providers.deepseek]` in the worker home's config.toml, the key read from
+# DEEPSEEK_API_KEY in the environment); it takes from the route its model and effort,
+# and from a codex-deepseek route its provider too. A route whose model or effort the
+# profile does not take is a usage error (exit 64) that names the route and its reset
+# command (/grill-router). Priority: the route when it is not the stage's default
+# (its model or effort differs from the default's), then an explicit
+# --model / --thinking, then the default route. On every fresh run one line on
+# stderr (also appended to the run dir's stderr.log) names the route; off the
+# default it also names any overridden --model / --thinking, the expiry and the
+# reset command. status.json and resume.json record the route in effect, as the
+# table names it (profile, model, effort): the codex worker runs through codex-glm
+# unless the table names codex-deepseek, so profile is the table's entry
+# (claude-glm by default), not the launcher that ran. A Resume does not read the
+# table: it keeps what the first segment saved, provider included.
 #
 # --time-limit is one segment's hard budget:
 # it spans every attempt and retry wait since the segment started, and each attempt gets
@@ -616,10 +619,11 @@ format_until() {
   ' "$1" 2>/dev/null || printf '@%s' "$1"
 }
 
-# What the codex-glm Launcher profile runs, mirroring its lines of the verified
-# catalog in stage-route.sh: the models listed for it and the efforts it takes (codex
-# has no max). Keep the two in step.
+# What the codex Launcher profiles run, mirroring their lines of the verified
+# catalog in stage-route.sh: the models listed for each and the efforts they take
+# (codex has no max). Keep the two in step.
 CODEX_PROFILE_MODELS='glm-5.4 glm-5.3'
+CODEX_DEEPSEEK_PROFILE_MODELS='deepseek-flash'
 CODEX_PROFILE_EFFORTS='low medium high xhigh'
 
 # Prints yes, no or unknown: is $1 listed in the worker home's model catalog, the file
@@ -683,7 +687,7 @@ route_read() {
 }
 
 resolve_stage_route() {
-  local hints default_route default_model default_effort label line notes= why= off_default=false
+  local hints default_route default_model default_effort label line notes= why= off_default=false route_profile route_profile_models
   if $READ_ONLY; then ROUTE_STAGE=research; label='调研起草（research）'
   else ROUTE_STAGE=implementation; label='实现（implementation）'; fi
   ROUTE_TABLE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}
@@ -708,16 +712,20 @@ resolve_stage_route() {
   route_read model /dev/null; default_model=$ROUTE_VALUE
   route_read effort /dev/null; default_effort=$ROUTE_VALUE
   default_route="$default_route/$default_model/$default_effort"
-  # codex-glm runs whatever profile the route names, so the model and the effort must
-  # be ones it takes.
-  case " $CODEX_PROFILE_MODELS " in
+  # The route's profile decides which models the wrapper may start codex on; the model
+  # and the effort must be ones that profile takes.
+  case "$ROUTE_PROFILE" in
+    codex-deepseek) route_profile=codex-deepseek; route_profile_models=$CODEX_DEEPSEEK_PROFILE_MODELS ;;
+    *) route_profile=codex-glm; route_profile_models=$CODEX_PROFILE_MODELS ;;
+  esac
+  case " $route_profile_models " in
     *" $ROUTE_MODEL "*) ;;
-    *) why="模型 $ROUTE_MODEL 不在 codex-glm 档案的已验证组合里（${CODEX_PROFILE_MODELS// /, }）" ;;
+    *) why="模型 $ROUTE_MODEL 不在 ${route_profile} 档案的已验证组合里（${route_profile_models// /, }）" ;;
   esac
   if [ -z "$why" ]; then
     case " $CODEX_PROFILE_EFFORTS " in
       *" $ROUTE_EFFORT "*) ;;
-      *) why="思考强度 $ROUTE_EFFORT 不是 codex-glm 接受的（${CODEX_PROFILE_EFFORTS// /, }）" ;;
+      *) why="思考强度 $ROUTE_EFFORT 不是 ${route_profile} 接受的（${CODEX_PROFILE_EFFORTS// /, }）" ;;
     esac
   fi
   [ -z "$why" ] ||
@@ -910,6 +918,22 @@ else
   emit_worker_home_warning
 fi
 
+# The provider the route's profile runs on: every route the wrapper runs through
+# codex-glm on the machine's `custom` provider, codex-deepseek on the `deepseek`
+# provider (its block lives in the worker home's config.toml; the key comes from
+# DEEPSEEK_API_KEY in the environment through env_key). A Resume keeps the profile the
+# first segment saved, so it keeps its provider too.
+PROVIDER=custom
+PROVIDER_TABLE=model_providers.custom
+case "$ROUTE_PROFILE" in
+  codex-deepseek)
+    PROVIDER=deepseek
+    PROVIDER_TABLE=model_providers.deepseek
+    [ -n "${DEEPSEEK_API_KEY:-}" ] ||
+      die "the route is ${ROUTE_PROFILE} / ${ROUTE_MODEL} / ${ROUTE_EFFORT} and needs DEEPSEEK_API_KEY in the environment (the deepseek provider reads it through env_key); not starting codex"
+    ;;
+esac
+
 # Publish liveness only after usage, Resume state and rollout validation have passed.
 # The optional second field identifies this process instance; Windows reuses pids.
 if [ -r /proc/$$/winpid ]; then
@@ -1035,17 +1059,18 @@ elif [ -n "$BASE_URL" ]; then
     console.log([loopback ? "target" : "skip", host, String(port)].join("\t"));
   ' "$BASE_URL") || die "CODEX_WORKER_BASE_URL is not a valid URL"
 else
-  PREFLIGHT_RESULT=$(CODEX_CONFIG="$(winpath "$WORKER_HOME/config.toml")" node -e '
+  PREFLIGHT_RESULT=$(CODEX_CONFIG="$(winpath "$WORKER_HOME/config.toml")" PROVIDER_NAME="$PROVIDER" node -e '
     const fs = require("fs");
     let text;
     try { text = fs.readFileSync(process.env.CODEX_CONFIG, "utf8"); }
     catch { console.log("skip\tno-base-url"); process.exit(0); }
     const lines = text.split(/\r?\n/);
+    const section = "[model_providers." + process.env.PROVIDER_NAME + "]";
     let inSection = false, value = null;
     for (const line of lines) {
       if (/^\s*\[/.test(line)) {
         if (inSection) break;
-        inSection = line.trim() === "[model_providers.custom]";
+        inSection = line.trim() === section;
       } else if (inSection) {
         const match = line.match(/^\s*base_url\s*=\s*(["'\''"])(.*?)\1\s*(?:#.*)?$/);
         if (match) value = match[2];
@@ -1053,7 +1078,7 @@ else
     }
     if (value === null) { console.log("skip\tno-base-url"); process.exit(0); }
     let url;
-    try { url = new URL(value); } catch { console.error("custom.base_url in config.toml is not a valid URL"); process.exit(1); }
+    try { url = new URL(value); } catch { console.error(process.env.PROVIDER_NAME + ".base_url in config.toml is not a valid URL"); process.exit(1); }
     const port = url.port || (url.protocol === "https:" ? 443 : 80);
     const host = url.hostname.replace(/^\[|\]$/g, "");
     const loopback = host === "localhost" || host === "::1" || host.startsWith("127.");
@@ -1086,14 +1111,19 @@ fi
 if $RESUME; then SEGMENTS=$((SEGMENTS + 1)); write_state; fi
 
 ARGS=(--json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
-      -m "$MODEL" -c model_provider=custom
+      -m "$MODEL" -c "model_provider=$PROVIDER"
       -c 'project_doc_fallback_filenames=["CLAUDE.md"]' --disable hooks
-      -c model_providers.custom.stream_idle_timeout_ms=120000
-      -c model_providers.custom.stream_max_retries=2
+      -c "$PROVIDER_TABLE.stream_idle_timeout_ms=120000"
+      -c "$PROVIDER_TABLE.stream_max_retries=2"
       -o "$(winpath "$RUN_DIR/result.md")" -C "$(winpath "$CWD")")
 [ -n "$THINKING" ] && ARGS+=(-c "model_reasoning_effort=$THINKING")
 for d in ${ADD_DIRS[@]+"${ADD_DIRS[@]}"}; do ARGS+=(--add-dir "$(winpath "$d")"); done
-if [ -n "$BASE_URL" ]; then ARGS+=(-c "model_providers.custom.base_url=\"$BASE_URL\""); fi
+if [ -n "$BASE_URL" ]; then ARGS+=(-c "$PROVIDER_TABLE.base_url=\"$BASE_URL\""); fi
+# The deepseek route's endpoint follows DEEPSEEK_BASE_URL (the provider block in
+# config.toml carries the same value); the CODEX_WORKER_BASE_URL test hook keeps priority.
+if [ "$PROVIDER" = deepseek ] && [ -z "$BASE_URL" ] && [ -n "${DEEPSEEK_BASE_URL:-}" ]; then
+  ARGS+=(-c "$PROVIDER_TABLE.base_url=\"$DEEPSEEK_BASE_URL\"")
+fi
 append_mcp_overrides
 
 START=$(date +%s); SEG_START=$START; SEG_ATTEMPT=0

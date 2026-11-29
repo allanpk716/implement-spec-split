@@ -37,12 +37,13 @@
 #
 # Interactive stages (implementation: implement, fix and merge roles). The
 # route's Launcher profile names the launcher and the form of --model and
-# --effort (claude, claude-glm and claude-flash; a codex-glm implementation
-# route is a usage error, since codex on GLM runs only headless through
-# scripts/codex-worker.sh). The implement role gets a child worktree of the
-# Spec worktree, spec-<n>-t<m> on its own branch off --base-branch (a child
-# does not inherit its parent's branch, so the base is always named), filed
-# under the ticket; fix and merge roles work in the Spec worktree itself on the
+# --effort (claude, claude-glm, claude-flash and claude-deepseek; a codex-glm or
+# codex-deepseek implementation route is a usage error, since codex runs only
+# headless through scripts/codex-worker.sh). The implement role gets a child
+# worktree of the Spec worktree, spec-<n>-t<m> on its own branch off
+# --base-branch (a child does not inherit its parent's branch, so the base is
+# always named), filed under the ticket; fix and merge roles work in the Spec
+# worktree itself on the
 # Integration branch, since that is where a fix or a merge resolution belongs
 # (the Spec worktree must have --base-branch checked out), and release leaves
 # that worktree alone. A terminal opens in that worktree running `<launcher>
@@ -615,9 +616,9 @@ cmd_dispatch() {
 check_interactive_launcher() {
   local launcher=${LAUNCH_ARGS[0]:-}
   case "$ROUTE_PROFILE" in
-    claude|claude-glm|claude-flash) ;;
+    claude|claude-glm|claude-flash|claude-deepseek) ;;
     *)
-      die 64 "the implementation route is $ROUTE_PROFILE / $ROUTE_MODEL / $ROUTE_EFFORT, and the profile '$ROUTE_PROFILE' cannot run an interactive worker: codex-glm runs headless through scripts/codex-worker.sh; route implementation to a claude profile with /grill-router"
+      die 64 "the implementation route is $ROUTE_PROFILE / $ROUTE_MODEL / $ROUTE_EFFORT, and the profile '$ROUTE_PROFILE' cannot run an interactive worker: codex profiles run headless through scripts/codex-worker.sh; route implementation to a claude profile with /grill-router"
       ;;
   esac
   command -v "$launcher" >/dev/null 2>&1 ||

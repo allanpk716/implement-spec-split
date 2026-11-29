@@ -367,7 +367,7 @@ BEFORE_STATE=$(cat "$STATE_FILE")
 run_router use implementation=claude/opus/high
 expect_exit 64 'claude/opus is not accepted for implementation'
 expect_stderr_has 'not in the verified catalog for implementation' 'the refusal names the stage'
-expect_stderr_has 'verified for implementation: claude-glm/glm-5.4, codex-glm/glm-5.4, codex-glm/glm-5.3' \
+expect_stderr_has 'verified for implementation: claude-glm/glm-5.4, claude-deepseek/deepseek-flash, codex-glm/glm-5.4, codex-glm/glm-5.3, codex-deepseek/deepseek-flash' \
   'the refusal lists what is verified for the stage, its default first'
 run_router use design=codex-glm/glm-5.4/high
 expect_exit 64 'codex-glm is not accepted for design'
@@ -375,7 +375,7 @@ expect_stderr_has 'verified for design: claude/opus, claude-glm/glm-5.4, claude-
   'the refusal lists what is verified for design'
 run_router use research=claude-glm/glm-5.4/high
 expect_exit 64 'claude-glm is not accepted for research'
-expect_stderr_has 'verified for research: codex-glm/glm-5.4, codex-glm/glm-5.3' \
+expect_stderr_has 'verified for research: codex-glm/glm-5.4, codex-glm/glm-5.3, codex-deepseek/deepseek-flash' \
   'the refusal lists what is verified for research'
 run_router use review=claude-flash/glm-5.4/high
 expect_exit 64 'claude-flash is not accepted for review'
@@ -405,6 +405,116 @@ run_router use implementation=claude-glm/glm-5.4/high
 expect_exit 0 'the baseline route is restored'
 expect_state "$BEFORE_STATE" 'the table is back to the baseline'
 
+# codex-deepseek (issue #102): in the catalog for research and implementation only,
+# taking the same four efforts as codex-glm, and --launch names its provider.
+run_router use research=codex-deepseek/deepseek-flash/low
+expect_exit 0 'codex-deepseek is accepted for research'
+expect_state 'design=claude-glm/glm-5.4/high
+research=codex-deepseek/deepseek-flash/low' 'a codex-deepseek research route is recorded'
+run_router --print research profile
+expect_stdout codex-deepseek 'the codex-deepseek route prints its profile'
+run_router --print research model
+expect_stdout deepseek-flash 'the codex-deepseek route prints its model'
+run_router --print research effort
+expect_stdout low 'the codex-deepseek route prints its effort'
+run_router
+expect_stdout_has '调研起草（research）：codex-deepseek / deepseek-flash / low，不会自动切回；切回用 /grill-router use research=codex-glm/glm-5.4/high' 'status shows the codex-deepseek route'
+run_router use implementation=codex-deepseek/deepseek-flash/xhigh
+expect_exit 0 'codex-deepseek is accepted for implementation'
+expect_state 'design=claude-glm/glm-5.4/high
+research=codex-deepseek/deepseek-flash/low
+implementation=codex-deepseek/deepseek-flash/xhigh' 'a codex-deepseek implementation route is recorded'
+run_router use research=codex-deepseek/deepseek-flash/medium implementation=codex-deepseek/deepseek-flash/high
+expect_exit 0 'one command sets both codex-deepseek stages'
+expect_state 'design=claude-glm/glm-5.4/high
+research=codex-deepseek/deepseek-flash/medium
+implementation=codex-deepseek/deepseek-flash/high' 'both codex-deepseek stages are recorded'
+# The stage the catalog does not list it for, a model it does not list, and an effort
+# it does not take are all refused, and the refusal names the catalog.
+run_router use design=codex-deepseek/deepseek-flash/high
+expect_exit 64 'codex-deepseek is not accepted for design'
+expect_stderr_has 'codex-deepseek/deepseek-flash is not in the verified catalog for design' 'the refusal names the pair and the stage'
+run_router use review=codex-deepseek/deepseek-flash/high
+expect_exit 64 'codex-deepseek is not accepted for review'
+run_router use research=codex-deepseek/deepseek-v4-pro/high
+expect_exit 64 'a model outside the catalog is refused on codex-deepseek'
+expect_stderr_has 'verified for research: codex-glm/glm-5.4, codex-glm/glm-5.3, codex-deepseek/deepseek-flash' 'the refusal lists the catalog for research'
+run_router use research=codex-glm/deepseek-flash/high
+expect_exit 64 'deepseek-flash is not accepted on codex-glm'
+expect_stderr_has 'codex-glm/deepseek-flash' 'the refusal repeats the pair asked for'
+run_router use research=codex-deepseek/deepseek-flash/max
+expect_exit 64 'codex-deepseek does not take max'
+expect_stderr_has "codex-deepseek does not accept effort 'max'" 'the refusal names the profile and the effort'
+expect_stderr_has 'accepts: low, medium, high, xhigh' 'the refusal lists the efforts codex-deepseek takes'
+# --launch names the deepseek provider as well as the model and effort.
+run_router use research=codex-deepseek/deepseek-flash/low
+run_router --launch research headless
+expect_exit 0 '--launch works for codex-deepseek'
+expect_stdout 'codex
+exec
+-m
+deepseek-flash
+-c
+model_provider=deepseek
+-c
+model_reasoning_effort=low' 'codex-deepseek starts codex exec on the deepseek provider'
+run_router --launch research interactive
+expect_exit 0 '--launch has an interactive form for codex-deepseek'
+expect_stdout 'codex
+-m
+deepseek-flash
+-c
+model_provider=deepseek
+-c
+model_reasoning_effort=low' 'codex-deepseek has an interactive form on the deepseek provider'
+run_router use research=codex-glm/glm-5.4/high
+run_router --launch research headless
+expect_stdout 'codex
+exec
+-m
+glm-5.4
+-c
+model_reasoning_effort=high' 'codex-glm still launches without a provider argument'
+
+# claude-deepseek (issue #102): in the catalog for implementation only, on the
+# claude-deepseek launcher; design, review and diagnosis are not smoke-tested on it yet.
+run_router use implementation=claude-deepseek/deepseek-flash/medium
+expect_exit 0 'claude-deepseek is accepted for implementation'
+expect_state 'design=claude-glm/glm-5.4/high
+implementation=claude-deepseek/deepseek-flash/medium' 'a claude-deepseek implementation route is recorded'
+run_router --print implementation profile
+expect_stdout claude-deepseek 'the claude-deepseek route prints its profile'
+run_router --print implementation model
+expect_stdout deepseek-flash 'the claude-deepseek route prints its model'
+run_router --launch implementation headless
+expect_stdout 'claude-deepseek
+-p
+--model
+deepseek-flash
+--effort
+medium' 'claude-deepseek starts headless with --model and --effort'
+run_router --launch implementation interactive
+expect_stdout 'claude-deepseek
+--model
+deepseek-flash
+--effort
+medium' 'claude-deepseek starts interactive with --model and --effort'
+run_router use design=claude-deepseek/deepseek-flash/high
+expect_exit 64 'claude-deepseek is not accepted for design'
+expect_stderr_has 'claude-deepseek/deepseek-flash is not in the verified catalog for design' 'the refusal names the pair and the stage'
+run_router use research=claude-deepseek/deepseek-flash/high
+expect_exit 64 'claude-deepseek is not accepted for research'
+run_router use review=claude-deepseek/deepseek-flash/high
+expect_exit 64 'claude-deepseek is not accepted for review'
+run_router use diagnosis=claude-deepseek/deepseek-flash/high
+expect_exit 64 'claude-deepseek is not accepted for diagnosis'
+run_router use implementation=claude-deepseek/deepseek-flash/max
+expect_exit 0 'claude-deepseek takes max'
+expect_state 'design=claude-glm/glm-5.4/high
+implementation=claude-deepseek/deepseek-flash/max' 'a claude-deepseek route with effort max is recorded'
+run_router use research=codex-glm/glm-5.4/high implementation=claude-glm/glm-5.4/high
+expect_state "$BEFORE_STATE" 'the DeepSeek cases leave the table as they found it'
+
 # One bad setting in a command refuses the whole command.
 run_router use design=claude/opus/high implementation=claude/opus/high
 expect_exit 64 'a command with one refused setting exits 64'
@@ -418,7 +528,7 @@ expect_stderr_has 'stages: orchestration, design, research, implementation, revi
   'an unknown stage lists the stages'
 run_router use design=gpt/x/high
 expect_exit 64 'an unknown profile is a usage error'
-expect_stderr_has 'profiles: claude, claude-glm, claude-flash, codex-glm' 'an unknown profile lists the profiles'
+expect_stderr_has 'profiles: claude, claude-glm, claude-deepseek, claude-flash, codex-glm, codex-deepseek' 'an unknown profile lists the profiles'
 run_router use design=claude-glm
 expect_exit 64 'a route without model and effort is a usage error'
 expect_stderr_has '<profile>/<model>/<effort>' 'a malformed route names the shape'
