@@ -44,6 +44,8 @@ for tool in node git mktemp; do
 done
 
 SKILL_DIR=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=lib-platform.sh
+. "$SKILL_DIR/scripts/lib-platform.sh"
 CLAUDE_DIR=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 CODEX_DIR=${CODEX_HOME:-$HOME/.codex}
 CONFIG_TOML=$CODEX_DIR/config.toml
@@ -129,10 +131,9 @@ else
   add basic FAIL "git 不可用" "git is unavailable" "安装 Git" "Install Git"
 fi
 
-UNAME_S=$(uname -s)
-case "$UNAME_S" in
-  MINGW*|MSYS*) add basic PASS "Git Bash" "Git Bash" ;;
-  Darwin) add basic PASS "macOS" "macOS" ;;
+case "$(platform_name)" in
+  windows) add basic PASS "Git Bash" "Git Bash" ;;
+  macos) add basic PASS "macOS" "macOS" ;;
   *) add basic WARN "未验证的平台，进程管理路径可能有问题" "Unverified platform; process-management paths may not work" "优先使用 Windows + Git Bash" "Prefer Windows with Git Bash" ;;
 esac
 
@@ -149,7 +150,7 @@ fi
 #   技能链缺 / 指错 / 悬空 / 是真实目录（install.sh --check 把前三类记 FAIL）
 #       → WARN，同「技能目录不在 …」；前三类提示统一「运行 install.sh（落地时会自动运行）」
 #   tighten 期望项未满足 → FAIL，同「未覆盖 Bash」，提示同上
-#   放宽项未执行、真实目录、Windows 手工步骤 → WARN，提示写明要手工做（install.sh 不替人改）
+#   放宽项未执行、真实目录、Windows 上没能自动建 junction 的手工步骤 → WARN，提示写明要手工做
 #   install.sh 自己出的错（技能清单 / 期望项清单坏、settings.json 不是 JSON）→ FAIL
 #   → 原话带上，提示去 install.sh --check 看详情
 # 全部就位记一条 PASS。退出码不是 0 / 1 或输出不是 JSON = 跑不起来：一条 WARN，stderr 原
@@ -178,6 +179,9 @@ const DETAILS_EN = 'Run bash install.sh --check in the skill directory for detai
 const readlink = link => { try { return fs.readlinkSync(link); } catch { return ''; } };
 const rows = [];
 for (const row of out.checks) {
+  // 票 #109: install.sh's launcher rows are judged by doctor's own launcher
+  // checks below, never translated here (an unknown status would become a FAIL).
+  if (row.group === 'launchers') continue;
   if (row.level === 'PASS') continue;
   const name = row.name || '', link = row.link || '', target = row.target || '';
   const where = readlink(link);
@@ -206,10 +210,13 @@ for (const row of out.checks) {
         en = `Skill ${name} is a real directory, not a link: ${link} (the main checkout is ${target})`;
         break;
       case 'manual':
+        // 票 #110: on Windows install.sh makes the junction by itself; this row
+        // means it could not (cmd missing, mklink failed) and hands over the one
+        // manual step it prints.
         hintZh = row.hint || '';
-        hintEn = `Do by hand what install.sh --check prints for ${name} (mklink /J in cmd.exe, or copy the directory)`;
-        zh = `技能 ${name} 未就位（Windows 不自动建链）：${link}`;
-        en = `Skill ${name} is not in place (Windows does not link automatically): ${link}`;
+        hintEn = `Do by hand what install.sh prints for ${name} (mklink /J in cmd.exe, or copy the directory)`;
+        zh = `技能 ${name} 未能自动建 junction，需手工处理：${link}`;
+        en = `Skill ${name} could not be made a junction automatically; it needs the manual step: ${link}`;
         break;
       default:
         level = 'FAIL';
@@ -257,6 +264,71 @@ else
   done < "$INSTALL_ROWS"
 fi
 
+# 启动器与密钥（规格 #104 票 #109）。The launchers are installed by install.sh
+# into ~/.local/bin (ISS_BIN_DIR overrides it) and claude-flash is what Orca's
+# OpenClaude slot should run; the key of claude-glm / claude-flash comes from
+# ZHIPU_API_KEY or the conventional file. doctor only looks and points at the
+# repair: install.sh's own launcher rows are skipped above, so this is the one
+# place they are judged. The DeepSeek key is optional and only an INFO row.
+LAUNCHER_NAMES="claude-glm claude-flash claude-deepseek"
+MISSING_LAUNCHERS=
+for name in $LAUNCHER_NAMES; do
+  command -v "$name" >/dev/null 2>&1 || MISSING_LAUNCHERS="${MISSING_LAUNCHERS:+${MISSING_LAUNCHERS}、}$name"
+done
+LAUNCHER_BIN=${ISS_BIN_DIR:-$HOME/.local/bin}
+if [ -z "$MISSING_LAUNCHERS" ]; then
+  add basic PASS "启动器都在 PATH 上（claude-glm / claude-flash / claude-deepseek）" "The launchers are on PATH (claude-glm / claude-flash / claude-deepseek)"
+else
+  add basic WARN "启动器不在 PATH 上：缺 ${MISSING_LAUNCHERS}" "Launchers are not on PATH: ${MISSING_LAUNCHERS} missing" "运行 install.sh（装到 ${LAUNCHER_BIN}）；目录不在 PATH 上时按它打印的方法加" "Run install.sh (it installs them into ${LAUNCHER_BIN}); add that directory to PATH the way it prints"
+fi
+
+OPENCLAUDE_BIN=$(command -v openclaude 2>/dev/null || true)
+if [ -z "$OPENCLAUDE_BIN" ]; then
+  add basic WARN "openclaude 不在 PATH 上" "openclaude is not on PATH" "运行 install.sh 生成指向 claude-flash 的垫片" "Run install.sh; it installs a shim pointing at claude-flash"
+elif grep -Fq 'installed by implement-spec-split' "$OPENCLAUDE_BIN" 2>/dev/null && grep -Fq 'claude-flash' "$OPENCLAUDE_BIN" 2>/dev/null; then
+  add basic PASS "openclaude 接到 claude-flash（${OPENCLAUDE_BIN}）" "openclaude points at claude-flash (${OPENCLAUDE_BIN})"
+else
+  add basic WARN "openclaude 没有接到 claude-flash：${OPENCLAUDE_BIN}（不是本仓库装的，未动）" "openclaude does not point at claude-flash: ${OPENCLAUDE_BIN} (not installed by this repository; left alone)" "Orca 设置 → Agents → OpenClaude 的命令覆盖填 claude-flash 的绝对路径（或者删掉旧的 openclaude，再运行 install.sh）" "Set Orca Settings → Agents → OpenClaude's command override to the absolute path of claude-flash (or remove the old openclaude and run install.sh)"
+fi
+
+KEY_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/implement-spec-split/keys
+if [ -n "${ZHIPU_API_KEY:-}" ]; then
+  add basic PASS "claude-glm / claude-flash 的密钥来自 ZHIPU_API_KEY" "The claude-glm / claude-flash key comes from ZHIPU_API_KEY"
+elif [ -r "$KEY_DIR/zhipu" ] && [ -s "$KEY_DIR/zhipu" ]; then
+  add basic PASS "claude-glm / claude-flash 的密钥来自 ${KEY_DIR}/zhipu" "The claude-glm / claude-flash key comes from ${KEY_DIR}/zhipu"
+else
+  add basic WARN "claude-glm / claude-flash 没有可用密钥：ZHIPU_API_KEY 未设，${KEY_DIR}/zhipu 也没有" "claude-glm / claude-flash has no key: ZHIPU_API_KEY is unset and ${KEY_DIR}/zhipu is missing" "export ZHIPU_API_KEY=<key>，或把 key 写进 ${KEY_DIR}/zhipu（文件 600，目录 700，放在仓库外）" "export ZHIPU_API_KEY=<key>, or write the key into ${KEY_DIR}/zhipu (file 600, directory 700, outside the repository)"
+fi
+if [ -z "${DEEPSEEK_API_KEY:-}" ] && ! { [ -r "$KEY_DIR/deepseek" ] && [ -s "$KEY_DIR/deepseek" ]; }; then
+  add basic INFO "claude-deepseek 没有配置密钥（可选档案；DEEPSEEK_API_KEY 或 ${KEY_DIR}/deepseek）" "claude-deepseek has no key (an optional profile; DEEPSEEK_API_KEY or ${KEY_DIR}/deepseek)" "只在用 DeepSeek 路由时需要：export DEEPSEEK_API_KEY=<key>，或写进 ${KEY_DIR}/deepseek" "Needed only for a DeepSeek route: export DEEPSEEK_API_KEY=<key>, or write it into ${KEY_DIR}/deepseek"
+fi
+
+# keeper（规格 #104 票 #111）：无人值守落地用它定时拉起 Run，选装。doctor 只查
+# 有没有装：macOS 是本用户的 launchd plist（$HOME/Library/LaunchAgents/<label>.plist，
+# install.sh --keeper 写的那个），Windows 是 schtasks 里的同名计划任务。查不到只报
+# WARN 并给出安装命令，不报 FAIL——没装 keeper 不影响手动跑；别的平台 install.sh
+# 没有安装方式，记 INFO。
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+case "$(platform_name)" in
+  macos)
+    if [ -f "$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist" ]; then
+      add basic PASS "keeper 定时任务已安装（launchd：${KEEPER_LABEL}）" "keeper's scheduled task is installed (launchd: $KEEPER_LABEL)"
+    else
+      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+    fi
+    ;;
+  windows)
+    if MSYS2_ARG_CONV_EXCL='*' schtasks /Query /TN "$KEEPER_LABEL" >/dev/null 2>&1; then
+      add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
+    else
+      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+    fi
+    ;;
+  *)
+    add basic INFO "keeper 只在 macOS 和 Windows 上有安装方式，本机不检查" "keeper can only be installed on macOS and Windows; not checked here"
+    ;;
+esac
+
 # 阶段 1
 PLUGIN_FILE=$CLAUDE_DIR/plugins/installed_plugins.json
 if PLUGIN_FILE=$PLUGIN_FILE node -e 'const f=process.env.PLUGIN_FILE;try{const p=JSON.parse(require("fs").readFileSync(f,"utf8")).plugins;process.exit(Object.keys(p||{}).some(k=>k.startsWith("mattpocock-skills@"))?0:1)}catch{process.exit(1)}'; then
@@ -301,6 +373,38 @@ TEMPLATE_VERSION=$(sed -n 's/.*opus-codex-division: v\([0-9][0-9]*\).*/\1/p' "$S
 if [ -f "$GLOBAL_CLAUDE_MD" ]; then
   INSTALLED_VERSION=$(sed -n 's/.*opus-codex-division: v\([0-9][0-9]*\).*/\1/p' "$GLOBAL_CLAUDE_MD" | tail -n 1)
   [ -n "$INSTALLED_VERSION" ] && RULE_INSTALLED=1
+fi
+# The No-subscription preset (规格 #104 票 #106; stage-route.sh preset
+# no-claude-subscription). The table is read here, raw: stage-route.sh --print
+# would migrate and write, and doctor is read-only. The preset is on when
+# design, review and diagnosis all resolve to claude-glm / glm-5.4; an expired
+# line does not count, exactly as the router reads it, and a table that does
+# not parse counts as no preset. Then no route runs the official claude
+# profile, so a global CLAUDE.md without the official division marker (or with
+# a GLM one such as train3060's `glm-agent-division: v2`) is not
+# half-configured.
+STAGE_ROUTE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}
+NO_SUBSCRIPTION_PRESET=0
+if [ -f "$STAGE_ROUTE_FILE" ] && [ -r "$STAGE_ROUTE_FILE" ]; then
+  if ROUTE_FILE=$STAGE_ROUTE_FILE node -e '
+    const fs = require("fs");
+    const now = Math.floor(Date.now() / 1000);
+    const stages = ["design", "review", "diagnosis"];
+    const routes = {};
+    for (const raw of fs.readFileSync(process.env.ROUTE_FILE, "utf8").split(/\r?\n/)) {
+      const line = raw.replace(/\s+/g, "");
+      if (!line) continue;
+      const match = line.match(/^([a-z]+)=([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/([a-z]+)(?:@(\d+))?$/);
+      if (!match) process.exit(1);
+      const [, stage, profile, model, , until] = match;
+      if (!stages.includes(stage)) continue;
+      if (until && Number(until) <= now) delete routes[stage];
+      else routes[stage] = `${profile}/${model}`;
+    }
+    process.exit(stages.every(stage => routes[stage] === "claude-glm/glm-5.4") ? 0 : 1);
+  '; then
+    NO_SUBSCRIPTION_PRESET=1
+  fi
 fi
 if [ "$HOOK_REGISTERED" -eq 1 ] || [ "$RULE_INSTALLED" -eq 1 ]; then STAGE3_CONFIGURED=1; else STAGE3_CONFIGURED=0; fi
 
@@ -446,7 +550,7 @@ else
 
   if [ "$HOOK_REGISTERED" -eq 0 ]; then
     add stage3 FAIL "阶段 3 只配置了一半：缺少 delegate-guard hook" "Stage 3 is half-configured: the delegate-guard hook is missing" "按 docs/setup.md 阶段 3 注册 hook" "Register the hook as described in docs/setup.md stage 3"
-  elif [ "$RULE_INSTALLED" -eq 0 ]; then
+  elif [ "$RULE_INSTALLED" -eq 0 ] && [ "$NO_SUBSCRIPTION_PRESET" -ne 1 ]; then
     add stage3 FAIL "阶段 3 只配置了一半：缺少全局 CLAUDE.md 分工标记" "Stage 3 is half-configured: the global CLAUDE.md division marker is missing" "按 docs/setup.md 阶段 3 同步模板" "Sync the template as described in docs/setup.md stage 3"
   fi
 

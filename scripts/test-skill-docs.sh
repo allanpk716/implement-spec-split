@@ -174,6 +174,10 @@
 # as the backstop, find-next's report puts the Spec in group B, and GLOSSARY's
 # Loose source ticket says where it waits. Pinned whole, one `has` each (the
 # review's Spec (a)1, the fifth consumer place of the issue).
+# 票 #106 pins the No-subscription preset in grill-router's SKILL.md: one
+# command moves every route on the official claude profile to claude-glm on
+# glm-5.4, the other routes stay, and the way back is the existing
+# `use <stage>=<default>` per stage — never a new subcommand.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1056,7 +1060,8 @@ done
 # without Bash gives the manual fix (test-doctor.sh pins the hint naming
 # hooks/README.md and docs/setup.md); the foundation group's install-state row
 # is the one that says to run install.sh, and whatever install.sh leaves to a
-# person (a real directory, the Windows link step, a loosening) says so.
+# person (a real directory, a Windows junction it could not make, a loosening)
+# says so.
 without 'matcher 缺 `Bash` 时在阶段 3 报 FAIL，提示运行 `install.sh`' \
   'hooks README no longer says the stage-3 FAIL hints at install.sh' "$HOOKS"
 has '阶段 3 自己那条给手工改法' 'hooks README: the stage-3 FAIL gives the manual fix' "$HOOKS"
@@ -1070,6 +1075,19 @@ without 'every hint says to run install.sh' \
   'docs/setup.en.md no longer says every hint says to run install.sh' "$ROOT/docs/setup.en.md"
 has "Stage 3's own checks (a matcher without \`Bash\`, for example) fail with the manual fix" \
   'docs/setup.en.md: stage 3 FAILs give the manual fix' "$ROOT/docs/setup.en.md"
+
+# 票 #110: on Windows install.sh makes the directory junction itself; the user
+# docs no longer say Windows is left to a hand-run mklink.
+has 'Windows（Git Bash）上技能落点是目录联接（junction）不是软链，安装时同样自动就位' \
+  'docs/setup.md: install makes the Windows junctions' "$ROOT/docs/setup.md"
+has 'On Windows (Git Bash) the skill is a directory junction instead of a symlink' \
+  'docs/setup.en.md: install makes the Windows junctions' "$ROOT/docs/setup.en.md"
+has 'a directory junction instead of a symlink' \
+  'README: install makes the Windows junctions' "$ROOT/README.md"
+without 'On Windows (Git Bash) nothing is linked' \
+  'README no longer says Windows is not linked' "$ROOT/README.md"
+without 'Windows（Git Bash）上不建链不删链' \
+  'docs/setup.md no longer says Windows is not linked' "$ROOT/docs/setup.md"
 has "never for a Spec on another repository, whatever \`install.sh\` its root may hold" \
   "GLOSSARY: the Unattended landing entry keeps the install to this skill's own repository" "$GLOSSARY"
 
@@ -1724,6 +1742,70 @@ has 'B. 有规格、未拆票 → /to-tickets（含开票全是散源票的规�
   'find-next report group B lists the source-only Specs under 有规格、未拆票' "$FIND_NEXT"
 has 'A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec.' \
   'GLOSSARY: a source-only Spec is kept out of 可以实现 and listed under 有规格、未拆票' "$GLOSSARY"
+
+# --- the No-subscription preset of grill-router's SKILL.md (票 #106) ---
+
+# grill-router's SKILL.md tells the user what the preset does and how to undo
+# it with the existing reset (each stage back to its default), never a new
+# subcommand; the step 2 command line names the preset command next to use and
+# migrate. Pinned whole, so a later edit cannot quietly drop the reset.
+GRILL_ROUTER=$ROOT/grill-router/SKILL.md
+has '「没有 Claude 订阅」「无订阅预设」「no-claude-subscription」：运行 `stage-route.sh preset no-claude-subscription`。它把档案为 `claude` 的路由（讨论、审查、诊断的默认，以及表里其它的 `claude` 行）一律改成 `claude-glm/glm-5.4/high`，其他路由不动，仍受已验证目录约束；没有 Claude 订阅的机器用它，讨论、审查、诊断不会去调 Opus。' \
+  'grill-router: the skill says what the No-subscription preset does' "$GRILL_ROUTER"
+has '还原就是对讨论、审查、诊断逐个设回各阶段默认：`use design=claude/opus/high`、`use review=claude/opus/high`、`use diagnosis=claude/opus/high`，其它自定义路由不动。' \
+  'grill-router: the skill gives the reset as use to each default' "$GRILL_ROUTER"
+has '没有 Claude 订阅时换成 `preset no-claude-subscription`，它不带阶段，也不带 `--until`/`--for`。' \
+  'grill-router: step 2 names the preset command next to use and migrate' "$GRILL_ROUTER"
+has 'No-subscription preset 也这样还原：对讨论、审查、诊断各设一次默认。' \
+  'grill-router: the 切回 rule covers the preset' "$GRILL_ROUTER"
+
+# --- the launchers come from this repository (规格 #104 票 #109, ADR 0005) ---
+
+# The two setup guides used to send the reader to the author's private launchers
+# (`~/ops/services/claude-flash`, /opt/homebrew/bin/openclaude, a zsh script to
+# copy, "Stage 4 targets mini6 only"). The repository now ships them, install.sh
+# installs them, and the key comes from an environment variable or the
+# conventional key file. Pinned whole where a later edit could quietly bring the
+# private paths back; the README Requirements and Install sections name the same
+# launchers.
+without '本阶段只适配 mini6' 'docs/setup.md: Stage 4 no longer targets mini6 only' "$ROOT/docs/setup.md"
+without 'This stage targets mini6 (macOS) only' 'docs/setup.en.md: Stage 4 no longer targets mini6 only' "$ROOT/docs/setup.en.md"
+without '#!/bin/zsh' 'docs/setup.md: the DeepSeek launcher is no longer a zsh script to copy' "$ROOT/docs/setup.md"
+without '#!/bin/zsh' 'docs/setup.en.md: the DeepSeek launcher is no longer a zsh script to copy' "$ROOT/docs/setup.en.md"
+without '~/ops/services/claude-flash' "docs/setup.md no longer names the author's private launcher directory" "$ROOT/docs/setup.md"
+without '~/ops/services/claude-flash' "docs/setup.en.md no longer names the author's private launcher directory" "$ROOT/docs/setup.en.md"
+without '/opt/homebrew/bin/openclaude' "docs/setup.md no longer names the author's openclaude symlink" "$ROOT/docs/setup.md"
+without '/opt/homebrew/bin/openclaude' "docs/setup.en.md no longer names the author's openclaude symlink" "$ROOT/docs/setup.en.md"
+without '~/ops/state/claude-glm/apikey' 'docs/setup.md: the key file is the repository-wide convention' "$ROOT/docs/setup.md"
+without '~/ops/state/claude-glm/apikey' 'docs/setup.en.md: the key file is the repository-wide convention' "$ROOT/docs/setup.en.md"
+has '启动器由仓库提供，`./install.sh` 把它们装到 PATH（ADR 0005）' 'docs/setup.md: Stage 4 says the repository provides the launchers' "$ROOT/docs/setup.md"
+has 'The launchers are provided by the repository and `./install.sh` puts them on PATH (ADR 0005)' 'docs/setup.en.md: Stage 4 says the repository provides the launchers' "$ROOT/docs/setup.en.md"
+has 'implement-spec-split/keys/zhipu' 'docs/setup.md: the key file is the conventional one' "$ROOT/docs/setup.md"
+has 'implement-spec-split/keys/zhipu' 'docs/setup.en.md: the key file is the conventional one' "$ROOT/docs/setup.en.md"
+has '`openclaude` 垫片已经指向 `claude-flash`' 'docs/setup.md: install installs the openclaude shim' "$ROOT/docs/setup.md"
+has 'the `openclaude` shim install.sh made already points at `claude-flash`' 'docs/setup.en.md: install installs the openclaude shim' "$ROOT/docs/setup.en.md"
+has '`claude-deepseek` 启动器由仓库提供' 'docs/setup.md: the DeepSeek launcher comes from the repository' "$ROOT/docs/setup.md"
+has 'The `claude-deepseek` launcher is provided by the repository' 'docs/setup.en.md: the DeepSeek launcher comes from the repository' "$ROOT/docs/setup.en.md"
+has 'Launcher scripts.' 'README: install also installs the launchers' "$ROOT/README.md"
+has 'on PATH the launchers this repository installs' 'README: the Requirements name the three launchers' "$ROOT/README.md"
+
+# --- keeper comes from this repository (规格 #104 票 #111) ---
+
+# The keeper's schedule used to be the author's launchd service in
+# ~/ops/services/spec-keeper and its state lived under ~/ops. The repository
+# installs it now, opt-in (`./install.sh --keeper`), and its state and log moved
+# to ~/.local/state/implement-spec-split. Pinned where a later edit could bring
+# the private paths back.
+without '~/ops/services/spec-keeper' "SKILL.md no longer names the author's keeper service directory" "$SKILL"
+has './install.sh --keeper' 'SKILL.md: install.sh --keeper installs the keeper' "$SKILL"
+has '~/.local/state/implement-spec-split/' 'SKILL.md: the keeper state directory is the repository one' "$SKILL"
+without '~/ops/services/spec-keeper' "MAINTAINING no longer names the author's keeper service directory" "$ROOT/MAINTAINING.md"
+without '~/ops/state/spec-keeper' "MAINTAINING: the keeper pause flag left ~/ops" "$ROOT/MAINTAINING.md"
+has './install.sh --keeper' 'MAINTAINING: the keeper is installed by install.sh --keeper' "$ROOT/MAINTAINING.md"
+has './install.sh --keeper' 'docs/setup.md: the keeper is installed by install.sh --keeper' "$ROOT/docs/setup.md"
+has '~/.local/state/implement-spec-split/' 'docs/setup.md: the keeper state directory is the repository one' "$ROOT/docs/setup.md"
+has './install.sh --keeper' 'docs/setup.en.md: the keeper is installed by install.sh --keeper' "$ROOT/docs/setup.en.md"
+has '~/.local/state/implement-spec-split/' 'docs/setup.en.md: the keeper state directory is the repository one' "$ROOT/docs/setup.en.md"
 
 summary
 exit "$FAILED"

@@ -150,6 +150,84 @@ function assertAllow(result) {
   assert.strictEqual(result.stdout, '');
 }
 
+// ---- platform fixtures (票 #108) ----
+//
+// A directory on PATH whose `uname -s` names a platform and whose `ps`
+// behaves the way that platform's ps does. Git Bash's ps has no -o/--format;
+// its default output is PID PPID PGID WINPID TTY UID STIME COMMAND. The fake
+// reports the hook's own pid as the parent of the fixture's claude, so the
+// parent chain is the same on every machine the tests run on.
+function platformBin(name, { unameValue, psBody, table }) {
+  const dir = path.join(TEST_ROOT, name);
+  fs.mkdirSync(dir, { recursive: true });
+  const unamePath = path.join(dir, 'uname');
+  fs.writeFileSync(
+    unamePath,
+    '#!/usr/bin/env bash\n' +
+      `if [ "\${1:-}" = "-s" ]; then printf '%s\\n' '${unameValue}'; exit 0; fi\n` +
+      'exec /bin/uname "$@"\n'
+  );
+  fs.chmodSync(unamePath, 0o755);
+  const psPath = path.join(dir, 'ps');
+  fs.writeFileSync(psPath, psBody);
+  fs.chmodSync(psPath, 0o755);
+  let tablePath;
+  if (table !== undefined) {
+    tablePath = path.join(dir, 'ps-table');
+    fs.writeFileSync(tablePath, table + '\n');
+  }
+  return { dir, tablePath, pathValue: `${dir}${path.delimiter}${process.env.PATH}` };
+}
+
+const MSYS_PS_BODY = `#!/usr/bin/env bash
+# Git Bash's ps: -o and -A are unknown options, the default output is
+# PID PPID PGID WINPID TTY UID STIME COMMAND. The first row is the hook's own
+# pid (this script's parent), the rest come from the fixture's table.
+case "\${1:-}" in
+  -o|-A|--*) echo "ps: unknown option" >&2; exit 1 ;;
+esac
+printf '%s\\n' '  PID  PPID  PGID  WINPID   TTY  UID    STIME COMMAND'
+printf '  %s  %s  0  4242  pty  100  00:00:00  node\\n' "$PPID" "$MSYS_CLAUDE_PID"
+cat "$MSYS_PS_TABLE"
+`;
+
+// The MSYS table: claude's COMMAND carries a path with a space, as a real
+// Git Bash ps shows it.
+const MSYS_TABLE = [
+  '  900101  900100  0  4243  pty  100  00:00:00  /c/Program Files/claude/claude',
+  '  900100  1  0  4244  pty  100  00:00:00  bash',
+].join('\n');
+
+const FAILING_PS_BODY = `#!/usr/bin/env bash
+echo "ps: unknown option" >&2
+exit 1
+`;
+
+const EMPTY_PS_BODY = `#!/usr/bin/env bash
+case "\${1:-}" in
+  -o|-A|--*) exit 1 ;;
+esac
+exit 0
+`;
+
+function msysEnv(bin, extra = {}) {
+  return {
+    PATH: bin.pathValue,
+    MSYS_CLAUDE_PID: '900101',
+    MSYS_PS_TABLE: bin.tablePath,
+    ...extra,
+  };
+}
+
+function writeClaudeOwner(work) {
+  writeOwner(work, {
+    pid: 900101,
+    pid_start: '',
+    cwd: work,
+    acquired_at: '2026-11-25T00:00:00+0800',
+  });
+}
+
 function testCase(name, run) {
   try {
     run();
@@ -577,6 +655,142 @@ testCase('pushing a matching refspec denies', () => {
       runHook(hookPayload('git push origin :', transcriptPath, work), {
         LAND_PUSH_GUARD_OWNER_PID: OWNER_PID,
       })
+    );
+  });
+});
+
+// ---- Windows (Git Bash) process tree (票 #108) ----
+
+testCase('MSYS ps: a lock owned by the resolved claude ancestor allows', () => {
+  withRepo(({ work, root }) => {
+    const bin = platformBin('msys-ps-allow', {
+      unameValue: 'MINGW64_NT-10.0-19045',
+      psBody: MSYS_PS_BODY,
+      table: MSYS_TABLE,
+    });
+    const transcriptPath = writeTranscript(root, [commandLine('19')]);
+    writeClaudeOwner(work);
+    assertAllow(
+      runHook(
+        hookPayload('git push origin HEAD:main', transcriptPath, work),
+        msysEnv(bin)
+      )
+    );
+  });
+});
+
+testCase('MSYS ps: a lock owned by an ancestor above claude denies', () => {
+  withRepo(({ work, root }) => {
+    const bin = platformBin('msys-ps-deny', {
+      unameValue: 'MINGW64_NT-10.0-19045',
+      psBody: MSYS_PS_BODY,
+      table: MSYS_TABLE,
+    });
+    const transcriptPath = writeTranscript(root, [commandLine('19')]);
+    writeOwner(work, {
+      pid: 900100,
+      pid_start: '',
+      cwd: work,
+      acquired_at: '2026-11-25T00:00:00+0800',
+    });
+    parseDeny(
+      runHook(
+        hookPayload('git push origin HEAD:main', transcriptPath, work),
+        msysEnv(bin)
+      )
+    );
+  });
+});
+
+testCase('MSYS ps: no lock at all denies', () => {
+  withRepo(({ work, root }) => {
+    const bin = platformBin('msys-ps-nolock', {
+      unameValue: 'MSYS_NT-10.0-19045',
+      psBody: MSYS_PS_BODY,
+      table: MSYS_TABLE,
+    });
+    const transcriptPath = writeTranscript(root, [commandLine('19')]);
+    parseDeny(
+      runHook(
+        hookPayload('git push origin HEAD:main', transcriptPath, work),
+        msysEnv(bin)
+      )
+    );
+  });
+});
+
+testCase('MSYS ps: a push that is not to the default branch still allows', () => {
+  withRepo(({ work, root }) => {
+    const bin = platformBin('msys-ps-branch', {
+      unameValue: 'MINGW64_NT-10.0-19045',
+      psBody: MSYS_PS_BODY,
+      table: MSYS_TABLE,
+    });
+    const transcriptPath = writeTranscript(root, [commandLine('19')]);
+    assertAllow(
+      runHook(
+        hookPayload('git push origin spec-7', transcriptPath, work),
+        msysEnv(bin)
+      )
+    );
+  });
+});
+
+testCase('an unreadable process tree denies on Windows and elsewhere alike', () => {
+  withRepo(({ work, root }) => {
+    const transcriptPath = writeTranscript(root, [commandLine('19')]);
+    const windowsBin = platformBin('tree-fail-windows', {
+      unameValue: 'MINGW64_NT-10.0-19045',
+      psBody: FAILING_PS_BODY,
+    });
+    const posixBin = platformBin('tree-fail-posix', {
+      unameValue: 'Darwin',
+      psBody: FAILING_PS_BODY,
+    });
+    const windowsReason = parseDeny(
+      runHook(
+        hookPayload('git push origin HEAD:main', transcriptPath, work),
+        { PATH: windowsBin.pathValue }
+      )
+    );
+    const posixReason = parseDeny(
+      runHook(
+        hookPayload('git push origin HEAD:main', transcriptPath, work),
+        { PATH: posixBin.pathValue }
+      )
+    );
+    assert.strictEqual(windowsReason, posixReason);
+  });
+});
+
+testCase('MSYS ps: an empty ps output is a failure, not an allow', () => {
+  withRepo(({ work, root }) => {
+    const bin = platformBin('tree-empty-windows', {
+      unameValue: 'MINGW64_NT-10.0-19045',
+      psBody: EMPTY_PS_BODY,
+    });
+    const transcriptPath = writeTranscript(root, [commandLine('19')]);
+    parseDeny(
+      runHook(
+        hookPayload('git push origin HEAD:main', transcriptPath, work),
+        { PATH: bin.pathValue }
+      )
+    );
+  });
+});
+
+testCase('ps without -o denies on a POSIX platform too', () => {
+  withRepo(({ work, root }) => {
+    const bin = platformBin('tree-empty-posix', {
+      unameValue: 'Darwin',
+      psBody: EMPTY_PS_BODY,
+    });
+    const transcriptPath = writeTranscript(root, [commandLine('19')]);
+    parseDeny(
+      runHook(
+        hookPayload('git push origin HEAD:main', transcriptPath, work),
+        { PATH: bin.pathValue }
+      )
     );
   });
 });

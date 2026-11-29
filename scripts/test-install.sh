@@ -50,8 +50,33 @@ new_case() {
   CASE_BIN=$CASE_DIR/bin
   CASE_CLAUDE=$CASE_DIR/claude            # settings.json lives here, backups go beside it
   CASE_SETTINGS=$CASE_CLAUDE/settings.json
+  CASE_LAUNCHER_DATA=$CASE_DIR/launcher-data
+  CASE_PATH="$CASE_BIN:$PATH"
   EXTRA_ENV=
   mkdir -p "$CASE_HOME" "$CASE_BIN"
+  # A PATH entry with the openclaude shim install.sh would install, so the
+  # machine's own openclaude (or its absence) never decides what a case sees.
+  cat > "$CASE_BIN/openclaude" <<'EOF'
+#!/usr/bin/env bash
+# installed by implement-spec-split: openclaude -> claude-flash
+exec claude-flash "$@"
+EOF
+  chmod +x "$CASE_BIN/openclaude"
+}
+
+# A PATH with only the tools install.sh needs and nothing else (no launcher of
+# the machine, no openclaude): node and git are linked into the case's tools
+# directory. Sets CASE_PATH.
+tiny_path() {
+  local t path
+  mkdir -p "$CASE_DIR/tools"
+  for t in bash sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
+    path=$(command -v "$t" 2>/dev/null) || continue
+    ln -sf "$path" "$CASE_DIR/tools/$t"
+  done
+  ln -sf "$(command -v node)" "$CASE_DIR/tools/node"
+  ln -sf "$(command -v git)" "$CASE_DIR/tools/git"
+  CASE_PATH="$CASE_BIN:$CASE_DIR/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
 write_skill() { # dir name
@@ -64,8 +89,11 @@ write_skill() { # dir name
 make_repo() { # dir [sub-skill...]
   local dir=$1 skill
   shift
-  mkdir -p "$dir"
+  mkdir -p "$dir/scripts"
   cp "$INSTALL" "$dir/install.sh"
+  # install.sh sources the shared platform library; the scratch checkout keeps
+  # it in the layout the script expects.
+  cp "$ROOT/scripts/lib-platform.sh" "$dir/scripts/lib-platform.sh"
   write_skill "$dir" implement-spec-split
   for skill in "$@"; do
     write_skill "$dir/$skill" "$skill"
@@ -85,6 +113,239 @@ EOF
   chmod +x "$CASE_BIN/uname"
 }
 
+# fake_junction_tools: the fake cmd.exe and powershell.exe the Windows cases
+# put on PATH. Nothing on disk becomes a junction (a scratch test cannot make a
+# real one); the two fakes keep them in $FAKE_STATE_DIR/junctions, one
+# `link<TAB>target` line each. cmd's `mklink /J` adds that line and `rmdir`
+# removes it; powershell answers `(Get-Item '<path>').Target` from the file and
+# fails for anything else, as Get-Item does for a path that is not there. Every
+# call is recorded: cmd in cmd.log, powershell in powershell.log. The case sets
+# EXTRA_ENV so install.sh sees $FAKE_STATE_DIR.
+fake_junction_tools() {
+  cat > "$CASE_BIN/cmd" <<'EOF'
+#!/usr/bin/env bash
+# fake cmd.exe: //c (or /c) mklink /J <link> <target> | rmdir <link>
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/cmd.log"
+if [ "${FAKE_CMD_FAIL:-}" = 1 ]; then
+  printf 'The system cannot find the path specified.\n' >&2
+  exit 1
+fi
+case "${1:-}" in //c|/c) shift ;; esac
+case "${1:-}" in
+  mklink)
+    shift
+    case "${1:-}" in /J) shift ;; esac
+    mkdir -p "${1:-}" 2>/dev/null || true
+    printf '%s\t%s\n' "${1:-}" "${2:-}" >> "$FAKE_STATE_DIR/junctions"
+    ;;
+  rmdir)
+    link=${2:-}
+    rmdir "$link" 2>/dev/null || true
+    if [ -f "$FAKE_STATE_DIR/junctions" ]; then
+      awk -F'\t' -v p="$link" '$1 != p' "$FAKE_STATE_DIR/junctions" > "$FAKE_STATE_DIR/junctions.next"
+      mv "$FAKE_STATE_DIR/junctions.next" "$FAKE_STATE_DIR/junctions"
+    fi
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "$CASE_BIN/cmd"
+  cat > "$CASE_BIN/powershell.exe" <<'EOF'
+#!/usr/bin/env bash
+# fake powershell.exe: -NoProfile -Command "(Get-Item '<path>').Target"
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/powershell.log"
+path=
+for arg in "$@"; do
+  case "$arg" in
+    *"(Get-Item"*)
+      path=${arg#*\'}
+      path=${path%%\'*}
+      ;;
+  esac
+done
+if [ -f "$FAKE_STATE_DIR/junctions" ]; then
+  target=$(awk -F'\t' -v p="$path" '$1 == p { print $2; exit }' "$FAKE_STATE_DIR/junctions")
+  if [ -n "$target" ]; then printf '%s\n' "$target"; exit 0; fi
+fi
+exit 1
+EOF
+  chmod +x "$CASE_BIN/powershell.exe"
+}
+
+# fake_launchctl: the fake launchctl the macOS keeper cases put on PATH. It
+# records every call in launchctl.log, keeps the labels it was bootstrapped with
+# in `loaded` (bootout drops one) and answers `print <domain>/<label>` from that
+# file, the way launchctl tells a loaded job from an unloaded one. Nothing on
+# the real machine is touched.
+fake_launchctl() {
+  cat > "$CASE_BIN/launchctl" <<'EOF'
+#!/usr/bin/env bash
+# fake launchctl: bootstrap <domain> <plist> | bootout <domain>/<label> | print <domain>/<label>
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/launchctl.log"
+touch "$FAKE_STATE_DIR/loaded"
+case "${1:-}" in
+  bootstrap)
+    label=$(basename "${3:-}" .plist)
+    printf '%s\n' "$label" >> "$FAKE_STATE_DIR/loaded"
+    ;;
+  bootout)
+    label=${2:-}; label=${label##*/}
+    grep -Fxv -- "$label" "$FAKE_STATE_DIR/loaded" > "$FAKE_STATE_DIR/loaded.next" 2>/dev/null || true
+    mv "$FAKE_STATE_DIR/loaded.next" "$FAKE_STATE_DIR/loaded"
+    ;;
+  print)
+    label=${2:-}; label=${label##*/}
+    grep -Fxq -- "$label" "$FAKE_STATE_DIR/loaded" && exit 0
+    printf 'Could not find service "%s" in domain\n' "$label" >&2
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "$CASE_BIN/launchctl"
+}
+
+# fake_schtasks: the fake schtasks the Windows keeper cases put on PATH. /Create
+# stores the /TR value under <state>/tasks/<name>, /Delete removes it and
+# /Query answers from it (exit 1 when there is no such task, as schtasks does),
+# every call recorded in schtasks.log.
+fake_schtasks() {
+  cat > "$CASE_BIN/schtasks" <<'EOF'
+#!/usr/bin/env bash
+# fake schtasks: /Create /SC MINUTE /MO 10 /TN <name> /TR <command> /F | /Delete /TN <name> /F | /Query /TN <name> /XML
+printf '%s\n' "$*" >> "$FAKE_STATE_DIR/schtasks.log"
+action= name= tr=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    /Create|//Create) action=create ;;
+    /Delete|//Delete) action=delete ;;
+    /Query|//Query) action=query ;;
+    /TN|//TN) name=${2:-}; shift ;;
+    /TR|//TR) tr=${2:-}; shift ;;
+  esac
+  shift
+done
+[ -n "$name" ] || { printf 'fake schtasks: no /TN given\n' >&2; exit 1; }
+mkdir -p "$FAKE_STATE_DIR/tasks"
+file=$FAKE_STATE_DIR/tasks/$name
+case "$action" in
+  create)
+    printf '%s\n' "$tr" > "$file"
+    printf 'SUCCESS: The scheduled task "%s" has successfully been created.\n' "$name"
+    ;;
+  delete)
+    if [ -f "$file" ]; then
+      rm -f "$file"
+      printf 'SUCCESS: The scheduled task "%s" was successfully deleted.\n' "$name"
+    else
+      printf 'ERROR: The system cannot find the file specified.\n' >&2
+      exit 1
+    fi
+    ;;
+  query)
+    if [ -f "$file" ]; then cat "$file"; else
+      printf 'ERROR: The system cannot find the file specified.\n' >&2
+      exit 1
+    fi
+    ;;
+  *)
+    printf 'fake schtasks: unexpected arguments: %s\n' "$*" >&2
+    exit 1
+    ;;
+esac
+exit 0
+EOF
+  chmod +x "$CASE_BIN/schtasks"
+}
+
+# junctions: the `link<TAB>target` lines the fake cmd and powershell share.
+junctions() {
+  [ -f "$CASE_DIR/junctions" ] && cat "$CASE_DIR/junctions"
+  return 0
+}
+
+# set_junction <link> <target> / drop_junction <link>: seed and clear the fake
+# junctions the way cmd's mklink / rmdir would.
+set_junction() {
+  mkdir -p "$1"
+  { junctions | awk -F'\t' -v p="$1" '$1 != p'; printf '%s\t%s\n' "$1" "$2"; } > "$CASE_DIR/junctions.next"
+  mv "$CASE_DIR/junctions.next" "$CASE_DIR/junctions"
+}
+
+drop_junction() {
+  { junctions | awk -F'\t' -v p="$1" '$1 != p'; } > "$CASE_DIR/junctions.next"
+  mv "$CASE_DIR/junctions.next" "$CASE_DIR/junctions"
+}
+
+# expect_junction <link> <target> <name>: the fake junctions hold exactly that
+# link pointing at that target.
+expect_junction() {
+  if junctions | awk -F'\t' -v p="$1" -v t="$2" '$1 == p && $2 == t { f = 1 } END { exit !f }'; then
+    record PASS "$3"
+  else
+    record FAIL "$3" "$(junctions | tr '\n' '|' | head -c 400)"
+  fi
+}
+
+# expect_no_junction <link> <name>: no fake junction is left at that link.
+expect_no_junction() {
+  if junctions | awk -F'\t' -v p="$1" '$1 == p { f = 1 } END { exit f ? 1 : 0 }'; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "$(junctions | tr '\n' '|' | head -c 400)"
+  fi
+}
+
+# cmd_calls / expect_call_count <n> <text> <name>: how often the fake cmd.exe
+# was called, and how often with a given argument text.
+cmd_calls() {
+  if [ -f "$CASE_DIR/cmd.log" ]; then wc -l < "$CASE_DIR/cmd.log" | tr -d ' '; else printf '0'; fi
+}
+
+expect_call_count() {
+  local n
+  n=$(grep -Fc -- "$2" "$CASE_DIR/cmd.log" 2>/dev/null) || n=0
+  if [ "$n" -eq "$1" ]; then
+    record PASS "$3"
+  else
+    record FAIL "$3" "expected $1 calls with [$2], got $n: $(tr '\n' '|' < "$CASE_DIR/cmd.log" 2>/dev/null | head -c 400)"
+  fi
+}
+
+# expect_file_has <file> <text> <name>: the file exists and holds the text.
+expect_file_has() {
+  if grep -Fq -- "$2" "$1" 2>/dev/null; then
+    record PASS "$3"
+  else
+    record FAIL "$3" "missing [$2] in $1: $(head -c 400 "$1" 2>&1 | tr '\n' '|')"
+  fi
+}
+
+# scheduler_calls <tool>: how often the fake launchctl / schtasks was called.
+scheduler_calls() { # launchctl|schtasks
+  local log=$CASE_DIR/$1.log
+  if [ -f "$log" ]; then wc -l < "$log" | tr -d ' '; else printf '0'; fi
+}
+
+# scheduler_count <tool> <text>: how often <text> appears in the calls.
+scheduler_count() {
+  local n
+  n=$(grep -Fc -- "$2" "$CASE_DIR/$1.log" 2>/dev/null) || n=0
+  printf '%s' "$n"
+}
+
+# expect_scheduler_call <tool> <n> <text> <name>: <text> appears in the calls
+# exactly <n> times.
+expect_scheduler_call() { # tool n text name
+  local n
+  n=$(grep -Fc -- "$3" "$CASE_DIR/$1.log" 2>/dev/null) || n=0
+  if [ "$n" -eq "$2" ]; then
+    record PASS "$4"
+  else
+    record FAIL "$4" "expected $2 calls with [$3], got $n: $(tr '\n' '|' < "$CASE_DIR/$1.log" 2>/dev/null | head -c 400)"
+  fi
+}
+
 # run_install <checkout> [args...]: runs <checkout>/install.sh with the scratch
 # HOME, ISS_SKILLS_DIR and ISS_CLAUDE_SETTINGS, CLAUDE_CONFIG_DIR unset so that
 # nothing can fall back to a real one; stdout in install.out, stderr in
@@ -94,8 +355,9 @@ EOF
 run_install() {
   local repo=$1
   shift
-  env -u CLAUDE_CONFIG_DIR -u ISS_CONFIG_EXPECTATIONS_FILE -u ISS_INSTALL_FAULT ${EXTRA_ENV:-} \
-    HOME="$CASE_HOME" ISS_SKILLS_DIR="$CASE_SKILLS" ISS_CLAUDE_SETTINGS="$CASE_SETTINGS" PATH="$CASE_BIN:$PATH" \
+  env -u CLAUDE_CONFIG_DIR -u ISS_CONFIG_EXPECTATIONS_FILE -u ISS_INSTALL_FAULT -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_DATA_HOME ${EXTRA_ENV:-} \
+    HOME="$CASE_HOME" ISS_SKILLS_DIR="$CASE_SKILLS" ISS_CLAUDE_SETTINGS="$CASE_SETTINGS" \
+    ISS_BIN_DIR="${CASE_BIN_DIR:-$CASE_BIN}" ISS_LAUNCHER_DATA_DIR="$CASE_LAUNCHER_DATA" PATH="$CASE_PATH" \
     bash "$repo/install.sh" "$@" > "$CASE_DIR/install.out" 2> "$CASE_DIR/install.err"
   RUN_EXIT=$?
 }
@@ -413,8 +675,20 @@ for n in implement-spec-split find-next grill-feature grill-map grill-router; do
 done
 COUNT=$(printf '%s\n' "$EXPECTED" | grep -c .)
 expect_out_count "$COUNT" '已建链' "fresh install prints one 已建链 line per skill"
-expect_out_has "PASS $COUNT / WARN 0 / FAIL 0 / 改动 $COUNT 处" "fresh install prints the summary line"
+# The launcher segment adds three profile rows, the PATH row and the
+# openclaude row (three changes: the three profiles).
+expect_out_has "PASS $((COUNT + 5)) / WARN 0 / FAIL 0 / 改动 $((COUNT + 3)) 处" "fresh install prints the summary line"
 expect_entries "$COUNT" "fresh install leaves nothing but the links"
+# The launcher segment (票 #109) installs beside the links: three launchers and
+# their data, the PATH row and the openclaude shim (already in place, from the
+# case's fixture).
+for p in glm flash deepseek; do
+  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "real checkout: claude-$p is installed and executable"; else record FAIL "real checkout: claude-$p is installed and executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+  if [ -f "$CASE_LAUNCHER_DATA/$p.env" ]; then record PASS "real checkout: the data for claude-$p is installed"; else record FAIL "real checkout: the data for claude-$p is installed"; fi
+done
+expect_out_has '[PASS] claude-glm 已安装' "real checkout: the install names the installed launchers"
+expect_out_has '[PASS] 启动器目录' "real checkout: the install reports the PATH state"
+expect_out_has '[PASS] openclaude 已接到 claude-flash' "real checkout: the installed openclaude counts as in place"
 
 # 2. The --json shape follows doctor.sh: one object with a checks array (one
 # row per skill) and a summary; every row is PASS/created and the links are on
@@ -709,40 +983,132 @@ run_install "$REPO" --check --json
 expect_exit 0 "--check --json on an installed state exits 0"
 expect_json "no drift means exit 0 and an all-PASS summary" 'out.summary.drift === 0 && out.summary.fail === 0 && out.summary.warn === 0 && out.checks.every(c => c.level === "PASS")'
 
-# 14. Windows (Git Bash: uname -s starting with MINGW or MSYS): no link is made
-# or removed; each skill not verifiably in place gets one WARN line with the
-# manual step (README: mklink /J, or copy), --check reports a missing link as
-# WARN rather than FAIL, and the exit code still says drift. A directory
-# already at the name (a junction or a copy) counts as present.
+# 14. Windows (Git Bash: uname -s starting with MINGW or MSYS): the skills
+# become directory junctions through cmd.exe (`cmd //c mklink /J`, no
+# administrator rights); an existing junction is verified through PowerShell's
+# `(Get-Item).Target`, re-pointed when it points elsewhere and removed when it
+# points into the checkout at a skill the checkout no longer has. --check
+# reports and changes nothing, a second install changes nothing, and a real
+# directory at the name stays untouched with a WARN. A scratch test cannot make
+# a real junction, so the two programs are fakes that record every call.
 for FAKE in MINGW64_NT-10.0-19045 MSYS_NT-10.0-19045; do
   new_case
   fake_uname "$FAKE"
+  fake_junction_tools
+  EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
   make_repo "$CASE_DIR/repo" find-next
-  run_install "$REPO" --json
-  expect_exit 1 "$FAKE: install with nothing in place exits 1"
-  if [ -e "$CASE_SKILLS" ]; then
-    record FAIL "$FAKE: install creates nothing" "$(ls -A "$CASE_SKILLS" | tr '\n' ' ')"
-  else
-    record PASS "$FAKE: install creates nothing"
-  fi
-  expect_json "$FAKE: every skill is a WARN manual step, none FAIL" 'out.windows === true && out.checks.length === 2 && out.checks.every(c => c.level === "WARN" && c.status === "manual" && c.changed === false) && out.summary.fail === 0 && out.summary.changed === 0 && out.summary.drift === 2'
-  expect_json "$FAKE: each hint carries mklink /J and both paths" 'out.checks.every(c => c.hint.includes("mklink /J") && c.hint.includes(c.link) && c.hint.includes(c.target))'
-  run_install "$REPO"
-  expect_exit 1 "$FAKE: human mode with nothing in place exits 1"
-  expect_out_count 2 'mklink /J' "$FAKE: human mode prints one manual step per skill"
-  expect_out_count 0 '[FAIL]' "$FAKE: human mode prints no FAIL"
+
+  # --check on an empty state: both skills missing, nothing made.
   run_install "$REPO" --check --json
   expect_exit 1 "$FAKE: --check with nothing in place exits 1"
-  expect_json "$FAKE: --check reports a missing link as WARN, not FAIL" 'out.mode === "check" && out.checks.every(c => c.level === "WARN" && c.status === "manual") && out.summary.fail === 0'
+  expect_json "$FAKE: --check reports both skills as missing, nothing changed" 'out.windows === true && out.checks.length === 2 && out.checks.every(c => c.status === "missing" && c.level === "FAIL" && c.changed === false) && out.summary.changed === 0 && out.summary.drift === 2'
+  if [ -e "$CASE_SKILLS" ]; then
+    record FAIL "$FAKE: --check creates no skills directory" "$(ls -A "$CASE_SKILLS" | tr '\n' ' ')"
+  else
+    record PASS "$FAKE: --check creates no skills directory"
+  fi
+  if [ "$(cmd_calls)" -eq 0 ]; then
+    record PASS "$FAKE: --check runs no cmd"
+  else
+    record FAIL "$FAKE: --check runs no cmd" "$(tr '\n' '|' < "$CASE_DIR/cmd.log" | head -c 300)"
+  fi
+  run_install "$REPO" --check
+  expect_exit 1 "$FAKE: human --check with nothing in place exits 1"
+  expect_out_count 2 '[FAIL]' "$FAKE: human --check prints one FAIL per missing skill"
+  expect_out_count 0 'mklink /J' "$FAKE: human --check prints no manual step"
+
+  # install: the missing skills become junctions through cmd.
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: install with nothing in place exits 0"
+  expect_json "$FAKE: both skills are created junctions" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name + ":" + c.changed)) === JSON.stringify(["created:implement-spec-split:true","created:find-next:true"]) && out.summary.changed === 2 && out.summary.drift === 0'
+  expect_junction "$CASE_SKILLS/implement-spec-split" "$REPO" "$FAKE: the root skill is a junction to the checkout"
+  expect_junction "$CASE_SKILLS/find-next" "$REPO/find-next" "$FAKE: find-next is a junction to its directory"
+  expect_call_count 1 "mklink /J $CASE_SKILLS/find-next $REPO/find-next" "$FAKE: mklink /J got the link and the target"
+  expect_call_count 2 'mklink /J' "$FAKE: one mklink /J per skill"
+  expect_call_count 0 'rmdir' "$FAKE: nothing was removed"
+
+  # A second install changes nothing at all.
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: a second install exits 0"
+  expect_json "$FAKE: a second install changes nothing" 'out.checks.every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0 && out.summary.drift === 0'
+  if [ "$(cmd_calls)" -eq 2 ]; then
+    record PASS "$FAKE: a second install runs no cmd at all"
+  else
+    record FAIL "$FAKE: a second install runs no cmd at all" "$(tr '\n' '|' < "$CASE_DIR/cmd.log" | head -c 300)"
+  fi
+  run_install "$REPO" --check --json
+  expect_exit 0 "$FAKE: --check on an installed state exits 0"
+  expect_json "$FAKE: --check on an installed state is all PASS, nothing changed" 'out.checks.every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0'
+
+  # A junction pointing somewhere else: --check reports it and changes
+  # nothing, install re-points it with cmd (rmdir, then mklink /J).
+  mkdir -p "$CASE_DIR/other"
+  set_junction "$CASE_SKILLS/find-next" "$CASE_DIR/other"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --check --json
+  expect_exit 1 "$FAKE: --check on a wrong junction exits 1"
+  expect_json "$FAKE: --check reports the wrong junction, nothing changed" 'out.checks.some(c => c.name === "find-next" && c.status === "wrong" && c.level === "FAIL" && c.changed === false)'
+  expect_junction "$CASE_SKILLS/find-next" "$CASE_DIR/other" "$FAKE: --check leaves the wrong junction as it was"
+  if [ "$(cmd_calls)" -eq 0 ]; then
+    record PASS "$FAKE: --check does not even ask cmd about a wrong junction"
+  else
+    record FAIL "$FAKE: --check does not even ask cmd about a wrong junction" "$(tr '\n' '|' < "$CASE_DIR/cmd.log" | head -c 300)"
+  fi
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: install re-points the wrong junction and exits 0"
+  expect_json "$FAKE: the wrong junction is re-pointed" 'out.checks.some(c => c.name === "find-next" && c.status === "relinked" && c.changed === true) && out.checks.every(c => c.level === "PASS") && out.summary.drift === 0'
+  expect_junction "$CASE_SKILLS/find-next" "$REPO/find-next" "$FAKE: the re-pointed junction names the checkout"
+  expect_call_count 1 "rmdir $CASE_SKILLS/find-next" "$FAKE: the old junction is removed with cmd rmdir, never rm"
+  expect_call_count 1 'mklink /J' "$FAKE: the new junction is made with mklink /J"
+
+  # A junction of a known skill pointing into the checkout at a directory the
+  # checkout no longer has: dangling, re-pointed like the real link.
+  set_junction "$CASE_SKILLS/find-next" "$REPO/retired-skill"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: a dangling junction of a known skill is re-pointed"
+  expect_json "$FAKE: the dangling junction of a known skill is a relink" 'out.checks.some(c => c.name === "find-next" && c.status === "relinked" && c.changed === true) && out.summary.drift === 0'
+  expect_junction "$CASE_SKILLS/find-next" "$REPO/find-next" "$FAKE: the dangling junction now names the checkout"
+
+  # A junction left at the name of a skill the checkout no longer has points
+  # into the checkout at a directory that is gone: dangling, and removed.
+  set_junction "$CASE_SKILLS/judgment-model" "$REPO/judgment-model"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --check --json
+  expect_exit 1 "$FAKE: --check reports the retired skill's dangling junction"
+  expect_json "$FAKE: the retired skill's junction is dangling in --check, nothing removed" 'out.checks.some(c => c.name === "judgment-model" && c.status === "dangling" && c.changed === false) && out.summary.changed === 0'
+  expect_junction "$CASE_SKILLS/judgment-model" "$REPO/judgment-model" "$FAKE: --check removes no junction"
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: install removes the retired skill's dangling junction"
+  expect_json "$FAKE: the retired skill's junction is removed" 'out.checks.some(c => c.name === "judgment-model" && c.status === "removed" && c.changed === true) && out.summary.drift === 0'
+  expect_no_junction "$CASE_SKILLS/judgment-model" "$FAKE: the retired skill's junction is gone"
+  expect_call_count 1 "rmdir $CASE_SKILLS/judgment-model" "$FAKE: the dangling junction is removed with cmd rmdir"
+
+  # A dangling junction pointing outside the checkout is somebody else's: left
+  # alone, not even reported.
+  set_junction "$CASE_SKILLS/gone-skill" "$CASE_DIR/vanished"
+  : > "$CASE_DIR/cmd.log"
+  run_install "$REPO" --json
+  expect_exit 0 "$FAKE: a junction pointing outside the checkout is not drift"
+  expect_json "$FAKE: a dangling junction outside the checkout is not reported" 'out.checks.every(c => c.name !== "gone-skill")'
+  expect_junction "$CASE_SKILLS/gone-skill" "$CASE_DIR/vanished" "$FAKE: a dangling junction outside the checkout is left alone"
+  expect_call_count 0 'rmdir' "$FAKE: nothing outside the checkout is removed"
+
+  # A real directory at the name is never touched: one WARN.
+  drop_junction "$CASE_SKILLS/find-next"
   mkdir -p "$CASE_SKILLS/find-next"
   printf 'x\n' > "$CASE_SKILLS/find-next/SKILL.md"
+  : > "$CASE_DIR/cmd.log"
   run_install "$REPO" --json
-  expect_json "$FAKE: a junction or copy at the name counts as present" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["manual:implement-spec-split","present:find-next"]) && out.checks[1].level === "PASS" && out.checks[1].changed === false'
-  if [ -L "$CASE_SKILLS/find-next" ]; then
-    record FAIL "$FAKE: a directory at the name stays a directory"
+  expect_exit 1 "$FAKE: the real directory stays drift"
+  expect_json "$FAKE: the real directory is a WARN, unchanged, not a junction" 'out.checks.some(c => c.name === "find-next" && c.status === "real-dir" && c.level === "WARN" && c.changed === false) && out.summary.changed === 0'
+  if [ -d "$CASE_SKILLS/find-next" ] && [ ! -L "$CASE_SKILLS/find-next" ]; then
+    record PASS "$FAKE: the real directory stays a real directory"
   else
-    record PASS "$FAKE: a directory at the name stays a directory"
+    record FAIL "$FAKE: the real directory stays a real directory"
   fi
+  expect_call_count 0 'mklink /J' "$FAKE: the real directory is never made a junction"
+
   # The config segment is node only: it runs on Windows too.
   write_settings 'Edit|Write|NotebookEdit'
   cp "$CASE_SETTINGS" "$CASE_DIR/settings.before"
@@ -751,6 +1117,21 @@ for FAKE in MINGW64_NT-10.0-19045 MSYS_NT-10.0-19045; do
   expect_settings "$FAKE: the matcher is fixed" 'return now.hooks.PreToolUse[0].matcher === "Edit|Write|NotebookEdit|Bash"'
   expect_backups 1 "$FAKE: the backup is beside settings.json"
 done
+
+# 14b. Windows, cmd cannot make the junction: that is the one case that still
+# prints the manual step (README: mklink /J, or copy), as a WARN carrying both
+# paths, and nothing is made.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR FAKE_CMD_FAIL=1"
+make_repo "$CASE_DIR/repo" find-next
+run_install "$REPO" --json
+expect_exit 1 "Windows: a failed mklink exits 1"
+expect_json "Windows: a failed mklink is one WARN manual step per skill, with both paths" 'out.checks.length === 2 && out.checks.every(c => c.level === "WARN" && c.status === "manual" && c.changed === false && c.hint.includes("mklink /J") && c.hint.includes(c.link) && c.hint.includes(c.target)) && out.summary.changed === 0'
+expect_no_junction "$CASE_SKILLS/find-next" "Windows: a failed mklink leaves no junction"
+run_install "$REPO"
+expect_out_count 2 'mklink /J' "Windows: the human output prints the manual step only when it failed"
 
 # 15. Without ISS_SKILLS_DIR the links go to ~/.claude/skills of the HOME the
 # process was given (the scratch HOME), and nowhere else.
@@ -1219,6 +1600,281 @@ if [ -e "$CASE_SKILLS" ] || [ -e "$CASE_CLAUDE" ]; then
 else
   record PASS "a bad expectation list makes nothing"
 fi
+
+
+# 34. The launcher segment (规格 #104 票 #109): install, data, --check and a
+# second install. The launchers land where ISS_BIN_DIR says, the data under
+# ISS_LAUNCHER_DATA_DIR, and the flash settings carry this checkout's hooks
+# directory (the repository's copy has a placeholder instead).
+new_case
+run_install "$ROOT" --json
+expect_exit 0 "the launcher segment installs from the real checkout"
+for p in glm flash deepseek; do
+  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "launcher segment: claude-$p is executable"; else record FAIL "launcher segment: claude-$p is executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+done
+for f in glm.env flash.env deepseek.env glm/settings.json glm/system-prompt.md flash/settings.json flash/system-prompt.md; do
+  if [ -f "$CASE_LAUNCHER_DATA/$f" ]; then record PASS "launcher segment: $f is installed"; else record FAIL "launcher segment: $f is installed"; fi
+done
+if [ -e "$CASE_LAUNCHER_DATA/deepseek/settings.json" ]; then
+  record FAIL "launcher segment: claude-deepseek injects no settings" "deepseek/settings.json exists"
+else
+  record PASS "launcher segment: claude-deepseek injects no settings"
+fi
+if grep -Fq "$ROOT/hooks/ask-sanitize.js" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
+  record PASS "launcher segment: the installed flash settings name this checkout's hook"
+else
+  record FAIL "launcher segment: the installed flash settings name this checkout's hook" "$(head -c 300 "$CASE_LAUNCHER_DATA/flash/settings.json")"
+fi
+if grep -Fq '@ISS_HOOKS_DIR@' "$CASE_LAUNCHER_DATA/flash/settings.json"; then
+  record FAIL "launcher segment: no placeholder is left in the installed settings"
+else
+  record PASS "launcher segment: no placeholder is left in the installed settings"
+fi
+expect_json "launcher segment: one row per profile, then the PATH and openclaude rows" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.status + ":" + c.name)) === JSON.stringify(["created:claude-glm","created:claude-flash","created:claude-deepseek","ok:launcher-path","ok:openclaude"])'
+expect_json "launcher segment: its rows carry the bin and data directories" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.dir === process.env.CASE_DIR + "/bin" && c.link === process.env.CASE_DIR + "/bin/" + c.name && c.target === process.env.CASE_DIR + "/launcher-data/" + c.name.replace("claude-", ""))'
+run_install "$ROOT" --json
+expect_exit 0 "a second install of the launchers exits 0"
+expect_json "a second install of the launchers changes nothing" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0'
+run_install "$ROOT" --check --json
+expect_exit 0 "--check on the installed launchers exits 0"
+expect_json "--check reports every launcher row as PASS ok" 'out.mode === "check" && out.checks.filter(c => c.group === "launchers").every(c => c.level === "PASS" && c.status === "ok") && out.summary.changed === 0 && out.summary.drift === 0'
+
+# 35. --check with the launchers not installed writes nothing: the rows are
+# FAIL missing and the bin and data directories do not appear.
+new_case
+rm -f "$CASE_BIN/openclaude"
+tiny_path
+run_install "$ROOT" --check --json
+expect_exit 1 "--check with the launchers missing exits 1"
+expect_json "--check reports each missing launcher and the missing shim" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["FAIL:missing:claude-glm","FAIL:missing:claude-flash","FAIL:missing:claude-deepseek","PASS:ok:launcher-path","FAIL:missing:openclaude"])'
+if [ -e "$CASE_BIN/claude-glm" ] || [ -e "$CASE_LAUNCHER_DATA" ]; then
+  record FAIL "--check with the launchers missing creates nothing" "$(ls -la "$CASE_BIN" "$CASE_LAUNCHER_DATA" 2>&1 | head -c 300)"
+else
+  record PASS "--check with the launchers missing creates nothing"
+fi
+
+# 36. Windows (a fake uname): the launchers come with .cmd shims beside the bash
+# files, and openclaude gets one too.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+run_install "$ROOT" --json
+expect_json "Windows: the launcher rows are created all the same" 'out.windows === true && out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.status === "created" && c.changed === true)'
+for p in glm flash deepseek; do
+  if [ -f "$CASE_BIN/claude-$p.cmd" ]; then record PASS "Windows: claude-$p.cmd is generated"; else record FAIL "Windows: claude-$p.cmd is generated" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+done
+if [ -f "$CASE_BIN/openclaude.cmd" ]; then record PASS "Windows: openclaude.cmd is generated"; else record FAIL "Windows: openclaude.cmd is generated"; fi
+# The shim calls the bash resolved at install time, as cmd.exe spells it, not a
+# bare `bash` it would have to find on PATH. Mirrors install.sh's win_path: the
+# machine's bash, cygpath -w on Windows, unchanged elsewhere.
+EXPECTED_BASH=$(command -v bash)
+if command -v cygpath >/dev/null 2>&1; then EXPECTED_BASH=$(cygpath -w "$EXPECTED_BASH"); fi
+if grep -Fq "\"$EXPECTED_BASH\" \"%~dp0claude-glm\" %*" "$CASE_BIN/claude-glm.cmd" && grep -Fq "\"$EXPECTED_BASH\" \"%~dp0claude-flash\" %*" "$CASE_BIN/openclaude.cmd"; then
+  record PASS "Windows: the .cmd shims call the resolved bash and the launcher beside them"
+else
+  record FAIL "Windows: the .cmd shims call the resolved bash and the launcher beside them" "$(cat "$CASE_BIN/claude-glm.cmd" "$CASE_BIN/openclaude.cmd" 2>&1 | head -c 300)"
+fi
+
+# 37. openclaude, three situations. Absent everywhere: the shim is installed,
+# carrying the marker and pointing at claude-flash. Ours already: in place, no
+# change. Somebody else's: never touched, WARN, and the way to fix it is Orca's
+# command override.
+new_case
+rm -f "$CASE_BIN/openclaude"
+tiny_path
+run_install "$ROOT" --json
+expect_exit 0 "no openclaude anywhere: the install exits 0"
+expect_json "no openclaude anywhere: the shim is created" 'out.checks.find(c => c.name === "openclaude").status === "created" && out.checks.find(c => c.name === "openclaude").level === "PASS"'
+if grep -Fq 'installed by implement-spec-split' "$CASE_BIN/openclaude" && grep -Fq 'exec claude-flash "$@"' "$CASE_BIN/openclaude"; then
+  record PASS "no openclaude anywhere: the shim carries the marker and runs claude-flash"
+else
+  record FAIL "no openclaude anywhere: the shim carries the marker and runs claude-flash" "$(cat "$CASE_BIN/openclaude" 2>&1 | head -c 300)"
+fi
+
+new_case
+run_install "$ROOT" --json
+expect_exit 0 "our openclaude already in place: exit 0"
+expect_json "our openclaude already in place: no change" 'out.checks.find(c => c.name === "openclaude").status === "ok" && out.checks.find(c => c.name === "openclaude").changed === false'
+
+new_case
+printf '#!/usr/bin/env bash\nexec somebody-elses-claude "$@"\n' > "$CASE_BIN/openclaude"
+chmod +x "$CASE_BIN/openclaude"
+cp "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"
+run_install "$ROOT" --json
+expect_exit 1 "somebody else's openclaude: exit 1"
+expect_json "somebody else's openclaude: WARN conflict, nothing changed" 'out.checks.find(c => c.name === "openclaude").level === "WARN" && out.checks.find(c => c.name === "openclaude").status === "conflict" && out.checks.find(c => c.name === "openclaude").changed === false'
+expect_out_has 'Orca 设置 → Agents → OpenClaude 的命令覆盖' "somebody else's openclaude: the hint gives Orca's command override"
+if cmp -s "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"; then
+  record PASS "somebody else's openclaude: the file is left alone"
+else
+  record FAIL "somebody else's openclaude: the file is left alone" "$(cat "$CASE_BIN/openclaude")"
+fi
+
+# 38. A launcher that is not ours is never overwritten either: WARN, the file
+# stays as it is, and a checkout with no launchers/ has no launcher rows at all.
+new_case
+make_repo "$CASE_DIR/repo" find-next
+run_install "$REPO" --json
+expect_json "a checkout without launchers/ has no launcher rows" 'out.checks.every(c => c.group === "skills") && !out.checks.some(c => c.group === "launchers")'
+
+new_case
+printf '#!/usr/bin/env bash\nexec my-own-glm "$@"\n' > "$CASE_BIN/claude-glm"
+chmod +x "$CASE_BIN/claude-glm"
+cp "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"
+run_install "$ROOT" --json
+expect_exit 1 "a foreign claude-glm: exit 1"
+expect_json "a foreign claude-glm: WARN conflict, the other two still installed" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["WARN:conflict:claude-glm","PASS:created:claude-flash","PASS:created:claude-deepseek","PASS:ok:launcher-path","PASS:ok:openclaude"])'
+if cmp -s "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"; then
+  record PASS "a foreign claude-glm is left alone"
+else
+  record FAIL "a foreign claude-glm is left alone" "$(cat "$CASE_BIN/claude-glm")"
+fi
+
+# 39. keeper (规格 #104 票 #111), macOS: ./install.sh --keeper leaves a per-user
+# launchd plist under ~/Library/LaunchAgents whose Label carries no author name
+# and whose command is this checkout's scripts/keeper.sh --once every 10
+# minutes; launchctl bootstraps it. A second run changes nothing and does not
+# call launchctl again (idempotent); --check only reports; --check on an absent
+# plist is FAIL; --keeper --uninstall boots it out, removes the plist and is
+# itself idempotent.
+new_case
+fake_uname Darwin
+fake_launchctl
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (macOS): the install exits 0"
+expect_json "keeper (macOS): one keeper row, created" 'out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
+expect_json "keeper (macOS): the row names the plist and the keeper script" 'out.checks.find(c => c.group === "keeper").link === process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" && out.checks.find(c => c.group === "keeper").target === "'"$ROOT"'/scripts/keeper.sh"'
+if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): the plist is written"; else record FAIL "keeper (macOS): the plist is written"; fi
+expect_file_has "$KEEPER_PLIST" "<string>$KEEPER_LABEL</string>" "keeper (macOS): the Label carries no author name"
+expect_file_has "$KEEPER_PLIST" '<key>StartInterval</key>' "keeper (macOS): the plist sets StartInterval"
+expect_file_has "$KEEPER_PLIST" '<integer>600</integer>' "keeper (macOS): the keeper runs every 10 minutes"
+expect_file_has "$KEEPER_PLIST" "<string>$ROOT/scripts/keeper.sh</string>" "keeper (macOS): the command points at this checkout's keeper"
+expect_file_has "$KEEPER_PLIST" '<string>--once</string>' "keeper (macOS): the command runs one round with --once"
+expect_file_has "$KEEPER_PLIST" '<key>RunAtLoad</key>' "keeper (macOS): the job runs at load"
+expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (macOS): launchctl bootstraps the plist"
+KEEPER_CALLS=$(scheduler_calls launchctl)
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (macOS): a second install exits 0"
+expect_json "keeper (macOS): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
+  record PASS "keeper (macOS): a second install calls launchctl not at all"
+else
+  record FAIL "keeper (macOS): a second install calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+run_install "$ROOT" --keeper --check --json
+expect_exit 0 "keeper (macOS): --check on an installed keeper exits 0"
+expect_json "keeper (macOS): --check reports the keeper as in place" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+run_install "$ROOT" --keeper --uninstall --check --json
+expect_exit 1 "keeper (macOS): --check --uninstall on an installed keeper exits 1"
+expect_json "keeper (macOS): --check --uninstall only reports the installed keeper" 'out.checks.find(c => c.group === "keeper").status === "installed" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): --check --uninstall leaves the plist alone"; else record FAIL "keeper (macOS): --check --uninstall leaves the plist alone"; fi
+rm -f "$KEEPER_PLIST"
+run_install "$ROOT" --keeper --check --json
+expect_exit 1 "keeper (macOS): --check with the plist removed exits 1"
+expect_json "keeper (macOS): --check reports the missing plist as FAIL" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): --check writes no plist"; else record PASS "keeper (macOS): --check writes no plist"; fi
+run_install "$ROOT" --keeper
+expect_exit 0 "keeper (macOS): the install puts the plist back"
+expect_out_has '[PASS] keeper 已安装' "keeper (macOS): the human output names the installed keeper"
+KEEPER_BOOTOUTS=$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (macOS): uninstall exits 0"
+expect_json "keeper (macOS): uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
+if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): uninstall removes the plist file"; else record PASS "keeper (macOS): uninstall removes the plist file"; fi
+if [ "$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")" -eq $((KEEPER_BOOTOUTS + 1)) ]; then
+  record PASS "keeper (macOS): uninstall boots the job out once more"
+else
+  record FAIL "keeper (macOS): uninstall boots the job out once more" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+KEEPER_CALLS=$(scheduler_calls launchctl)
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (macOS): a second uninstall exits 0"
+expect_json "keeper (macOS): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
+  record PASS "keeper (macOS): a second uninstall calls launchctl not at all"
+else
+  record FAIL "keeper (macOS): a second uninstall calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+
+# 40. keeper, Windows (a fake uname): a per-user scheduled task through
+# schtasks, every 10 minutes, running this checkout's keeper through Git Bash.
+# Install, idempotence and uninstall the same way.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (Windows): the install exits 0"
+expect_json "keeper (Windows): one keeper row, created" 'out.windows === true && out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true'
+expect_scheduler_call schtasks 1 "/Create /SC MINUTE /MO 10 /TN $KEEPER_LABEL" "keeper (Windows): schtasks creates a task every 10 minutes"
+expect_scheduler_call schtasks 1 '/F' "keeper (Windows): creation overwrites an existing task with /F"
+if [ -f "$KEEPER_TASK" ]; then record PASS "keeper (Windows): the task is recorded"; else record FAIL "keeper (Windows): the task is recorded"; fi
+expect_file_has "$KEEPER_TASK" "$ROOT/scripts/keeper.sh" "keeper (Windows): the task runs this checkout's keeper"
+expect_file_has "$KEEPER_TASK" '--once' "keeper (Windows): the task runs one round with --once"
+KEEPER_CREATES=$(scheduler_count schtasks '/Create')
+run_install "$ROOT" --keeper --json
+expect_exit 0 "keeper (Windows): a second install exits 0"
+expect_json "keeper (Windows): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
+  record PASS "keeper (Windows): a second install does not recreate the task"
+else
+  record FAIL "keeper (Windows): a second install does not recreate the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+run_install "$ROOT" --keeper --check --json
+expect_exit 0 "keeper (Windows): --check on an installed keeper exits 0"
+expect_json "keeper (Windows): --check reports the keeper as in place" 'out.checks.find(c => c.group === "keeper").status === "ok"'
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (Windows): uninstall exits 0"
+expect_json "keeper (Windows): uninstall removes the task" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true'
+expect_scheduler_call schtasks 1 "/Delete /TN $KEEPER_LABEL /F" "keeper (Windows): uninstall deletes the task with /F"
+if [ -f "$KEEPER_TASK" ]; then record FAIL "keeper (Windows): uninstall removes the task file"; else record PASS "keeper (Windows): uninstall removes the task file"; fi
+KEEPER_DELETES=$(scheduler_count schtasks '/Delete')
+run_install "$ROOT" --keeper --uninstall --json
+expect_exit 0 "keeper (Windows): a second uninstall exits 0"
+expect_json "keeper (Windows): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count schtasks '/Delete')" = "$KEEPER_DELETES" ]; then
+  record PASS "keeper (Windows): a second uninstall deletes nothing"
+else
+  record FAIL "keeper (Windows): a second uninstall deletes nothing" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+
+# 41. Without --keeper nothing changes: no keeper row, no plist, no launchctl
+# call -- the install is the one it was before the ticket.
+new_case
+fake_uname Darwin
+fake_launchctl
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$ROOT" --json
+expect_exit 0 "without --keeper: the install exits 0"
+expect_json "without --keeper: no keeper row at all" '!out.checks.some(c => c.group === "keeper")'
+if [ -e "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" ]; then
+  record FAIL "without --keeper: no plist is written"
+else
+  record PASS "without --keeper: no plist is written"
+fi
+if [ "$(scheduler_calls launchctl)" -eq 0 ]; then
+  record PASS "without --keeper: launchctl is not called"
+else
+  record FAIL "without --keeper: launchctl is not called" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 300)"
+fi
+
+# 42. keeper on a platform the install cannot schedule (Linux): one WARN saying
+# so, exit 1, nothing written; and --uninstall without --keeper is a usage
+# error (64).
+new_case
+fake_uname Linux
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$ROOT" --keeper --json
+expect_exit 1 "keeper on Linux: the install exits 1"
+expect_json "keeper on Linux: one WARN row saying the platform has no schedule" 'out.checks.find(c => c.group === "keeper").level === "WARN" && out.checks.find(c => c.group === "keeper").changed === false && out.checks.find(c => c.group === "keeper").message.includes("macOS")'
+run_install "$ROOT" --uninstall
+expect_exit 64 "keeper: --uninstall without --keeper exits 64"
+expect_err_has 'usage' "keeper: --uninstall without --keeper prints a usage line"
 
 # MAINTAINING registers the test in its self-test list.
 if grep -Fq 'bash scripts/test-install.sh' "$MAINTAINING"; then

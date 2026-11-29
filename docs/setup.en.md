@@ -73,9 +73,11 @@ This division of labour is optimized for one specific situation: **Claude quota 
    - **Skill symlinks**: for every directory git tracks that holds a `SKILL.md` (the root skill and the sub-skills `find-next`, `grill-feature`, `grill-map`, `grill-router`) it makes `~/.claude/skills/<name>` a symlink to that directory in the main checkout — a missing link is created, a link pointing elsewhere is re-pointed, a dangling link left by a skill the checkout no longer has is removed; a real directory of the same name is never touched, only warned about. "Points correctly" is judged by the physical directory the link resolves to, so a link written by hand as `ln -s ~/.claude/skills/implement-spec-split/<name> …` (below) resolves to the same directory and counts as in place.
    - **Local configuration expectations**: a list of what the checkout expects of this machine's configuration (data built into `install.sh`), each item marked tighten or loosen. A tighten item not met (v1 has one: the `delegate-guard` PreToolUse matcher must cover `Edit`, `Write` and `Bash`) is applied after `settings.json` is backed up to `<its directory>/backups/install-<timestamp>/`; the edit is made in place with node, and the written file is validated as JSON — otherwise the backup is restored and the row is FAIL. A loosen item is never applied: it is only listed under 「未执行的放宽项」 (a section of its own in the human output, `unexecutedLoosenings` in `--json`) as a WARN, and the exit code is 1. An expectation whose hook is not registered is not drift: it is neither handled nor reported (Stage 3 is opt-in; until a hook is registered, `install.sh` only links).
 
-   `./install.sh --check` reports and changes nothing (no link, no `settings.json`, no backup): exit 0 when everything is in place, 1 on any drift. `./install.sh --json` prints one JSON object only (the shape of `scripts/doctor.sh`: a `checks` array plus `summary`) for scripts. On Windows (Git Bash) nothing is linked or removed: each skill not in place prints one manual step (`mklink /J`, or copy) as a WARN; the expectations half only reads and writes the file through node, the same on every platform.
+   `./install.sh --check` reports and changes nothing (no link, no `settings.json`, no backup): exit 0 when everything is in place, 1 on any drift. `./install.sh --json` prints one JSON object only (the shape of `scripts/doctor.sh`: a `checks` array plus `summary`) for scripts. On Windows (Git Bash) the skill is a directory junction instead of a symlink, and the install puts it in place just the same: a missing one is made with `cmd //c mklink /J` (no administrator rights), a present one is read through PowerShell's `(Get-Item).Target`, re-pointed when it points elsewhere or dangles, and removed when the checkout no longer has that skill; a real directory of the same name is left alone with a WARN. Only when the junction cannot be made is the manual step (`mklink /J`, or copy) printed as a WARN. The expectations half only reads and writes the file through node, the same on every platform.
 
-   To link by hand instead, the manual equivalent on macOS / Linux is these four links (on Windows use `mklink /J`, or copy; keep up yourself when a skill is added, renamed or retired):
+   The keeper unattended landing relies on is opt-in: `./install.sh --keeper` writes a per-user launchd plist on macOS (`~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist`, every 10 minutes) or creates a per-user scheduled task with `schtasks` on Windows (every 10 minutes), both running this checkout's `scripts/keeper.sh --once`; `./install.sh --keeper --uninstall` removes it, and re-running changes nothing once it is in place. keeper's state and log default to `~/.local/state/implement-spec-split/` (`state.json`, `actions.log`; `KEEPER_STATE` / `KEEPER_LOG` / `KEEPER_PAUSED` override them). With no keeper installed, `scripts/doctor.sh` reports one WARN suggesting it, never a FAIL.
+
+   To link by hand instead, the manual equivalent on macOS / Linux is these four links (on Windows `install.sh` makes junctions; by hand use `mklink /J`, or copy; keep up yourself when a skill is added, renamed or retired):
 
    ```bash
    ln -s ~/.claude/skills/implement-spec-split/find-next ~/.claude/skills/find-next
@@ -110,7 +112,7 @@ This is a modified version of [Matt Pocock's `implement-spec`](https://github.co
 
 2. Run `/setup-matt-pocock-skills` once in the **target project**. It generates `docs/agents/issue-tracker.md` (which tells the skill where issues live and how to query them).
 
-3. Orca, and on PATH the launcher the 实现 route names (`claude-glm` by default, see `scripts/stage-route.sh`; change routes with `/grill-router`): a Ticket's implementing worker is an Orca worker, and without Orca none can be dispatched. The headless exploration before a Spec starts runs `codex-worker.sh` and needs Stage 2.
+3. Orca, and on PATH the launchers `./install.sh` puts there (`claude-glm`, `claude-flash`, `claude-deepseek`; `~/.local/bin` by default. The 实现 route uses `claude-glm` by default, see `scripts/stage-route.sh`; change routes with `/grill-router`): a Ticket's implementing worker is an Orca worker, and without Orca none can be dispatched. The headless exploration before a Spec starts runs `codex-worker.sh` and needs Stage 2.
 
 **Prepare a spec**
 
@@ -166,7 +168,7 @@ After a wayfinder discussion leaves you with a pile of tickets and no idea which
 
 Maps and tickets marked shelved (搁置) are skipped. The implementation stage is not scanned; that is `/implement-spec-split --status`.
 
-**Install**: Stage 0's `./install.sh` has already symlinked it into the skills directory together with the two Design-session wrapper skills and the Stage route command `/grill-router` (described in Stage 4); after the repository changes, run it again (`git pull && ./install.sh`; the landing flow runs it by itself). The manual equivalent (on Windows use `mklink /J`, or copy):
+**Install**: Stage 0's `./install.sh` has already symlinked it into the skills directory together with the two Design-session wrapper skills and the Stage route command `/grill-router` (described in Stage 4; on Windows the same four are directory junctions); after the repository changes, run it again (`git pull && ./install.sh`; the landing flow runs it by itself). The manual equivalent (on Windows use `mklink /J`, or copy):
 
 ```bash
 ln -s ~/.claude/skills/implement-spec-split/find-next ~/.claude/skills/find-next
@@ -283,28 +285,7 @@ Add a `deepseek-flash` entry to `~/.codex/models.json` (measured by the worker: 
 
 The worker home's `~/.codex-worker/models.json` needs the same entry: re-running `scripts/setup-worker-home.sh` copies it over from `~/.codex/models.json`, or add it by hand.
 
-Install the `claude-deepseek` launcher: create a file named `claude-deepseek` in a directory on your PATH (for example `~/.local/bin`), `chmod +x` it, with the content below. It has the same shape as `claude-glm`: subcommands pass through unchanged, it only injects DeepSeek-specific settings into the session; the key is read from `DEEPSEEK_API_KEY` only and never written to disk.
-
-```zsh
-#!/bin/zsh
-KEY="${DEEPSEEK_API_KEY:-}"
-[[ -n $KEY ]] || { print -u2 "claude-deepseek: DEEPSEEK_API_KEY is not set"; exit 1; }
-export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
-export ANTHROPIC_AUTH_TOKEN="$KEY"
-unset ANTHROPIC_API_KEY
-# Claude Code's opus / sonnet / haiku tiers all map to deepseek-flash; --model still overrides.
-export ANTHROPIC_DEFAULT_OPUS_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-# 1M context: Claude Code assumes 200k for a non-claude- model; widen it to the endpoint's window.
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-1000000}"
-# Keep apart from official-subscription sessions: no codex workers, no delegate-guard line limit (same as claude-glm).
-export DELEGATE_GUARD_DISABLE=1
-case $1 in  # management subcommands pass through unchanged; only the session gets the DeepSeek settings
-  agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|project|respawn|rm|setup-token|stop|kill|ultrareview|review|update|upgrade) exec claude "$@" ;;
-esac
-exec claude "$@"
-```
+The `claude-deepseek` launcher is provided by the repository: `./install.sh` installs it into `~/.local/bin` (see the launcher notes in Stage 4), so there is no script to write. It has the same shape as `claude-glm`: subcommands pass through unchanged, an ordinary session runs on DeepSeek's Anthropic-compatible endpoint with the opus / sonnet / haiku tiers all mapped to `deepseek-flash`, and no settings or system prompt are injected. The key is read from `DEEPSEEK_API_KEY` first, then from `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/deepseek`; with neither it exits non-zero and prints both ways to set it, never the key itself.
 
 A few notes once it is installed:
 
@@ -516,23 +497,19 @@ Run records are stored in `~/.cache/codex-runs/<repository>-<time>-<task>/`, con
 
 ## Stage 4: flash mode (cheap Orchestrator)
 
-Everyday scheduling spends no subscription quota: the main session (Orchestrator) runs on Zhipu `glm-5.3-flash` and only executes and relays within a whitelist; source changes and bulk reading are dispatched by the Spec session through `scripts/stage-dispatch.sh` on the Stage route table (实现 / 调研起草) to glm-5.4 workers that work in their own worktrees (since 规格 #26 there are no in-session subagents for this: the hook denies them); every judgment call (review, root cause, trade-offs, landability, stop-or-go) goes to the model on the review or diagnosis Stage route: out of session to the official-subscription Opus by default, in session as read-only subagents when the route is switched to GLM (`scripts/opus-review.sh --where` decides where, 票 #84; [ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)). This stage targets mini6 (macOS) only.
+Everyday scheduling spends no subscription quota: the main session (Orchestrator) runs on Zhipu `glm-5.3-flash` and only executes and relays within a whitelist; source changes and bulk reading are dispatched by the Spec session through `scripts/stage-dispatch.sh` on the Stage route table (实现 / 调研起草) to glm-5.4 workers that work in their own worktrees (since 规格 #26 there are no in-session subagents for this: the hook denies them); every judgment call (review, root cause, trade-offs, landability, stop-or-go) goes to the model on the review or diagnosis Stage route: out of session to the official-subscription Opus by default, in session as read-only subagents when the route is switched to GLM (`scripts/opus-review.sh --where` decides where, 票 #84; [ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)). The launchers are provided by the repository and `./install.sh` puts them on PATH (ADR 0005): macOS, Linux and Windows (Git Bash) run the same launchers.
 
 **Prerequisites**
 
 - Stage 0 (`./install.sh` has run, so the `/grill-feature`, `/grill-map` and `/grill-router` symlinks are in place) and Stage 3 (the delegate-guard hook) are in place.
-- `claude-glm` is set up (the Stage 2 GLM endpoint and API key): `claude-flash` reuses its endpoint and `~/ops/state/claude-glm/apikey` and never copies the key.
-- Install the launcher (the four-piece set lives in `~/ops/services/claude-flash/`; see its README.md):
-
-  ```bash
-  cd ~/ops/services/claude-flash && ./install.sh   # creates the /opt/homebrew/bin/claude-flash symlink
-  ```
+- The Zhipu key is in place: `claude-glm` and `claude-flash` share one, read from `ZHIPU_API_KEY` first and then from `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/zhipu` (directory 700, file 600, outside the repository). A process started by launchd or a scheduled task reads no shell variable, so give it the key file; with neither, the launcher exits non-zero and prints both ways to set it.
+- `./install.sh` has installed `claude-glm`, `claude-flash` and `claude-deepseek` into `~/.local/bin` (`ISS_BIN_DIR` overrides the directory) and an `openclaude` shim pointing at `claude-flash`. When the directory is not on PATH, install prints a WARN with the way to add it.
 
 **Starting a flash main session**
 
 - Run `claude-flash` in a terminal (it sets `FLASH_ORCHESTRATOR=1` and injects flash-only settings and a system prompt: the whitelist, judgments go to Opus, source changes go to workers through the dispatch module; the official sessions' Opus/codex division rules are excluded and the codex plugin is disabled).
 - Permission mode: the launcher appends `--dangerously-skip-permissions` to ordinary sessions (never twice), so flash sessions always run in bypass. Orca's OpenClaude slot does not add the flag itself; without it a session falls into auto mode, where the classifier can stall an unattended spec session and, through the Zhipu gateway, triggers a billing notice.
-- To take over the Orca slot: repoint the `/opt/homebrew/bin/openclaude` symlink at `~/ops/services/claude-flash/claude-flash` (or fill Orca Settings → Agents → OpenClaude's command override with the absolute path of `claude-flash`). The OpenClaude slot then opens flash main sessions; the original `claude-glm` stays available side by side.
+- To take over the Orca slot: the `openclaude` shim install.sh made already points at `claude-flash`, so the OpenClaude slot opens flash main sessions. If PATH already has an `openclaude` somebody else installed, install leaves it alone with a WARN and says what to do: fill Orca Settings → Agents → OpenClaude's command override with the absolute path of `claude-flash`. The original `claude-glm` stays available side by side.
 - Smoke test:
 
   ```bash
@@ -606,7 +583,7 @@ Both repositories carry the bookmark tag `pre-flash-orchestrator`, and the globa
 
 ## Self-check
 
-The checks in `scripts/doctor.sh` only read local configuration and do not modify configuration files. It reports current status by "foundation, Stage 1, Stage 2, Stage 3"; the foundation group's "local install state" check calls `install.sh --check --json` (read-only as well): a missing, mis-pointed or dangling skill link is a WARN, an unmet tighten expectation a FAIL, and these two hint at running install.sh (which the landing flow runs by itself); the hints are not all that one sentence — whatever the script leaves to a person says so: a real directory of another clone, the Windows link step and a loosening each give the manual step, and the rest point at `install.sh --check` for details. Stage 3's own checks (a matcher without `Bash`, for example) fail with the manual fix, not with "run install.sh". Its default output is Chinese; use `--lang en` or `DOCTOR_LANG=en` to get English output:
+The checks in `scripts/doctor.sh` only read local configuration and do not modify configuration files. It reports current status by "foundation, Stage 1, Stage 2, Stage 3"; the foundation group's "local install state" check calls `install.sh --check --json` (read-only as well): a missing, mis-pointed or dangling skill link is a WARN, an unmet tighten expectation a FAIL, and these two hint at running install.sh (which the landing flow runs by itself); the hints are not all that one sentence — whatever the script leaves to a person says so: a real directory of another clone, a Windows junction the installer could not make and a loosening each give the manual step, and the rest point at `install.sh --check` for details. Stage 3's own checks (a matcher without `Bash`, for example) fail with the manual fix, not with "run install.sh". Its default output is Chinese; use `--lang en` or `DOCTOR_LANG=en` to get English output:
 
 - `PASS`: the check passed.
 - `WARN`: the item may affect the corresponding stage but does not block other stages; fix it according to the message.

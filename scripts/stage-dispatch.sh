@@ -46,10 +46,13 @@
 # worktree itself on the
 # Integration branch, since that is where a fix or a merge resolution belongs
 # (the Spec worktree must have --base-branch checked out), and release leaves
-# that worktree alone. A terminal opens in that worktree running `<launcher>
-# --dangerously-skip-permissions --model … --effort …` and recording the
-# launcher's exit code in <dispatch dir>/exit-code (a worker is unattended, so
-# no profile keeps its permission prompts), and is adopted with `worker-start
+# that worktree alone. A terminal opens in that worktree running `bash
+# "<dispatch dir>/launch.sh"` (ADR 0005: one startup path on every platform);
+# the generated launch.sh carries the route's launcher line, `<launcher>
+# --dangerously-skip-permissions --model … --effort …` (a worker is unattended,
+# so no profile keeps its permission prompts, and every argument is quoted for
+# bash), and records the launcher's exit code in <dispatch dir>/exit-code. The
+# terminal is adopted with `worker-start
 # --terminal --run --spec-file`. The Task is <dispatch dir>/spec.md: a short
 # preamble naming the worktree, the report path (<dispatch dir>/report.md) and
 # the worker_done report Orca expects with its --task-id, then the Brief as
@@ -707,12 +710,18 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
     cat "$brief"
   } > "$spec_file" || die 6 "could not write the Task to $spec_file"
 
-  # The terminal runs the route's launcher and records its exit code. Each
-  # argument is quoted for the terminal's shell (the GLM launchers' model ends
-  # in [1m], a glob character). The Task is delivered by worker-start below.
+  # The terminal runs one bash invocation of a launch script written beside the
+  # dispatch (ADR 0005: every platform takes the same path, and no shell syntax
+  # is typed into a terminal that may not be bash). The script's body is the
+  # route's launcher line with every argument quoted for bash (the GLM
+  # launchers' model ends in [1m], a glob character), followed by the exit-code
+  # record. Orca is handed only `bash "<launch.sh>"`, its path converted the
+  # way a native program reads it. The Task is delivered by worker-start below.
   permission_args=(--dangerously-skip-permissions)
-  launch_command="$(printf ' %q' "${LAUNCH_ARGS[0]}" "${permission_args[@]}" "${LAUNCH_ARGS[@]:1}" ${lean_args[@]+"${lean_args[@]}"})"
-  launch_command="${launch_command# }; echo \$? > $(printf '%q' "$dispatch_dir/exit-code")"
+  launch_script=$dispatch_dir/launch.sh
+  launch_command=$(orca_launch_script "$dispatch_dir" \
+    "${LAUNCH_ARGS[0]}" "${permission_args[@]}" "${LAUNCH_ARGS[@]:1}" ${lean_args[@]+"${lean_args[@]}"}) ||
+    die 6 "could not write the launch script $launch_script (sidecar: $sidecar)"
   launch_json=$(orca_terminal_create "$worktree" "$title" "$launch_command" 2>"$dispatch_dir/terminal-create.err") ||
     die 6 "orca terminal create failed in $worktree: $(cat "$dispatch_dir/terminal-create.err") (sidecar: $sidecar)"
   printf '%s\n' "$launch_json" > "$dispatch_dir/terminal-create.json"

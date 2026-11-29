@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Keeper for unattended implement-spec-split Runs.
 #
-# One deterministic round, started by launchd every 10 minutes, that repairs the
-# two kinds of unattended wait which cost the most time:
+# One deterministic round, started every 10 minutes by the scheduled task
+# `./install.sh --keeper` leaves (launchd on macOS, schtasks on Windows), that
+# repairs the two kinds of unattended wait which cost the most time:
 #   1. a Run parked on quota or a transient error is resumed once its
 #      recoverable time has passed (at most KEEPER_MAX_RESUMES times per 24h);
 #   2. a session that died (claim interrupted, no new report) is asked of Orca
@@ -37,8 +38,8 @@
 #               keeper sleeps KEEPER_INTERVAL seconds (default 600) per round
 #   --dry-run   print the actions it would take and write nothing at all
 #   --repo      only this repository, given as owner/name
-#   --state     state file; default ~/ops/state/spec-keeper/state.json when
-#               ~/ops exists, else ~/.cache/implement-spec-split/keeper-state.json
+#   --state     state file; default
+#               ~/.local/state/implement-spec-split/state.json
 #
 # Environment:
 #   KEEPER_STALL_MIN     minutes without a transcript write before a live claim
@@ -48,7 +49,8 @@
 #                        for the worker of a Spec worktree (default 10)
 #   KEEPER_NOTIFY_CMD    shell command run instead of osascript; it receives
 #                        KEEPER_NOTIFY_TITLE and KEEPER_NOTIFY_MESSAGE
-#   KEEPER_LOG           action log (default ~/ops/var/log/spec-keeper.actions.log)
+#   KEEPER_LOG           action log (default
+#                        ~/.local/state/implement-spec-split/actions.log)
 #   KEEPER_PAUSED        pause flag (default <state dir>/paused)
 #   KEEPER_LOCK, KEEPER_CLAIM, KEEPER_LAUNCH_WAVE, KEEPER_GH, KEEPER_SWEEP
 #                        overrides for the scripts and CLIs, used by the tests
@@ -90,8 +92,8 @@ session transcripts and Orca; with --dry-run it writes nothing.
              KEEPER_INTERVAL seconds (default 600)
   --dry-run  print the actions it would take, execute none
   --repo     only this repository (owner/name)
-  --state    state file (default ~/ops/state/spec-keeper/state.json, else
-             ~/.cache/implement-spec-split/keeper-state.json)
+  --state    state file (default
+             ~/.local/state/implement-spec-split/state.json)
 
 Environment: KEEPER_STALL_MIN (45), KEEPER_MAX_RESUMES (3), KEEPER_WORKER_PAGES
 (10), KEEPER_NOTIFY_CMD, KEEPER_LOG, KEEPER_PAUSED, KEEPER_LOCK, KEEPER_CLAIM,
@@ -151,14 +153,11 @@ esac
 
 # --- configuration -----------------------------------------------------------
 
-OPS_DIR=${HOME}/ops
-if [ -d "$OPS_DIR" ]; then
-  STATE_DEFAULT=$OPS_DIR/state/spec-keeper/state.json
-  LOG_DEFAULT=$OPS_DIR/var/log/spec-keeper.actions.log
-else
-  STATE_DEFAULT=${HOME}/.cache/implement-spec-split/keeper-state.json
-  LOG_DEFAULT=${HOME}/.cache/implement-spec-split/keeper.log
-fi
+# State and log default to ~/.local/state/implement-spec-split/ (规格 #104 票
+# #111): the repository owns the keeper, so it no longer falls back to the
+# author's ~/ops. KEEPER_STATE / KEEPER_LOG / KEEPER_PAUSED still override.
+STATE_DEFAULT=${HOME}/.local/state/implement-spec-split/state.json
+LOG_DEFAULT=${HOME}/.local/state/implement-spec-split/actions.log
 
 STATE=${STATE_OPTION:-${KEEPER_STATE:-$STATE_DEFAULT}}
 LOG_FILE=${KEEPER_LOG:-$LOG_DEFAULT}

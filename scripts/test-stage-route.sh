@@ -1254,6 +1254,117 @@ review.until=' 'the old file next to the default table is not touched' "$OLD_JUD
 expect_stderr_has 'judgment-model' 'the note names the old file that was migrated'
 rm -f "$OLD_JUDGMENT" "$OTHER_FILE"
 
+# --- The No-subscription preset (#106) ---
+
+# On a fresh table every route that lands on the official claude profile (the
+# design/review/diagnosis defaults) is moved to claude-glm/glm-5.4/high.
+FAKE_DATE_NOW=1000000000
+rm -f "$STATE_FILE" "$OLD_JUDGMENT" "$OLD_WORKER"
+run_router preset no-claude-subscription
+expect_exit 0 'preset no-claude-subscription is accepted'
+expect_state 'design=claude-glm/glm-5.4/high
+review=claude-glm/glm-5.4/high
+diagnosis=claude-glm/glm-5.4/high' 'the preset moves the three claude defaults to claude-glm'
+expect_stderr_has '警告' 'the preset says review and implementation share a model'
+expect_stderr_lines 1 'the preset warns once, as use does'
+run_router --print design profile
+expect_stdout claude-glm '--print shows the preset design profile'
+run_router --print design model
+expect_stdout glm-5.4 '--print shows the preset design model'
+run_router --print design effort
+expect_stdout high '--print shows the preset design effort'
+run_router --print review profile
+expect_stdout claude-glm '--print shows the preset review profile'
+run_router --print diagnosis model
+expect_stdout glm-5.4 '--print shows the preset diagnosis model'
+run_router --print research profile
+expect_stdout codex-glm 'the preset leaves research on its codex-glm default'
+run_router
+expect_stdout_has '讨论（design）：claude-glm / glm-5.4 / high，不会自动切回；切回用 /grill-router use design=claude/opus/high' \
+  'status shows the preset design route and how to switch back'
+
+# Running it again changes nothing.
+run_router preset no-claude-subscription
+expect_exit 0 'the preset can be run twice'
+expect_state 'design=claude-glm/glm-5.4/high
+review=claude-glm/glm-5.4/high
+diagnosis=claude-glm/glm-5.4/high' 'the second preset leaves the table as it was'
+
+# On a table with routes of its own the preset changes the claude ones and
+# leaves every other line alone, expiry included.
+rm -f "$STATE_FILE"
+run_router use research=codex-deepseek/deepseek-flash/low --for 1h
+run_router use design=claude/opus/medium implementation=claude-glm/glm-5.4/max review=claude-glm/glm-5.4/medium
+expect_exit 0 'a table with custom routes is set before the preset'
+run_router preset no-claude-subscription
+expect_exit 0 'the preset works on a table with custom routes'
+expect_state 'design=claude-glm/glm-5.4/high
+research=codex-deepseek/deepseek-flash/low@1000003600
+implementation=claude-glm/glm-5.4/max
+review=claude-glm/glm-5.4/medium
+diagnosis=claude-glm/glm-5.4/high' 'the preset rewrites the claude line and adds the default claude stages, the others stay'
+
+# Reset is the existing way back: each stage set to its own default leaves the
+# table. The custom lines stay as they were.
+run_router use design=claude/opus/high review=claude/opus/high diagnosis=claude/opus/high
+expect_exit 0 'each preset stage can be set back to its default'
+expect_state 'research=codex-deepseek/deepseek-flash/low@1000003600
+implementation=claude-glm/glm-5.4/max' 'resetting the preset stages leaves the custom lines'
+run_router --print design profile
+expect_stdout claude 'design is back on the official profile after the reset'
+run_router --print review profile
+expect_stdout claude 'review is back on the official profile after the reset'
+run_router --print diagnosis profile
+expect_stdout claude 'diagnosis is back on the official profile after the reset'
+
+# On a table that was only the preset, the reset empties it and the six
+# defaults are back.
+rm -f "$STATE_FILE"
+run_router preset no-claude-subscription
+run_router use design=claude/opus/high review=claude/opus/high diagnosis=claude/opus/high
+expect_exit 0 'the preset alone can be undone with use'
+expect_state '' 'the preset is undone: no route is left off its default'
+run_router
+expect_stdout "$DEFAULT_TABLE" 'the table is the six defaults after the reset'
+
+# A claude route set with an expiry is moved without keeping the expiry: a
+# route that goes back to claude at an hour is what the preset is for.
+rm -f "$STATE_FILE"
+run_router use design=claude/opus/medium --for 1h
+run_router preset no-claude-subscription
+expect_exit 0 'the preset takes a timed claude route'
+expect_state 'design=claude-glm/glm-5.4/high
+review=claude-glm/glm-5.4/high
+diagnosis=claude-glm/glm-5.4/high' 'the preset drops the expiry of the route it moves'
+
+# The preset never writes a route the catalog does not verify for the stage: a
+# stored line whose route is not in effect is left as it is.
+rm -f "$STATE_FILE"
+printf 'research=claude/opus/high\n' > "$STATE_FILE"
+run_router preset no-claude-subscription
+expect_exit 0 'the preset accepts a table with a line outside the catalog'
+expect_state 'design=claude-glm/glm-5.4/high
+research=claude/opus/high
+review=claude-glm/glm-5.4/high
+diagnosis=claude-glm/glm-5.4/high' 'the preset leaves a line outside the catalog as it is'
+expect_stderr_has 'research=claude/opus/high' 'the line outside the catalog is reported'
+
+# preset names are checked: the one preset is named, and bad usage changes
+# nothing.
+run_router preset
+expect_exit 64 'preset without a name is a usage error'
+expect_stderr_has 'presets: no-claude-subscription' 'the refusal lists the presets'
+run_router preset no-subscription
+expect_exit 64 'an unknown preset is a usage error'
+expect_stderr_has "unknown preset 'no-subscription'" 'the refusal names the preset asked for'
+run_router preset no-claude-subscription extra
+expect_exit 64 'preset with a second argument is a usage error'
+expect_state 'design=claude-glm/glm-5.4/high
+research=claude/opus/high
+review=claude-glm/glm-5.4/high
+diagnosis=claude-glm/glm-5.4/high' 'bad preset usage leaves the table alone'
+rm -f "$STATE_FILE" "$OLD_JUDGMENT" "$OLD_WORKER"
+
 # The user-facing command is the grill-router skill.
 # The skill text checks all read the same file.
 expect_skill_has() {

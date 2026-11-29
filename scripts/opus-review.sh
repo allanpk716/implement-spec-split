@@ -136,6 +136,10 @@
 
 set -u
 
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$HERE/lib-platform.sh"
+
 ORIG_PWD=$(pwd -P)
 
 MODE=run
@@ -271,7 +275,6 @@ case "$KIND" in
   code|draft) STAGE=review; STAGE_LABEL='审查（review）'; STAGE_WORD=审查 ;;
   diagnose) STAGE=diagnosis; STAGE_LABEL='诊断（diagnosis）'; STAGE_WORD=诊断 ;;
 esac
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # Prints one field of the stage's route as the table names it, or exits 64.
 # The table's own hints (a line outside the catalog, an unreadable file, the
@@ -831,43 +834,57 @@ run_claude() {
   )
 }
 
-tree_pids() {
-  PID_ROOT="$1" node -e '
-    const {spawnSync} = require("child_process");
-    const table = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], {encoding: "utf8"});
-    if (table.error || table.status !== 0) process.exit(1);
-    const children = new Map();
-    for (const line of String(table.stdout || "").split("\n")) {
-      const match = line.trim().match(/^(\d+)\s+(\d+)$/);
-      if (!match) continue;
-      children.set(+match[2], [...(children.get(+match[2]) || []), +match[1]]);
-    }
-    const root = +process.env.PID_ROOT, seen = new Set([root]), queue = [root], out = [root];
-    while (queue.length) {
-      for (const child of children.get(queue.shift()) || []) {
-        if (seen.has(child)) continue;
-        seen.add(child); queue.push(child); out.push(child);
-      }
-    }
-    console.log(out.join(" "));
-  ' 2>/dev/null
+# Prints the pid and every live descendant of it, space separated. The table it
+# reads comes from scripts/lib-platform.sh's platform_ps_table (#105, #108): the
+# first two columns are PID and PPID on every platform, so this side and
+# platform_ppid read one rule. Exits 1 when the table cannot be read or does not
+# contain the pid -- "cannot find out" is a failure, never an empty tree.
+tree_pids() { # <pid>
+  local root=$1 table
+  [[ "$root" =~ ^[1-9][0-9]*$ ]] || return 1
+  table=$(platform_ps_table) || return 1
+  printf '%s\n' "$table" | awk -v root="$root" '
+    $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ { parent[$1] = $2; known[$1] = 1 }
+    END {
+      if (!(root in known)) exit 1
+      seen[root] = 1
+      do {
+        changed = 0
+        for (p in known) {
+          if (!(p in seen) && (parent[p] in seen)) { seen[p] = 1; changed = 1 }
+        }
+      } while (changed)
+      out = root
+      for (p in seen) if (p != root) out = out " " p
+      print out
+    }'
 }
 
 kill_claude_tree() {
-  local root="$1" pid_text pids=() child alive i
-  pid_text=$(tree_pids "$root") || pid_text="$root"
+  local root="$1" pid_text pids=() child alive i collected=1
+  if ! pid_text=$(tree_pids "$root"); then
+    # The tree could not be read. Falling back to the root alone would treat
+    # one process as the whole tree and report success for it -- what left
+    # Windows descendants running before #108. Say so and report the failure;
+    # the one process this call is about is still told to exit so a timed-out
+    # pass cannot hang on wait.
+    collected=0
+    pid_text="$root"
+    echo "opus-review: cannot read the process tree of pid $root; ending that process only" >&2
+  fi
   read -r -a pids <<< "$pid_text"
   [ ${#pids[@]} -gt 0 ] || pids=("$root")
   for child in "${pids[@]}"; do kill -TERM "$child" 2>/dev/null || true; done
   for i in 1 2 3 4 5 6 7 8 9 10; do
     alive=""
     for child in "${pids[@]}"; do kill -0 "$child" 2>/dev/null && alive=1; done
-    [ -z "$alive" ] && return 0
+    [ -z "$alive" ] && { [ "$collected" -eq 1 ] || return 1; return 0; }
     sleep 0.1
   done
   for child in "${pids[@]}"; do kill -KILL "$child" 2>/dev/null || true; done
   sleep 0.1
   for child in "${pids[@]}"; do kill -0 "$child" 2>/dev/null && return 1; done
+  [ "$collected" -eq 1 ] || return 1
   return 0
 }
 
@@ -914,7 +931,7 @@ run_claude_pass() {
     now=$(date +%s)
     if [ $((now - start)) -ge "$TIMEOUT" ]; then
       TIMED_OUT=true
-      kill_claude_tree "$CLAUDE_PID" 2>/dev/null || true
+      kill_claude_tree "$CLAUDE_PID" || true
       break
     fi
     sleep "$POLL_INTERVAL"

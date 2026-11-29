@@ -72,9 +72,11 @@ English: [setup.en.md](setup.en.md)
    - **建技能软链**：扫描 git 跟踪的、含 `SKILL.md` 的目录（根技能和子技能 `find-next`、`grill-feature`、`grill-map`、`grill-router`），逐个确保 `~/.claude/skills/<name>` 是指向主 checkout 对应目录的软链——缺的建、指错的改指、仓库里已不存在的技能留下的悬空链删掉；同名真实目录不动、只警告。「指向正确」按链解析到的物理目录判定，所以下文手工写的 `ln -s ~/.claude/skills/implement-spec-split/<name> …` 解析到同一目录同样算就位。
    - **本机配置期望项**：一份「仓库对本机配置的期望」清单（`install.sh` 内置的数据），每项标 tighten（收紧）或 loosen（放宽）。tighten 项本机不满足时（v1 唯一一项：`delegate-guard` 的 PreToolUse matcher 覆盖 `Edit`、`Write`、`Bash`），先把 `settings.json` 备份到 `<settings 所在目录>/backups/install-<时间戳>/`，再用 node 原地改，改后校验是合法 JSON，不是就用备份还原并报 FAIL。loosen 项永不执行，只列进「未执行的放宽项」（人类输出的专门一节，`--json` 的 `unexecutedLoosenings` 数组），记 WARN、退出码 1。hook 没注册的期望项不算漂移，不处理也不报告（阶段 3 是可选采纳的，没注册 hook 之前 `install.sh` 只建链）。
 
-   `./install.sh --check` 只报告不改（不建链、不写 `settings.json`、不建备份）：全部就位退出 0，有漂移退出 1。`./install.sh --json` 只输出一个 JSON 对象（形状沿用 `scripts/doctor.sh`：`checks` 数组 + `summary`），给脚本读。Windows（Git Bash）上不建链不删链，每个未就位的技能打印一行手工步骤（`mklink /J`，或者直接复制）记 WARN；期望项那段只经 node 读写文件，各平台一样。
+   `./install.sh --check` 只报告不改（不建链、不写 `settings.json`、不建备份）：全部就位退出 0，有漂移退出 1。`./install.sh --json` 只输出一个 JSON 对象（形状沿用 `scripts/doctor.sh`：`checks` 数组 + `summary`），给脚本读。Windows（Git Bash）上技能落点是目录联接（junction）不是软链，安装时同样自动就位：缺的用 `cmd //c mklink /J` 建（不需要管理员权限），已有的 junction 经 PowerShell 的 `(Get-Item).Target` 核对指向、指错或悬空就改指，仓库里已没有的技能留下的悬空 junction 删掉；同名的真实目录不动、只 WARN。只有建不出 junction 时才打印手工步骤（`mklink /J`，或者直接复制）记 WARN。期望项那段只经 node 读写文件，各平台一样。
 
-   不想用脚本时，手工等价于在 macOS / Linux 上建这四条链（Windows 用 `mklink /J`，或者直接复制；技能新增、改名、退役时要自己跟着改）：
+   无人值守落地用的 keeper 是选装的：`./install.sh --keeper` 在 macOS 写本用户的 launchd plist（`~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist`，每 10 分钟一次），在 Windows 用 `schtasks` 建每 10 分钟一次的计划任务，两者都跑本 checkout 的 `scripts/keeper.sh --once`；`./install.sh --keeper --uninstall` 卸掉，重复运行零修改。keeper 的状态和日志默认在 `~/.local/state/implement-spec-split/`（`state.json`、`actions.log`，`KEEPER_STATE` / `KEEPER_LOG` / `KEEPER_PAUSED` 可覆盖）。没装时 `scripts/doctor.sh` 只报一条 WARN 建议装 keeper，不报 FAIL。
+
+   不想用脚本时，手工等价于在 macOS / Linux 上建这四条链（Windows 上 `install.sh` 自动建的是 junction，手工建则用 `mklink /J`，或者直接复制；技能新增、改名、退役时要自己跟着改）：
 
    ```bash
    ln -s ~/.claude/skills/implement-spec-split/find-next ~/.claude/skills/find-next
@@ -109,7 +111,7 @@ ls ~/.claude/skills/implement-spec-split/{SKILL.md,scripts,templates,hooks}
 
 2. 在**目标项目**里运行一次 `/setup-matt-pocock-skills`，生成 `docs/agents/issue-tracker.md`（告诉技能 issue 在哪里、怎么查）。
 
-3. Orca，以及「实现」路由指向的启动器在 PATH 上（默认 `claude-glm`，见 `scripts/stage-route.sh`；改路由用 `/grill-router`）：票的实现 worker 是 Orca worker，没有 Orca 派不出去。规格开始前的 headless 探索走 `codex-worker.sh`，需要阶段 2。
+3. Orca，以及 `./install.sh` 装到 PATH 上的启动器（`claude-glm`、`claude-flash`、`claude-deepseek`，默认装在 `~/.local/bin`；「实现」路由默认用 `claude-glm`，见 `scripts/stage-route.sh`，改路由用 `/grill-router`）：票的实现 worker 是 Orca worker，没有 Orca 派不出去。规格开始前的 headless 探索走 `codex-worker.sh`，需要阶段 2。
 
 **准备 spec**
 
@@ -165,7 +167,7 @@ spec 是一个 GitHub 父 issue，它的子 issue 就是 ticket，ticket 之间�
 
 被标成「搁置」的地图和票会跳过。实现阶段不扫，那是 `/implement-spec-split --status` 的事。
 
-**安装**：阶段 0 的 `./install.sh` 已经把它、两个 Design session 薄包装技能和阶段路由命令 `/grill-router`（用法见阶段 4）一起软链到技能目录，仓库更新后重跑一次即可（`git pull && ./install.sh`，落地流程会自动跑）。手工等价（Windows 用 `mklink /J`，或者直接复制）：
+**安装**：阶段 0 的 `./install.sh` 已经把它、两个 Design session 薄包装技能和阶段路由命令 `/grill-router`（用法见阶段 4）一起软链到技能目录（Windows 上是同样的目录联接），仓库更新后重跑一次即可（`git pull && ./install.sh`，落地流程会自动跑）。手工等价（Windows 用 `mklink /J`，或者直接复制）：
 
 ```bash
 ln -s ~/.claude/skills/implement-spec-split/find-next ~/.claude/skills/find-next
@@ -282,28 +284,7 @@ stream_max_retries = 2
 
 worker home 的 `~/.codex-worker/models.json` 也要有这一条：重跑 `scripts/setup-worker-home.sh` 会从 `~/.codex/models.json` 复制过去，也可以手动把同一条加进去。
 
-安装 `claude-deepseek` 启动器：在 PATH 上的某个目录（例如 `~/.local/bin`）新建名为 `claude-deepseek` 的文件，`chmod +x`，内容如下。它和 `claude-glm` 同形态：子命令原样透传，只给会话注入 DeepSeek 专用设置；key 只从 `DEEPSEEK_API_KEY` 读，不落盘。
-
-```zsh
-#!/bin/zsh
-KEY="${DEEPSEEK_API_KEY:-}"
-[[ -n $KEY ]] || { print -u2 "claude-deepseek: 未设置 DEEPSEEK_API_KEY"; exit 1; }
-export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
-export ANTHROPIC_AUTH_TOKEN="$KEY"
-unset ANTHROPIC_API_KEY
-# Claude Code 的 opus / sonnet / haiku 档位都映射到 deepseek-flash；--model 仍可覆盖。
-export ANTHROPIC_DEFAULT_OPUS_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
-# 1M 上下文：Claude Code 对非 claude- 模型默认按 200k 算，这里按端点公布的窗口放宽。
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-1000000}"
-# 与官方订阅会话区分：不派 codex worker、不受 delegate-guard 行数限制（同 claude-glm）。
-export DELEGATE_GUARD_DISABLE=1
-case $1 in  # 管理子命令原样透传，只给会话注入 DeepSeek 专用设置
-  agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|project|respawn|rm|setup-token|stop|kill|ultrareview|review|update|upgrade) exec claude "$@" ;;
-esac
-exec claude "$@"
-```
+`claude-deepseek` 启动器由仓库提供：跑 `./install.sh` 就把它装到 `~/.local/bin`（见「阶段 4」的启动器说明），不需要自己写脚本。它和 `claude-glm` 同形态：子命令原样透传，普通会话走 DeepSeek 的 Anthropic 兼容端点、opus / sonnet / haiku 三档都映射到 `deepseek-flash`，不注入 settings 和 system prompt；key 先读环境变量 `DEEPSEEK_API_KEY`，没有就读 `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/deepseek`，两处都没有时退出非 0 并打印两种设置方法，不打印密钥。
 
 装好后的几点说明：
 
@@ -515,23 +496,19 @@ node -e 'console.log(JSON.stringify({tool_name:"Write",tool_input:{file_path:"C:
 
 ## 阶段 4：flash 模式（便宜主会话）
 
-日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.4 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）交给审查 / 诊断路由上的模型：默认出会话给官方订阅的 Opus，路由切到 GLM 时在会话内用只读子代理跑（`scripts/opus-review.sh --where` 决定在哪跑，票 #84；[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。本阶段只适配 mini6（macOS）。
+日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.4 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）交给审查 / 诊断路由上的模型：默认出会话给官方订阅的 Opus，路由切到 GLM 时在会话内用只读子代理跑（`scripts/opus-review.sh --where` 决定在哪跑，票 #84；[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。启动器由仓库提供，`./install.sh` 把它们装到 PATH（ADR 0005），macOS、Linux 和 Windows（Git Bash）走同一套启动器。
 
 **前提**
 
 - 阶段 0（`./install.sh` 已跑，`/grill-feature`、`/grill-map`、`/grill-router` 三个软链就位）和阶段 3（delegate-guard hook）已就绪。
-- `claude-glm` 已配好（阶段 2 的 GLM 端点与 API Key）：`claude-flash` 复用它的端点和 `~/ops/state/claude-glm/apikey`，不复制密钥。
-- 安装启动器（四件套在 `~/ops/services/claude-flash/`，详见其 README.md）：
-
-  ```bash
-  cd ~/ops/services/claude-flash && ./install.sh   # 建 /opt/homebrew/bin/claude-flash 软链
-  ```
+- 智谱的 key 已备好：`claude-glm` 和 `claude-flash` 共用一个，先读环境变量 `ZHIPU_API_KEY`，没有再读 `${XDG_CONFIG_HOME:-~/.config}/implement-spec-split/keys/zhipu`（目录 700、文件 600，放在仓库外）。launchd 或计划任务拉起的进程读不到 shell 变量，用密钥文件；两处都没有时启动器退出非 0 并打印两种设置方法。
+- `./install.sh` 已把 `claude-glm`、`claude-flash`、`claude-deepseek` 装到 `~/.local/bin`（可用 `ISS_BIN_DIR` 换目录），并装一个指向 `claude-flash` 的 `openclaude` 垫片。目录不在 PATH 上时 install 会 WARN 并给出加 PATH 的方法。
 
 **开 flash 主会话**
 
 - 终端直接跑 `claude-flash`（它注入 `FLASH_ORCHESTRATOR=1`、flash 专用 settings 和系统提示词：白名单、判断上交 Opus、源码经派发模块交给 worker；排除官方会话的 Opus/codex 分工规则，关闭 codex 插件）。
 - 权限模式：启动器给普通会话自动补 `--dangerously-skip-permissions`（已带则不重复），flash 会话一律 bypass。Orca 的 OpenClaude 槽位不会替它加这个参数，缺了会落到 auto mode：无人值守的规格会话可能被分类器拦下，分类器请求走智谱网关还会弹计费通知。
-- 挂到 Orca 槽位：把 `/opt/homebrew/bin/openclaude` 软链改指 `~/ops/services/claude-flash/claude-flash`（Orca 设置 → Agents → OpenClaude 的命令覆盖填 `claude-flash` 绝对路径亦可）。此后 Orca 的 OpenClaude 槽位开出的就是 flash 主会话；原 `claude-glm` 会话不受影响，仍可手动使用。
+- 挂到 Orca 槽位：`./install.sh` 装的 `openclaude` 垫片已经指向 `claude-flash`，Orca 的 OpenClaude 槽位开出的就是 flash 主会话。PATH 上已有别人装的 `openclaude` 时 install 不会覆盖它，只 WARN 并给出改法：按它说的把 Orca 设置 → Agents → OpenClaude 的命令覆盖填成 `claude-flash` 的绝对路径。原 `claude-glm` 会话不受影响，仍可手动使用。
 - 冒烟验证：
 
   ```bash
@@ -605,7 +582,7 @@ $S migrate                                                              # 迁移
 
 ## 自检
 
-`scripts/doctor.sh` 自身的检查只读取本机配置，不修改配置文件。它按"基础、阶段 1、阶段 2、阶段 3"报告当前状态，其中「基础」组的「本机安装状态」一项调 `install.sh --check --json`（同样只读）：技能链缺 / 指错 / 悬空记 WARN，tighten 期望项未满足记 FAIL，这两种的提示是「运行 install.sh（落地时会自动运行）」；提示不全是这一句——脚本不替人做的，提示写明要手工做：另一份 clone 的真实目录（确认后改名或删除）、Windows 的建链（`install.sh --check` 打印的 `mklink /J` 步骤）、放宽项（需要的话手工改，安装脚本不放宽配置），其余是「在技能目录里运行 bash install.sh --check 看详情」。阶段 3 自己的检查（如 matcher 缺 `Bash`）报 FAIL 时给的也是手工改法，不是「运行 install.sh」。各状态的含义：
+`scripts/doctor.sh` 自身的检查只读取本机配置，不修改配置文件。它按"基础、阶段 1、阶段 2、阶段 3"报告当前状态，其中「基础」组的「本机安装状态」一项调 `install.sh --check --json`（同样只读）：技能链缺 / 指错 / 悬空记 WARN，tighten 期望项未满足记 FAIL，这两种的提示是「运行 install.sh（落地时会自动运行）」；提示不全是这一句——脚本不替人做的，提示写明要手工做：另一份 clone 的真实目录（确认后改名或删除）、Windows 上没能自动建 junction 的（`install.sh` 打印的 `mklink /J` 步骤）、放宽项（需要的话手工改，安装脚本不放宽配置），其余是「在技能目录里运行 bash install.sh --check 看详情」。阶段 3 自己的检查（如 matcher 缺 `Bash`）报 FAIL 时给的也是手工改法，不是「运行 install.sh」。各状态的含义：
 
 - `PASS`：检查通过。
 - `WARN`：该项可能影响对应阶段，但不阻塞其他阶段；按提示修复。

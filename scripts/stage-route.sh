@@ -23,6 +23,8 @@
 #                    [--until <time> | --for <duration>]
 #   stage-route.sh --print <stage> [profile|model|effort|until]
 #   stage-route.sh --launch <stage> <interactive|headless>
+#   stage-route.sh preset no-claude-subscription move every claude route to
+#                                                claude-glm / glm-5.4 / high
 #   stage-route.sh migrate                       carry the two old switches over
 #
 #   use sets every stage it names and leaves the others alone. The value is the
@@ -36,6 +38,16 @@
 #   is back on its default. Without one they stay as set until changed again.
 #   When a command leaves review and implementation on the same model, one
 #   warning says so on stderr; the routes are set all the same.
+#
+#   preset no-claude-subscription is the No-subscription preset (GLOSSARY.md):
+#   for a machine without a Claude subscription it moves every route on the
+#   official claude profile -- the design, review and diagnosis defaults
+#   included -- to claude-glm / glm-5.4 / high, and leaves every other route as
+#   it is, its expiry included. The route it writes has no expiry: a timed one
+#   would go back to claude when it ran out, which is the profile this machine
+#   does not have. The moved routes are still checked against the verified
+#   catalog. Reset it the way a route is always reset: set the stages back to
+#   their defaults with use (each status line names its default after 切回用).
 #
 # The table is $HOME/.claude/state/stage-route (ISS_STAGE_ROUTE_FILE names
 # another file). It holds one line per stage that is not on its default:
@@ -178,8 +190,9 @@
 #
 # Exit codes:
 #   0  done
-#   64 bad usage: an unknown stage, field, profile or form; a combination outside
-#      the catalog; an effort the profile does not take; the locked stage
+#   64 bad usage: an unknown stage, field, profile, form or preset; a
+#      combination outside the catalog; an effort the profile does not take;
+#      the locked stage
 #   65 the table could not be written
 #   66 --print or --launch has no value to print (the orchestration stage has no
 #      effort in the table); nothing is printed
@@ -649,6 +662,39 @@ use_routes() {
   warn_same_model
 }
 
+# preset: the No-subscription preset (see the header). Every stage whose
+# effective route is on the official claude profile takes
+# claude-glm/glm-5.4/high; the other lines stay as they are, expiry included.
+# The stage defaults that name claude are moved too, so the preset does its
+# work on a table that holds no line at all.
+preset_routes() {
+  local name=$1 stage profile
+  local target_profile=claude-glm target_model=glm-5.4 target_effort=high
+  case "$name" in
+    no-claude-subscription) ;;
+    *) die "unknown preset '$name' (presets: no-claude-subscription)" ;;
+  esac
+  load_table
+  for stage in $STAGES; do
+    [ "$stage" != "$LOCKED" ] || continue
+    eval "profile=\$E_${stage}_PROFILE"
+    [ "$profile" = claude ] || continue
+    is_verified "$target_profile" "$target_model" "$stage" ||
+      die "$target_profile/$target_model is not in the verified catalog for $stage; the preset cannot move it"
+    takes_effort "$target_profile" "$target_effort" ||
+      die "$target_profile does not accept effort '$target_effort'"
+    # No expiry: the preset is what this machine keeps running until it is reset.
+    eval "R_${stage}_PROFILE=\$target_profile; R_${stage}_MODEL=\$target_model; R_${stage}_EFFORT=\$target_effort; R_${stage}_UNTIL="
+  done
+  write_table "$(stored_lines)" || exit 65
+  # Read back what was written, quietly: the first read already reported a
+  # broken or out-of-catalog table.
+  READ_QUIET=1
+  load_table
+  show_status
+  warn_same_model
+}
+
 # The same model reviewing what it wrote is no change of reviewer. Said once
 # per command that sets routes, never a refusal; call after resolve_table.
 warn_same_model() {
@@ -907,11 +953,15 @@ case "${1:-}" in
     shift
     use_routes "$@"
     ;;
+  preset)
+    [ $# -eq 2 ] || die "preset takes one name: preset no-claude-subscription (presets: no-claude-subscription)"
+    preset_routes "$2"
+    ;;
   migrate)
     [ $# -eq 1 ] || die "migrate takes no argument: it reads the old switches' files next to the table"
     migrate_routes explicit
     ;;
   -*) die "unknown argument: $1" ;;
   *=*) die "a route is set with use: stage-route.sh use $1" ;;
-  *) die "unknown command '$1' (commands: use, migrate; options: --print, --launch)" ;;
+  *) die "unknown command '$1' (commands: use, migrate, preset; options: --print, --launch)" ;;
 esac
