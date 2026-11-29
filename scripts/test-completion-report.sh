@@ -1100,6 +1100,40 @@ expect_file_has '⏳ #61 规格：待分诊的规格（待分诊，票 1/2）' '
 expect_not_has '#61 规格：待分诊的规格（待开始' 'pending-only spec is not 待开始' "$WORK/s27.out"
 GH_DATA=$GH_J
 
+# Scenario 28: a Spec whose 实现票 line names only a loose source ticket — no
+# execution Ticket at all — is source-only for pipeline-status.sh --graph
+# (票 #99): status needs_tickets with source_only true, and the source ticket
+# still counted in its tickets (tickets_total 1). It must read as 还没拆票
+# with no 票 x/y beside it: 「还没拆票，票 0/1」 says both that nothing was
+# split and how much of it was closed (#99 review r2, Spec (a)4).
+GH_J4=$WORK/gh-j4
+mkdir -p "$GH_J4"
+cp "$GH_J"/issue-*.env "$GH_J4/"
+make_issue "$GH_J4" 62 STATE=open TITLE='规格：只有散源票的规格' BODY="$PS\n实现票：#63。" LABELS=ready-for-agent
+make_issue "$GH_J4" 63 STATE=open TITLE='散源票：规格起草的来源'
+GH_DATA=$GH_J4
+run_report "$WORK/s28.out" "$WORK/s28.err" "$REPO"
+expect_exit 0 'source-only spec exits zero'
+expect_file_has '   仓库里还在进行的规格（3 个）：' 'source-only spec is counted among the ongoing specs' "$WORK/s28.out"
+expect_file_has '⏳ #62 规格：只有散源票的规格（还没拆票）' 'source-only spec reads as 还没拆票 with no ticket count' "$WORK/s28.out"
+expect_not_has '还没拆票，票' 'source-only spec carries no 票 x/y beside 还没拆票' "$WORK/s28.out"
+expect_not_has '#63 ' 'a source ticket is not listed as a ticket to do' "$WORK/s28.out"
+
+# Scenario 29: --spec on that same source-only Spec (#99 review r3): its
+# conclusion used to count the source ticket both ways at once — 「还开着（票
+# 0/1）：剩 #63 待实现」 — the second place of the bug Scenario 28 pins. It must
+# read as 还没拆票 like a Spec with no tickets, with no 票 x/y and the source
+# ticket nowhere in the report.
+run_report "$WORK/s29.out" "$WORK/s29.err" "$REPO" --spec 62
+expect_exit 0 '--spec on a source-only spec exits zero'
+expect_line 1 '🟡 规格 #62 还没拆票' 'source-only spec conclusion reads as 还没拆票 with no ticket count' "$WORK/s29.out"
+expect_not_has '票 0/' 'source-only spec conclusion carries no 票 0/x' "$WORK/s29.out"
+expect_not_has '#63' 'a source ticket is named nowhere in the --spec report' "$WORK/s29.out"
+expect_not_has '待实现' 'a source ticket is not listed as what remains' "$WORK/s29.out"
+expect_has_count '#62' 1 'source-only spec appears only in its conclusion' "$WORK/s29.out"
+expect_file_has '   仓库里还在进行的规格（2 个）：' 'the --spec itself is left out of the ongoing specs' "$WORK/s29.out"
+GH_DATA=$GH_J
+
 # ---------------------------------------------------------------- usage errors
 
 run_report "$WORK/u1.out" "$WORK/u1.err" "$REPO" --bogus

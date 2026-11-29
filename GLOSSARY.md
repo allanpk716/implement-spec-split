@@ -93,7 +93,7 @@ An implementation child issue under a wayfinder map, without a `wayfinder:*` lab
 _Avoid_: map decision
 
 **Loose source ticket**:
-The mapless ticket a Spec was drafted from directly (find-next's `直接起草规格`), named on the Spec's `实现票：#<n>` line the way a map ticket is. Not an execution ticket: no implementer is dispatched for it (`frontier.sh` lists it under `# source`; `pipeline-status.sh --graph` flags it `source`), and it is closed together with its Spec when that lands (SKILL.md step 9).
+The mapless ticket a Spec was drafted from directly (find-next's `直接起草规格`), named on the Spec's `实现票：#<n>` line the way a map ticket is. Not an execution ticket: no implementer is dispatched for it (`frontier.sh` lists it under `# source`; `pipeline-status.sh --graph` flags it `source`), and it is closed together with its Spec when that lands (SKILL.md step 9). A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec.
 _Avoid_: execution ticket, map ticket
 
 **Decision ticket**:
