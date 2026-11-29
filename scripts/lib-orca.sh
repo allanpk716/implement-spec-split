@@ -10,8 +10,9 @@
 # or by putting a fake `orca` on PATH the way test-design-session.sh does.
 #
 # Three groups:
-#   worktree       orca_repo_list, orca_worktree_list, orca_worktree_create,
-#                  orca_worktree_create_child, orca_worktree_rm
+#   worktree       orca_repo_list, orca_worktree_list, orca_worktree_ps,
+#                  orca_worktree_create, orca_worktree_create_child,
+#                  orca_worktree_rm
 #   terminal       orca_terminal_list, orca_terminal_by_pane,
 #                  orca_terminal_by_handle, orca_terminal_create,
 #                  orca_terminal_switch, orca_terminal_wait, orca_terminal_close,
@@ -109,6 +110,33 @@ orca_repo_list() { # prints `repo list --json`: the registry Orca keeps
 
 orca_worktree_list() { # prints `worktree list --json`
   orca_run worktree list --json
+}
+
+# `worktree ps` is bound to no Run: one page lists every worktree Orca knows
+# with its open agents and names the hosts the page covered (hostScope), which
+# is what lets the sweep judge workers when worker-list speaks only for the
+# calling terminal's Run (GitHub #100). --limit is the row cap. What was
+# measured on the local machine (Orca 1.4.274; MAINTAINING.md item 67): the
+# default page came back with 27 rows and truncated false, and --limit 1000
+# and 10000 were both accepted; the default cap's own value was not measured.
+# A page cut short at its cap (truncated) is no evidence, so the cap is raised
+# to 1000 rows unless the caller names another count. Prints the JSON.
+orca_worktree_ps() { # [--limit <positive integer>]: prints `worktree ps --json`
+  local limit=1000
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --limit)
+        orca_opt_count "${2:-}" --limit rows worktree_ps
+        limit=$2
+        shift 2
+        ;;
+      *)
+        printf 'lib-orca: worktree_ps: unknown argument [%s] (the one option is --limit <n>)\n' "$1" >&2
+        exit 64
+        ;;
+    esac
+  done
+  orca_run worktree ps --json --limit "$limit"
 }
 
 orca_worktree_create() { # repo_path name branch base_branch issue agent prompt

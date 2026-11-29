@@ -534,6 +534,32 @@ expect_exit 0 "worktree list: exits 0"
 expect_same "$(printf 'worktree\nARG list\nARG --json')" "$(cat "$ORCA_LOG")" \
   "worktree list: asks for the worktrees as JSON"
 
+# --- worktree ps: the page the sweep judges workers on (GitHub #100) -----------
+
+reset_logs
+call "$WORK/ps.out" orca_worktree_ps
+expect_exit 0 "worktree ps: exits 0"
+expect_same "$(printf 'worktree\nARG ps\nARG --json\nARG --limit\nARG 1000')" "$(cat "$ORCA_LOG")" \
+  "worktree ps: asks for the page as JSON with a row cap no machine reaches"
+
+reset_logs
+call "$WORK/ps-limit.out" orca_worktree_ps --limit 50
+expect_exit 0 "worktree ps with --limit: exits 0"
+expect_same "$(printf 'worktree\nARG ps\nARG --json\nARG --limit\nARG 50')" "$(cat "$ORCA_LOG")" \
+  "worktree ps with --limit: passes the row cap the caller named"
+
+reset_logs
+call "$WORK/ps-limit-bad.out" orca_worktree_ps --limit 0
+expect_exit 64 "worktree ps with --limit 0 exits 64"
+expect_has 'rows' "worktree ps with --limit 0 says what it needs" "$WORK/ps-limit-bad.out.err"
+expect_empty_log "worktree ps with --limit 0 never starts Orca" "$ORCA_LOG"
+
+reset_logs
+call "$WORK/ps-unknown.out" orca_worktree_ps --since 7d
+expect_exit 64 "worktree ps with an option it does not offer exits 64"
+expect_has '--since' "worktree ps with an option it does not offer names it" "$WORK/ps-unknown.out.err"
+expect_empty_log "worktree ps with an option it does not offer never starts Orca" "$ORCA_LOG"
+
 reset_logs
 call "$WORK/create.out" orca_worktree_create '/w/repo main' spec-7 spec-7 origin/master 7 claude \
     '/implement-spec-split 7 --parallel 2'
