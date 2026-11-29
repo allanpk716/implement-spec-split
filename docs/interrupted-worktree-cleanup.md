@@ -39,12 +39,12 @@ scripts/sweep-worktrees.sh --dry-run --repo <owner/name>
 七步按序走完，任一步不放行就保留该项并写进报告，不跳步；第 8 步是可选的收尾。
 
 1. **`status --porcelain` 全空**：工作区里没有未提交或未跟踪的更改。
-2. **orca 判活**：跑 `orca worktree ps --json --limit 1000`；`result.truncated === true` → 输出被截断、覆盖范围不可信，保留并报告。worktree 行 `liveTerminalCount > 0` 或 `hasAttachedPty === true` → 活，保留。agent 行按 MAINTAINING 第 68 条的对称规则：`exited` 且终端已关才算不活跃，`done` 仅当 `liveTerminalCount` 与 `hasAttachedPty` 两字段都说终端已关。这条字段级规则的 source of truth 是 `scripts/sweep-worktrees.sh:409-418` 的 `hasLiveTerminal`。`result.hostScope.hostIds` 不含该工作区所在 host → 按无法确认保留并报告（照 `sweep-worktrees.sh:45-46` 头注（英文，此处为译文）：an empty answer for a host is not evidence that it has no workers）。
-3. **parked 检查**：该规格最新 run 目录的 `run.json` 若写 `phase=parked`，不在范围、保留并报告（读法照 `sweep-worktrees.sh` 的 parked 检查：取该规格最新的 `<runs>/<name>-<n>-*/run.json`）。
+2. **orca 判活**：跑 `orca worktree ps --json --limit 1000`；`result.truncated === true` → 输出被截断、覆盖范围不可信，保留并报告。worktree 行 `liveTerminalCount > 0` 或 `hasAttachedPty === true` → 活，保留。agent 行按 MAINTAINING 第 68 条的对称规则：`exited` 且终端已关才算不活跃，`done` 仅当 `liveTerminalCount` 与 `hasAttachedPty` 两字段都说终端已关。这条字段级规则的 source of truth 是 `scripts/sweep-worktrees.sh` 里的判活谓词 `hasLiveTerminal` / `noLiveTerminal`（a06f8f5 时的行号 409-418）。`result.hostScope.hostIds` 不含该工作区所在 host → 按无法确认保留并报告（照 `sweep-worktrees.sh` 头注那句 an empty answer for a host is not evidence that it has no workers（英文原文，清单引用即原文；a06f8f5 时的行号 45-46））。
+3. **parked 检查**：该规格 Spec Run root（`<runs>/<name>-<n>-*/run.json`）的 `run.json` 若写 `phase=parked`，不在范围、保留并报告（读法照 `sweep-worktrees.sh` 的 parked 检查：取该规格最新的 `<runs>/<name>-<n>-*/run.json`）。
 4. **merge-base 已并入**：`git merge-base --is-ancestor <分支> origin/<默认分支>` 成立。
 5. **`git worktree remove <路径>`**：不带 force。
 6. **`git branch -d <分支>`**：在该仓默认分支的 checkout 里跑。`-d` 是 git 的第二道检查，对设了 upstream 的分支看 upstream；「已合入」以 merge-base 为准，默认分支 checkout 只是卫生要求。被拒时保留分支、报告「工作区已删、分支仍在」，不用 `-D`。
-7. **sweep 自检**：step 6 之后跑 `sweep-worktrees.sh --dry-run`，输出里不得再出现该规格号的 keep 行 `有认领（claim.sh status #N：interrupted），不删`；还有该规格号的 keep 行，就意味着同一认领下另有工作区存活 → 停下报告。`worktree_clean`、`branch_merged` 自然放行只是预期结果的说法。
+7. **sweep 自检**：第 6 步之后跑 `sweep-worktrees.sh --dry-run`，把该规格号的 keep 行 `有认领（claim.sh status #N：interrupted），不删` 逐条对照盘点与报告里列过的保留项（keep 行自带工作区路径——`emit` 打 `repo\taction\tpath\treason` 四列，按路径认）；出现未列过的该规格号 interrupted keep 行，就意味着同一认领下另有工作区存活 → 停下报告。`worktree_clean`、`branch_merged` 两项 sweep 自检对已删工作区自然通过，是预期结果、不是本步的门；本步真正的门是上面这条 keep 行判据。
 8. **可选：清掉认领记录**（不是验收门槛）：工作区和分支都删掉后，在目标仓主检出里跑 `bash <skill>/scripts/claim.sh release <n>` 清掉记录文件，`claim.sh status #N` 不再读 `interrupted`；不做这一步也不影响前面的检查与验收。
 
 不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 fetch：默认分支引用以本地 `origin/<默认分支>` 为准，与 sweep 一样不先 fetch（取法见 `scripts/sweep-worktrees.sh` 的 `origin_main_ref`）；「同一基线」只指这个不 fetch / 本地引用策略——默认分支本身按下一句只从 `origin/HEAD` 读，比 sweep 的 `origin/HEAD → origin/main → main` 兜底更严，见 MAINTAINING 第 30 条的注。
