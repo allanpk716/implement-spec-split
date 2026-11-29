@@ -14,8 +14,21 @@
 # Only outside behaviour is checked: stdout, stderr, the exit code, the files
 # installed and what the fake claude received. Every run uses a scratch HOME,
 # ISS_BIN_DIR and ISS_LAUNCHER_DATA_DIR.
+#
+# The suite isolates the parent session's environment: a flash orchestration
+# session exports FLASH_ORCHESTRATOR=1 for every child, and the launchers pass
+# what they inherit through to claude, so the assertions would otherwise depend
+# on who ran the suite. scripts/release.sh runs its tests with `env -u
+# DELEGATE_GUARD_DISABLE` against this leak for the same reason.
 
 set -u
+
+# The session marks the launchers must set themselves, and the profile inputs
+# they read with a default (CLAUDE_CODE_MAX_CONTEXT_TOKENS, DEEPSEEK_MODEL):
+# dropped from this shell so the tests get the profile's own values.
+unset FLASH_ORCHESTRATOR DELEGATE_GUARD_DISABLE \
+  CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE \
+  CLAUDE_CODE_MAX_CONTEXT_TOKENS DEEPSEEK_MODEL
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 INSTALL=$ROOT/install.sh
