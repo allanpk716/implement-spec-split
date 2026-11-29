@@ -830,6 +830,21 @@ EOF
   check "codex-deepseek resume keeps the model" test "$(ran_model deepseek-resume)" = deepseek-flash
   ROUTE_ENV=
 
+  # A claude-deepseek implementation route (the Orca workers' launcher) runs here as
+  # codex-deepseek: same model and effort on the deepseek provider, while status.json
+  # keeps the table's entry. Before this, it fell to codex-glm and exited 64.
+  ROUTE_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key)
+  route_run claude-deepseek "$ROUTE_FILE" implementation=claude-deepseek/deepseek-flash/high
+  RO=$ROUTE_EXIT
+  check "a claude-deepseek route runs codex on deepseek-flash (exit $RO)" test "$RO" -eq 0 -a "$(ran_model claude-deepseek)" = deepseek-flash -a "$(ran_effort claude-deepseek)" = high
+  check "claude-deepseek passes model_provider=deepseek" ran_has claude-deepseek model_provider=deepseek
+  check "claude-deepseek passes no model_provider=custom" bash -c "! grep -q 'model_provider=custom' '$ROUTE_DIR/claude-deepseek.args.jsonl'"
+  check "claude-deepseek status.json records the table's profile" test "$(json "$ROUTE_DIR/claude-deepseek/status.json" profile)" = claude-deepseek -a "$(json "$ROUTE_DIR/claude-deepseek/status.json" model)" = deepseek-flash
+  ROUTE_ENV=(-u DEEPSEEK_API_KEY)
+  route_run claude-deepseek-no-key "$ROUTE_FILE" implementation=claude-deepseek/deepseek-flash/high
+  check "a claude-deepseek route without DEEPSEEK_API_KEY exits 64 without starting codex (got $ROUTE_EXIT)" bash -c "test $ROUTE_EXIT -eq 64 && ! test -e '$ROUTE_DIR/claude-deepseek-no-key/fake-codex-args.jsonl'"
+  ROUTE_ENV=
+
   # The codex-glm path is untouched: the cases above still run on the custom provider.
   check "a codex-glm route keeps model_provider=custom" ran_has override model_provider=custom
   check "a codex-glm route has no deepseek provider argument" bash -c "! grep -q 'model_providers.deepseek' '$ROUTE_DIR/override.args.jsonl'"

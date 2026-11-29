@@ -16,10 +16,12 @@
 # route table (GLOSSARY.md "Stage route", ADR 0004; scripts/stage-route.sh,
 # ~/.claude/state/stage-route): a dispatch with --read-only is the research stage, any
 # other the implementation stage. The wrapper runs the codex-glm Launcher profile for
-# every route but codex-deepseek, which runs codex on the DeepSeek provider
+# every route but codex-deepseek and claude-deepseek (the latter mapped to
+# codex-deepseek, since the wrapper runs codex only), which run codex on the DeepSeek
+# provider
 # (`[model_providers.deepseek]` in the worker home's config.toml, the key read from
 # DEEPSEEK_API_KEY in the environment); it takes from the route its model and effort,
-# and from a codex-deepseek route its provider too. A route whose model or effort the
+# and from a DeepSeek route its provider too. A route whose model or effort the
 # profile does not take is a usage error (exit 64) that names the route and its reset
 # command (/grill-router). Priority: the route when it is not the stage's default
 # (its model or effort differs from the default's), then an explicit
@@ -28,7 +30,7 @@
 # default it also names any overridden --model / --thinking, the expiry and the
 # reset command. status.json and resume.json record the route in effect, as the
 # table names it (profile, model, effort): the codex worker runs through codex-glm
-# unless the table names codex-deepseek, so profile is the table's entry
+# unless the table names codex-deepseek or claude-deepseek, so profile is the table's entry
 # (claude-glm by default), not the launcher that ran. A Resume does not read the
 # table: it keeps what the first segment saved, provider included.
 #
@@ -713,9 +715,11 @@ resolve_stage_route() {
   route_read effort /dev/null; default_effort=$ROUTE_VALUE
   default_route="$default_route/$default_model/$default_effort"
   # The route's profile decides which models the wrapper may start codex on; the model
-  # and the effort must be ones that profile takes.
+  # and the effort must be ones that profile takes. The codex worker runs headless only,
+  # so a claude-type profile maps to the codex profile of its provider family:
+  # claude-deepseek runs as codex-deepseek, every other as codex-glm.
   case "$ROUTE_PROFILE" in
-    codex-deepseek) route_profile=codex-deepseek; route_profile_models=$CODEX_DEEPSEEK_PROFILE_MODELS ;;
+    codex-deepseek|claude-deepseek) route_profile=codex-deepseek; route_profile_models=$CODEX_DEEPSEEK_PROFILE_MODELS ;;
     *) route_profile=codex-glm; route_profile_models=$CODEX_PROFILE_MODELS ;;
   esac
   case " $route_profile_models " in
@@ -919,14 +923,14 @@ else
 fi
 
 # The provider the route's profile runs on: every route the wrapper runs through
-# codex-glm on the machine's `custom` provider, codex-deepseek on the `deepseek`
-# provider (its block lives in the worker home's config.toml; the key comes from
+# codex-glm on the machine's `custom` provider, codex-deepseek (and claude-deepseek,
+# which the wrapper runs as codex-deepseek) on the `deepseek` provider (its block lives in the worker home's config.toml; the key comes from
 # DEEPSEEK_API_KEY in the environment through env_key). A Resume keeps the profile the
 # first segment saved, so it keeps its provider too.
 PROVIDER=custom
 PROVIDER_TABLE=model_providers.custom
 case "$ROUTE_PROFILE" in
-  codex-deepseek)
+  codex-deepseek|claude-deepseek)
     PROVIDER=deepseek
     PROVIDER_TABLE=model_providers.deepseek
     [ -n "${DEEPSEEK_API_KEY:-}" ] ||
