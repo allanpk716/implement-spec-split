@@ -1,0 +1,67 @@
+# interrupted 工作区的一次性清理清单
+
+`claim.sh status <n>` 仍读 `interrupted` 的规格，它的工作区（以及已合入的残留分支）会一直挡在 `scripts/sweep-worktrees.sh` 的清扫前面：keep 行里的认领理由先于其他判定命中，keeper 每轮都跳过它们，只能由人按这份清单手工清一次。
+
+触发条件是 `claim=interrupted`：规格已经落地、claim 记录却没释放。本页只做一次现场清理，不改 `sweep-worktrees.sh` / `claim.sh`；它不进 find-next 推进模式的编号步骤。
+
+## 盘点来源
+
+逐仓跑：
+
+```bash
+scripts/sweep-worktrees.sh --dry-run --repo <owner/name>
+```
+
+从 **keep 行**里取 `claim.sh status #N：interrupted` 的现场列表，keep 理由原文形如 `有认领（claim.sh status #N：interrupted），不删`。同一份 dry-run 的 **skip 行**另取 `-fix` 工作区（理由含「不是规格分支」），见末节。
+
+本文不写死工作区数量，每次执行现取：数量随现场变化，照抄一个旧数字只会漏掉或误删。
+
+## 证据格式
+
+每个被删工作区一行，七个字段。
+
+| 字段 | 取法 |
+| --- | --- |
+| 仓库名 | `owner/name` |
+| 工作区 | 工作区的绝对路径 |
+| 分支（含删除前 SHA） | `git rev-parse <分支>` 的结果，写作 `spec-65@55778bd` 形态 |
+| merge-base 结果 | `git merge-base --is-ancestor <分支> origin/<默认分支>` 的退出码与结论 |
+| `status --porcelain` 输出 | 该工作区里 `git status --porcelain`，应为空 |
+| orca 活终端检查结果 | `orca worktree ps --json` 按下面「清理顺序」第 2 步判定后的结论 |
+| 删除时间 | 本地时间，带时区 |
+
+每行末尾写明「干净 + 已合入」的结论。保留的每一项也各一行，写清保留原因（有认领、有活跃终端、parked、未并入、有未提交或未跟踪的更改、无法确认等）。
+
+结果报告是门：报告写完、证据齐了，票下评论才由规格会话在关票前贴。
+
+## 清理顺序
+
+七步，按序走完；任一步不放行就保留该项并写进报告，不跳步。
+
+1. **`status --porcelain` 全空**：工作区里没有未提交或未跟踪的更改。
+2. **orca 判活**：`orca worktree ps --json` 的 worktree 行 `liveTerminalCount > 0` 或 `hasAttachedPty === true` → 活，保留。agent 行按 MAINTAINING 第 68 条的对称规则：`exited` 且终端已关才算不活跃，`done` 仅当 `liveTerminalCount` 与 `hasAttachedPty` 两字段都说终端已关。`result.hostScope.hostIds` 不含该工作区所在 host → 按无法确认保留并报告（照 `sweep-worktrees.sh` 头注的 help 原文：一个 host 的空答案不是它没有 worker 的证据）。
+3. **parked 检查**：该规格最新 run 目录的 `run.json` 若写 `phase=parked`，不在范围、保留并报告（读法照 `sweep-worktrees.sh` 的 parked 检查：取该规格最新的 `<runs>/<name>-<n>-*/run.json`）。
+4. **merge-base 已并入**：`git merge-base --is-ancestor <分支> origin/<默认分支>` 成立。
+5. **`git worktree remove <路径>`**：不带 force。
+6. **`git branch -d <分支>`**：在该仓默认分支的 checkout 里跑。`-d` 是 git 的第二道检查，对设了 upstream 的分支看 upstream；「已合入」以 merge-base 为准，默认分支 checkout 只是卫生要求。被拒时保留分支、报告「工作区已删、分支仍在」，不用 `-D`。
+7. **sweep 自检**：再跑一次 `sweep-worktrees.sh --dry-run`，该工作区不再出现在 keep 行（`worktree_clean`、`branch_merged` 自然放行）。
+
+不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 fetch：默认分支引用以本地 `origin/<默认分支>` 为准，与 sweep 同一基线。
+
+默认分支读取：一律 `git symbolic-ref refs/remotes/origin/HEAD`；读不到就停下报告，不套 `origin/main → main` 的兜底。
+
+## 回滚
+
+被删的工作区可精确重建到原 tip：
+
+```bash
+git branch <分支> <删除前 SHA>
+git worktree add <路径> <分支>
+```
+
+`<删除前 SHA>` 就是「证据格式」里记下的那个 SHA，不要凭分支名猜。
+
+## -fix 与无工作区分支
+
+- **`-fix` 工作区**：从同一份 dry-run 的 **skip 行**取（理由含「不是规格分支」——它不在 keep 链里），列进盘点但不删，注明「不在本次范围」。
+- **无工作区、只有已合入残留分支的 `spec-*`**：同样列进盘点、不删、注明「无工作区、不在本次范围」。结果报告点名 `claim.sh status` 仍读 `interrupted` 的规格号，由 owner 另开票决定。

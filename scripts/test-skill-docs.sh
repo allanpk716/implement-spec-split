@@ -190,6 +190,7 @@ BRIEF_ROOT_TEMPLATE=$ROOT/templates/brief-implement.md
 HOOKS=$ROOT/hooks/README.md
 GLOSSARY=$ROOT/GLOSSARY.md
 FIND_NEXT=$ROOT/find-next/SKILL.md
+CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
 # What a user or a session reads as current wording. MAINTAINING's numbered
@@ -1724,6 +1725,42 @@ has 'B. 有规格、未拆票 → /to-tickets（含开票全是散源票的规�
   'find-next report group B lists the source-only Specs under 有规格、未拆票' "$FIND_NEXT"
 has 'A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec.' \
   'GLOSSARY: a source-only Spec is kept out of 可以实现 and listed under 有规格、未拆票' "$GLOSSARY"
+
+# --- the one-off cleanup of a claim=interrupted worktree (票 #132; 规格 #131) ---
+
+# 规格 #131 (拍板 B) left the cleanup of a Spec whose `claim.sh status` still
+# reads interrupted as a procedure rather than code: `sweep-worktrees.sh` and
+# `claim.sh` keep their behaviour, so the exit is a one-page checklist a person
+# runs by hand. Those worktrees sit behind the claim keep line and never reach
+# the sweep; the keeper cannot clear them. The checklist is discoverable from
+# find-next's 总控 section (one line, next to the 用途 paragraph and outside
+# the numbered steps, since it is not part of the advance loop) and from
+# MAINTAINING 第 68 条's 本机现状 (a dated note -- not pinned here, since this
+# script never reads MAINTAINING, 第 65 条). The five section titles and the
+# key sentences are pinned whole so that an edit cannot drop the fields, the
+# seven steps or the rollback commands silently. The 数量 is deliberately not
+# pinned as a number: the checklist says it is taken from the dry run each
+# time.
+has '按 `docs/interrupted-worktree-cleanup.md` 的一页清单手工做' \
+  'find-next 总控 points a claim=interrupted cleanup at the checklist' "$FIND_NEXT"
+has 'claim=interrupted' 'find-next 总控 line names the claim=interrupted trigger' "$FIND_NEXT"
+has '## 盘点来源' 'the checklist has the 盘点来源 section' "$CLEANUP_DOC"
+has '## 证据格式' 'the checklist has the 证据格式 section' "$CLEANUP_DOC"
+has '## 清理顺序' 'the checklist has the 清理顺序 section' "$CLEANUP_DOC"
+has '## 回滚' 'the checklist has the 回滚 section' "$CLEANUP_DOC"
+has '## -fix 与无工作区分支' 'the checklist has the -fix and branch-only section' "$CLEANUP_DOC"
+has '有认领（claim.sh status #N：interrupted），不删' \
+  'the checklist takes its list from the dry run keep line of a claim=interrupted Spec' "$CLEANUP_DOC"
+has '本文不写死工作区数量，每次执行现取' 'the checklist says the count is taken each time, never written down' "$CLEANUP_DOC"
+has '`liveTerminalCount > 0` 或 `hasAttachedPty === true`' \
+  'the checklist carries the worktree-level liveness rule' "$CLEANUP_DOC"
+has '一律 `git symbolic-ref refs/remotes/origin/HEAD`' \
+  'the checklist reads the default branch through origin/HEAD only' "$CLEANUP_DOC"
+has '不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 fetch' \
+  'the checklist forbids bypassing a check, -D, force and fetch' "$CLEANUP_DOC"
+has 'git branch <分支> <删除前 SHA>' 'the checklist gives the first rollback command' "$CLEANUP_DOC"
+has 'git worktree add <路径> <分支>' 'the checklist gives the second rollback command' "$CLEANUP_DOC"
+has '无工作区、不在本次范围' 'the checklist leaves a branch-only spec-* out of scope explicitly' "$CLEANUP_DOC"
 
 summary
 exit "$FAILED"

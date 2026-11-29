@@ -338,6 +338,8 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
 
 用途：用户只看这一个会话。规格会话做完就自己关掉（implement-spec-split 第 10 步），落地进度、自动拍板、要你做的事、全部完成，都在这里说。
 
+一次性的 `claim=interrupted` 工作区清理（claim 仍读 interrupted、挡住 sweep 的规格）按 `docs/interrupted-worktree-cleanup.md` 的一页清单手工做，不进下面的编号步骤。
+
 1. **拿锁**：仓库根运行 `~/.claude/skills/implement-spec-split/scripts/lock.sh acquire find-next-supervise --scope repo --wait 0`。非 0 说明已有活的总控会话：用 `lock.sh status find-next-supervise --scope repo` 告诉用户它的 pid 和开始时间，到此结束。
 2. **挂监控**：状态文件固定为 `~/.cache/implement-spec-split/supervise/<owner>__<name>.json`。Bash `run_in_background: true`、`timeout` 7200000 运行：
 
