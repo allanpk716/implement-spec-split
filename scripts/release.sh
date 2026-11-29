@@ -29,10 +29,11 @@
 #      script, symlinked paths such as ~/.claude/skills/implement-spec-split
 #      included — runs the self-tests of MAINTAINING「自测」; any other managed
 #      repository runs the commands in `.release-tests` at its root (one per
-#      line, `#` lines and blank lines skipped, split on whitespace without a
-#      shell, in file order, the first failure stopping). A managed repository
-#      whose file is missing, unreadable or empty after that filter is blocked
-#      before the self-tests and named; the release never guesses what to run.
+#      line, `#` lines (leading whitespace allowed) and blank lines skipped,
+#      split on whitespace without a shell, in file order, the first failure
+#      stopping). A managed repository whose file is missing, unreadable or
+#      empty after that filter is blocked before the self-tests and named; the
+#      release never guesses what to run.
 #      In the skill's own list selftest-codex.sh runs its V1 level only: L1 and
 #      V3 spend GLM tokens and V2 needs the codex binary. Two exceptions, both
 #      said in the output and both for the skill's own list only: in a flash
@@ -91,11 +92,12 @@ on the default branch equal to origin; commits past the latest tag; the
 self-tests green; the version by completion-report.sh's rule. The self-tests
 come from this skill's own repository (the directory above this script, by real
 path — a symlinked path counts) as MAINTAINING「自测」, or from any other managed
-repository as `.release-tests` at its root (one command per line, `#` lines and
-blank lines skipped, split on whitespace without a shell, in file order, first
-failure stopping; missing or empty blocks and is named). Writes one annotated
-tag and pushes it — no GitHub Release, no install, no deployment. A failed push
-deletes the local tag again. Two self-test exceptions, each said in the output
+repository as `.release-tests` at its root (one command per line, `#` lines
+(leading whitespace allowed) and blank lines skipped, split on whitespace
+without a shell, in file order, first failure stopping; missing or empty blocks
+and is named). Writes one annotated tag and pushes it — no GitHub Release, no
+install, no deployment. A failed push deletes the local tag again. Two self-test
+exceptions, each said in the output
 and both for this skill's own list only: in a flash session (FLASH_ORCHESTRATOR=1)
 the codex V1 entry is skipped and the rest run; when test-design-session.sh
 fails it is rerun once, and only a second failure blocks. --dry-run reports the
@@ -216,11 +218,12 @@ REPO_NAME=${REPO_NAME%.git}
 IS_SKILL_REPO=false
 [ "$SKILL_ROOT" = "$REPO_ROOT" ] && IS_SKILL_REPO=true
 NO_RELEASE_TESTS="仓库 ${REPO_NAME} 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑"
-# A managed repository's list: one command per line, # lines and blank lines
-# skipped, split on whitespace (no shell) and run by the loop below in file
-# order, stopping at the first failure. A missing, unreadable or (after the
-# comment/blank filter) empty file is a blocking reason collected with the
-# others below, so the self-tests never run and no tag is written.
+# A managed repository's list: one command per line, # lines (leading whitespace
+# allowed) and blank lines skipped, split on whitespace (no shell) and run by
+# the loop below in file order, stopping at the first failure. A missing,
+# unreadable or (after the comment/blank filter) empty file is a blocking
+# reason collected with the others below, so the self-tests never run and no
+# tag is written.
 MANAGED_TESTS=()
 MANAGED_TESTS_EMPTY=false
 if [ "$IS_SKILL_REPO" = false ]; then
@@ -228,7 +231,8 @@ if [ "$IS_SKILL_REPO" = false ]; then
   if [ -f "$RELEASE_TESTS_FILE" ] && [ -r "$RELEASE_TESTS_FILE" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       line=${line%$'\r'}
-      case "$line" in
+      trimmed=${line#"${line%%[![:space:]]*}"}
+      case "$trimmed" in
         ''|'#'*) continue ;;
       esac
       case "$line" in

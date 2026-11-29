@@ -763,6 +763,8 @@ expect_has '自测 8/32：bash scripts/test-board.sh' 'test progress goes to std
 # --print-tests prints the same entries in the same order.
 cat > "$WORK/custom1.release-tests" <<'EOF'
 # managed repository self-tests
+  # note
+	# note
 
 bash scripts/test-board.sh --flag # 尾注
 bash scripts/test-pipeline-status.sh
@@ -847,7 +849,7 @@ expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前�
 
 # Scenario 18 (④): a .release-tests of only comments and blank lines is empty
 # after the filter and blocks exactly like a missing one.
-printf '# nothing to run\n\n   \n# still nothing\n' > "$WORK/empty.release-tests"
+printf '# nothing to run\n\n   \n# still nothing\n  # note\n' > "$WORK/empty.release-tests"
 make_repo t4 "$WORK/empty.release-tests"
 post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
