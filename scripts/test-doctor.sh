@@ -39,6 +39,8 @@ new_case() {
   CASE_CODEX=$CASE_HOME/.codex
   CASE_BIN=$CASE_DIR/bin
   CASE_SAFE_BIN=$CASE_DIR/bin-without-codex
+  CASE_DOCTOR_PATH=
+  CASE_DOCTOR_ENV=
   mkdir -p "$CASE_CLAUDE/state" "$CASE_CLAUDE/plugins" "$CASE_CODEX" "$CASE_BIN"
   mkdir -p "$CASE_SAFE_BIN"
   cat > "$CASE_BIN/codex" <<'EOF'
@@ -50,9 +52,9 @@ fi
 exit 1
 EOF
   chmod +x "$CASE_BIN/codex"
-  cat > "$CASE_SAFE_BIN/node" <<'EOF'
+  cat > "$CASE_SAFE_BIN/node" <<EOF
 #!/usr/bin/env bash
-exec "$NODE_BIN" "$@"
+exec "$NODE_BIN" "\$@"
 EOF
   chmod +x "$CASE_SAFE_BIN/node"
   printf '%s\n' '{"version":1,"plugins":{"mattpocock-skills@mattpocock":[]}}' > "$CASE_CLAUDE/plugins/installed_plugins.json"
@@ -159,21 +161,30 @@ NODE
 # built-in one). DELEGATE_GUARD_DISABLE is dropped: a dispatched session may
 # carry DELEGATE_GUARD_DISABLE=1, and with it the guard allows every write, so
 # the delegate-guard smoke test would read as a failure in every case.
+# The launcher checks of 票 #109 read PATH and the key environment: the cases
+# control both. ZHIPU_API_KEY / DEEPSEEK_API_KEY / XDG_CONFIG_HOME /
+# ISS_BIN_DIR from the calling session would otherwise leak in, and after
+# install.sh has run once claude-glm is on the machine's PATH; CASE_DOCTOR_ENV
+# sets a variable for one case (a key), CASE_DOCTOR_PATH replaces PATH.
 run_doctor() {
   local args=("$@")
-  env -u DELEGATE_GUARD_DISABLE HOME="$CASE_HOME" CLAUDE_CONFIG_DIR="$CASE_CLAUDE" CODEX_HOME="$CASE_CODEX" PATH="$CASE_BIN:$PATH" \
+  # shellcheck disable=SC2086
+  env -u DELEGATE_GUARD_DISABLE -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_CONFIG_HOME -u ISS_BIN_DIR -u ISS_LAUNCHER_DATA_DIR \
+    HOME="$CASE_HOME" CLAUDE_CONFIG_DIR="$CASE_CLAUDE" CODEX_HOME="$CASE_CODEX" PATH="${CASE_DOCTOR_PATH:-$CASE_BIN:$PATH}" \
     ISS_SKILLS_DIR="${CASE_ISS_SKILLS_DIR:-$CASE_CLAUDE/skills}" ISS_CLAUDE_SETTINGS="${CASE_ISS_SETTINGS:-$CASE_CLAUDE/settings.json}" \
-    ISS_CONFIG_EXPECTATIONS_FILE="${CASE_ISS_EXPECTATIONS-}" \
+    ISS_CONFIG_EXPECTATIONS_FILE="${CASE_ISS_EXPECTATIONS-}" ${CASE_DOCTOR_ENV:-} \
     bash "$DOCTOR" "${args[@]}" > "$CASE_DIR/doctor.out" 2> "$CASE_DIR/doctor.err"
   RUN_EXIT=$?
 }
 
 run_doctor_without_codex() {
   local args=("$@")
-  env -u DELEGATE_GUARD_DISABLE HOME="$CASE_HOME" CLAUDE_CONFIG_DIR="$CASE_CLAUDE" CODEX_HOME="$CASE_CODEX" NODE_BIN="$NODE_BIN" \
+  # shellcheck disable=SC2086
+  env -u DELEGATE_GUARD_DISABLE -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_CONFIG_HOME -u ISS_BIN_DIR -u ISS_LAUNCHER_DATA_DIR \
+    HOME="$CASE_HOME" CLAUDE_CONFIG_DIR="$CASE_CLAUDE" CODEX_HOME="$CASE_CODEX" NODE_BIN="$NODE_BIN" \
     PATH="$CASE_SAFE_BIN:/usr/bin:/bin" \
     ISS_SKILLS_DIR="${CASE_ISS_SKILLS_DIR:-$CASE_CLAUDE/skills}" ISS_CLAUDE_SETTINGS="${CASE_ISS_SETTINGS:-$CASE_CLAUDE/settings.json}" \
-    ISS_CONFIG_EXPECTATIONS_FILE="${CASE_ISS_EXPECTATIONS-}" \
+    ISS_CONFIG_EXPECTATIONS_FILE="${CASE_ISS_EXPECTATIONS-}" ${CASE_DOCTOR_ENV:-} \
     bash "$DOCTOR" "${args[@]}" > "$CASE_DIR/doctor.out" 2> "$CASE_DIR/doctor.err"
   RUN_EXIT=$?
 }
@@ -658,6 +669,74 @@ write_no_subscription_preset
 run_doctor --json
 expect_exit 0 "preset on with a current official marker exits 0"
 expect_has PASS "全局分工规则版本为 v2" "preset on with a current official marker still passes the version check"
+
+
+# --- 28. The launchers and the key (规格 #104 票 #109) ------------------------
+# doctor reports three things and points at the repair: the three launchers on
+# PATH, openclaude wired to claude-flash, and the ZHIPU key (environment
+# variable or the conventional file). None of them is a FAIL. install.sh's own
+# launcher rows are skipped, so a missing launcher in --check never becomes the
+# unknown-group FAIL the translation would otherwise produce.
+
+# 28a. Nothing installed: a PATH without the machine's own launchers and
+# openclaude (but with node, codex and the tools), a HOME without a key.
+new_case
+CASE_DOCTOR_PATH="$CASE_BIN:$CASE_SAFE_BIN:/usr/bin:/bin" run_doctor --json
+expect_exit 0 "without launchers or a key there is no FAIL exit"
+expect_none FAIL "install.sh launcher rows are skipped by doctor, not turned into FAILs"
+expect_has WARN "启动器不在 PATH 上" "missing launchers are a WARN"
+expect_hint WARN "install.sh" "missing launchers point at install.sh"
+expect_has WARN "缺 claude-glm、claude-flash、claude-deepseek" "the missing-launcher row names all three"
+expect_has WARN "openclaude 不在 PATH 上" "an absent openclaude is a WARN"
+expect_hint WARN "指向 claude-flash 的垫片" "an absent openclaude points at the shim install.sh makes"
+expect_has WARN "claude-glm / claude-flash 没有可用密钥" "no key anywhere is a WARN"
+expect_hint WARN "ZHIPU_API_KEY" "the missing-key row gives the environment-variable way"
+expect_hint WARN "/implement-spec-split/keys/zhipu" "the missing-key row gives the key-file way"
+expect_has INFO "claude-deepseek 没有配置密钥" "the optional DeepSeek key is only an INFO"
+expect_summary "launcher checks: summary counts every check"
+
+# 28b. Installed and wired: the three launchers on PATH, our openclaude shim,
+# the key in the environment.
+new_case
+for name in claude-glm claude-flash claude-deepseek; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$CASE_BIN/$name"
+  chmod +x "$CASE_BIN/$name"
+done
+printf '#!/usr/bin/env bash\n# installed by implement-spec-split: openclaude -> claude-flash\nexec claude-flash "$@"\n' > "$CASE_BIN/openclaude"
+chmod +x "$CASE_BIN/openclaude"
+CASE_DOCTOR_ENV="ZHIPU_API_KEY=test-key" run_doctor --json
+expect_exit 0 "launchers, openclaude and a key have no FAIL exit"
+expect_has PASS "启动器都在 PATH 上" "the three launchers on PATH are a PASS"
+expect_has PASS "openclaude 接到 claude-flash" "our openclaude shim is a PASS"
+expect_has PASS "密钥来自 ZHIPU_API_KEY" "the key in the environment is a PASS"
+expect_without WARN "启动器不在 PATH 上" "installed launchers are not called missing"
+
+# 28c. A real openclaude that is not ours: WARN with the Orca command override,
+# never changed.
+new_case
+for name in claude-glm claude-flash claude-deepseek; do
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$CASE_BIN/$name"
+  chmod +x "$CASE_BIN/$name"
+done
+printf '#!/usr/bin/env bash\nexec something-else "$@"\n' > "$CASE_BIN/openclaude"
+chmod +x "$CASE_BIN/openclaude"
+cp "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"
+CASE_DOCTOR_ENV="ZHIPU_API_KEY=test-key" run_doctor --json
+expect_has WARN "openclaude 没有接到 claude-flash" "a foreign openclaude is a WARN"
+expect_hint WARN "Orca 设置 → Agents → OpenClaude 的命令覆盖" "a foreign openclaude points at the Orca command override"
+if cmp -s "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"; then
+  record PASS "doctor leaves a foreign openclaude alone"
+else
+  record FAIL "doctor leaves a foreign openclaude alone" "$(cat "$CASE_BIN/openclaude")"
+fi
+
+# 28d. The key from the conventional file (no environment variable).
+new_case
+mkdir -p "$CASE_HOME/.config/implement-spec-split/keys"
+printf 'file-key\n' > "$CASE_HOME/.config/implement-spec-split/keys/zhipu"
+run_doctor --json
+expect_has PASS "密钥来自" "the key in the conventional file is a PASS"
+expect_without WARN "没有可用密钥" "a key file is not called missing"
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"
