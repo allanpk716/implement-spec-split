@@ -1745,5 +1745,35 @@ has '没有 Claude 订阅时换成 `preset no-claude-subscription`，它不带�
 has 'No-subscription preset 也这样还原：对讨论、审查、诊断各设一次默认。' \
   'grill-router: the 切回 rule covers the preset' "$GRILL_ROUTER"
 
+# --- the launchers come from this repository (规格 #104 票 #109, ADR 0005) ---
+
+# The two setup guides used to send the reader to the author's private launchers
+# (`~/ops/services/claude-flash`, /opt/homebrew/bin/openclaude, a zsh script to
+# copy, "Stage 4 targets mini6 only"). The repository now ships them, install.sh
+# installs them, and the key comes from an environment variable or the
+# conventional key file. Pinned whole where a later edit could quietly bring the
+# private paths back; the README Requirements and Install sections name the same
+# launchers.
+without '本阶段只适配 mini6' 'docs/setup.md: Stage 4 no longer targets mini6 only' "$ROOT/docs/setup.md"
+without 'This stage targets mini6 (macOS) only' 'docs/setup.en.md: Stage 4 no longer targets mini6 only' "$ROOT/docs/setup.en.md"
+without '#!/bin/zsh' 'docs/setup.md: the DeepSeek launcher is no longer a zsh script to copy' "$ROOT/docs/setup.md"
+without '#!/bin/zsh' 'docs/setup.en.md: the DeepSeek launcher is no longer a zsh script to copy' "$ROOT/docs/setup.en.md"
+without '~/ops/services/claude-flash' "docs/setup.md no longer names the author's private launcher directory" "$ROOT/docs/setup.md"
+without '~/ops/services/claude-flash' "docs/setup.en.md no longer names the author's private launcher directory" "$ROOT/docs/setup.en.md"
+without '/opt/homebrew/bin/openclaude' "docs/setup.md no longer names the author's openclaude symlink" "$ROOT/docs/setup.md"
+without '/opt/homebrew/bin/openclaude' "docs/setup.en.md no longer names the author's openclaude symlink" "$ROOT/docs/setup.en.md"
+without '~/ops/state/claude-glm/apikey' 'docs/setup.md: the key file is the repository-wide convention' "$ROOT/docs/setup.md"
+without '~/ops/state/claude-glm/apikey' 'docs/setup.en.md: the key file is the repository-wide convention' "$ROOT/docs/setup.en.md"
+has '启动器由仓库提供，`./install.sh` 把它们装到 PATH（ADR 0005）' 'docs/setup.md: Stage 4 says the repository provides the launchers' "$ROOT/docs/setup.md"
+has 'The launchers are provided by the repository and `./install.sh` puts them on PATH (ADR 0005)' 'docs/setup.en.md: Stage 4 says the repository provides the launchers' "$ROOT/docs/setup.en.md"
+has 'implement-spec-split/keys/zhipu' 'docs/setup.md: the key file is the conventional one' "$ROOT/docs/setup.md"
+has 'implement-spec-split/keys/zhipu' 'docs/setup.en.md: the key file is the conventional one' "$ROOT/docs/setup.en.md"
+has '`openclaude` 垫片已经指向 `claude-flash`' 'docs/setup.md: install installs the openclaude shim' "$ROOT/docs/setup.md"
+has 'the `openclaude` shim install.sh made already points at `claude-flash`' 'docs/setup.en.md: install installs the openclaude shim' "$ROOT/docs/setup.en.md"
+has '`claude-deepseek` 启动器由仓库提供' 'docs/setup.md: the DeepSeek launcher comes from the repository' "$ROOT/docs/setup.md"
+has 'The `claude-deepseek` launcher is provided by the repository' 'docs/setup.en.md: the DeepSeek launcher comes from the repository' "$ROOT/docs/setup.en.md"
+has 'Launcher scripts.' 'README: install also installs the launchers' "$ROOT/README.md"
+has 'on PATH the launchers this repository installs' 'README: the Requirements name the three launchers' "$ROOT/README.md"
+
 summary
 exit "$FAILED"
