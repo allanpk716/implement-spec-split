@@ -50,8 +50,33 @@ new_case() {
   CASE_BIN=$CASE_DIR/bin
   CASE_CLAUDE=$CASE_DIR/claude            # settings.json lives here, backups go beside it
   CASE_SETTINGS=$CASE_CLAUDE/settings.json
+  CASE_LAUNCHER_DATA=$CASE_DIR/launcher-data
+  CASE_PATH="$CASE_BIN:$PATH"
   EXTRA_ENV=
   mkdir -p "$CASE_HOME" "$CASE_BIN"
+  # A PATH entry with the openclaude shim install.sh would install, so the
+  # machine's own openclaude (or its absence) never decides what a case sees.
+  cat > "$CASE_BIN/openclaude" <<'EOF'
+#!/usr/bin/env bash
+# installed by implement-spec-split: openclaude -> claude-flash
+exec claude-flash "$@"
+EOF
+  chmod +x "$CASE_BIN/openclaude"
+}
+
+# A PATH with only the tools install.sh needs and nothing else (no launcher of
+# the machine, no openclaude): node and git are linked into the case's tools
+# directory. Sets CASE_PATH.
+tiny_path() {
+  local t path
+  mkdir -p "$CASE_DIR/tools"
+  for t in bash sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
+    path=$(command -v "$t" 2>/dev/null) || continue
+    ln -sf "$path" "$CASE_DIR/tools/$t"
+  done
+  ln -sf "$(command -v node)" "$CASE_DIR/tools/node"
+  ln -sf "$(command -v git)" "$CASE_DIR/tools/git"
+  CASE_PATH="$CASE_BIN:$CASE_DIR/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
 write_skill() { # dir name
@@ -97,8 +122,9 @@ EOF
 run_install() {
   local repo=$1
   shift
-  env -u CLAUDE_CONFIG_DIR -u ISS_CONFIG_EXPECTATIONS_FILE -u ISS_INSTALL_FAULT ${EXTRA_ENV:-} \
-    HOME="$CASE_HOME" ISS_SKILLS_DIR="$CASE_SKILLS" ISS_CLAUDE_SETTINGS="$CASE_SETTINGS" PATH="$CASE_BIN:$PATH" \
+  env -u CLAUDE_CONFIG_DIR -u ISS_CONFIG_EXPECTATIONS_FILE -u ISS_INSTALL_FAULT -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_DATA_HOME ${EXTRA_ENV:-} \
+    HOME="$CASE_HOME" ISS_SKILLS_DIR="$CASE_SKILLS" ISS_CLAUDE_SETTINGS="$CASE_SETTINGS" \
+    ISS_BIN_DIR="${CASE_BIN_DIR:-$CASE_BIN}" ISS_LAUNCHER_DATA_DIR="$CASE_LAUNCHER_DATA" PATH="$CASE_PATH" \
     bash "$repo/install.sh" "$@" > "$CASE_DIR/install.out" 2> "$CASE_DIR/install.err"
   RUN_EXIT=$?
 }
@@ -416,8 +442,20 @@ for n in implement-spec-split find-next grill-feature grill-map grill-router; do
 done
 COUNT=$(printf '%s\n' "$EXPECTED" | grep -c .)
 expect_out_count "$COUNT" '已建链' "fresh install prints one 已建链 line per skill"
-expect_out_has "PASS $COUNT / WARN 0 / FAIL 0 / 改动 $COUNT 处" "fresh install prints the summary line"
+# The launcher segment adds three profile rows, the PATH row and the
+# openclaude row (three changes: the three profiles).
+expect_out_has "PASS $((COUNT + 5)) / WARN 0 / FAIL 0 / 改动 $((COUNT + 3)) 处" "fresh install prints the summary line"
 expect_entries "$COUNT" "fresh install leaves nothing but the links"
+# The launcher segment (票 #109) installs beside the links: three launchers and
+# their data, the PATH row and the openclaude shim (already in place, from the
+# case's fixture).
+for p in glm flash deepseek; do
+  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "real checkout: claude-$p is installed and executable"; else record FAIL "real checkout: claude-$p is installed and executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+  if [ -f "$CASE_LAUNCHER_DATA/$p.env" ]; then record PASS "real checkout: the data for claude-$p is installed"; else record FAIL "real checkout: the data for claude-$p is installed"; fi
+done
+expect_out_has '[PASS] claude-glm 已安装' "real checkout: the install names the installed launchers"
+expect_out_has '[PASS] 启动器目录' "real checkout: the install reports the PATH state"
+expect_out_has '[PASS] openclaude 已接到 claude-flash' "real checkout: the installed openclaude counts as in place"
 
 # 2. The --json shape follows doctor.sh: one object with a checks array (one
 # row per skill) and a summary; every row is PASS/created and the links are on
@@ -1221,6 +1259,129 @@ if [ -e "$CASE_SKILLS" ] || [ -e "$CASE_CLAUDE" ]; then
   record FAIL "a bad expectation list makes nothing" "$(ls -la "$CASE_SKILLS" "$CASE_CLAUDE" 2>&1 | head -c 200)"
 else
   record PASS "a bad expectation list makes nothing"
+fi
+
+
+# 34. The launcher segment (规格 #104 票 #109): install, data, --check and a
+# second install. The launchers land where ISS_BIN_DIR says, the data under
+# ISS_LAUNCHER_DATA_DIR, and the flash settings carry this checkout's hooks
+# directory (the repository's copy has a placeholder instead).
+new_case
+run_install "$ROOT" --json
+expect_exit 0 "the launcher segment installs from the real checkout"
+for p in glm flash deepseek; do
+  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "launcher segment: claude-$p is executable"; else record FAIL "launcher segment: claude-$p is executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+done
+for f in glm.env flash.env deepseek.env glm/settings.json glm/system-prompt.md flash/settings.json flash/system-prompt.md; do
+  if [ -f "$CASE_LAUNCHER_DATA/$f" ]; then record PASS "launcher segment: $f is installed"; else record FAIL "launcher segment: $f is installed"; fi
+done
+if [ -e "$CASE_LAUNCHER_DATA/deepseek/settings.json" ]; then
+  record FAIL "launcher segment: claude-deepseek injects no settings" "deepseek/settings.json exists"
+else
+  record PASS "launcher segment: claude-deepseek injects no settings"
+fi
+if grep -Fq "$ROOT/hooks/ask-sanitize.js" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
+  record PASS "launcher segment: the installed flash settings name this checkout's hook"
+else
+  record FAIL "launcher segment: the installed flash settings name this checkout's hook" "$(head -c 300 "$CASE_LAUNCHER_DATA/flash/settings.json")"
+fi
+if grep -Fq '@ISS_HOOKS_DIR@' "$CASE_LAUNCHER_DATA/flash/settings.json"; then
+  record FAIL "launcher segment: no placeholder is left in the installed settings"
+else
+  record PASS "launcher segment: no placeholder is left in the installed settings"
+fi
+expect_json "launcher segment: one row per profile, then the PATH and openclaude rows" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.status + ":" + c.name)) === JSON.stringify(["created:claude-glm","created:claude-flash","created:claude-deepseek","ok:launcher-path","ok:openclaude"])'
+expect_json "launcher segment: its rows carry the bin and data directories" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.dir === process.env.CASE_DIR + "/bin" && c.link === process.env.CASE_DIR + "/bin/" + c.name && c.target === process.env.CASE_DIR + "/launcher-data/" + c.name.replace("claude-", ""))'
+run_install "$ROOT" --json
+expect_exit 0 "a second install of the launchers exits 0"
+expect_json "a second install of the launchers changes nothing" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0'
+run_install "$ROOT" --check --json
+expect_exit 0 "--check on the installed launchers exits 0"
+expect_json "--check reports every launcher row as PASS ok" 'out.mode === "check" && out.checks.filter(c => c.group === "launchers").every(c => c.level === "PASS" && c.status === "ok") && out.summary.changed === 0 && out.summary.drift === 0'
+
+# 35. --check with the launchers not installed writes nothing: the rows are
+# FAIL missing and the bin and data directories do not appear.
+new_case
+rm -f "$CASE_BIN/openclaude"
+tiny_path
+run_install "$ROOT" --check --json
+expect_exit 1 "--check with the launchers missing exits 1"
+expect_json "--check reports each missing launcher and the missing shim" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["FAIL:missing:claude-glm","FAIL:missing:claude-flash","FAIL:missing:claude-deepseek","PASS:ok:launcher-path","FAIL:missing:openclaude"])'
+if [ -e "$CASE_BIN/claude-glm" ] || [ -e "$CASE_LAUNCHER_DATA" ]; then
+  record FAIL "--check with the launchers missing creates nothing" "$(ls -la "$CASE_BIN" "$CASE_LAUNCHER_DATA" 2>&1 | head -c 300)"
+else
+  record PASS "--check with the launchers missing creates nothing"
+fi
+
+# 36. Windows (a fake uname): the launchers come with .cmd shims beside the bash
+# files, and openclaude gets one too.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+run_install "$ROOT" --json
+expect_json "Windows: the launcher rows are created all the same" 'out.windows === true && out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.status === "created" && c.changed === true)'
+for p in glm flash deepseek; do
+  if [ -f "$CASE_BIN/claude-$p.cmd" ]; then record PASS "Windows: claude-$p.cmd is generated"; else record FAIL "Windows: claude-$p.cmd is generated" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+done
+if [ -f "$CASE_BIN/openclaude.cmd" ]; then record PASS "Windows: openclaude.cmd is generated"; else record FAIL "Windows: openclaude.cmd is generated"; fi
+if grep -Fq 'bash "%~dp0claude-glm" %*' "$CASE_BIN/claude-glm.cmd" && grep -Fq 'bash "%~dp0claude-flash" %*' "$CASE_BIN/openclaude.cmd"; then
+  record PASS "Windows: the .cmd shims run the bash launcher beside them"
+else
+  record FAIL "Windows: the .cmd shims run the bash launcher beside them" "$(cat "$CASE_BIN/claude-glm.cmd" "$CASE_BIN/openclaude.cmd" 2>&1 | head -c 300)"
+fi
+
+# 37. openclaude, three situations. Absent everywhere: the shim is installed,
+# carrying the marker and pointing at claude-flash. Ours already: in place, no
+# change. Somebody else's: never touched, WARN, and the way to fix it is Orca's
+# command override.
+new_case
+rm -f "$CASE_BIN/openclaude"
+tiny_path
+run_install "$ROOT" --json
+expect_exit 0 "no openclaude anywhere: the install exits 0"
+expect_json "no openclaude anywhere: the shim is created" 'out.checks.find(c => c.name === "openclaude").status === "created" && out.checks.find(c => c.name === "openclaude").level === "PASS"'
+if grep -Fq 'installed by implement-spec-split' "$CASE_BIN/openclaude" && grep -Fq 'exec claude-flash "$@"' "$CASE_BIN/openclaude"; then
+  record PASS "no openclaude anywhere: the shim carries the marker and runs claude-flash"
+else
+  record FAIL "no openclaude anywhere: the shim carries the marker and runs claude-flash" "$(cat "$CASE_BIN/openclaude" 2>&1 | head -c 300)"
+fi
+
+new_case
+run_install "$ROOT" --json
+expect_exit 0 "our openclaude already in place: exit 0"
+expect_json "our openclaude already in place: no change" 'out.checks.find(c => c.name === "openclaude").status === "ok" && out.checks.find(c => c.name === "openclaude").changed === false'
+
+new_case
+printf '#!/usr/bin/env bash\nexec somebody-elses-claude "$@"\n' > "$CASE_BIN/openclaude"
+chmod +x "$CASE_BIN/openclaude"
+cp "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"
+run_install "$ROOT" --json
+expect_exit 1 "somebody else's openclaude: exit 1"
+expect_json "somebody else's openclaude: WARN conflict, nothing changed" 'out.checks.find(c => c.name === "openclaude").level === "WARN" && out.checks.find(c => c.name === "openclaude").status === "conflict" && out.checks.find(c => c.name === "openclaude").changed === false'
+expect_out_has 'Orca 设置 → Agents → OpenClaude 的命令覆盖' "somebody else's openclaude: the hint gives Orca's command override"
+if cmp -s "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"; then
+  record PASS "somebody else's openclaude: the file is left alone"
+else
+  record FAIL "somebody else's openclaude: the file is left alone" "$(cat "$CASE_BIN/openclaude")"
+fi
+
+# 38. A launcher that is not ours is never overwritten either: WARN, the file
+# stays as it is, and a checkout with no launchers/ has no launcher rows at all.
+new_case
+make_repo "$CASE_DIR/repo" find-next
+run_install "$REPO" --json
+expect_json "a checkout without launchers/ has no launcher rows" 'out.checks.every(c => c.group === "skills") && !out.checks.some(c => c.group === "launchers")'
+
+new_case
+printf '#!/usr/bin/env bash\nexec my-own-glm "$@"\n' > "$CASE_BIN/claude-glm"
+chmod +x "$CASE_BIN/claude-glm"
+cp "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"
+run_install "$ROOT" --json
+expect_exit 1 "a foreign claude-glm: exit 1"
+expect_json "a foreign claude-glm: WARN conflict, the other two still installed" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["WARN:conflict:claude-glm","PASS:created:claude-flash","PASS:created:claude-deepseek","PASS:ok:launcher-path","PASS:ok:openclaude"])'
+if cmp -s "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"; then
+  record PASS "a foreign claude-glm is left alone"
+else
+  record FAIL "a foreign claude-glm is left alone" "$(cat "$CASE_BIN/claude-glm")"
 fi
 
 # MAINTAINING registers the test in its self-test list.
