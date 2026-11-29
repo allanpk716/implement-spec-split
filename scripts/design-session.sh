@@ -9,9 +9,8 @@
 # session can run on something other than Opus. The session is an Orca terminal
 # in the repository running `<launcher> --model … --effort …`, adopted as a
 # worker of a Run with `worker-start --terminal`, which also delivers the prompt
-# as the Task. Every profile but the official claude adds
-# --dangerously-skip-permissions to that command; claude keeps its TUI's
-# permission prompts, the user being present in a Design session. The typed
+# as the Task. Every profile, the official claude included, adds
+# --dangerously-skip-permissions to that command. The typed
 # command records the launcher's exit code in <run dir>/exit-code, which, with
 # one `terminal wait --for exit`, is how the wait notices that the session
 # ended. A session that is already open keeps the route it started on; --attach
@@ -494,15 +493,11 @@ EOF
   # alone would not notice the session ending. Each argument is quoted for the
   # terminal's shell (the GLM launchers' model ends in [1m], a glob character).
   # The Task is delivered by worker-start below, not on this command line.
-  # The official claude profile starts without --dangerously-skip-permissions,
-  # so its TUI asks before push and Bash as in any session the user opens by
-  # hand (the user is present in a Design session); the other profiles keep the
-  # flag, as the GLM terminal path always has.
-  if [ "$ROUTE_PROFILE" = claude ]; then
-    PERMISSION_ARGS=()
-  else
-    PERMISSION_ARGS=(--dangerously-skip-permissions)
-  fi
+  # Every profile, the official claude included, starts with
+  # --dangerously-skip-permissions (MAINTAINING entry 69): without it the
+  # claude TUI falls into the user's default mode (auto), whose classifier
+  # stops a Design session that dispatches mock workers or files issues.
+  PERMISSION_ARGS=(--dangerously-skip-permissions)
   LAUNCH_COMMAND="$(printf ' %q' "${LAUNCH_ARGS[0]}" ${PERMISSION_ARGS[@]+"${PERMISSION_ARGS[@]}"} "${LAUNCH_ARGS[@]:1}")"
   LAUNCH_COMMAND="${LAUNCH_COMMAND# }; echo \$? > $(printf '%q' "$RUN_DIR/exit-code")"
   LAUNCH_JSON=$(orca_terminal_create "$REPO_ROOT" "Design session $KIND" "$LAUNCH_COMMAND" --focus \
