@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Orca public library: the one place this repository talks to Orca.
 #
-# Source it and call a function; never run `orca` directly. Every function goes
-# through orca_run, the only line that starts Orca, so a change in Orca's
-# Experimental API is fixed here once.
+# Source it and call a function; never run `orca` directly. Every function that
+# talks to Orca goes through orca_run, the only line that starts Orca, so a
+# change in Orca's Experimental API is fixed here once; orca_launch_script is
+# the one function that starts nothing, writing only the script a terminal runs.
 #
 # Replacement variable: ISS_ORCA names the Orca executable (default `orca` on
 # PATH). It is the only one in this repository; tests fake Orca by setting it,
 # or by putting a fake `orca` on PATH the way test-design-session.sh does.
 #
-# Three groups:
+# Four groups:
 #   worktree       orca_repo_list, orca_worktree_list, orca_worktree_ps,
 #                  orca_worktree_create, orca_worktree_create_child,
 #                  orca_worktree_rm
@@ -22,9 +23,10 @@
 #                  orca_orchestration_worker_dispatch, orca_orchestration_worker_stop,
 #                  orca_orchestration_worker_show, orca_orchestration_worker_release,
 #                  orca_orchestration_worker_list
+#   launch script  orca_launch_script, which writes the one bash invocation a
+#                  terminal is handed; it creates a file and never starts Orca
 # plus the two top-level Orca commands that belong to no group, orca_status and
-# orca_agent_launch, and orca_launch_script, which writes the one bash
-# invocation a terminal is handed instead of starting Orca itself.
+# orca_agent_launch.
 #
 # Four rules, each kept by a signature or a default rather than by the caller:
 #   1. One replacement variable. ISS_ORCA is read by orca_exe alone; a script
@@ -103,7 +105,7 @@ orca_opt_count() { # value option what caller: exits 64 unless value is a positi
 }
 
 # --- status and agent ---------------------------------------------------------
-# Top-level Orca commands that belong to none of the three groups.
+# Top-level Orca commands that belong to none of the four groups.
 
 orca_status() { # prints `status --json`: whether Orca is up
   orca_run status --json
