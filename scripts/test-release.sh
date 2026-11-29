@@ -9,7 +9,7 @@
 
 set -u
 # A flash session's FLASH_ORCHESTRATOR=1 must not decide every scenario: the
-# inherited flag is dropped here, and only scenario 15 sets it again.
+# inherited flag is dropped here, and only scenario 19 sets it again.
 unset FLASH_ORCHESTRATOR
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -657,7 +657,7 @@ expect_has '本地 main 比 origin/main 多 1 个没推送的提交' 'being ahea
 expect_tag_absent "$CLONE" v0.4.1 'no tag while ahead'
 
 # Scenario 7: a failing self-test blocks and its tail is shown; only
-# test-design-session.sh is ever rerun (scenario 16), so this one ran once.
+# test-design-session.sh is ever rerun (scenario 20), so this one ran once.
 make_repo g
 post_commits "$CLONE" 'post one'
 STUB_FAIL=scripts/test-board.sh
@@ -750,7 +750,7 @@ expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after origin moved'
 STUB_PUSH=
 expect_has '自测 8/32：bash scripts/test-board.sh' 'test progress goes to stderr' "$WORK/s14.err"
 
-# Scenario 18 (①): a managed repository with a .release-tests of its own —
+# Scenario 15 (①): a managed repository with a .release-tests of its own —
 # comments and blank lines skipped — runs those commands in file order, split on
 # whitespace without a shell (a line-end comment reaches the command as
 # arguments), and releases; the section header names the source, and
@@ -795,7 +795,7 @@ else
 fi
 expect_not_has 'managed repository self-tests' '--print-tests skips comment lines' "$WORK/s18p.out"
 
-# Scenario 19 (②): a managed entry that fails runs once only — the flash skip
+# Scenario 16 (②): a managed entry that fails runs once only — the flash skip
 # and the rerun are the skill's own list's exceptions and do not leak here — is
 # named with its output tail, and nothing after it runs.
 cat > "$WORK/custom2.release-tests" <<'EOF'
@@ -818,7 +818,7 @@ expect_not_has '重跑' 'a managed .release-tests entry is never rerun' "$WORK/s
 expect_count 2 'the failing managed test ran once and nothing after it ran' "$STUB_LOG"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a managed failure'
 
-# Scenario 20 (③): a managed repository with no .release-tests is blocked
+# Scenario 17 (③): a managed repository with no .release-tests is blocked
 # before any self-test runs, named among the reasons (with the version it would
 # have released), and --print-tests prints nothing on stdout, says why on
 # stderr and exits 1.
@@ -839,7 +839,7 @@ expect_exit 1 '--print-tests with a missing list exits 1'
 expect_count 0 '--print-tests prints nothing on stdout when the list is missing' "$WORK/s20p.out"
 expect_has '仓库 origin 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑' '--print-tests says why on stderr, with the repository name' "$WORK/s20p.err"
 
-# Scenario 21 (④): a .release-tests of only comments and blank lines is empty
+# Scenario 18 (④): a .release-tests of only comments and blank lines is empty
 # after the filter and blocks exactly like a missing one.
 printf '# nothing to run\n\n   \n# still nothing\n' > "$WORK/empty.release-tests"
 make_repo t4 "$WORK/empty.release-tests"
@@ -859,7 +859,7 @@ expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an effectively empty list
 mkdir -p "$WORK/probe-src"
 ln -s "$WORK/probe-src" "$WORK/probe-link" 2>/dev/null
 if [ -L "$WORK/probe-link" ]; then
-  # Scenario 15: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
+  # Scenario 19: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
   # the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
   # to start a worker there, V1 would fail wholesale — and the other entries run
   # in their order; the release goes through (review r2, 取舍 1 = B).
@@ -885,7 +885,7 @@ if [ -L "$WORK/probe-link" ]; then
   expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s15.out"
   expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
 
-  # Scenario 16: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
+  # Scenario 20: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
   # records — and is rerun once as it stands; the rerun passes, both results are
   # shown and the release goes through (review r2, 取舍 2 = ii).
   make_skill_repo p
@@ -907,7 +907,7 @@ if [ -L "$WORK/probe-link" ]; then
   expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s16.out"
   expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
 
-  # Scenario 17: the same suite fails twice → blocked like any other failure,
+  # Scenario 21: the same suite fails twice → blocked like any other failure,
   # both results shown, nothing after it run.
   make_skill_repo q
   post_commits "$CLONE" 'post one'
