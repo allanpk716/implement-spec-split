@@ -52,6 +52,31 @@ fi
 exit 1
 EOF
   chmod +x "$CASE_BIN/codex"
+  # The keeper check (规格 #104 票 #111) reads the per-user schedule: the plist
+  # under the case's HOME on macOS, `schtasks /Query` on Windows. This fake
+  # answers the query from <case>/tasks (no task = exit 1, as schtasks does), so
+  # the Windows cases are deterministic and nothing on the machine is read.
+  cat > "$CASE_BIN/schtasks" <<'EOF'
+#!/usr/bin/env bash
+# fake schtasks: /Query /TN <name> answers from <case>/tasks/<name>
+dir=$(cd "$(dirname "$0")/.." && pwd)
+name= query=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    /Query|//Query) query=1 ;;
+    /TN|//TN) name=${2:-}; shift ;;
+  esac
+  shift
+done
+[ "$query" -eq 1 ] || exit 1
+if [ -n "$name" ] && [ -f "$dir/tasks/$name" ]; then
+  cat "$dir/tasks/$name"
+  exit 0
+fi
+printf 'ERROR: The system cannot find the file specified.\n' >&2
+exit 1
+EOF
+  chmod +x "$CASE_BIN/schtasks"
   cat > "$CASE_SAFE_BIN/node" <<EOF
 #!/usr/bin/env bash
 exec "$NODE_BIN" "\$@"
@@ -75,6 +100,17 @@ EOF
     if [ "$d" = . ]; then t=$ROOT; else t=$ROOT/$d; fi
     ln -s "$t" "$CASE_CLAUDE/skills/$n"
   done <<< "$SKILL_LINKS"
+}
+
+# A fake uname answering -s with the given string, as Git Bash would: the keeper
+# check (票 #111) reads the platform the way install.sh does.
+fake_uname() { # string
+  cat > "$CASE_BIN/uname" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = "-s" ]; then printf '%s\n' "$1"; exit 0; fi
+/bin/uname "\$@"
+EOF
+  chmod +x "$CASE_BIN/uname"
 }
 
 # Writes the stage route table the way `stage-route.sh preset
@@ -737,6 +773,38 @@ printf 'file-key\n' > "$CASE_HOME/.config/implement-spec-split/keys/zhipu"
 run_doctor --json
 expect_has PASS "密钥来自" "the key in the conventional file is a PASS"
 expect_without WARN "没有可用密钥" "a key file is not called missing"
+
+# --- 29. keeper (规格 #104 票 #111) -----------------------------------------
+# keeper is opt-in and doctor only looks: no schedule is a WARN with the command
+# that installs it, never a FAIL (13/14 of the spec).
+
+# 29a. Nothing installed (the case's HOME has no plist, no task).
+new_case
+run_doctor --json
+expect_exit 0 "without keeper there is no FAIL exit"
+expect_none FAIL "a missing keeper is no FAIL"
+expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a missing keeper is a WARN with the exact advice"
+expect_hint WARN "./install.sh --keeper" "the missing keeper's hint is the install command"
+
+# 29b. The launchd plist in place.
+new_case
+mkdir -p "$CASE_HOME/Library/LaunchAgents"
+printf 'plist\n' > "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist"
+run_doctor --json
+expect_has PASS "keeper 定时任务已安装" "an installed keeper plist is a PASS"
+expect_without WARN "建议装 keeper" "an installed keeper is not called missing"
+
+# 29c. Windows: the scheduled task, absent and present.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+run_doctor --json
+expect_none FAIL "Windows: a missing keeper task is no FAIL"
+expect_has WARN "建议装 keeper" "Windows: a missing keeper task is a WARN"
+mkdir -p "$CASE_DIR/tasks"
+printf 'x\n' > "$CASE_DIR/tasks/io.github.implement-spec-split.keeper"
+run_doctor --json
+expect_has PASS "keeper 定时任务已安装" "Windows: the keeper scheduled task is a PASS"
+expect_without WARN "建议装 keeper" "Windows: an installed keeper task is not called missing"
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"
