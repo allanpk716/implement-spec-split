@@ -39,6 +39,8 @@ GRILL_STATUS=$HERE/grill-status.sh
 PIPELINE_STATUS=$HERE/pipeline-status.sh
 CLAIM_SH=$HERE/claim.sh
 STAGE_DISPATCH=$HERE/stage-dispatch.sh
+# shellcheck source=lib-git.sh
+source "$HERE/lib-git.sh"
 
 usage() {
   cat <<'USAGE'
@@ -300,22 +302,16 @@ topic_specs_after_tag() {
 
 read_git_data() { # sets DEFAULT_BRANCH, TAG, UNPUBLISHED and TAG_EPOCH
   git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1 || true
-  DEFAULT_BRANCH=$(git -C "$REPO_ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
-  DEFAULT_BRANCH=${DEFAULT_BRANCH#origin/}
-  if [ -z "$DEFAULT_BRANCH" ]; then
-    if git -C "$REPO_ROOT" rev-parse -q --verify origin/main >/dev/null 2>&1; then
-      DEFAULT_BRANCH=main
-    elif git -C "$REPO_ROOT" rev-parse -q --verify origin/master >/dev/null 2>&1; then
-      DEFAULT_BRANCH=master
-    fi
-  fi
+  git_default_branch "$REPO_ROOT"
+  DEFAULT_BRANCH=$GIT_DEFAULT_BRANCH
   TAG=
   UNPUBLISHED=
   TAG_EPOCH=
   if [ -n "$DEFAULT_BRANCH" ]; then
-    TAG=$(git -C "$REPO_ROOT" describe --tags --abbrev=0 "origin/$DEFAULT_BRANCH" 2>/dev/null || true)
+    git_release_content "$REPO_ROOT" "origin/$DEFAULT_BRANCH"
+    TAG=$GIT_LATEST_TAG
+    UNPUBLISHED=$GIT_UNPUBLISHED
     if [ -n "$TAG" ]; then
-      UNPUBLISHED=$(git -C "$REPO_ROOT" rev-list --count "$TAG..origin/$DEFAULT_BRANCH" 2>/dev/null || true)
       TAG_EPOCH=$(git -C "$REPO_ROOT" log -1 --format=%ct "$TAG" 2>/dev/null || true)
     fi
   fi
@@ -537,11 +533,8 @@ EOF
 
 read_git_data
 
-GIT_COMMON=$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null || true)
-CLAIM_DIR=
-if [ -n "$GIT_COMMON" ] && (cd "$GIT_COMMON" >/dev/null 2>&1); then
-  CLAIM_DIR=$(cd "$GIT_COMMON" 2>/dev/null && pwd)/implement-spec-split/claims
-fi
+git_claims_dir "$REPO_ROOT"
+CLAIM_DIR=$GIT_CLAIMS_DIR
 
 spec_claimed() {
   local n=$1 assignees

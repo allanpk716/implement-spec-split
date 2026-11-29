@@ -402,13 +402,14 @@ make_repo_without_tests() {
 # (exec bits kept), the stubs installed on top, and — deliberately — no
 # .release-tests, so a missing pwd -P would send it into the managed branch and
 # the missing-list block (scenario 22 catches exactly that).
-# This list is hand-copied. release.sh names four of the nine directly — itself
-# (the script under test), completion-report.sh, pipeline-status.sh and claim.sh
-# — and the other five arrive through them: completion-report.sh → grill-status.sh
-# and claim.sh; pipeline-status.sh → pid-start.sh and lib-orca.sh; claim.sh →
-# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. Add every new source of any
-# of these scripts here too, or scenarios 19–21 and 22 go red without saying why.
-HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh'
+# This list is hand-copied. release.sh names five of the ten directly — itself
+# (the script under test), completion-report.sh, pipeline-status.sh, claim.sh
+# and lib-git.sh — and the other five arrive through them: completion-report.sh
+# → grill-status.sh and claim.sh; pipeline-status.sh → pid-start.sh and
+# lib-orca.sh; claim.sh → lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. Add
+# every new source of any of these scripts here too, or scenarios 19–21 and 22
+# go red without saying why.
+HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh'
 
 make_skill_repo() { # name → sets ORIGIN and CLONE
   local name=$1 path
@@ -719,6 +720,69 @@ run_release "$WORK/s11.out" "$WORK/s11.err" "$CLONE"
 expect_exit 1 'another branch blocks the release'
 expect_has '当前在分支 other，不在 main' 'the branch is named' "$WORK/s11.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag from another branch'
+
+# Scenario 11b: origin/HEAD is gone — the bare remote's own HEAD names no
+# branch, so `git fetch` cannot put it back (Git rebuilds origin/HEAD from the
+# remote's HEAD since 2.56) — and the default branch falls back to origin/main,
+# then, in a remote with only master, to origin/master. Both must release
+# exactly as they do with origin/HEAD present (票 #121).
+make_repo s11b
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+git -C "$ORIGIN" symbolic-ref HEAD refs/heads/nonexistent
+if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+  git -C "$CLONE" remote set-head origin -d
+fi
+if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+  record FAIL 'origin/HEAD is gone before the main-fallback run' 'origin/HEAD still exists'
+else
+  record PASS 'origin/HEAD is gone before the main-fallback run'
+fi
+run_release "$WORK/s11b-main.out" "$WORK/s11b-main.err" "$CLONE"
+expect_exit 0 'without origin/HEAD the release falls back to origin/main'
+expect_has '：main 比 v0.4.0' 'the main fallback names the default branch' "$WORK/s11b-main.out"
+expect_has '✅ 已发布 v0.4.1' 'the main fallback releases' "$WORK/s11b-main.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the main fallback pushed the tag to origin'
+if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+  record FAIL 'origin/HEAD stays gone after the main-fallback run' 'origin/HEAD was recreated'
+else
+  record PASS 'origin/HEAD stays gone after the main-fallback run'
+fi
+
+# The master-only remote, built by hand because make_repo's fixture is main.
+ORIGIN=$WORK/repos/s11bm/origin.git
+CLONE=$WORK/repos/s11bm/work
+mkdir -p "$ORIGIN"
+git init -q --bare -b master "$ORIGIN"
+git clone -q "$ORIGIN" "$CLONE" 2>/dev/null
+git -C "$CLONE" config user.name test
+git -C "$CLONE" config user.email test@example.com
+install_stubs "$CLONE"
+cp "$WORK/tests.txt" "$CLONE/.release-tests"
+(
+  cd "$CLONE"
+  git add -A
+  commit_at 2026-11-20T00:00:00Z 'base with test stubs'
+  git tag -a v0.4.0 -m 'v0.4.0：base'
+  git push -q origin master
+  git push -q origin v0.4.0
+  commit_at 2026-11-28T00:00:00Z 'post one'
+  git push -q origin master
+)
+git -C "$ORIGIN" symbolic-ref HEAD refs/heads/nonexistent
+if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+  git -C "$CLONE" remote set-head origin -d
+fi
+if git -C "$CLONE" symbolic-ref --short refs/remotes/origin/HEAD >/dev/null 2>&1; then
+  record FAIL 'origin/HEAD is gone before the master-fallback run' 'origin/HEAD still exists'
+else
+  record PASS 'origin/HEAD is gone before the master-fallback run'
+fi
+run_release "$WORK/s11b-master.out" "$WORK/s11b-master.err" "$CLONE"
+expect_exit 0 'without origin/HEAD or origin/main the release falls back to origin/master'
+expect_has '：master 比 v0.4.0' 'the master fallback names the default branch' "$WORK/s11b-master.out"
+expect_has '✅ 已发布 v0.4.1' 'the master fallback releases' "$WORK/s11b-master.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the master fallback pushed the tag to origin'
 
 # Scenario 12: the computed version already exists as a tag (here on a side
 # branch main never reached, so describe does not see it) → no same-named tag.
