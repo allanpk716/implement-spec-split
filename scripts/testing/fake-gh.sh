@@ -75,6 +75,7 @@ fi
 GH_REPO=${CR_GH_REPO:-example/repo}
 issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
 issue_var() {
+  local file value
   file=$(issue_file "$1")
   value=$(grep -m1 "^$2=" "$file" 2>/dev/null | cut -d= -f2-)
   printf '%s' "${value:-$3}"
@@ -108,10 +109,10 @@ issue_json() {
     total=$((total + 1))
     [ "$(issue_var "$sub" STATE open)" = closed ] && completed=$((completed + 1))
   done
-  for labels in $(list_csv "$(issue_var "$n" LABELS '')"); do
-    [ -n "$labels" ] || continue
+  for label in $(list_csv "$(issue_var "$n" LABELS '')"); do
+    [ -n "$label" ] || continue
     if [ "$first" = true ]; then first=false; else labels_json="$labels_json,"; fi
-    labels_json="$labels_json{\"name\":\"$labels\"}"
+    labels_json="$labels_json{\"name\":\"$label\"}"
   done
   labels_json="$labels_json]"
   [ -n "$closed_at" ] && closed_json=$(json_str "$closed_at")
