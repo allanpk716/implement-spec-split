@@ -71,8 +71,16 @@ The executor assigned to one Stage: a Launcher profile, a model and a reasoning 
 _Avoid_: model switch, model mapping
 
 **Launcher profile**:
-A named way to start an executor that this project maintains (for example the official Claude launcher, the GLM launcher, the flash launcher, codex on GLM, codex on DeepSeek): how it starts, how a model and reasoning effort are passed to it, and whether it has a headless form. Stage routes name Launcher profiles rather than Orca agents, because Orca cannot register custom launchers. The profiles are `claude`, `claude-glm`, `claude-flash`, `claude-deepseek`, `codex-glm` and `codex-deepseek`. `claude-deepseek` is the `claude-deepseek` launcher on PATH, Claude Code on DeepSeek's Anthropic-compatible endpoint (the key from `DEEPSEEK_API_KEY`; its install step is in docs/setup.md); `codex-deepseek` is codex on the DeepSeek provider through `scripts/codex-worker.sh` (`[model_providers.deepseek]` in the worker home's config.toml, the key from `DEEPSEEK_API_KEY`). Neither changes a default: the six default routes stay on GLM and Opus (票 #102).
+A named way to start an executor that this project maintains (for example the official Claude launcher, the GLM launcher, the flash launcher, codex on GLM, codex on DeepSeek): how it starts, how a model and reasoning effort are passed to it, and whether it has a headless form. Stage routes name Launcher profiles rather than Orca agents, because Orca cannot register custom launchers. The profiles are `claude`, `claude-glm`, `claude-flash`, `claude-deepseek`, `codex-glm` and `codex-deepseek`. `claude-deepseek` is the `claude-deepseek` launcher on PATH, Claude Code on DeepSeek's Anthropic-compatible endpoint (the key from `DEEPSEEK_API_KEY`; its install step is in docs/setup.md); `codex-deepseek` is codex on the DeepSeek provider through `scripts/codex-worker.sh` (`[model_providers.deepseek]` in the worker home's config.toml, the key from `DEEPSEEK_API_KEY`). Neither changes a default: the six default routes stay on GLM and Opus (票 #102). The three Claude-shaped launchers other than `claude` itself (`claude-glm`, `claude-flash`, `claude-deepseek`) are shipped by this repository and put on PATH by the install, on every Supported platform; each takes its provider key from the environment, else from a key file outside the repository, and none depends on one machine's private setup.
 _Avoid_: harness (when meaning the route entry), agent slot
+
+**No-subscription preset (无订阅预设)**:
+The one-command route setting for a machine without a Claude subscription: every Stage routed to the official `claude` Launcher profile is moved to `claude-glm` on glm-5.4, the other routes are left alone, and resetting the routes undoes it. It is a per-machine choice, like every Stage route.
+_Avoid_: GLM mode, offline mode, fallback routes
+
+**Supported platform**:
+A platform on which the whole pipeline — install, Design sessions, find-next waves, Orca workers on every verified route, landing — is expected to run and is guarded by the model-free test suite in CI: macOS, Linux, and Windows through Git Bash. Windows support means Git Bash; neither native PowerShell nor WSL is a Supported platform.
+_Avoid_: compatible, works on (for a platform no test guards)
 
 ## Work
 
