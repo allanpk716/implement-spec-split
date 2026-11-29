@@ -886,8 +886,8 @@ render_settings() {
 
 # native_bash_path: the bash this install runs, as cmd.exe spells it -- the
 # absolute path resolved now and converted with win_path, so a .cmd shim does not
-# assume `bash` is on the user's PATH. The same resolution keeper_task_command
-# uses for the scheduled task.
+# assume `bash` is on the user's PATH. keeper_task_command calls it for the
+# scheduled task.
 native_bash_path() {
   local bash_bin
   bash_bin=$(command -v bash 2>/dev/null) || bash_bin=/bin/bash
@@ -1200,9 +1200,7 @@ EOF
 # Git Bash's bash and this checkout's keeper script, both as native Windows
 # paths, then --once.
 keeper_task_command() {
-  local bash_bin
-  bash_bin=$(command -v bash 2>/dev/null) || bash_bin=/bin/bash
-  printf '"%s" "%s" --once' "$(win_path "$bash_bin")" "$(win_path "$1")"
+  printf '"%s" "%s" --once' "$(native_bash_path)" "$(win_path "$1")"
 }
 
 # run_schtasks <args...>: schtasks with every argument taken literally. Git Bash
