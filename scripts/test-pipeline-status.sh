@@ -1630,10 +1630,20 @@ const issues = [
   // A legacy parent in the same state.
   issue(1050, 'Legacy pending spec', 'open', [], 'Old parent shape', sub(1, 0)),
   issue(1051, 'Legacy pending ticket', 'open', []),
-  // The boundary (第 56 条遗留 ①, not this rule): a Spec left with nothing but
-  // its loose source stays a single-ticket Spec in 可以实现.
+  // The boundary (第 56 条遗留 ①, 票 #99): a Spec left with nothing but its
+  // loose source is not this rule's (the source is not a Pending ticket), but
+  // it no longer enters 可以实现 either: it is source-only, listed under
+  // 有规格、未拆票. A Pending ticket beside a source makes the Spec this
+  // rule's: pending-only comes before source-only. The Pending one must come
+  // by a map implementation ticket (#1068, under map #1090), since a source
+  // only enters a childless Spec's ticket set through its 实现票 line.
   issue(1060, 'Spec of an unlabelled source', 'open', [], '## Problem Statement\n实现票：#1061。'),
   issue(1061, 'Unlabelled source', 'open', []),
+  issue(1065, 'Pending beside a source spec', 'open', [], '## Problem Statement\nPending plus source.\n实现票：#1066、#1068。'),
+  issue(1066, 'Source beside a pending ticket', 'open', []),
+  issue(1067, 'Pending ticket beside a source', 'open', []),
+  issue(1068, 'Map implementation beside a source', 'open', [], '', sub(1, 0)),
+  issue(1090, 'Map of the implementation beside a source', 'open', ['wayfinder:map'], '', sub(1, 0)),
   // A mixed Spec whose execution Ticket alone is blocked: it is stuck on
   // #1098 although its Pending ticket has no blocker — the Pending ticket is
   // left out of that judgement, as a human one is.
@@ -1651,9 +1661,11 @@ const responses = {
   'sub-1030': [issues[11], issues[12]],
   'sub-1040': [issues[14], issues[15]],
   'sub-1050': [issues[17]],
-  'sub-1070': [issues[21], issues[22]],
+  'sub-1090': [issues[23]],
+  'sub-1068': [issues[22]],
+  'sub-1070': [issues[26], issues[27]],
   'blocker-1001': [],
-  'blocker-1002': [issues[24]],
+  'blocker-1002': [issues[29]],
   'blocker-1003': [],
   'blocker-1011': [],
   'blocker-1012': [],
@@ -1663,7 +1675,9 @@ const responses = {
   'blocker-1042': [],
   'blocker-1051': [],
   'blocker-1061': [],
-  'blocker-1071': [issues[23]],
+  'blocker-1066': [],
+  'blocker-1067': [],
+  'blocker-1071': [issues[28]],
   'blocker-1072': [],
 };
 
@@ -1688,8 +1702,12 @@ run_pending_status "$WORK/pending.out"
 expect_exit 0 "pending-ticket scan succeeds"
 expect_has '- #1000 0/3 空闲 Mixed pending spec [票：#1001 #1002(待定) #1003(待定)]' \
   'mixed spec with Pending tickets is still implementable' "$WORK/pending.out"
-expect_has '- #1060 0/1 空闲 Spec of an unlabelled source [票：#1061] → /implement-spec-split 1060' \
-  'a Spec left with nothing but its loose source stays implementable (第 56 条遗留 ①)' "$WORK/pending.out"
+expect_section_without '可以实现' '#1060 ' \
+  'a Spec left with nothing but its loose source is not implementable (票 #99, 第 56 条遗留 ①)' "$WORK/pending.out"
+expect_has '- #1060 Spec of an unlabelled source → to-tickets' \
+  'a source-only Spec is listed under 有规格、未拆票' "$WORK/pending.out"
+expect_section_without '可以实现' '#1065 ' \
+  'a Spec with a Pending ticket beside its source is not implementable' "$WORK/pending.out"
 expect_has '- #1070 0/2 空闲；被卡住：#1098 Mixed blocked pending spec [票：#1071 #1072(待定)]' \
   'a mixed Spec is stuck on its execution ticket blocker although its Pending ticket has none' "$WORK/pending.out"
 expect_section_without '可以实现' '#1010 ' 'pending-only spec is not implementable' "$WORK/pending.out"
@@ -1713,20 +1731,22 @@ expect_has '- 规格 #1040 Pending plus human spec：待定票待分诊：#1042 
   'a human ticket beside a Pending one is not listed as Pending' "$WORK/pending-all.out"
 expect_has '- 规格 #1050 Legacy pending spec：待定票待分诊：#1051 → 由人工分诊' \
   'legacy parent is reported pending-only' "$WORK/pending-all.out"
+expect_has '- 规格 #1065 Pending beside a source spec：待定票待分诊：#1067 → 由人工分诊' \
+  'a Pending ticket beside a source makes the Spec pending-only: the source is not listed as Pending' "$WORK/pending-all.out"
 expect_section_without '状态没收尾' '#1000 ' 'mixed spec is not reported as pending-only' "$WORK/pending-all.out"
-expect_section_without '状态没收尾' '#1060 ' 'a loose-source spec is not reported as pending-only' "$WORK/pending-all.out"
+expect_section_without '状态没收尾' '#1060 ' 'a source-only Spec is not reported under 状态没收尾' "$WORK/pending-all.out"
+expect_has '- #1060 Spec of an unlabelled source → to-tickets' \
+  '--all lists the source-only Spec under 有规格、未拆票 too' "$WORK/pending-all.out"
 expect_without '人工票待做' 'a Spec with a Pending ticket beside a human one is not reported human-only' "$WORK/pending-all.out"
 
 run_pending_status "$WORK/pending-order.out" --order --parallel 20 --cmd-suffix ''
 expect_exit 0 "pending-ticket order succeeds"
 expect_has ' 1. #1000 Mixed pending spec → /implement-spec-split 1000' \
   'mixed spec enters the order' "$WORK/pending-order.out"
-expect_has ' 2. #1060 Spec of an unlabelled source → /implement-spec-split 1060' \
-  'loose-source spec enters the order' "$WORK/pending-order.out"
 expect_has '#1070 Mixed blocked pending spec（另需 #1098）' \
   'the mixed Spec waits on its execution ticket blocker only' "$WORK/pending-order.out"
-for number in 1010 1020 1030 1040 1050; do
-  expect_without "#${number}" "pending-only spec #${number} is absent from the order" "$WORK/pending-order.out"
+for number in 1010 1020 1030 1040 1050 1060 1065; do
+  expect_without "#${number}" "spec #${number} without a dispatchable ticket is absent from the order" "$WORK/pending-order.out"
 done
 expect_without '#1099' 'a Pending ticket blocker adds no note to the order' "$WORK/pending-order.out"
 
@@ -1742,11 +1762,11 @@ const numbers = [
   ...plan.wave1.map((item) => item.spec),
   ...plan.later.map((item) => item.spec),
 ];
-assert.deepStrictEqual(numbers, [1000, 1060, 1070]);
-for (const number of [1010, 1020, 1030, 1040, 1050]) {
-  if (numbers.includes(number)) throw new Error(`pending-only spec ${number} entered the order`);
+assert.deepStrictEqual(numbers, [1000, 1070]);
+for (const number of [1010, 1020, 1030, 1040, 1050, 1060, 1065]) {
+  if (numbers.includes(number)) throw new Error(`spec ${number} without a dispatchable ticket entered the order`);
 }
-assert.deepStrictEqual(plan.wave1.map((item) => item.spec), [1000, 1060]);
+assert.deepStrictEqual(plan.wave1.map((item) => item.spec), [1000]);
 assert.strictEqual(plan.wave1.find((item) => item.spec === 1000).note, '');
 // The mixed Spec whose execution Ticket alone is blocked waits on that one
 // blocker (#1098); the Pending ticket's (none) adds nothing.
@@ -1754,7 +1774,7 @@ assert.deepStrictEqual(plan.later.map((item) => [item.spec, item.note]), [[1070,
 assert.deepStrictEqual(plan.standalone, [1098]);
 NODE
 RUN_EXIT=$?
-expect_exit 0 "order JSON holds the mixed and loose-source Specs and no pending-only Spec"
+expect_exit 0 "order JSON holds the mixed Spec and no pending-only or source-only Spec"
 [ "$RUN_EXIT" -eq 0 ] || cat "$WORK/pending-order-check.txt"
 
 run_pending_status "$WORK/pending-graph.json" --graph
@@ -1766,10 +1786,11 @@ const graph = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const spec = (n) => graph.specs.find((item) => item.number === n);
 const tickets = (n) => spec(n).tickets.map((t) => [t.number, t.state, t.ready_for_agent, t.on_hold, t.shelved, t.human]);
 // Pending-only Specs keep their tickets in the graph and are `pending`, not `ready`.
-for (const n of [1010, 1020, 1030, 1040, 1050]) {
+for (const n of [1010, 1020, 1030, 1040, 1050, 1065]) {
   assert.strictEqual(spec(n).status, 'pending');
   assert.strictEqual(spec(n).pending_only, true);
   assert.strictEqual(spec(n).human_only, false);
+  assert.strictEqual(spec(n).source_only, false);
   assert.strictEqual(spec(n).has_tickets, true);
 }
 assert.deepStrictEqual(tickets(1010), [[1011, 'open', false, false, false, false], [1012, 'open', true, true, false, false]]);
@@ -1778,32 +1799,324 @@ assert.strictEqual(spec(1020).tickets_closed, 1);
 assert.deepStrictEqual(tickets(1030), [[1031, 'open', true, false, true, false], [1032, 'open', false, false, false, false]]);
 assert.deepStrictEqual(tickets(1040), [[1041, 'open', false, false, false, true], [1042, 'open', false, false, false, false]]);
 assert.strictEqual(spec(1050).kind, 'legacy');
-// The mixed and the loose-source Spec stay `ready` with no flag.
+// A legacy parent never has a source ticket, but its record carries the flag
+// like every other, so the graph's Spec shape is the same on every path.
+assert.strictEqual(spec(1050).source_only, false);
+// A Pending ticket beside the source: pending wins, the source stays flagged.
+assert.deepStrictEqual(spec(1065).tickets.map((t) => [t.number, t.source, t.ready_for_agent]), [[1066, true, false], [1067, false, false]]);
+// The source-only Spec is `needs_tickets` / `source_only`, its source ticket
+// kept (票 #99); the mixed Spec stays `ready` with no flag.
+assert.strictEqual(spec(1060).status, 'needs_tickets');
+assert.strictEqual(spec(1060).source_only, true);
+assert.strictEqual(spec(1060).pending_only, false);
+assert.strictEqual(spec(1060).human_only, false);
+assert.strictEqual(spec(1060).has_tickets, true);
+assert.strictEqual(spec(1060).tickets_total, 1);
+assert.strictEqual(spec(1060).tickets_closed, 0);
+assert.deepStrictEqual(spec(1060).tickets.map((t) => [t.number, t.state, t.source]), [[1061, 'open', true]]);
+assert.strictEqual(spec(1060).claim, null);
+assert.deepStrictEqual(spec(1060).depends_on, []);
 assert.strictEqual(spec(1000).status, 'ready');
 assert.strictEqual(spec(1000).pending_only, false);
 assert.strictEqual(spec(1000).human_only, false);
-assert.strictEqual(spec(1060).status, 'ready');
-assert.strictEqual(spec(1060).tickets[0].source, true);
+assert.strictEqual(spec(1000).source_only, false);
 assert.strictEqual(spec(1070).status, 'ready');
 assert.deepStrictEqual(spec(1070).extra_blockers, [1098]);
 assert.deepStrictEqual(graph.counts.specs, {
-  total: 8, landed: 0, needs_tickets: 0, ready: 3, running: 0, interrupted: 0, shelved: 0, pending: 5,
+  total: 9, landed: 0, needs_tickets: 1, ready: 2, running: 0, interrupted: 0, shelved: 0, pending: 6,
 });
-// The graph's next_wave is the order's: no pending-only Spec, and the Pending
-// ticket's blocker (#1099) is neither a dependency nor a standalone blocker —
-// only the execution ticket's (#1098) is.
-assert.deepStrictEqual(graph.next_wave.wave1.map((item) => item.spec), [1000, 1060]);
+// The graph's next_wave is the order's: no pending-only or source-only Spec,
+// and the Pending ticket's blocker (#1099) is neither a dependency nor a
+// standalone blocker — only the execution ticket's (#1098) is.
+assert.deepStrictEqual(graph.next_wave.wave1.map((item) => item.spec), [1000]);
 assert.deepStrictEqual(graph.next_wave.later.map((item) => item.spec), [1070]);
 assert.deepStrictEqual(graph.next_wave.standalone, [1098]);
 NODE
 RUN_EXIT=$?
-expect_exit 0 "graph marks pending-only specs and keeps their tickets"
+expect_exit 0 "graph marks pending-only and source-only specs and keeps their tickets"
 [ "$RUN_EXIT" -eq 0 ] || cat "$WORK/pending-graph-check.txt"
 expect_has '待定票待分诊：#n' 'help documents the pending-only hygiene line' "$WORK/help.out"
 expect_has 'status landed|needs_tickets|ready|running|interrupted|shelved|human|' \
   'help lists pending among the graph spec statuses' "$WORK/help.out"
-expect_has 'pending, human_only, pending_only, map (number or null)' \
-  'help lists the pending_only graph flag' "$WORK/help.out"
+expect_has 'pending, human_only, pending_only, source_only, map (number or' \
+  'help lists the pending_only and source_only graph flags' "$WORK/help.out"
+
+# A Spec whose open Tickets are all loose source tickets (票 #99; 第 56 条
+# 遗留 ①, the gap #91 left open on purpose): a source is not an execution
+# Ticket, so the Spec has nothing an implementer may take. It stays out of
+# 可以实现, --order and the waves, and is listed under 有规格、未拆票 (it needs
+# /to-tickets), in the default output and --all alike; in the graph it is
+# `needs_tickets` / `source_only`, its source ticket kept in `tickets`. Shelved
+# and human Tickets may stand beside the source. The human-only and
+# pending-only rules come first: a Spec whose every open Ticket is shelved or
+# human is human-only (a human source alone, loose-guard #885), a Pending
+# ticket beside the source makes it pending-only. A mixed Spec — the source
+# beside an execution Ticket — stays implementable exactly as before.
+SOURCE_FIXTURE=$WORK/source-only-fixture
+mkdir -p "$SOURCE_FIXTURE" || exit 1
+
+SOURCE_FIXTURE=$SOURCE_FIXTURE node > /dev/null <<'NODE'
+const fs = require('fs');
+const directory = process.env.SOURCE_FIXTURE;
+
+function sub(total, completed = total) {
+  return {total, completed, percent_completed: total ? Math.round(100 * completed / total) : 0};
+}
+
+function issue(number, title, state, labels, body = '', children = sub(0)) {
+  return {
+    number,
+    title,
+    state,
+    labels: labels.map((name) => ({name})),
+    body,
+    sub_issues_summary: children,
+    issue_dependencies_summary: {blocked_by: 0, total_blocked_by: 0, blocking: 0, total_blocking: 0},
+    assignees: [],
+  };
+}
+
+const issues = [
+  // Pure: one open Ticket, the source (ready-for-agent on a source changes
+  // nothing: the label does not make it an execution Ticket).
+  issue(1100, 'Source-only spec', 'open', [], '## Problem Statement\n实现票：#1101。'),
+  issue(1101, 'Loose source of a source-only spec', 'open', ['ready-for-agent'], ''),
+  // Two sources on one line: still source-only.
+  issue(1102, 'Two-source spec', 'open', [], '## Problem Statement\n实现票：#1103、#1104。'),
+  issue(1103, 'First source', 'open', []),
+  issue(1104, 'Second source', 'closed', []),
+  // A closed source beside an open one registers nothing (#83 registers open
+  // Tickets only): the Spec is still source-only.
+  issue(1105, 'Closed beside source spec', 'open', [], '## Problem Statement\n实现票：#1106、#1107。'),
+  issue(1106, 'Open source beside a closed one', 'open', []),
+  issue(1107, 'Closed source beside an open one', 'closed', []),
+  // A source only enters a childless Spec's ticket set, and every childless
+  // mapless ticket its 实现票 line names is a source; so a shelved or a human
+  // Ticket beside a source comes by a map implementation ticket whose own
+  // child it is. A shelved Ticket beside the source: not shelved-only (the
+  // source is open and not shelved), nothing dispatchable — source-only.
+  issue(1110, 'Source plus shelved spec', 'open', [], '## Problem Statement\n实现票：#1111、#1113。'),
+  issue(1111, 'Source beside a shelved ticket', 'open', []),
+  issue(1112, 'Shelved ticket beside a source', 'open', ['ready-for-agent'], '状态：搁置'),
+  issue(1113, 'Map implementation of the shelved ticket', 'open', [], '', sub(1, 0)),
+  issue(1192, 'Map of the shelved ticket implementation', 'open', ['wayfinder:map'], '', sub(1, 0)),
+  // A human Ticket beside the source: the human-only rule needs every open
+  // Ticket shelved or human, so the source makes this Spec source-only.
+  issue(1120, 'Source plus human spec', 'open', [], '## Problem Statement\n实现票：#1121、#1124。'),
+  issue(1121, 'Source beside a human ticket', 'open', []),
+  issue(1122, 'Human ticket beside a source', 'open', ['ready-for-human'], ''),
+  issue(1124, 'Map implementation of the human ticket', 'open', [], '', sub(1, 0)),
+  issue(1193, 'Map of the human ticket implementation', 'open', ['wayfinder:map'], '', sub(1, 0)),
+  // Mixed: the source beside an execution Ticket, again by a map
+  // implementation (#1132 under map #1190).
+  issue(1130, 'Mixed source and execution spec', 'open', [], '## Problem Statement\n实现票：#1131、#1132。'),
+  issue(1131, 'Source beside an execution ticket', 'open', []),
+  issue(1132, 'Map implementation beside a source', 'open', [], '', sub(1, 0)),
+  issue(1133, 'Execution ticket beside a source', 'open', ['ready-for-agent'], ''),
+  issue(1190, 'Map of the implementation beside a source', 'open', ['wayfinder:map'], '', sub(1, 0)),
+  // Mixed with a childless map implementation ticket: the single Ticket is the
+  // implementation itself (a map ticket, not a source).
+  issue(1140, 'Mixed childless spec', 'open', [], '## Problem Statement\n实现票：#1141、#1142。\n地图：#1191。'),
+  issue(1141, 'Second source beside a map ticket', 'open', []),
+  issue(1142, 'Childless map implementation beside a source', 'open', ['ready-for-agent'], ''),
+  issue(1191, 'Map of the childless implementation', 'open', ['wayfinder:map'], '', sub(1, 0)),
+  // A Spec with a blocked source beside a ready map implementation Ticket:
+  // the source's blocker is still the Spec's (unchanged behaviour for a
+  // mixed Spec).
+  issue(1150, 'Mixed blocked source spec', 'open', [], '## Problem Statement\n实现票：#1151、#1152。'),
+  issue(1151, 'Blocked source', 'open', []),
+  issue(1152, 'Map implementation beside a blocked source', 'open', ['ready-for-agent'], ''),
+  issue(1153, 'External blocker of the source', 'open', [], ''),
+  issue(1194, 'Map of the implementation beside a blocked source', 'open', ['wayfinder:map'], '', sub(1, 0)),
+];
+
+const responses = {
+  'sub-1113': [issues[10]],
+  'sub-1192': [issues[11]],
+  'sub-1124': [issues[15]],
+  'sub-1193': [issues[16]],
+  'sub-1132': [issues[21]],
+  'sub-1190': [issues[20]],
+  'sub-1191': [issues[25]],
+  'sub-1194': [issues[29]],
+  'blocker-1101': [],
+  'blocker-1103': [],
+  'blocker-1106': [],
+  'blocker-1111': [],
+  'blocker-1112': [],
+  'blocker-1121': [],
+  'blocker-1122': [],
+  'blocker-1131': [],
+  'blocker-1133': [],
+  'blocker-1141': [],
+  'blocker-1142': [],
+  'blocker-1151': [issues[30]],
+  'blocker-1152': [],
+};
+
+fs.writeFileSync(`${directory}/issues.json`, JSON.stringify(issues, null, 2));
+for (const [name, value] of Object.entries(responses)) {
+  fs.writeFileSync(`${directory}/${name}.json`, JSON.stringify(value, null, 2));
+}
+NODE
+
+run_source_status() {
+  output=$1
+  shift
+  (
+    cd "$REPO" || exit 125
+    env FIXTURE_DIR="$SOURCE_FIXTURE" PATH="$BIN:$PATH" \
+      bash "$SCRIPT" --repo test/repo "$@"
+  ) > "$output" 2> "${output}.err"
+  RUN_EXIT=$?
+}
+
+run_source_status "$WORK/source-only.out"
+expect_exit 0 "source-only scan succeeds"
+for number in 1100 1102 1105 1110 1120; do
+  expect_section_without '可以实现' "#${number} " \
+    "source-only spec #${number} is not implementable" "$WORK/source-only.out"
+done
+expect_has '- #1100 Source-only spec → to-tickets' \
+  'a source-only Spec is listed under 有规格、未拆票' "$WORK/source-only.out"
+expect_has '- #1102 Two-source spec → to-tickets' \
+  'two sources on one line are still source-only' "$WORK/source-only.out"
+expect_has '- #1105 Closed beside source spec → to-tickets' \
+  'a closed Ticket beside the source does not make the Spec implementable' "$WORK/source-only.out"
+expect_has '- #1110 Source plus shelved spec → to-tickets' \
+  'a shelved Ticket beside the source leaves the Spec source-only' "$WORK/source-only.out"
+expect_has '- #1120 Source plus human spec → to-tickets' \
+  'a human Ticket beside the source leaves the Spec source-only' "$WORK/source-only.out"
+expect_section_without '散票' '#1101 ' 'the source of a source-only Spec is not loose' "$WORK/source-only.out"
+expect_without '人工票待做' 'default output omits the human-only hygiene line' "$WORK/source-only.out"
+expect_has '- #1130 0/2 空闲 Mixed source and execution spec [票：#1131 #1133] → /implement-spec-split 1130' \
+  'a mixed Spec with an execution Ticket beside the source stays implementable' "$WORK/source-only.out"
+expect_has '- #1140 0/2 空闲 Mixed childless spec [票：#1141 #1142] → /implement-spec-split 1140' \
+  'a source beside a childless map implementation ticket stays implementable' "$WORK/source-only.out"
+expect_has '- #1150 0/2 空闲 Mixed blocked source spec [票：#1151 #1152] → /implement-spec-split 1150' \
+  'a mixed Spec with one blocked and one free Ticket is not stuck as a whole (unchanged)' "$WORK/source-only.out"
+expect_section_without '可以实现' '被卡住：#1153' \
+  'a mixed Spec is only stuck when every open Ticket is blocked (unchanged)' "$WORK/source-only.out"
+for number in 1130 1140 1150; do
+  expect_section_without '有规格、未拆票' "#${number} " \
+    "mixed spec #${number} is not listed under 有规格、未拆票" "$WORK/source-only.out"
+done
+
+run_source_status "$WORK/source-only-all.out" --all
+expect_exit 0 "source-only --all scan succeeds"
+for number in 1100 1102 1105 1110 1120; do
+  expect_has "- #${number} " "source-only spec #${number} is listed under --all too" "$WORK/source-only-all.out"
+  expect_section_without '状态没收尾' "#${number} " \
+    "source-only spec #${number} is not reported under 状态没收尾" "$WORK/source-only-all.out"
+done
+expect_section_without '状态没收尾' '#1121 ' \
+  'the human Ticket beside a source is not reported as 人工票待做 (the two rules exclude each other)' "$WORK/source-only-all.out"
+expect_section_without '散票' '#1101 ' 'the source of a source-only Spec is not loose under --all' "$WORK/source-only-all.out"
+expect_section_without '规格已落地、源票未关' '#1101 ' \
+  'the source of an open source-only Spec is not listed to close' "$WORK/source-only-all.out"
+
+run_source_status "$WORK/source-only-order.out" --order --parallel 20 --cmd-suffix ''
+expect_exit 0 "source-only order succeeds"
+expect_has ' 1. #1130 Mixed source and execution spec → /implement-spec-split 1130' \
+  'the mixed Spec enters the order' "$WORK/source-only-order.out"
+expect_has ' 3. #1150 Mixed blocked source spec → /implement-spec-split 1150（另需 #1153）' \
+  'the mixed Spec with a blocked source keeps that blocker as a standalone note in the order' "$WORK/source-only-order.out"
+for number in 1100 1102 1105 1110 1120; do
+  expect_without "#${number}" "source-only spec #${number} is absent from the order" "$WORK/source-only-order.out"
+done
+
+run_source_status "$WORK/source-only-order.json" --order --parallel 20 --json
+expect_exit 0 "source-only order JSON succeeds"
+node - "$WORK/source-only-order.json" > "$WORK/source-only-order-check.txt" 2>&1 <<'NODE'
+const fs = require('fs');
+const assert = require('assert');
+const plan = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+// The mixed blocked Spec is in wave 1 with a `另需` note: its extra blocker
+// is a standalone issue, not a Spec it must wait for.
+assert.deepStrictEqual(plan.wave1.map((item) => [item.spec, item.note]), [[1130, ''], [1140, ''], [1150, '另需 #1153']]);
+assert.deepStrictEqual(plan.later, []);
+assert.deepStrictEqual(plan.standalone, [1153]);
+for (const number of [1100, 1102, 1105, 1110, 1120]) {
+  if (JSON.stringify(plan).includes(`"spec": ${number}`)) throw new Error(`source-only spec ${number} entered the order`);
+}
+NODE
+RUN_EXIT=$?
+expect_exit 0 "order JSON holds the mixed Specs and no source-only Spec"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/source-only-order-check.txt"
+
+run_source_status "$WORK/source-only-graph.json" --graph
+expect_exit 0 "source-only graph succeeds"
+node - "$WORK/source-only-graph.json" > "$WORK/source-only-graph-check.txt" 2>&1 <<'NODE'
+const fs = require('fs');
+const assert = require('assert');
+const graph = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const spec = (n) => graph.specs.find((item) => item.number === n);
+// Source-only Specs: `needs_tickets` / `source_only`, never `ready`, their
+// source tickets kept and flagged, no claim, no blockers of their own.
+for (const n of [1100, 1102, 1105, 1110, 1120]) {
+  assert.strictEqual(spec(n).status, 'needs_tickets', `#${n} status`);
+  assert.strictEqual(spec(n).source_only, true, `#${n} source_only`);
+  assert.strictEqual(spec(n).pending_only, false, `#${n} pending_only`);
+  assert.strictEqual(spec(n).human_only, false, `#${n} human_only`);
+  assert.strictEqual(spec(n).state, 'open');
+  assert.strictEqual(spec(n).has_tickets, true, `#${n} has_tickets`);
+  assert.strictEqual(spec(n).claim, null);
+  assert.deepStrictEqual(spec(n).depends_on, []);
+  assert.deepStrictEqual(spec(n).extra_blockers, []);
+}
+assert.deepStrictEqual(spec(1100).tickets.map((t) => [t.number, t.state, t.source, t.ready_for_agent]), [[1101, 'open', true, true]]);
+assert.strictEqual(spec(1100).tickets_total, 1);
+assert.strictEqual(spec(1100).tickets_closed, 0);
+// A closed source is no implementation (#83 registers open Tickets only), so
+// it is not a Ticket of its Spec: the Spec is still source-only.
+assert.deepStrictEqual(spec(1102).tickets.map((t) => [t.number, t.state, t.source]), [[1103, 'open', true]]);
+assert.strictEqual(spec(1102).tickets_total, 1);
+assert.strictEqual(spec(1102).tickets_closed, 0);
+assert.deepStrictEqual(spec(1105).tickets.map((t) => [t.number, t.state, t.source]), [[1106, 'open', true]]);
+assert.deepStrictEqual(spec(1110).tickets.map((t) => [t.number, t.shelved, t.source]), [[1111, false, true], [1112, true, false]]);
+assert.deepStrictEqual(spec(1120).tickets.map((t) => [t.number, t.human, t.source]), [[1121, false, true], [1122, true, false]]);
+// A source is flagged whether or not it carries ready-for-agent: the label
+// does not make it an execution Ticket.
+assert.strictEqual(spec(1100).tickets[0].source, true);
+// Mixed Specs stay `ready` with no flag; their map ticket is not a source.
+for (const n of [1130, 1140, 1150]) {
+  assert.strictEqual(spec(n).status, 'ready', `#${n} status`);
+  assert.strictEqual(spec(n).source_only, false, `#${n} source_only`);
+  assert.strictEqual(spec(n).human_only, false);
+  assert.strictEqual(spec(n).pending_only, false);
+}
+assert.deepStrictEqual(spec(1130).tickets.map((t) => [t.number, t.source]), [[1131, true], [1133, false]]);
+// A Spec hangs under a map through its 地图 line or as a map's child, not
+// through a map implementation its 实现票 line names.
+assert.strictEqual(spec(1130).map, null);
+assert.deepStrictEqual(spec(1140).tickets.map((t) => [t.number, t.source]), [[1141, true], [1142, false]]);
+assert.strictEqual(spec(1140).map, 1191);
+assert.deepStrictEqual(spec(1150).tickets.map((t) => [t.number, t.source]), [[1151, true], [1152, false]]);
+assert.deepStrictEqual(spec(1150).extra_blockers, [1153]);
+// A source-only Spec hangs under no map.
+for (const n of [1100, 1102, 1105, 1110, 1120, 1150]) assert.strictEqual(spec(n).map, null, `#${n} map`);
+assert.deepStrictEqual(graph.counts.specs, {
+  total: 8, landed: 0, needs_tickets: 5, ready: 3, running: 0, interrupted: 0, shelved: 0, pending: 0,
+});
+// next_wave is the order's (two concurrent Specs by default): no source-only
+// Spec, the third mixed Spec after the first two.
+assert.deepStrictEqual(graph.next_wave.wave1.map((item) => item.spec), [1130, 1140]);
+assert.deepStrictEqual(graph.next_wave.later.map((item) => [item.spec, item.note]), [[1150, '另需 #1153']]);
+assert.deepStrictEqual(graph.next_wave.standalone, [1153]);
+NODE
+RUN_EXIT=$?
+expect_exit 0 "graph marks source-only specs needs_tickets and keeps their source tickets"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/source-only-graph-check.txt"
+expect_has 'all loose source tickets is in neither' \
+  'help says a source-only Spec is in neither 可以实现 nor --order' "$WORK/help.out"
+expect_has 'it is `needs_tickets`' \
+  'help says a source-only Spec is needs_tickets in the graph' "$WORK/help.out"
+expect_has 'and is listed under 有规格、未拆票' \
+  'help says a source-only Spec is listed under 有规格、未拆票' "$WORK/help.out"
+expect_has '(a Spec whose open tickets are all Pending tickets, or all loose' \
+  'help says a source-only Spec is not in the --order' "$WORK/help.out"
+expect_has 'source tickets is in neither' \
+  'help says a source-only Spec is in neither 可以实现 nor --order under --all' "$WORK/help.out"
 
 # A `shared-counter` execution ticket bumps a shared counter (GLOSSARY.md).
 # The graph carries the label as a ticket-level flag so that frontier.sh reads
@@ -2139,6 +2452,9 @@ expect_has '`# decision`' 'help says a Ticket without ready-for-agent is listed 
 # drafted from. It is covered like a map implementation ticket — the Ticket of
 # a single-ticket Spec, in the graph, out of 散票 — and once every Spec naming
 # it has closed, --all lists it under 规格已落地、源票未关 for find-next to close.
+# A Spec left with nothing but its source has no execution Ticket (票 #99, 第
+# 56 条遗留 ①): it is listed under 有规格、未拆票, not 可以实现, and is
+# `needs_tickets` / `source_only` in the graph.
 LOOSE_FIXTURE=$WORK/loose-source-fixture
 mkdir -p "$LOOSE_FIXTURE" || exit 1
 
@@ -2203,11 +2519,14 @@ run_loose_status() {
 
 run_loose_status "$WORK/loose-source.out"
 expect_exit 0 "loose-source scan succeeds"
-expect_has '- #800 0/1 空闲 Open loose-source spec [票：#801] → /implement-spec-split 800' \
-  'a Spec naming a loose ticket is a single-ticket Spec' "$WORK/loose-source.out"
-expect_has '- #840 0/1 空闲 Open spec sharing a source [票：#841] → /implement-spec-split 840' \
-  'a loose source shared with a landed Spec still makes its open Spec implementable' "$WORK/loose-source.out"
-expect_section_without '有规格、未拆票' '#8' 'no loose-source Spec needs to-tickets' "$WORK/loose-source.out"
+expect_section_without '可以实现' '#800 ' \
+  'a Spec naming nothing but a loose ticket is not implementable (票 #99)' "$WORK/loose-source.out"
+expect_section_without '可以实现' '#840 ' \
+  'a loose source shared with a landed Spec does not make its open Spec implementable either' "$WORK/loose-source.out"
+expect_has '- #800 Open loose-source spec → to-tickets' \
+  'a Spec naming a loose ticket is a single-ticket Spec under 有规格、未拆票' "$WORK/loose-source.out"
+expect_has '- #840 Open spec sharing a source → to-tickets' \
+  'the Spec sharing a source with a landed Spec is listed under 有规格、未拆票 too' "$WORK/loose-source.out"
 expect_without '规格已落地、源票未关' 'default output omits the landed-source section' "$WORK/loose-source.out"
 expect_without '散票' 'default output omits the loose section' "$WORK/loose-source.out"
 
@@ -2239,8 +2558,19 @@ const graph = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const spec = (n) => graph.specs.find((item) => item.number === n);
 // A loose source is its Spec's Ticket in the graph, open and landed alike.
 assert.deepStrictEqual(spec(800).tickets.map((t) => [t.number, t.state]), [[801, 'open']]);
-assert.strictEqual(spec(800).status, 'ready');
+// A Spec left with nothing but its source has no execution Ticket (票 #99):
+// `needs_tickets` / `source_only`, not `ready`, its source ticket still counted.
+assert.strictEqual(spec(800).status, 'needs_tickets');
+assert.strictEqual(spec(800).source_only, true);
+assert.strictEqual(spec(800).pending_only, false);
+assert.strictEqual(spec(800).human_only, false);
+assert.strictEqual(spec(800).has_tickets, true);
+assert.strictEqual(spec(800).tickets_total, 1);
+assert.strictEqual(spec(800).tickets_closed, 0);
+assert.strictEqual(spec(800).claim, null);
 assert.deepStrictEqual(spec(840).tickets.map((t) => [t.number, t.state]), [[841, 'open']]);
+assert.strictEqual(spec(840).status, 'needs_tickets');
+assert.strictEqual(spec(840).source_only, true);
 // While its Spec is open, a loose source carries the `source` flag, which
 // frontier.sh and landing-check.sh read: it is the Spec's Ticket but not an
 // execution Ticket (票 #78).
@@ -2248,15 +2578,19 @@ assert.deepStrictEqual(spec(800).tickets.map((t) => [t.number, t.source]), [[801
 assert.deepStrictEqual(spec(840).tickets.map((t) => [t.number, t.source]), [[841, true]]);
 assert.deepStrictEqual(spec(810).tickets.map((t) => [t.number, t.state]), [[811, 'open'], [812, 'closed']]);
 assert.strictEqual(spec(810).tickets_closed, 1);
+assert.strictEqual(spec(810).source_only, false);
 assert.deepStrictEqual(spec(820).tickets.map((t) => [t.number, t.state]), [[822, 'closed']]);
 assert.deepStrictEqual(spec(830).tickets.map((t) => [t.number, t.state]), [[841, 'open']]);
 for (const n of [800, 810, 820, 830, 840]) assert.strictEqual(spec(n).map, null);
-assert.deepStrictEqual(graph.counts.specs, {total: 5, landed: 3, needs_tickets: 0, ready: 2, running: 0, interrupted: 0, shelved: 0, pending: 0});
+assert.deepStrictEqual(graph.counts.specs, {total: 5, landed: 3, needs_tickets: 2, ready: 0, running: 0, interrupted: 0, shelved: 0, pending: 0});
 assert.deepStrictEqual(graph.counts.tickets, {total: 5, closed: 2});
 assert.deepStrictEqual(graph.loose_specs, [800, 810, 820, 830, 840]);
+// next_wave is the order's: a source-only Spec enters no wave.
+assert.deepStrictEqual(graph.next_wave.wave1, []);
+assert.deepStrictEqual(graph.next_wave.later, []);
 NODE
 RUN_EXIT=$?
-expect_exit 0 "graph counts a loose source as its Spec's Ticket"
+expect_exit 0 "graph counts a loose source as its Spec's Ticket and marks its Spec source-only"
 [ "$RUN_EXIT" -eq 0 ] || cat "$WORK/loose-source-graph-check.txt"
 
 run_loose_status "$WORK/loose-source-order.json" --order --parallel 20 --json
@@ -2265,10 +2599,11 @@ node - "$WORK/loose-source-order.json" > "$WORK/loose-source-order-check.txt" 2>
 const fs = require('fs');
 const assert = require('assert');
 const plan = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-assert.deepStrictEqual(plan.wave1.map((item) => item.spec), [800, 840]);
+assert.deepStrictEqual(plan.wave1, []);
+assert.deepStrictEqual(plan.later, []);
 NODE
 RUN_EXIT=$?
-expect_exit 0 "order JSON enters both loose-source Specs into wave 1"
+expect_exit 0 "order JSON keeps both loose-source Specs out of the waves (票 #99)"
 [ "$RUN_EXIT" -eq 0 ] || cat "$WORK/loose-source-order-check.txt"
 
 # The loose-source rule (#83) has guards, and the source ticket's own flags

@@ -168,6 +168,12 @@
 # templates, the main session's side (every placeholder replaced before the
 # dispatch) is find-next's Brief 卫生 paragraph, and GLOSSARY's Brief entry
 # names the rule next to the two process rules.
+# So is 票 #99: a Spec whose open Tickets are all loose source tickets has no
+# execution Ticket either, and pipeline-status.sh keeps it out of 可以实现
+# and --order and lists it under 有规格、未拆票 — step 0 rule 3 keeps its rule
+# as the backstop, find-next's report puts the Spec in group B, and GLOSSARY's
+# Loose source ticket says where it waits. Pinned whole, one `has` each (the
+# review's Spec (a)1, the fifth consumer place of the issue).
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1696,6 +1702,28 @@ has 'one started by typing `/implement-spec-split <n>` without `--auto-land`, or
   'docs/ai-agents.md keeps the confirmations to a typed Run and a --no-auto-land batch' "$ROOT/docs/ai-agents.md"
 has 'An unattended Run that `launch-wave.sh` started — the default, with `--auto-land` — does not ask' \
   'docs/ai-agents.md says an unattended Run started by launch-wave does not ask' "$ROOT/docs/ai-agents.md"
+
+# --- a Spec left with nothing but its loose source ticket (票 #99; 第 56 条遗留 ①) ---
+
+# A loose source ticket is not an execution Ticket (票 #83), so a Spec whose
+# open Tickets are all source tickets has nothing an implementer may take —
+# the gap #91 left open on purpose. pipeline-status.sh keeps such a Spec out
+# of 可以实现 and --order and lists it under 有规格、未拆票 (`--graph`:
+# `source_only: true`, status `needs_tickets`), where it waits for /to-tickets
+# like a Spec that names no implementation. The four sentences that say so are
+# pinned whole: step 0 rule 3 keeps the rule as the backstop while find-next
+# no longer starts the Spec in every wave; find-next's report leaves it out of
+# group A and puts it in group B (one pin each); the glossary entry says where
+# the Spec is listed. (#99 review r2, Spec (a)1: the fifth consumer place of
+# the issue.)
+has 'The same for a Spec left with nothing but its loose source ticket (票 #99): `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 for `/to-tickets`, so find-next no longer starts it in every wave only to release it here; the rule stays as the backstop for the same late-change case.' \
+  'SKILL.md step 0 rule 3: a source-only Spec is kept out by pipeline-status.sh, the rule stays as the backstop' "$SKILL"
+has 'A. 正在实现 / 可以实现（搁置票、待定票不算待实现；开票全是散源票的规格也不在此）' \
+  'find-next report group A leaves a source-only Spec out' "$FIND_NEXT"
+has 'B. 有规格、未拆票 → /to-tickets（含开票全是散源票的规格：散源票不是执行票，先拆出执行票）' \
+  'find-next report group B lists the source-only Specs under 有规格、未拆票' "$FIND_NEXT"
+has 'A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec.' \
+  'GLOSSARY: a source-only Spec is kept out of 可以实现 and listed under 有规格、未拆票' "$GLOSSARY"
 
 summary
 exit "$FAILED"

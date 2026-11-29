@@ -423,10 +423,13 @@ for (const entry of wave) {
 }
 for (const spec of Array.isArray(graph.specs) ? graph.specs : []) {
   if (!spec) continue;
+  // The last field is source_only (票 #99): a Spec whose open Tickets are
+  // all loose source tickets, so its ticket count is no progress measure.
   lines.push(['spec', Number(spec.number), spec.state, spec.status,
     Number(spec.tickets_total || 0), Number(spec.tickets_closed || 0),
     csv(spec.depends_on), csv(spec.extra_blockers),
-    partial.has(Number(spec.number)) ? 1 : 0, clean(spec.title)].join('\t'));
+    partial.has(Number(spec.number)) ? 1 : 0, clean(spec.title),
+    spec.source_only ? 1 : 0].join('\t'));
   for (const ticket of Array.isArray(spec.tickets) ? spec.tickets : []) {
     if (!ticket) continue;
     lines.push(['ticket', Number(ticket.number), Number(spec.number), ticket.state,
@@ -685,7 +688,7 @@ analyze_remaining() {
 
 # The first line of the report for a --spec that belongs to no grill topic.
 spec_conclusion() {
-  local n=$1 row= state= status= total=0 closed=0 deps= extras= title= gh_state
+  local n=$1 row= state= status= total=0 closed=0 deps= extras= title= gh_state source_only=
   local progress= label= remaining= shelved= rc=0 wait_text=
   row=$(graph_spec_row "$n" 2>/dev/null || true)
   gh_state=$(spec_field "$n" 2)
@@ -696,6 +699,7 @@ spec_conclusion() {
     closed=$(line_field "$row" 5)
     deps=$(line_field "$row" 6)
     extras=$(line_field "$row" 7)
+    source_only=$(line_field "$row" 10)
     title=$(display_title "$(line_field "$row" 9)")
   elif [ "$gh_state" = open ] || [ "$gh_state" = closed ]; then
     state=$gh_state
@@ -709,7 +713,11 @@ spec_conclusion() {
   case "$total" in ''|*[!0-9]*) total=0 ;; esac
   case "$closed" in ''|*[!0-9]*) closed=0 ;; esac
   label="规格 #$n $title"
-  [ "$total" -gt 0 ] && progress="票 $closed/$total"
+  # A source-only Spec (票 #99) has no execution Ticket: the tickets the graph
+  # counts for it are its loose source tickets, so 「票 0/1」 beside it would
+  # say how much of a source ticket was closed. Same guard as open_spec_text;
+  # the gh-only fallback has no source_only and reads as before.
+  [ "$total" -gt 0 ] && [ "$source_only" != 1 ] && progress="票 $closed/$total"
   [ "$status" = interrupted ] && [ -n "$progress" ] && progress="${progress}，实现中断待恢复"
   if [ "$state" != closed ] && [ "$status" = shelved ]; then
     printf '🟡 规格 #%s 已搁置%s' "$n" "${progress:+（${progress}）}"
@@ -723,7 +731,11 @@ spec_conclusion() {
     printf '✅ %s 已落地（%s，issue 还没关）' "$label" "$progress"
     return 0
   fi
-  if [ "$total" -eq 0 ]; then
+  # A source-only Spec is 有规格、未拆票 for pipeline-status.sh too (graph
+  # status needs_tickets): its open tickets are source tickets, not tickets to
+  # do, so it reads like a Spec with no tickets instead of listing them as
+  # what remains.
+  if [ "$total" -eq 0 ] || [ "$source_only" = 1 ]; then
     printf '🟡 规格 #%s 还没拆票' "$n"
     return 0
   fi
@@ -778,7 +790,7 @@ spec_conclusion() {
 # The optional status replaces the graph's: an active or interrupted claim
 # overrides the graph, a free claim keeps the graph's status.
 open_spec_text() {
-  local row=$1 n status total closed deps extras partial title progress= wait_text= text=
+  local row=$1 n status total closed deps extras partial source_only title progress= wait_text= text=
   n=$(line_field "$row" 1)
   status=${2:-$(line_field "$row" 3)}
   total=$(line_field "$row" 4)
@@ -786,8 +798,12 @@ open_spec_text() {
   deps=$(line_field "$row" 6)
   extras=$(line_field "$row" 7)
   partial=$(line_field "$row" 8)
+  source_only=$(line_field "$row" 10)
   title=$(display_title "$(line_field "$row" 9)")
-  [ "$total" -gt 0 ] && progress="票 $closed/$total"
+  # A source-only Spec (票 #99) has no execution Ticket: the tickets the graph
+  # counts for it are its loose source tickets, so 「票 0/1」 beside 还没拆票
+  # would say both that nothing was split and how much of it was closed.
+  [ "$total" -gt 0 ] && [ "$source_only" != 1 ] && progress="票 $closed/$total"
   if [ -n "$deps" ]; then
     if [ "$partial" = 1 ]; then
       wait_text="部分等 $(format_numbers "$deps")"

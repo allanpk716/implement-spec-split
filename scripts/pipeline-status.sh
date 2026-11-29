@@ -27,10 +27,13 @@ tracker documentation instead.
                          it; shelved or `ready-for-human` tickets may stand beside them). Such
                          a Spec is in neither 可以实现 nor --order: nothing can be dispatched
                          for it until a person triages those tickets.
+                         A Spec whose open tickets are all loose source tickets is in neither
+                         either: 有规格、未拆票 lists it for /to-tickets (a default section).
                          规格已落地、源票未关 lists an open loose ticket that a 实现票 line
                          names only on closed Specs.
   --order                Print a deterministic development order for implementable Specs
-                         (a Spec whose open tickets are all Pending tickets is not one).
+                         (a Spec whose open tickets are all Pending tickets, or all loose
+                         source tickets, is not one).
   --parallel K           With --order, plan for K concurrent Specs (default: 2).
   --workers N            With --order, split N total workers across K concurrent Specs.
   --apart A:B            With --order, keep A and B out of the same wave, and keep the idle
@@ -45,7 +48,8 @@ tracker documentation instead.
                          fog_pending|unconverted|converted, decisions_total, decisions_open,
                          spec_numbers, tickets[]}; specs[] {number, title, kind, state,
                          status landed|needs_tickets|ready|running|interrupted|shelved|human|
-                         pending, human_only, pending_only, map (number or null), has_tickets,
+                         pending, human_only, pending_only, source_only, map (number or
+                         null), has_tickets,
                          tickets[] {number, title, state,
                          shelved, human, ready_for_agent, on_hold, shared_counter, source},
                          tickets_total, tickets_closed, claim {state active|reserved|
@@ -70,7 +74,17 @@ tracker documentation instead.
                          Tickets are all Pending tickets (shelved or `ready-for-human` ones
                          beside them) is `pending` and `pending_only` in the graph, is left
                          out of 可以实现 and of the order, and is listed under 状态没收尾
-                         with --all.
+                         with --all. A Spec whose open Tickets are all loose source tickets
+                         (shelved or `ready-for-human` ones beside them; a Pending one makes
+                         it pending instead) has no execution Ticket at all: it is `needs_tickets`
+                         and `source_only` in the graph (the source ticket stays in its
+                         `tickets`, `has_tickets` and `tickets_total`), is left out of 可以实现
+                         and of the order, and is listed under 有规格、未拆票 — it needs its
+                         Tickets split (/to-tickets). A Spec with a source ticket beside an
+                         execution Ticket is none of these and stays implementable. A source
+                         that is itself shelved or `ready-for-human`, with nothing else open,
+                         is shelved-only or human-only instead (those rules come first), not
+                         this class.
 
 PIPELINE_STATUS_NOW may set an ISO-8601 current time for deterministic stale-claim tests.
 PIPELINE_STATUS_ORCA_TERMINALS_JSON may name a file holding `orca terminal list --json`
@@ -623,7 +637,10 @@ if (mode === 'collect') {
   // `source` marks the loose source ticket of a Spec (#83, mapNumber null): it
   // is in the Spec's `tickets` in the graph and in the coverage counts, but not
   // an execution Ticket. Only the caller that knows the ticket is one sets it;
-  // the flag is false on every other path.
+  // the flag is false on every other path. This script's own classification
+  // reads it too (票 #99): a Spec whose open Tickets are all source tickets
+  // (shelved or human ones beside them) is `source_only`, listed under
+  // 有规格、未拆票 and kept out of 可以实现 and the order.
   function ticketRecord(number, source = false) {
     const issue = byNumber.get(Number(number));
     return {
@@ -663,19 +680,43 @@ if (mode === 'collect') {
 
   // The same rule for Pending tickets (票 #91; 第 62 条遗留 ①): a Spec whose
   // open tickets are all Pending tickets — shelved or human ones may stand
-  // beside them, as they may in the rule above — has nothing an implementer
-  // may take, so it enters neither 可以实现 nor the order nor a wave; --all
-  // names the tickets that wait for triage instead. find-next used to start
-  // such a Spec in every wave and watch it release itself at once (SKILL.md
-  // step 0, rule 3). A loose source ticket is not counted here: a Spec left
-  // with nothing but its source is 第 56 条's leftover ①, not this rule's.
+  // beside them, as they may in the rule above, and so may a loose source
+  // ticket (票 #99: a Pending ticket beside a source is a Spec that waits for
+  // triage, the pending-only rule comes before the source-only one) — has
+  // nothing an implementer may take, so it enters neither 可以实现 nor the
+  // order nor a wave; --all names the tickets that wait for triage instead.
+  // find-next used to start such a Spec in every wave and watch it release
+  // itself at once (SKILL.md step 0, rule 3). A loose source ticket is not
+  // counted as a Pending ticket: a Spec left with nothing but its source is
+  // the source-only rule below (票 #99, 第 56 条遗留 ①).
   function onlyPendingOpenTickets(spec) {
     const openTickets = spec.tickets.filter((ticket) => ticket.state === 'open');
     return openTickets.length > 0 &&
       openTickets.every((ticket) => (
-        isPendingTicket(ticket) || ticket.shelved || ticket.human
+        isPendingTicket(ticket) || ticket.shelved || ticket.human || ticket.source
       )) &&
       openTickets.some(isPendingTicket);
+  }
+
+  // The same rule for a Spec left with nothing but its loose source ticket
+  // (票 #99; 第 56 条遗留 ①): every open ticket is a source ticket, a shelved
+  // one or a human one, and at least one is a source. A source ticket is not
+  // an execution Ticket (frontier.sh dispatches nothing for it), so such a
+  // Spec has nothing an implementer may take either: it enters neither
+  // 可以实现 nor the order nor a wave, and is listed under 有规格、未拆票
+  // instead — it needs its Tickets split (/to-tickets). find-next used to
+  // start it in every wave and watch it release itself at once (SKILL.md step
+  // 0, rule 3). A mixed Spec, source beside an execution Ticket, is not this
+  // rule's and stays implementable. Checked after the human-only and
+  // pending-only rules, which win when a human or Pending ticket stands
+  // beside the source.
+  function onlySourceOpenTickets(spec) {
+    const openTickets = spec.tickets.filter((ticket) => ticket.state === 'open');
+    return openTickets.length > 0 &&
+      openTickets.every((ticket) => (
+        ticket.source || ticket.shelved || ticket.human
+      )) &&
+      openTickets.some((ticket) => ticket.source);
   }
 
   // Every issue that is somebody's child: a map's, a Spec's (its own, or an
@@ -718,6 +759,7 @@ if (mode === 'collect') {
   // Like the human-only ones, these stay in `implement` so the graph still
   // carries their tickets; render, order and the graph keep them out by flag.
   const pendingOnlySpecs = [];
+  const sourceOnlySpecs = [];
   const implement = [];
   for (const spec of stage.specs) {
     const referencesImplementation = spec.refs.some((ref) => implementationOf(ref));
@@ -766,6 +808,9 @@ if (mode === 'collect') {
       } else if (onlyPendingOpenTickets(record)) {
         record.pending_only = true;
         pendingOnlySpecs.push(record);
+      } else if (onlySourceOpenTickets(record)) {
+        record.source_only = true;
+        sourceOnlySpecs.push(record);
       }
       implement.push(record);
     }
@@ -790,15 +835,35 @@ if (mode === 'collect') {
       } else if (onlyPendingOpenTickets(record)) {
         record.pending_only = true;
         pendingOnlySpecs.push(record);
+      } else if (onlySourceOpenTickets(record)) {
+        record.source_only = true;
+        sourceOnlySpecs.push(record);
       }
       implement.push(record);
     }
   }
   implement.sort((a, b) => a.number - b.number);
 
+  // A Spec left with nothing but its loose source ticket (票 #99) is listed
+  // under 有规格、未拆票 with the Specs that name no implementation at all:
+  // its 实现票 line names a ticket, but not an execution Ticket, so what it
+  // needs is the same — its Tickets split. The record stays in `implement`
+  // too, so the graph keeps its source ticket; render and the graph read it
+  // off needsTickets, the order keeps it out by the `source_only` flag. Its
+  // entry carries the 实现票 line's own refs (the source ticket it names),
+  // read off the stage Spec like the entries above, not an empty list.
+  const stageSpecRefs = new Map(stage.specs.map((spec) => [Number(spec.number), spec.refs]));
   const needsTickets = stage.specs
     .filter((spec) => !spec.ownChildren && !spec.refs.some((ref) => implementationOf(ref)))
     .map((spec) => ({number: spec.number, title: spec.title, refs: spec.refs}))
+    .concat(sourceOnlySpecs.map((spec) => ({
+      number: spec.number,
+      title: spec.title,
+      // Unreachable fallback: only a `stage.specs` record gets into
+      // sourceOnlySpecs (a legacy parent's tickets never carry `source`), so
+      // the Map always holds the number; kept for Map.get's nullable shape.
+      refs: stageSpecRefs.get(Number(spec.number)) || [],
+    })))
     .sort((a, b) => a.number - b.number);
 
   const referencedImplementations = new Set();
@@ -1121,6 +1186,7 @@ if (mode === 'collect') {
     implement,
     humanOnlySpecs,
     pendingOnlySpecs,
+    sourceOnlySpecs,
     needsTickets,
     missing,
     mapSpecs,
@@ -1203,10 +1269,11 @@ if (mode === 'render') {
 
   const lines = [];
   lines.push('可以实现');
-  // Human-only and Pending-only Specs stay in pipeline.implement for the
-  // graph's sake; neither has a Ticket an implementer may take.
+  // Human-only, Pending-only and source-only Specs stay in pipeline.implement
+  // for the graph's sake; none has a Ticket an implementer may take. The
+  // source-only ones are listed under 有规格、未拆票 instead (needsTickets).
   const implementableSpecs = pipeline.implement.filter((spec) => (
-    !spec.human_only && !spec.pending_only
+    !spec.human_only && !spec.pending_only && !spec.source_only
   ));
   if (implementableSpecs.length === 0) {
     lines.push('（无）');
@@ -1595,10 +1662,11 @@ if (mode === 'order') {
   const states = new Map();
   const branches = new Map();
   const records = new Map();
-  // Human-only and Pending-only Specs stay in pipeline.implement so the graph
-  // still carries their tickets, but they never enter the order or a wave.
+  // Human-only, Pending-only and source-only Specs stay in pipeline.implement
+  // so the graph still carries their tickets, but they never enter the order
+  // or a wave.
   const orderedSpecs = pipeline.implement.filter((spec) => (
-    !spec.human_only && !spec.pending_only
+    !spec.human_only && !spec.pending_only && !spec.source_only
   ));
   for (const spec of orderedSpecs) {
     const number = Number(spec.number);
@@ -1889,6 +1957,10 @@ if (mode === 'order') {
       .map((spec) => Number(spec.number)));
     const pendingOnly = new Set((pipeline.pendingOnlySpecs || [])
       .map((spec) => Number(spec.number)));
+    // A Spec left with nothing but its loose source ticket (票 #99): listed
+    // under 有规格、未拆票, so `needs_tickets` in the graph, and flagged.
+    const sourceOnly = new Set((pipeline.sourceOnlySpecs || [])
+      .map((spec) => Number(spec.number)));
     const needsTickets = new Set(pipeline.needsTickets.map((spec) => Number(spec.number)));
     const implementByNumber = new Map(pipeline.implement.map((spec) => [Number(spec.number), spec]));
 
@@ -1961,6 +2033,7 @@ if (mode === 'order') {
         status,
         human_only: humanOnly.has(number),
         pending_only: pendingOnly.has(number),
+        source_only: sourceOnly.has(number),
         map: null,
         has_tickets: tickets.length > 0,
         tickets,
@@ -1985,6 +2058,7 @@ if (mode === 'order') {
           : (record.state === 'idle' ? 'ready' : record.state),
         human_only: humanOnly.has(number),
         pending_only: pendingOnly.has(number),
+        source_only: sourceOnly.has(number),
         map: null, has_tickets: tickets.length > 0, tickets,
         tickets_total: tickets.length,
         tickets_closed: tickets.filter((ticket) => ticket.state === 'closed').length,
