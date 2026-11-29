@@ -282,83 +282,11 @@ for (const [name, source] of [
 }
 NODE
 
-cat > "$BIN/gh" <<'EOF'
-#!/usr/bin/env bash
-# The fake gh of test-pipeline-status.sh, test-frontier.sh and
-# test-landing-check.sh. The three tests hold one text, so that a knob means
-# the same in each: change one copy, change all three.
-#
-# Knobs, read from the environment:
-#   FAKE_GH_FAIL=1                  the issue list fails
-#   FAKE_GH_FAIL_BLOCKERS=1         every dependencies/blocked_by query fails
-#   FAKE_GH_FAIL_BLOCKERS_AT=<k>    blocked_by queries from the k-th on fail
-#   FAKE_GH_FAIL_BLOCKERS_OF=<n>    with FAKE_GH_FAIL_BLOCKERS_NTH=<k>, the
-#   FAKE_GH_FAIL_BLOCKERS_NTH=<k>   k-th blocked_by query of issue <n> fails
-#
-# FIXTURE_DIR holds issues.json, sub-<n>.json and blocker-<n>.json. Every
-# blocked_by query, answered or failed, adds its issue number to
-# FIXTURE_DIR/blocker-calls, one per line in call order.
-set -u
-FIXTURE_DIR=${FIXTURE_DIR:?FIXTURE_DIR is required}
-case "$*" in
-  *'issues?state=all&per_page=100'*)
-    if [ "${FAKE_GH_FAIL:-0}" = 1 ]; then
-      printf '%s\n' 'fake gh: simulated failure' >&2
-      exit 1
-    fi
-    cat "$FIXTURE_DIR/issues.json"
-    exit $?
-    ;;
-  */issues/*/sub_issues)
-    number=$(printf '%s\n' "$*" | sed -n 's#.*/issues/\([0-9][0-9]*\)/sub_issues.*#\1#p')
-    cat "$FIXTURE_DIR/sub-$number.json"
-    exit $?
-    ;;
-  */issues/*/dependencies/blocked_by)
-    number=$(printf '%s\n' "$*" | sed -n 's#.*/issues/\([0-9][0-9]*\)/dependencies/blocked_by.*#\1#p')
-    printf '%s\n' "$number" >> "$FIXTURE_DIR/blocker-calls"
-    if [ "${FAKE_GH_FAIL_BLOCKERS:-0}" = 1 ]; then
-      printf '%s\n' 'fake gh: blocked_by unavailable' >&2
-      exit 1
-    fi
-    calls=$(wc -l < "$FIXTURE_DIR/blocker-calls" | tr -d ' ')
-    if [ "${FAKE_GH_FAIL_BLOCKERS_AT:-0}" -gt 0 ] && [ "$calls" -ge "${FAKE_GH_FAIL_BLOCKERS_AT}" ]; then
-      printf 'fake gh: blocked_by unavailable on call %s\n' "$calls" >&2
-      exit 1
-    fi
-    nth=$(grep -cx "$number" "$FIXTURE_DIR/blocker-calls" | tr -d ' ')
-    if [ "$number" = "${FAKE_GH_FAIL_BLOCKERS_OF:-}" ] && [ "$nth" = "${FAKE_GH_FAIL_BLOCKERS_NTH:-}" ]; then
-      printf 'fake gh: blocked_by unavailable for #%s on its query %s\n' "$number" "$nth" >&2
-      exit 1
-    fi
-    cat "$FIXTURE_DIR/blocker-$number.json"
-    exit $?
-    ;;
-  *)
-    printf 'fake gh: unexpected arguments: %s\n' "$*" >&2
-    exit 2
-    ;;
-esac
-EOF
+# The fake gh is one shared file, scripts/testing/fake-gh.sh, installed into
+# this test's bin/ as `gh`. It serves the FIXTURE_DIR protocol from the
+# fixtures below; the file's header documents the knobs.
+cp "$ROOT/scripts/testing/fake-gh.sh" "$BIN/gh"
 chmod +x "$BIN/gh"
-
-# The fake gh above is one text in three tests (this one, test-pipeline-status.sh
-# and test-landing-check.sh). Before 票 #86 they were three copies that had
-# drifted apart — the same failure had a knob of its own name in each — so each
-# test now holds its copy against the next test's: a copy edited alone turns
-# its own test red here.
-fake_gh_of() { # test script: the fake gh it writes, without the heredoc's fences
-  awk '/^cat > "\$BIN\/gh" <<.EOF.$/ {on = 1; next} on && /^EOF$/ {exit} on {print}' \
-    "$ROOT/scripts/$1" > "$WORK/fake-gh-of-$1.txt"
-}
-fake_gh_of test-frontier.sh
-fake_gh_of test-pipeline-status.sh
-if cmp -s "$WORK/fake-gh-of-test-frontier.sh.txt" "$WORK/fake-gh-of-test-pipeline-status.sh.txt"; then
-  record PASS 'the fake gh is one text with test-pipeline-status.sh'
-else
-  record FAIL 'the fake gh is one text with test-pipeline-status.sh' \
-    "$(diff "$WORK/fake-gh-of-test-frontier.sh.txt" "$WORK/fake-gh-of-test-pipeline-status.sh.txt")"
-fi
 
 cd "$WORK" || exit 1
 

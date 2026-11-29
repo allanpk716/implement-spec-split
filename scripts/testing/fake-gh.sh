@@ -3,20 +3,74 @@
 # a file under scripts/testing/ that each test installs into its own bin/ as
 # `gh` (the script under test calls the bare name `gh` through PATH).
 #
-# One file, no per-test branches. Its behaviour is the union of the two fake
-# `gh` heredocs that used to be inlined in test-release.sh and
-# test-completion-report.sh; it dispatches only on the argv it receives and on
-# the CR_GH_DATA fixtures. The one thing that differed by test was the repo
-# name: it comes from CR_GH_REPO (default example/repo), never from a
-# test-name branch.
+# One file, no per-test branches. It serves two fixture protocols, dispatched
+# by which environment variable is set:
 #
-# Exit codes: this file is meant to serve two fixture protocols. The CR_GH_DATA
-# protocol (the release and completion-report tests) exits 70 for an invocation
-# it does not understand. The FIXTURE_DIR protocol (the three graph tests, moved
-# here later by #123) keeps its own exit 2 for an unsupported invocation. Each
-# protocol uses its own code at the branch point below. Nothing touches the
-# network.
+#   FIXTURE_DIR  the three graph tests (test-pipeline-status.sh,
+#                test-frontier.sh and test-landing-check.sh, moved here by
+#                #123). It holds issues.json, sub-<n>.json and blocker-<n>.json
+#                and honours the FAKE_GH_FAIL* knobs: FAKE_GH_FAIL (issue list
+#                fails), FAKE_GH_FAIL_BLOCKERS (every blocked_by query fails),
+#                FAKE_GH_FAIL_BLOCKERS_AT=<k> (blocked_by queries from the k-th
+#                on fail), FAKE_GH_FAIL_BLOCKERS_OF=<n> with
+#                FAKE_GH_FAIL_BLOCKERS_NTH=<k> (the k-th blocked_by query of
+#                issue n fails). Every blocked_by query, answered or failed,
+#                appends its issue number to FIXTURE_DIR/blocker-calls, one per
+#                line in call order. An unsupported invocation exits 2.
+#
+#   CR_GH_DATA   the release and completion-report tests, the union of their
+#                two old inlined heredocs (its fixtures and jq handling are
+#                below). The one thing that differed by test was the repo name:
+#                it comes from CR_GH_REPO (default example/repo), never from a
+#                test-name branch. An unsupported invocation exits 70.
+#
+# Dispatch is by the environment variable, not by argv, so the overlapping
+# `api issues?...` paths stay unambiguous. Each protocol keeps its own exit
+# code at its branch point. Nothing touches the network.
 set -u
+
+# FIXTURE_DIR protocol: answers the issue list, sub-issues and blocked_by
+# queries the graph reading layer makes, from the FIXTURE_DIR fixtures.
+if [ -n "${FIXTURE_DIR:-}" ]; then
+  case "$*" in
+    *'issues?state=all&per_page=100'*)
+      if [ "${FAKE_GH_FAIL:-0}" = 1 ]; then
+        printf '%s\n' 'fake gh: simulated failure' >&2
+        exit 1
+      fi
+      cat "$FIXTURE_DIR/issues.json"
+      exit $?
+      ;;
+    */issues/*/sub_issues)
+      number=$(printf '%s\n' "$*" | sed -n 's#.*/issues/\([0-9][0-9]*\)/sub_issues.*#\1#p')
+      cat "$FIXTURE_DIR/sub-$number.json"
+      exit $?
+      ;;
+    */issues/*/dependencies/blocked_by)
+      number=$(printf '%s\n' "$*" | sed -n 's#.*/issues/\([0-9][0-9]*\)/dependencies/blocked_by.*#\1#p')
+      printf '%s\n' "$number" >> "$FIXTURE_DIR/blocker-calls"
+      if [ "${FAKE_GH_FAIL_BLOCKERS:-0}" = 1 ]; then
+        printf '%s\n' 'fake gh: blocked_by unavailable' >&2
+        exit 1
+      fi
+      calls=$(wc -l < "$FIXTURE_DIR/blocker-calls" | tr -d ' ')
+      if [ "${FAKE_GH_FAIL_BLOCKERS_AT:-0}" -gt 0 ] && [ "$calls" -ge "${FAKE_GH_FAIL_BLOCKERS_AT}" ]; then
+        printf 'fake gh: blocked_by unavailable on call %s\n' "$calls" >&2
+        exit 1
+      fi
+      nth=$(grep -cx "$number" "$FIXTURE_DIR/blocker-calls" | tr -d ' ')
+      if [ "$number" = "${FAKE_GH_FAIL_BLOCKERS_OF:-}" ] && [ "$nth" = "${FAKE_GH_FAIL_BLOCKERS_NTH:-}" ]; then
+        printf 'fake gh: blocked_by unavailable for #%s on its query %s\n' "$number" "$nth" >&2
+        exit 1
+      fi
+      cat "$FIXTURE_DIR/blocker-$number.json"
+      exit $?
+      ;;
+  esac
+  printf 'fake gh: unexpected arguments: %s\n' "$*" >&2
+  exit 2
+fi
+
 : "${CR_GH_DATA:?CR_GH_DATA is required}"
 GH_REPO=${CR_GH_REPO:-example/repo}
 issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
