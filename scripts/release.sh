@@ -82,6 +82,8 @@ PIPELINE_STATUS=$HERE/pipeline-status.sh
 CLAIM_SH=$HERE/claim.sh
 # shellcheck source=lib-git.sh
 source "$HERE/lib-git.sh"
+# shellcheck source=lib-labels.sh
+source "$HERE/lib-labels.sh"
 
 usage() {
   cat <<'USAGE'
@@ -285,6 +287,14 @@ has_label() { # comma-separated labels, one label
   return 1
 }
 
+has_hold_label() { # comma-separated labels
+  local label
+  for label in ${HOLD_LABELS[@]+"${HOLD_LABELS[@]}"}; do
+    has_label "$1" "$label" && return 0
+  done
+  return 1
+}
+
 in_list() { # needle items...
   local needle=$1 item
   shift
@@ -424,18 +434,17 @@ elif [ "$(printf '%s\n' "$ISSUES_RAW" | grep -c .)" -ge 1000 ]; then
   block '开着的票不少于 1000 张，gh issue list --limit 1000 可能没列全，确认不了'
 fi
 
-BLOCKING_TICKETS=()  # open ready-for-agent issues without a hold label, Spec issues aside
-HOLD_TICKETS=()      # open issues that wait for a person and do not block
+BLOCKING_TICKETS=()      # open ready-for-agent issues without a hold label, Spec issues aside
+NON_BLOCKING_TICKETS=()  # open issues that wait for a person and do not block
 while IFS=$'\t' read -r n title labels; do
   [ -n "$n" ] || continue
   if in_list "$n" ${SPEC_NUMBERS[@]+"${SPEC_NUMBERS[@]}"}; then continue; fi
-  if has_label "$labels" ready-for-agent &&
-    ! has_label "$labels" needs-info && ! has_label "$labels" needs-triage && ! has_label "$labels" wontfix; then
+  if has_label "$labels" ready-for-agent && ! has_hold_label "$labels"; then
     BLOCKING_TICKETS+=("#$n $title")
   elif [ -n "$labels" ]; then
-    HOLD_TICKETS+=("#$n ${title}（${labels}）")
+    NON_BLOCKING_TICKETS+=("#$n ${title}（${labels}）")
   else
-    HOLD_TICKETS+=("#$n ${title}（无标签，待分诊）")
+    NON_BLOCKING_TICKETS+=("#$n ${title}（无标签，待分诊）")
   fi
 done <<EOF
 $ISSUES_RAW
@@ -573,8 +582,8 @@ print_reasons() {
 }
 
 print_notes() {
-  if [ "${#HOLD_TICKETS[@]}" -gt 0 ]; then
-    say "   不挡发布的开票（${#HOLD_TICKETS[@]} 个，等人做或等分诊）：$(join_by '；' ${HOLD_TICKETS[@]+"${HOLD_TICKETS[@]}"})"
+  if [ "${#NON_BLOCKING_TICKETS[@]}" -gt 0 ]; then
+    say "   不挡发布的开票（${#NON_BLOCKING_TICKETS[@]} 个，等人做或等分诊）：$(join_by '；' ${NON_BLOCKING_TICKETS[@]+"${NON_BLOCKING_TICKETS[@]}"})"
   fi
 }
 
