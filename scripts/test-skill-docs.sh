@@ -199,7 +199,7 @@ DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
 USER_DOCS="README.md docs/setup.md docs/setup.en.md GLOSSARY.md docs/ai-agents.md hooks/README.md \
   find-next/SKILL.md grill-feature/SKILL.md grill-map/SKILL.md templates/brief-implement.md \
   templates/brief-investigate.md templates/brief-mock.md templates/global-claude-md.md \
-  templates/global-claude-md.en.md"
+  templates/global-claude-md.en.md docs/interrupted-worktree-cleanup.md"
 
 PASSED=0
 FAILED=0
@@ -231,7 +231,7 @@ count_at_least() { # text n name file -- a rule several places must each carry
   if [ "$n" -ge "$2" ]; then ok "$3"; else bad "$3" "expected at least $2 occurrences of [$1] in ${4#$ROOT/}, found $n"; fi
 }
 
-for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD"; do
+for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$CLEANUP_DOC" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD"; do
   [ -f "$file" ] || { bad "file exists" "$file"; summary; exit "$FAILED"; }
 done
 
@@ -1736,11 +1736,12 @@ has 'A Spec whose open tickets are all loose source tickets (shelved or human on
 # find-next's 总控 section (one line, next to the 用途 paragraph and outside
 # the numbered steps, since it is not part of the advance loop) and from
 # MAINTAINING 第 68 条's 本机现状 (a dated note -- not pinned here, since this
-# script never reads MAINTAINING, 第 65 条). The five section titles and the
-# key sentences are pinned whole so that an edit cannot drop the fields, the
-# seven steps or the rollback commands silently. The 数量 is deliberately not
-# pinned as a number: the checklist says it is taken from the dry run each
-# time.
+# script never reads MAINTAINING, 第 65 条). Pinned whole: the five section
+# titles (证据格式 heads the seven-field table), the key sentences of steps 1,
+# 2, 3, 7 and 8, the no-bypass sentence, both rollback commands and the -fix /
+# branch-only scope, so that an edit cannot drop them silently. The 数量 is
+# deliberately not pinned as a number: the checklist says it is taken from the
+# dry run each time.
 has '按 `docs/interrupted-worktree-cleanup.md` 的一页清单手工做' \
   'find-next 总控 points a claim=interrupted cleanup at the checklist' "$FIND_NEXT"
 has 'claim=interrupted' 'find-next 总控 line names the claim=interrupted trigger' "$FIND_NEXT"
@@ -1756,15 +1757,19 @@ has '`result.truncated === true` → 输出被截断、覆盖范围不可信，�
 has '有认领（claim.sh status #N：interrupted），不删' \
   'the checklist takes its list from the dry run keep line of a claim=interrupted Spec' "$CLEANUP_DOC"
 has '本文不写死工作区数量，每次执行现取' 'the checklist says the count is taken each time, never written down' "$CLEANUP_DOC"
+has '**`status --porcelain` 全空**：工作区里没有未提交或未跟踪的更改' \
+  'the checklist gates step 1 on an empty status --porcelain' "$CLEANUP_DOC"
 has '`liveTerminalCount > 0` 或 `hasAttachedPty === true`' \
   'the checklist carries the worktree-level liveness rule' "$CLEANUP_DOC"
+has '`run.json` 若写 `phase=parked`，不在范围、保留并报告' \
+  'the checklist keeps a parked Spec Run root out of scope in step 3' "$CLEANUP_DOC"
 has '一律 `git symbolic-ref refs/remotes/origin/HEAD`' \
   'the checklist reads the default branch through origin/HEAD only' "$CLEANUP_DOC"
 has '不绕过任何检查、不用 `-D`、`worktree remove` 不带 force、不 fetch' \
   'the checklist forbids bypassing a check, -D, force and fetch' "$CLEANUP_DOC"
 has 'git branch <分支> <删除前 SHA>' 'the checklist gives the first rollback command' "$CLEANUP_DOC"
 has 'git worktree add <路径> <分支>' 'the checklist gives the second rollback command' "$CLEANUP_DOC"
-has '还有该规格号的 keep 行，就意味着同一认领下另有工作区存活' \
+has '出现未列过的该规格号 interrupted keep 行，就意味着同一认领下另有工作区存活' \
   'the checklist gives step 7 a sweep self-check that can fail' "$CLEANUP_DOC"
 has '在目标仓主检出里跑 `bash <skill>/scripts/claim.sh release <n>` 清掉记录文件' \
   'the checklist offers the optional claim.sh release step' "$CLEANUP_DOC"
