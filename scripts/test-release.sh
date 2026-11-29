@@ -372,22 +372,29 @@ commit_base() {
   )
 }
 
-# make_repo <name> [<release-tests file>|none] — a local bare origin and a clone
-# whose base commit carries the stubs, the annotated tag v0.4.0 and, unless
-# `none` is given, a .release-tests (by default the 32 stub commands, so the
-# existing scenarios run the same stubs through the managed-repository branch);
-# sets ORIGIN and CLONE.
+# make_repo <name> [<release-tests file>] — a local bare origin and a clone
+# whose base commit carries the stubs, the annotated tag v0.4.0 and, when a path
+# is given, a .release-tests copied from it (by default the 32 stub commands, so
+# the existing scenarios run the same stubs through the managed-repository
+# branch); sets ORIGIN and CLONE. `none` is the sentinel make_repo_without_tests
+# passes, not a mode other callers use.
 make_repo() {
   name=$1
-  local tests_mode=${2-default}
+  local release_tests=${2-default}
   make_bare_clone "$name"
   install_stubs "$CLONE"
-  case "$tests_mode" in
+  case "$release_tests" in
     none) ;;
     default) cp "$WORK/tests.txt" "$CLONE/.release-tests" ;;
-    *) cp "$tests_mode" "$CLONE/.release-tests" ;;
+    *) cp "$release_tests" "$CLONE/.release-tests" ;;
   esac
   commit_base 'base with test stubs'
+}
+
+# make_repo_without_tests <name> — a managed fixture with no .release-tests at
+# all (the missing-file branch), so calls read as what they mean.
+make_repo_without_tests() {
+  make_repo "$1" none
 }
 
 # A skill-repository fixture for the branch that must behave as this skill's own
@@ -815,7 +822,7 @@ expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a managed failure'
 # before any self-test runs, named among the reasons (with the version it would
 # have released), and --print-tests prints nothing on stdout, says why on
 # stderr and exits 1.
-make_repo t3 none
+make_repo_without_tests t3
 post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
 STUB_LOG=$WORK/stub-t3.log
