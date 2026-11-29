@@ -1663,10 +1663,15 @@ for p in glm flash deepseek; do
   if [ -f "$CASE_BIN/claude-$p.cmd" ]; then record PASS "Windows: claude-$p.cmd is generated"; else record FAIL "Windows: claude-$p.cmd is generated" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
 done
 if [ -f "$CASE_BIN/openclaude.cmd" ]; then record PASS "Windows: openclaude.cmd is generated"; else record FAIL "Windows: openclaude.cmd is generated"; fi
-if grep -Fq 'bash "%~dp0claude-glm" %*' "$CASE_BIN/claude-glm.cmd" && grep -Fq 'bash "%~dp0claude-flash" %*' "$CASE_BIN/openclaude.cmd"; then
-  record PASS "Windows: the .cmd shims run the bash launcher beside them"
+# The shim calls the bash resolved at install time, as cmd.exe spells it, not a
+# bare `bash` it would have to find on PATH. Mirrors install.sh's win_path: the
+# machine's bash, cygpath -w on Windows, unchanged elsewhere.
+EXPECTED_BASH=$(command -v bash)
+if command -v cygpath >/dev/null 2>&1; then EXPECTED_BASH=$(cygpath -w "$EXPECTED_BASH"); fi
+if grep -Fq "\"$EXPECTED_BASH\" \"%~dp0claude-glm\" %*" "$CASE_BIN/claude-glm.cmd" && grep -Fq "\"$EXPECTED_BASH\" \"%~dp0claude-flash\" %*" "$CASE_BIN/openclaude.cmd"; then
+  record PASS "Windows: the .cmd shims call the resolved bash and the launcher beside them"
 else
-  record FAIL "Windows: the .cmd shims run the bash launcher beside them" "$(cat "$CASE_BIN/claude-glm.cmd" "$CASE_BIN/openclaude.cmd" 2>&1 | head -c 300)"
+  record FAIL "Windows: the .cmd shims call the resolved bash and the launcher beside them" "$(cat "$CASE_BIN/claude-glm.cmd" "$CASE_BIN/openclaude.cmd" 2>&1 | head -c 300)"
 fi
 
 # 37. openclaude, three situations. Absent everywhere: the shim is installed,

@@ -884,10 +884,22 @@ render_settings() {
   '
 }
 
+# native_bash_path: the bash this install runs, as cmd.exe spells it -- the
+# absolute path resolved now and converted with win_path, so a .cmd shim does not
+# assume `bash` is on the user's PATH. The same resolution keeper_task_command
+# uses for the scheduled task.
+native_bash_path() {
+  local bash_bin
+  bash_bin=$(command -v bash 2>/dev/null) || bash_bin=/bin/bash
+  win_path "$bash_bin"
+}
+
 # launcher_cmd_text <profile>: the Windows shim beside the bash launcher. Git
-# Bash runs the bash file; cmd.exe and PowerShell run this one (ADR 0005).
+# Bash runs the bash file; cmd.exe and PowerShell run this one (ADR 0005). It
+# calls the bash path resolved at install time, not whatever `bash` means on the
+# user's PATH.
 launcher_cmd_text() {
-  printf '@echo off\r\nrem installed by implement-spec-split: claude-%s\r\nbash "%%~dp0claude-%s" %%*\r\n' "$1" "$1"
+  printf '@echo off\r\nrem installed by implement-spec-split: claude-%s\r\n"%s" "%%~dp0claude-%s" %%*\r\n' "$1" "$(native_bash_path)" "$1"
 }
 
 # openclaude_text / openclaude_cmd_text: the shim Orca's OpenClaude slot opens.
@@ -901,7 +913,7 @@ EOF
 }
 
 openclaude_cmd_text() {
-  printf '@echo off\r\nrem installed by implement-spec-split: openclaude -> claude-flash\r\nbash "%%~dp0claude-flash" %%*\r\n'
+  printf '@echo off\r\nrem installed by implement-spec-split: openclaude -> claude-flash\r\n"%s" "%%~dp0claude-flash" %%*\r\n' "$(native_bash_path)"
 }
 
 # put_file <path> <mode> <source file>: leave the file alone when it is already
