@@ -23,10 +23,9 @@
 #   6. platform_ppid: pid -> ppid, the single step platform_ps_table makes
 #      possible.
 #
-# The node side (hooks/) cannot source bash. It implements the same three
-# answers by the same rule -- Windows when it runs under Git Bash, a path
-# converted the same way, the process tree read the same way -- so both halves
-# agree (#108).
+# The node side (hooks/) cannot source bash. It implements the same two
+# answers by the same rule -- Windows when it runs under Git Bash, the process
+# tree read the same way -- so both halves agree (#108).
 # Keep the rule in one place per language and note the other here when it
 # changes.
 #
