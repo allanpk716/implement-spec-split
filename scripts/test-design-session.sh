@@ -11,6 +11,9 @@ SCRIPT=$ROOT/scripts/design-session.sh
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/design-session-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd)
 BIN=$WORK/bin
+# A Windows-flavoured PATH prefix for the one MINGW case: Git Bash's uname -s
+# and a fake cygpath. DESIGN_EXTRA_PATH puts it ahead of BIN for that case only.
+WIN_BIN=$WORK/win-bin
 ORCA_LOG=$WORK/orca.log
 PROMPT_LOG=$WORK/prompt.txt
 CHECK_LOG=$WORK/check.log
@@ -119,6 +122,55 @@ expect_same_file() {
   fi
 }
 
+# The value after the first occurrence of a flag in the fake's log, or nothing.
+value_after() { # flag file
+  awk -v flag="ARG $1" '$0 == flag { getline; sub(/^ARG /, ""); print; exit }' "$2"
+}
+
+# The command the fake orca was last told to run in a terminal.
+terminal_command() { value_after --command "$ORCA_LOG"; }
+
+# The launch.sh path that command names (`bash "<path>"`), or nothing. Since
+# ADR 0005 the terminal command is one bash invocation of the generated script.
+launch_script() {
+  command=$(terminal_command)
+  case "$command" in
+    'bash "'*'"') command=${command#bash \"}; printf '%s' "${command%\"}" ;;
+    *) printf '' ;;
+  esac
+}
+
+# The terminal command is `bash "<launch.sh>"` and that file exists.
+expect_terminal_bash() { # name
+  command=$(terminal_command)
+  script=$(launch_script)
+  if [ -n "$script" ] && [ "$command" = "bash \"$script\"" ] && [ -f "$script" ]; then
+    record PASS "$1"
+  else
+    record FAIL "$1" "command=[$command]"
+  fi
+}
+
+# The generated launch.sh contains <text> (the launcher line, quoted for bash).
+expect_launch_script() { # text name
+  script=$(launch_script)
+  if [ -n "$script" ] && grep -Fq -- "$1" "$script" 2>/dev/null; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "launch script [${script:-none}] has no [$1]"
+  fi
+}
+
+# The generated launch.sh records the exit code where the wrapper reads it.
+expect_launch_exit_code() { # name
+  script=$(launch_script)
+  if [ -n "$script" ] && grep -Fq -- "$(dirname "$script")/exit-code" "$script"; then
+    record PASS "$1"
+  else
+    record FAIL "$1" "launch script [${script:-none}]"
+  fi
+}
+
 # Prints the Orca subcommands the fake received, in order, space separated.
 # (The fake writes the command, then every argument, then the subcommand.)
 orca_sequence() {
@@ -130,7 +182,17 @@ set_design_route() { # <profile>/<model>/<effort>
   "$ROOT/scripts/stage-route.sh" use "design=$1" >/dev/null 2>&1
 }
 
-mkdir -p "$BIN" || exit 1
+mkdir -p "$BIN" "$WIN_BIN" || exit 1
+cat > "$WIN_BIN/uname" <<'EOF'
+#!/usr/bin/env bash
+printf 'MINGW64_NT-10.0-19045\n'
+EOF
+cat > "$WIN_BIN/cygpath" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-m" ]; then printf 'C:%s\n' "${2:-}"; exit 0; fi
+printf '%s\n' "${2:-}"
+EOF
+chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
 printf '%s\n' 'Spec #15, tickets #18.' > "$REPORT"
 
 cat > "$BIN/orca" <<EOF
@@ -242,8 +304,11 @@ case "\$command" in
         previous=
         for argument in "\$@"; do
           if [ "\$previous" = --command ]; then
-            rest=\${argument##*> }
-            run_dir=\$(dirname "\$rest")
+            # The command is one bash invocation of <run dir>/launch.sh (ADR
+            # 0005). On a MINGW case the path is the C:/ form cygpath -m gave;
+            # strip the drive prefix so the fake writes beside the real run dir.
+            rest=\$(dirname "\${argument#bash }" | tr -d '"')
+            run_dir=\${rest#C:}
           fi
           previous=\$argument
         done
@@ -320,7 +385,7 @@ run_design_session() {
   DESIGN_SESSION_ROOT=$WORK/runs \
   ISS_ORCA=$BIN/orca \
   ISS_DESIGN_SESSION_POLL=0.01 \
-  PATH=$BIN:$PATH \
+  PATH=${DESIGN_EXTRA_PATH:+$DESIGN_EXTRA_PATH:}$BIN:$PATH \
   DESIGN_SESSION_STAGE_ROUTE=${DESIGN_SESSION_STAGE_ROUTE:-$ROOT/scripts/stage-route.sh} \
   ORCA_LOG=$ORCA_LOG \
   PROMPT_LOG=$PROMPT_LOG \
@@ -377,9 +442,12 @@ expect_file_has 'ARG Design session feature' 'the title names the kind' "$ORCA_L
 expect_file_has 'ARG --focus' 'the Design session tab is focused' "$ORCA_LOG"
 # The official claude profile skips permission prompts like every other
 # profile (MAINTAINING entry 69), so the session never falls into auto mode.
-expect_file_has 'ARG claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
-  'terminal create runs the default route: claude with --dangerously-skip-permissions, --model opus and --effort high' "$ORCA_LOG"
-expect_file_has '/exit-code' 'the typed command records the launcher exit code' "$ORCA_LOG"
+expect_terminal_bash 'the terminal command is one bash invocation of launch.sh'
+expect_launch_script 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
+  'launch.sh runs the default route: claude with --dangerously-skip-permissions, --model opus and --effort high'
+expect_launch_exit_code 'launch.sh records the launcher exit code in the run directory'
+expect_file_without 'ARG claude --dangerously-skip-permissions' \
+  'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
 expect_file_has 'ARG --terminal' 'worker-start names the terminal' "$ORCA_LOG"
 expect_file_has 'ARG term_glm' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
 expect_file_has 'ARG --run' 'worker-start names its Run' "$ORCA_LOG"
@@ -1019,9 +1087,8 @@ rm -f "$CHECK_ATTEMPTS"
 : > "$PROMPT_LOG"
 run_design_session "$WORK/switch-on.out" map 'Switched map' --timeout 5
 expect_exit 0 'a claude-glm design route opens a Design session'
-expect_file_has 'ARG claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
-  'the typed command runs the switched launcher with --dangerously-skip-permissions, its model, quoted for the terminal shell, and effort' \
-  "$ORCA_LOG"
+expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
+  'launch.sh runs the switched launcher with --dangerously-skip-permissions, its model, quoted for bash, and effort'
 expect_file_has 'design-session: 本次讨论路由：讨论（design）：claude-glm / glm-5.4 / high' \
   'the switched route is reported on stderr' "$RUN_STDERR"
 expect_file_has '由 glm-5.4 经 claude-glm 执行' 'the route line names the switched model and launcher' "$RUN_STDERR"
@@ -1049,8 +1116,8 @@ set_design_route claude-flash/glm-5.4/medium
 : > "$ORCA_LOG"
 run_design_session "$WORK/switch-flash.out" feature 'Flash session' --timeout 3
 expect_exit 0 'a claude-flash design route opens a Design session'
-expect_file_has 'ARG claude-flash --dangerously-skip-permissions --model glm-5.4\[1m\] --effort medium; echo $? > ' \
-  'the switched launcher, model and effort are all on the typed command' "$ORCA_LOG"
+expect_launch_script 'claude-flash --dangerously-skip-permissions --model glm-5.4\[1m\] --effort medium; echo $? > ' \
+  'the switched launcher, model and effort are all in launch.sh'
 expect_file_has '本次讨论路由：讨论（design）：claude-flash / glm-5.4 / medium' \
   'the claude-flash route is reported on stderr' "$RUN_STDERR"
 expect_file_has '自己做候选页面和自检脚本' \
@@ -1061,8 +1128,8 @@ set_design_route claude/opus/high
 : > "$ORCA_LOG"
 run_design_session "$WORK/switch-back.out" feature 'Back on opus' --timeout 3
 expect_exit 0 'the default design route opens a Design session again'
-expect_file_has 'ARG claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
-  'switching back restores claude with --dangerously-skip-permissions, --model opus and --effort high' "$ORCA_LOG"
+expect_launch_script 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
+  'switching back restores claude with --dangerously-skip-permissions, --model opus and --effort high'
 expect_file_has '交给 codex-worker.sh 出页面并自检' \
   'the claude profile hands mock pages to a worker again' "$PROMPT_LOG"
 
@@ -1072,9 +1139,32 @@ expect_file_has '交给 codex-worker.sh 出页面并自检' \
 : > "$ORCA_LOG"
 run_design_session "$WORK/switch-review-only.out" feature 'Review only' --timeout 3
 expect_exit 0 'a switched review alone launches a Design session'
-expect_file_has 'ARG claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
-  'a switched review alone leaves the design route alone' "$ORCA_LOG"
+expect_launch_script 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
+  'a switched review alone leaves the design route alone'
 "$ROOT/scripts/stage-route.sh" use review=claude/opus/high >/dev/null 2>&1
+
+# --- Windows (Git Bash): launch.sh and path: arguments use cygpath -m -----------
+# The terminal command names launch.sh in the C:/ form a native program reads;
+# the file itself stays at the MSYS path bash executes, and the repository path:
+# is converted the same way.
+DESIGN_EXTRA_PATH=$WIN_BIN
+set_design_route claude/opus/high
+: > "$ORCA_LOG"
+run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 3
+expect_exit 0 'a MINGW design session opens'
+expect_file_has 'ARG path:C:' 'the terminal worktree is handed to Orca in the C:/ form' "$ORCA_LOG"
+expect_file_without 'ARG path:/' 'no path: argument stays in the MSYS form' "$ORCA_LOG"
+MINGW_COMMAND=$(terminal_command)
+case "$MINGW_COMMAND" in
+  'bash "C:'*'/launch.sh"') record PASS 'the terminal command names launch.sh in the C:/ form' ;;
+  *) record FAIL 'the terminal command names launch.sh in the C:/ form' "command=[$MINGW_COMMAND]" ;;
+esac
+MINGW_RUN_DIR=$(dirname "$(value_after --spec-file "$ORCA_LOG")")
+expect_file_has 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
+  'launch.sh is written at the MSYS path bash runs, with the route line' "$MINGW_RUN_DIR/launch.sh"
+expect_file_has "$MINGW_RUN_DIR/exit-code" \
+  'launch.sh records the exit code at the MSYS path the wrapper reads' "$MINGW_RUN_DIR/launch.sh"
+DESIGN_EXTRA_PATH=
 
 # A route change reaches the next new session only: --attach keeps waiting for
 # the session it was given and reads no route.
