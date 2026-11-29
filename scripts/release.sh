@@ -22,13 +22,23 @@
 #      read since #81. Open issues that are `ready-for-human`, `needs-info`,
 #      `needs-triage`, `wontfix` or unlabelled (pending) do not block; they
 #      are listed.
-#   5. The self-tests of MAINTAINING「自测」pass, run from the repository root
-#      (`--print-tests` lists them, in order); the first failure is reported
-#      with the tail of its output. selftest-codex.sh runs its V1 level only:
-#      L1 and V3 spend GLM tokens and V2 needs the codex binary. Two
-#      exceptions, both said in the output: in a flash session
-#      (FLASH_ORCHESTRATOR=1, the Supervisor's own) that V1 entry is skipped —
-#      codex-worker.sh refuses to start a worker there without
+#   5. The self-tests pass, run from the repository root (`--print-tests` lists
+#      them, in order); the first failure is reported with the tail of its
+#      output. Which list depends on the repository, by real path: this skill's
+#      own repository — the one whose root equals the directory above this
+#      script, symlinked paths such as ~/.claude/skills/implement-spec-split
+#      included — runs the self-tests of MAINTAINING「自测」; any other managed
+#      repository runs the commands in `.release-tests` at its root (one per
+#      line, `#` lines (leading whitespace allowed) and blank lines skipped,
+#      split on whitespace without a shell, in file order, the first failure
+#      stopping). A managed repository whose file is missing, unreadable or
+#      empty after that filter is blocked before the self-tests and named; the
+#      release never guesses what to run.
+#      In the skill's own list selftest-codex.sh runs its V1 level only: L1 and
+#      V3 spend GLM tokens and V2 needs the codex binary. Two exceptions, both
+#      said in the output and both for the skill's own list only: in a flash
+#      session (FLASH_ORCHESTRATOR=1, the Supervisor's own) that V1 entry is
+#      skipped — codex-worker.sh refuses to start a worker there without
 #      WORKER_ALLOW_FLASH=1, so V1 would fail wholesale and its dead-run case
 #      would TERM its own process group — and the other entries run as usual
 #      (V1 stays covered by the full self-test outside flash; MAINTAINING
@@ -38,8 +48,7 @@
 #      The tests run without DELEGATE_GUARD_DISABLE: the claude-glm launcher
 #      exports it, and with it delegate-guard allows every write, so its own
 #      test would fail for the environment alone (scripts/test-doctor.sh drops
-#      it too). A repository without those tests cannot release — this script
-#      is for this skill's own repository, where they live.
+#      it too).
 #   6. `completion-report.sh --next-version` names the version (its minor /
 #      patch rule, the one the release advice uses), and no such tag exists.
 #
@@ -62,7 +71,12 @@
 
 set -u
 
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+# This skill's own repository root: the directory one level above this script,
+# resolved to its real path. release.sh tells its own repository (run the
+# MAINTAINING「自测」list) from a managed one (run .release-tests at its root) by
+# comparing this with REPO_ROOT, both real paths — see the branch below.
+SKILL_ROOT=$(cd "$HERE/.." && pwd -P)
 COMPLETION_REPORT=$HERE/completion-report.sh
 PIPELINE_STATUS=$HERE/pipeline-status.sh
 CLAIM_SH=$HERE/claim.sh
@@ -70,21 +84,30 @@ CLAIM_SH=$HERE/claim.sh
 usage() {
   cat <<'USAGE'
 Usage: release.sh [<repo dir>] [--dry-run]
-       release.sh --print-tests
+       release.sh [<repo dir>] --print-tests
 
 Tag the repository's next release once nothing is open: no open Spec, no open
 `ready-for-agent` issue without a hold label, no active claim; a clean checkout
 on the default branch equal to origin; commits past the latest tag; the
-self-tests of MAINTAINING「自测」green; the version by completion-report.sh's
-rule. Writes one annotated tag and pushes it — no GitHub Release, no install,
-no deployment. A failed push deletes the local tag again. Two self-test
-exceptions, each said in the output: in a flash session (FLASH_ORCHESTRATOR=1)
-the codex V1 entry is skipped and the rest run; when test-design-session.sh
-fails it is rerun once, and only a second failure blocks. --dry-run reports the
+self-tests green; the version by completion-report.sh's rule. The self-tests
+come from this skill's own repository (the directory above this script, by real
+path — a symlinked path counts) as MAINTAINING「自测」, or from any other managed
+repository as `.release-tests` at its root (one command per line, `#` lines
+(leading whitespace allowed) and blank lines skipped, split on whitespace
+without a shell, in file order, first failure stopping; missing or empty blocks
+and is named). Writes one annotated tag and pushes it — no GitHub Release, no
+install, no deployment. A failed push deletes the local tag again. Two self-test
+exceptions, both for this skill's own list only and each said in the output: in
+a flash session (FLASH_ORCHESTRATOR=1) the codex V1 entry is skipped and the
+rest run; when test-design-session.sh fails it is rerun once, and only a second
+failure blocks. --dry-run reports the
 version and every blocking reason (the version and tag message on a blocked
 path too, when computable) and tags nothing. --print-tests lists the self-test
-commands it runs, one per line, in MAINTAINING「自测」's order. Exit 0 released
-or nothing to release, 1 blocked or push failed, 64 usage.
+commands this repository's run would execute, one per line, in order (the
+skill's MAINTAINING「自测」list, or the managed repository's `.release-tests`;
+with a missing or empty one it prints nothing on stdout, says why on stderr and
+exits 1). Exit 0 released or nothing to release, 1 blocked or push failed,
+64 usage.
 USAGE
 }
 
@@ -104,9 +127,10 @@ say() {
 
 # The self-tests of MAINTAINING「自测」, in that section's order, as run from
 # the repository root (the two forms it lists: `bash …`, `node …`; the codex
-# self-test at its token-free V1 level). Keep the two lists in step — in
-# order: scripts/test-release.sh compares this list with that section entry by
-# entry.
+# self-test at its token-free V1 level). This list is the branch for this skill's
+# own repository only; a managed repository runs its .release-tests instead (see
+# the branch after REPO_ROOT below). Keep the two lists in step — in order:
+# scripts/test-release.sh compares this list with that section entry by entry.
 V1_TEST='bash scripts/selftest-codex.sh --only V1'
 # MAINTAINING 第 62 条 records this suite's attach case flapping under load
 # (four assertions) and passing on a rerun; below it alone is rerun once.
@@ -174,19 +198,68 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ "$PRINT_TESTS" = true ]; then
-  printf '%s\n' "${TESTS[@]}"
-  exit 0
-fi
-
 command -v git >/dev/null 2>&1 || usage_error 'git is required but was not found on PATH'
 REPO_ROOT=$(git -C "${REPO_ARG:-.}" rev-parse --show-toplevel 2>/dev/null) ||
   usage_error 'run this script from a git repository, or pass a repository directory'
-REPO_ROOT=$(cd "$REPO_ROOT" && pwd)
+REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 ORIGIN_URL=$(git -C "$REPO_ROOT" remote get-url origin 2>/dev/null || true)
 REPO_NAME=${ORIGIN_URL##*/}
 REPO_NAME=${REPO_NAME%.git}
 [ -n "$REPO_NAME" ] || REPO_NAME=$(basename "$REPO_ROOT")
+
+# Two branches, by real path: this skill's own repository (its root equals the
+# directory one level above this script, both resolved with pwd -P — a symlinked
+# path such as ~/.claude/skills/implement-spec-split is the same repository) runs
+# the self-tests of MAINTAINING「自测」; any other managed repository runs the
+# commands in .release-tests at its root. The real-path comparison is deliberate:
+# `git rev-parse --show-toplevel` gives a physical path while `pwd` keeps a
+# symlink — or macOS's /var → /private/var — as written, so a literal comparison
+# would miss this very repository through the installed symlink.
+IS_SKILL_REPO=false
+[ "$SKILL_ROOT" = "$REPO_ROOT" ] && IS_SKILL_REPO=true
+NO_RELEASE_TESTS="仓库 ${REPO_NAME} 没有 .release-tests，release.sh 不知道发布前跑什么自测；在仓库根加该文件（每行一条命令）后重跑"
+# A managed repository's list: one command per line, # lines (leading whitespace
+# allowed) and blank lines skipped, split on whitespace (no shell) and run by
+# the loop below in file order, stopping at the first failure. A missing,
+# unreadable or (after the comment/blank filter) empty file is a blocking
+# reason collected with the others below, so the self-tests never run and no
+# tag is written.
+MANAGED_TESTS=()
+MANAGED_TESTS_MISSING=false
+if [ "$IS_SKILL_REPO" = false ]; then
+  RELEASE_TESTS_FILE=$REPO_ROOT/.release-tests
+  if [ -f "$RELEASE_TESTS_FILE" ] && [ -r "$RELEASE_TESTS_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line=${line%$'\r'}
+      trimmed=${line#"${line%%[![:space:]]*}"}
+      case "$trimmed" in
+        ''|'#'*) continue ;;
+      esac
+      # Past that filter the line has a non-blank, non-comment character, so it
+      # is stored as written (a line-end comment and all).
+      MANAGED_TESTS+=("$line")
+    done < "$RELEASE_TESTS_FILE"
+  fi
+  [ "${#MANAGED_TESTS[@]}" -gt 0 ] || MANAGED_TESTS_MISSING=true
+fi
+
+# --print-tests runs after the repository is resolved, because the list
+# depends on the branch: the skill's own list prints and exits 0; a managed
+# repository prints its .release-tests entries and exits 0, or — with a missing
+# or empty file — prints nothing on stdout, says why on stderr and exits 1, the
+# same wording as the blocking reason.
+if [ "$PRINT_TESTS" = true ]; then
+  if [ "$IS_SKILL_REPO" = true ]; then
+    printf '%s\n' "${TESTS[@]}"
+    exit 0
+  fi
+  if [ "$MANAGED_TESTS_MISSING" = true ]; then
+    printf '%s\n' "$NO_RELEASE_TESTS" >&2
+    exit 1
+  fi
+  printf '%s\n' "${MANAGED_TESTS[@]}"
+  exit 0
+fi
 
 REASONS=()   # every reason that blocks the release
 
@@ -260,6 +333,11 @@ if [ -n "$DEFAULT_BRANCH" ]; then
 fi
 DIRTY=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 [ "$DIRTY" -eq 0 ] || block "工作区不干净（$DIRTY 处改动或未跟踪文件，先提交或收走）"
+# A managed repository must say what its own self-tests are before the release
+# runs any of them; the skill's 32-entry list lives in this repository alone.
+if [ "$IS_SKILL_REPO" = false ] && [ "$MANAGED_TESTS_MISSING" = true ]; then
+  block "$NO_RELEASE_TESTS"
+fi
 
 # ------------------------------------------------------- release content
 
@@ -519,7 +597,18 @@ fi
 # ---------------------------------------------------------------- tests
 
 TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
-say "   自测 ${#TESTS[@]} 项（MAINTAINING「自测」；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
+# The list this run follows and where it comes from, said in the header line:
+# the skill's 32 entries, or a managed repository's .release-tests.
+if [ "$IS_SKILL_REPO" = true ]; then
+  ACTIVE_TESTS=("${TESTS[@]}")
+  TEST_SOURCE='MAINTAINING「自测」'
+  APPLY_EXCEPTIONS=true
+else
+  ACTIVE_TESTS=(${MANAGED_TESTS[@]+"${MANAGED_TESTS[@]}"})
+  TEST_SOURCE='仓库根的 .release-tests'
+  APPLY_EXCEPTIONS=false
+fi
+say "   自测 ${#ACTIVE_TESTS[@]} 项（${TEST_SOURCE}；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
 # In a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own) codex-worker.sh
 # refuses to start a worker without WORKER_ALLOW_FLASH=1 (scripts/codex-worker.sh),
 # so the V1 level would fail wholesale and its dead-run case would TERM its own
@@ -543,26 +632,29 @@ failed_log=
 failed_rc=0
 failed_retry_shown=false
 SKIPPED_TESTS=()
-for cmd in "${TESTS[@]}"; do
+for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   test_index=$((test_index + 1))
   log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").log
   rc=0
-  printf 'release.sh: 自测 %d/%d：%s\n' "$test_index" "${#TESTS[@]}" "$cmd" >&2
-  if [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
+  printf 'release.sh: 自测 %d/%d：%s\n' "$test_index" "${#ACTIVE_TESTS[@]}" "$cmd" >&2
+  # The two exceptions hold for this skill's own list only: a managed
+  # repository's .release-tests runs in file order, first failure stopping, with
+  # neither the flash skip nor the rerun.
+  if [ "$APPLY_EXCEPTIONS" = true ] && [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
     SKIPPED_TESTS+=("$cmd")
-    say "   自测 ${test_index}/${#TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在这里不起 worker，V1 只会全败；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
+    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在这里不起 worker，V1 只会全败；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
     continue
   fi
   run_test "$log" $cmd || rc=$?
-  if [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
+  if [ "$APPLY_EXCEPTIONS" = true ] && [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
     # MAINTAINING 第 62 条: under load this suite's attach case flaps on four
     # assertions and passes on a rerun. It alone is rerun once, as it stands;
     # both results are printed and a second failure blocks like any other.
-    say "   自测 ${test_index}/${#TESTS[@]} 第一次失败（退出码 ${rc}）：${cmd}，输出末尾："
+    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 第一次失败（退出码 ${rc}）：${cmd}，输出末尾："
     tail -n 15 "$log" | sed 's/^/      /'
     say "   ${cmd} 是第 62 条记过抖动的套件，原样重跑一次"
     retry_log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").retry.log
-    printf 'release.sh: 自测 %d/%d 重跑：%s\n' "$test_index" "${#TESTS[@]}" "$cmd" >&2
+    printf 'release.sh: 自测 %d/%d 重跑：%s\n' "$test_index" "${#ACTIVE_TESTS[@]}" "$cmd" >&2
     rc=0
     run_test "$retry_log" $cmd || rc=$?
     if [ "$rc" -eq 0 ]; then
@@ -594,9 +686,9 @@ if [ -n "$failed_test" ]; then
   exit 1
 fi
 if [ "${#SKIPPED_TESTS[@]}" -gt 0 ]; then
-  say "   自测 ${#TESTS[@]} 项：$(( ${#TESTS[@]} - ${#SKIPPED_TESTS[@]} )) 项全部通过，${#SKIPPED_TESTS[@]} 项在 flash 会话里跳过（$(join_by '；' "${SKIPPED_TESTS[@]}")）"
+  say "   自测 ${#ACTIVE_TESTS[@]} 项：$(( ${#ACTIVE_TESTS[@]} - ${#SKIPPED_TESTS[@]} )) 项全部通过，${#SKIPPED_TESTS[@]} 项在 flash 会话里跳过（$(join_by '；' "${SKIPPED_TESTS[@]}")）"
 else
-  say "   自测 ${#TESTS[@]} 项全部通过"
+  say "   自测 ${#ACTIVE_TESTS[@]} 项全部通过"
 fi
 
 # ----------------------------------------------------------------- tag
