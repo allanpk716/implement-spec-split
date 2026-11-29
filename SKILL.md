@@ -331,7 +331,7 @@ No other wording for the next step ("回 find-next 选『先恢复』" and the l
 
 ### spec-keeper (the daemon that resumes unattended Runs)
 
-launchd runs `scripts/keeper.sh` every 10 minutes (service in `~/ops/services/spec-keeper/`) for repositories whose launch state does not set `auto_land` to false:
+`./install.sh --keeper` installs keeper as a per-user scheduled task — a launchd job on macOS, a `schtasks` task on Windows — that runs this checkout's `scripts/keeper.sh --once` every 10 minutes, and `./install.sh --keeper --uninstall` removes it; its state and log live in `~/.local/state/implement-spec-split/` (`state.json`, `actions.log`, with `KEEPER_STATE` / `KEEPER_LOG` / `KEEPER_PAUSED` overriding them). It acts for repositories whose launch state does not set `auto_land` to false:
 
 - a parking report with `停车类别：quota|transient` whose `可恢复时间` has passed → `launch-wave --only <n> --apply`;
 - a claim that turned `interrupted` with no newer report → it asks Orca the same way first, since the session may still be working in the worktree (a resume would double it): `live` → left alone and notified once per Spec; `exited`, or no worker listed for the worktree at all → a confirmed death, it closes the terminal Orca has not released and resumes through the same claim; `unverifiable`, or an Orca that cannot answer → notified once per Spec and evidence, never resumed on a guess (a Spec whose worktree is gone has nothing to be live in: resumed without asking);

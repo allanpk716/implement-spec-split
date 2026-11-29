@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Keeper for unattended implement-spec-split Runs.
 #
-# One deterministic round, started by launchd every 10 minutes, that repairs the
-# two kinds of unattended wait which cost the most time:
+# One deterministic round, started every 10 minutes by the scheduled task
+# `./install.sh --keeper` leaves (launchd on macOS, schtasks on Windows), that
+# repairs the two kinds of unattended wait which cost the most time:
 #   1. a Run parked on quota or a transient error is resumed once its
 #      recoverable time has passed (at most KEEPER_MAX_RESUMES times per 24h);
 #   2. a session that died (claim interrupted, no new report) is asked of Orca

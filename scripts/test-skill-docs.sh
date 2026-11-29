@@ -1789,5 +1789,23 @@ has 'The `claude-deepseek` launcher is provided by the repository' 'docs/setup.e
 has 'Launcher scripts.' 'README: install also installs the launchers' "$ROOT/README.md"
 has 'on PATH the launchers this repository installs' 'README: the Requirements name the three launchers' "$ROOT/README.md"
 
+# --- keeper comes from this repository (规格 #104 票 #111) ---
+
+# The keeper's schedule used to be the author's launchd service in
+# ~/ops/services/spec-keeper and its state lived under ~/ops. The repository
+# installs it now, opt-in (`./install.sh --keeper`), and its state and log moved
+# to ~/.local/state/implement-spec-split. Pinned where a later edit could bring
+# the private paths back.
+without '~/ops/services/spec-keeper' "SKILL.md no longer names the author's keeper service directory" "$SKILL"
+has './install.sh --keeper' 'SKILL.md: install.sh --keeper installs the keeper' "$SKILL"
+has '~/.local/state/implement-spec-split/' 'SKILL.md: the keeper state directory is the repository one' "$SKILL"
+without '~/ops/services/spec-keeper' "MAINTAINING no longer names the author's keeper service directory" "$ROOT/MAINTAINING.md"
+without '~/ops/state/spec-keeper' "MAINTAINING: the keeper pause flag left ~/ops" "$ROOT/MAINTAINING.md"
+has './install.sh --keeper' 'MAINTAINING: the keeper is installed by install.sh --keeper' "$ROOT/MAINTAINING.md"
+has './install.sh --keeper' 'docs/setup.md: the keeper is installed by install.sh --keeper' "$ROOT/docs/setup.md"
+has '~/.local/state/implement-spec-split/' 'docs/setup.md: the keeper state directory is the repository one' "$ROOT/docs/setup.md"
+has './install.sh --keeper' 'docs/setup.en.md: the keeper is installed by install.sh --keeper' "$ROOT/docs/setup.en.md"
+has '~/.local/state/implement-spec-split/' 'docs/setup.en.md: the keeper state directory is the repository one' "$ROOT/docs/setup.en.md"
+
 summary
 exit "$FAILED"
