@@ -1022,5 +1022,31 @@ expect_exit 0 "worker dispatch on Windows: exits 0"
 expect_same "$(printf 'orchestration\nARG worker-start\nARG --run\nARG run_abc\nARG --worktree\nARG path:C:/w/spec-7\nARG --agent\nARG openclaude\nARG --task\nARG task_7\nARG --json')" \
   "$(cat "$ORCA_LOG")" "worker dispatch on Windows: --worktree is in the C:/ form"
 
+# --- launch script: one bash invocation plus the exit record -----------------
+LIBRUN=$WORK/launch
+mkdir -p "$LIBRUN" || exit 1
+
+reset_logs
+call "$WORK/launch.out" orca_launch_script "$LIBRUN" "$LIBRUN/exit-code" claude --model opus
+expect_exit 0 "launch script: exits 0"
+expect_same "bash \"$LIBRUN/launch.sh\"" "$(cat "$WORK/launch.out")" \
+  "launch script: prints one bash invocation of launch.sh"
+expect_same "claude --model opus; echo \$? > $LIBRUN/exit-code" "$(cat "$LIBRUN/launch.sh")" \
+  "launch script: writes the quoted command and records the exit status there"
+expect_empty_log "launch script: never starts Orca" "$ORCA_LOG"
+
+reset_logs
+call "$WORK/launch-win.out" ISS_TEST_UNAME_S=MINGW64_NT-10.0-19045 \
+  orca_launch_script "$LIBRUN" "$LIBRUN/exit-code" claude
+expect_exit 0 "launch script on Windows: exits 0"
+expect_same "bash \"C:$LIBRUN/launch.sh\"" "$(cat "$WORK/launch-win.out")" \
+  "launch script on Windows: the launch.sh path is in the C:/ form"
+expect_same "claude; echo \$? > $LIBRUN/exit-code" "$(cat "$LIBRUN/launch.sh")" \
+  "launch script on Windows: writes the command at the MSYS path bash runs"
+
+call "$WORK/launch-usage.out" orca_launch_script "$LIBRUN" "$LIBRUN/exit-code"
+expect_exit 64 "launch script without a command exits 64"
+expect_has 'command' "launch script without a command says what is missing" "$WORK/launch-usage.out.err"
+
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

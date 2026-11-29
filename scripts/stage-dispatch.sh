@@ -718,12 +718,10 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
   # record. Orca is handed only `bash "<launch.sh>"`, its path converted the
   # way a native program reads it. The Task is delivered by worker-start below.
   permission_args=(--dangerously-skip-permissions)
-  launch_command="$(printf ' %q' "${LAUNCH_ARGS[0]}" "${permission_args[@]}" "${LAUNCH_ARGS[@]:1}" ${lean_args[@]+"${lean_args[@]}"})"
-  launch_command="${launch_command# }"
   launch_script=$dispatch_dir/launch.sh
-  printf '%s; echo $? > %s\n' "$launch_command" "$(printf '%q' "$dispatch_dir/exit-code")" > "$launch_script" ||
+  launch_command=$(orca_launch_script "$dispatch_dir" "$dispatch_dir/exit-code" \
+    "${LAUNCH_ARGS[0]}" "${permission_args[@]}" "${LAUNCH_ARGS[@]:1}" ${lean_args[@]+"${lean_args[@]}"}) ||
     die 6 "could not write the launch script $launch_script (sidecar: $sidecar)"
-  launch_command="bash \"$(platform_native_path "$launch_script")\""
   launch_json=$(orca_terminal_create "$worktree" "$title" "$launch_command" 2>"$dispatch_dir/terminal-create.err") ||
     die 6 "orca terminal create failed in $worktree: $(cat "$dispatch_dir/terminal-create.err") (sidecar: $sidecar)"
   printf '%s\n' "$launch_json" > "$dispatch_dir/terminal-create.json"

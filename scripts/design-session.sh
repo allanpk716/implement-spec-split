@@ -503,12 +503,10 @@ EOF
   # claude TUI falls into the user's default mode (auto), whose classifier
   # stops a Design session that dispatches mock workers or files issues.
   PERMISSION_ARGS=(--dangerously-skip-permissions)
-  LAUNCH_COMMAND="$(printf ' %q' "${LAUNCH_ARGS[0]}" ${PERMISSION_ARGS[@]+"${PERMISSION_ARGS[@]}"} "${LAUNCH_ARGS[@]:1}")"
-  LAUNCH_COMMAND="${LAUNCH_COMMAND# }"
   LAUNCH_SCRIPT=$RUN_DIR/launch.sh
-  printf '%s; echo $? > %s\n' "$LAUNCH_COMMAND" "$(printf '%q' "$RUN_DIR/exit-code")" > "$LAUNCH_SCRIPT" ||
+  LAUNCH_COMMAND=$(orca_launch_script "$RUN_DIR" "$RUN_DIR/exit-code" \
+    "${LAUNCH_ARGS[0]}" "${PERMISSION_ARGS[@]}" "${LAUNCH_ARGS[@]:1}") ||
     die 6 "could not write the launch script $LAUNCH_SCRIPT"
-  LAUNCH_COMMAND="bash \"$(platform_native_path "$LAUNCH_SCRIPT")\""
   LAUNCH_JSON=$(orca_terminal_create "$REPO_ROOT" "Design session $KIND" "$LAUNCH_COMMAND" --focus \
     2>"$RUN_DIR/launch.err") ||
     die 6 "orca terminal create failed: $(cat "$RUN_DIR/launch.err")"
