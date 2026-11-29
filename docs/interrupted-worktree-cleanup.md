@@ -1,6 +1,6 @@
 # interrupted 工作区的一次性清理清单
 
-`claim.sh status <n>` 仍读 `interrupted` 的规格，它的工作区（以及已合入的残留分支）会一直挡在 `scripts/sweep-worktrees.sh` 的清扫前面：keep 行里的认领理由先于其他判定命中，keeper 每轮都跳过它们，只能由人按这份清单手工清一次。
+`claim.sh status <n>` 仍读 `interrupted` 的规格，它的工作区会一直挡在 `scripts/sweep-worktrees.sh` 的清扫前面：keep 行里的认领理由先于其他判定命中，keeper 每轮都跳过它们，只能由人按这份清单手工清一次。已合入的残留分支不产生 keep 行、不挡 sweep；但分支仍在时 `claim.sh status` 也仍读 `interrupted`。
 
 触发条件是 `claim=interrupted`：规格已经落地、claim 记录却没释放。本页只做一次现场清理，不改 `sweep-worktrees.sh` / `claim.sh`；它不进 find-next 推进模式的编号步骤。
 
@@ -13,6 +13,8 @@ scripts/sweep-worktrees.sh --dry-run --repo <owner/name>
 ```
 
 从 **keep 行**里取 `claim.sh status #N：interrupted` 的现场列表，keep 理由原文形如 `有认领（claim.sh status #N：interrupted），不删`。同一份 dry-run 的 **skip 行**另取 `-fix` 工作区（理由含「不是规格分支」），见末节。
+
+无工作区的残留分支不在这份 dry-run 输出里——sweep 只枚举 `git worktree list`。在目标仓主检出里跑 `git branch --list 'spec-*'`，减去 `git worktree list` 已列出的分支，余下的就是无工作区的已合入残留分支：列进盘点、不删（保留口径见末节；末节点名的「`claim.sh status` 仍读 `interrupted` 的规格号」正是这批分支）。
 
 本文不写死工作区数量，每次执行现取：数量随现场变化，照抄一个旧数字只会漏掉或误删。
 
@@ -39,7 +41,7 @@ scripts/sweep-worktrees.sh --dry-run --repo <owner/name>
 七步按序走完，任一步不放行就保留该项并写进报告，不跳步；第 8 步是可选的收尾。
 
 1. **`status --porcelain` 全空**：工作区里没有未提交或未跟踪的更改。
-2. **orca 判活**：跑 `orca worktree ps --json --limit 1000`；`result.truncated === true` → 输出被截断、覆盖范围不可信，保留并报告。worktree 行 `liveTerminalCount > 0` 或 `hasAttachedPty === true` → 活，保留。agent 行按 MAINTAINING 第 68 条的对称规则：`exited` 且终端已关才算不活跃，`done` 仅当 `liveTerminalCount` 与 `hasAttachedPty` 两字段都说终端已关。这条字段级规则的 source of truth 是 `scripts/sweep-worktrees.sh` 里的判活谓词 `hasLiveTerminal` / `noLiveTerminal`（a06f8f5 时的行号 409-418）。`result.hostScope.hostIds` 不含该工作区所在 host → 按无法确认保留并报告（照 `sweep-worktrees.sh` 头注那句 an empty answer for a host is not evidence that it has no workers（英文原文，清单引用即原文；a06f8f5 时的行号 45-46））。
+2. **orca 判活**：跑 `orca worktree ps --json --limit 1000`；`result.truncated === true` → 输出被截断、覆盖范围不可信，保留并报告。worktree 行 `liveTerminalCount > 0` 或 `hasAttachedPty === true` → 活，保留。agent 行按 MAINTAINING 第 68 条的对称规则：`exited` 且终端已关才算不活跃，`done` 仅当 `liveTerminalCount` 与 `hasAttachedPty` 两字段都说终端已关。这条字段级规则的 source of truth 是 `scripts/sweep-worktrees.sh` 里的判活谓词 `hasLiveTerminal` / `noLiveTerminal`（a06f8f5 时的行号 409-418）。`result.hostScope.hostIds` 不含该工作区所在 host → 按无法确认保留并报告（照 `sweep-worktrees.sh` 头注：对某个 host 的空回答不证明它没有 worker；英文原文 an empty answer for a host is not evidence that it has no workers，a06f8f5 时行 45-46）。
 3. **parked 检查**：该规格 Spec Run root（`<runs>/<name>-<n>-*/run.json`）的 `run.json` 若写 `phase=parked`，不在范围、保留并报告（读法照 `sweep-worktrees.sh` 的 parked 检查：取该规格最新的 `<runs>/<name>-<n>-*/run.json`）。
 4. **merge-base 已并入**：`git merge-base --is-ancestor <分支> origin/<默认分支>` 成立。
 5. **`git worktree remove <路径>`**：不带 force。
