@@ -178,6 +178,12 @@
 # command moves every route on the official claude profile to claude-glm on
 # glm-5.4, the other routes stay, and the way back is the existing
 # `use <stage>=<default>` per stage — never a new subcommand.
+# 票 #132 pins the one-off cleanup of a claim=interrupted worktree: the checklist
+# in docs/interrupted-worktree-cleanup.md and the find-next 总控 line that points
+# at it — the five section titles, the key sentences of steps 1, 2, 3, 7 and 8,
+# the no-bypass sentence, both rollback commands and the -fix / branch-only
+# scope, pinned whole so an edit cannot drop them silently. The 本机现状 note of
+# MAINTAINING 第 68 条 is left unpinned there by 拍板 i.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1753,8 +1759,9 @@ has 'A Spec whose open tickets are all loose source tickets (shelved or human on
 # the sweep; the keeper cannot clear them. The checklist is discoverable from
 # find-next's 总控 section (one line, next to the 用途 paragraph and outside
 # the numbered steps, since it is not part of the advance loop) and from
-# MAINTAINING 第 68 条's 本机现状 (a dated note -- not pinned here, since this
-# script never reads MAINTAINING, 第 65 条). Pinned whole: the five section
+# MAINTAINING 第 68 条's 本机现状 (a dated note -- not pinned here, by 拍板 i;
+# the only MAINTAINING reads in this script are 票 #111's keeper three).
+# Pinned whole: the five section
 # titles (证据格式 heads the seven-field table), the key sentences of steps 1,
 # 2, 3, 7 and 8, the no-bypass sentence, both rollback commands and the -fix /
 # branch-only scope, so that an edit cannot drop them silently. The 数量 is
