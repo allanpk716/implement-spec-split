@@ -65,6 +65,7 @@ fi
 } > "$FAKE_CLAUDE_LOG"
 pwd -P > "$FAKE_CLAUDE_CWD"
 if [ -n "${FAKE_CLAUDE_SELF_PID:-}" ]; then printf '%s\n' "$$" > "$FAKE_CLAUDE_SELF_PID"; fi
+if [ -n "${FAKE_CLAUDE_PARENT_PID:-}" ]; then printf '%s\n' "$PPID" > "$FAKE_CLAUDE_PARENT_PID"; fi
 scenario=${FAKE_CLAUDE_SCENARIO:-ok}
 if [ "$calls" -ge 2 ] && [ -n "${FAKE_CLAUDE_SCENARIO_2:-}" ]; then
   scenario=$FAKE_CLAUDE_SCENARIO_2
@@ -414,18 +415,22 @@ printf '%s\n' "${1:-<default>}" >> "$FAKE_PS_ARGS_LOG"
 case "${1:-}" in
   -o|-A|--*) echo "ps: unknown option" >&2; exit 1 ;;
 esac
-root=$(cat "$FAKE_CLAUDE_SELF_PID" 2>/dev/null || true)
+root=$(cat "$FAKE_CLAUDE_PARENT_PID" 2>/dev/null || true)
+self=$(cat "$FAKE_CLAUDE_SELF_PID" 2>/dev/null || true)
 child=$(cat "$FAKE_CLAUDE_CHILD_PID" 2>/dev/null || true)
 printf '%s\n' '  PID  PPID  PGID  WINPID   TTY  UID    STIME COMMAND'
-printf '  %s  1  0  4242  pty  100  00:00:00  /usr/bin/bash\n' "${root:-0}"
-printf '  %s  %s  0  4243  pty  100  00:00:00  sleep\n' "${child:-0}" "${root:-0}"
+printf '  %s  1  0  4241  pty  100  00:00:00  /usr/bin/bash\n' "${root:-0}"
+printf '  %s  %s  0  4242  pty  100  00:00:00  claude\n' "${self:-0}" "${root:-0}"
+printf '  %s  %s  0  4243  pty  100  00:00:00  sleep\n' "${child:-0}" "${self:-0}"
 FAKE
 chmod +x "$MSYS_BIN/uname" "$MSYS_BIN/ps"
 
 export FAKE_CLAUDE_SELF_PID="$WORK/timeout-self.pid"
+export FAKE_CLAUDE_PARENT_PID="$WORK/timeout-parent.pid"
 export FAKE_CLAUDE_CHILD_PID="$WORK/timeout-child-msys.pid"
 export FAKE_PS_ARGS_LOG="$WORK/msys-ps-args.log"
-rm -f "$FAKE_CLAUDE_SELF_PID" "$FAKE_CLAUDE_CHILD_PID" "$FAKE_PS_ARGS_LOG"
+rm -f "$FAKE_CLAUDE_SELF_PID" "$FAKE_CLAUDE_PARENT_PID" \
+  "$FAKE_CLAUDE_CHILD_PID" "$FAKE_PS_ARGS_LOG"
 export FAKE_CLAUDE_LOG="$WORK/timeout-msys.log" FAKE_CLAUDE_SCENARIO=sleep
 run_review_with_path "$MSYS_BIN" --kind draft --input "$WORK/draft.md" \
   --out "$WORK/msys-findings.md" --cwd "$REPO" --timeout 1
@@ -453,8 +458,10 @@ FAKE
 chmod +x "$FAIL_BIN/uname" "$FAIL_BIN/ps"
 
 export FAKE_CLAUDE_SELF_PID="$WORK/timeout-self-fail.pid"
+export FAKE_CLAUDE_PARENT_PID="$WORK/timeout-parent-fail.pid"
 export FAKE_CLAUDE_CHILD_PID="$WORK/timeout-child-fail.pid"
-rm -f "$FAKE_CLAUDE_SELF_PID" "$FAKE_CLAUDE_CHILD_PID"
+rm -f "$FAKE_CLAUDE_SELF_PID" "$FAKE_CLAUDE_PARENT_PID" \
+  "$FAKE_CLAUDE_CHILD_PID"
 export FAKE_CLAUDE_LOG="$WORK/timeout-fail.log" FAKE_CLAUDE_SCENARIO=sleep
 run_review_with_path "$FAIL_BIN" --kind draft --input "$WORK/draft.md" \
   --out "$WORK/msys-fail-findings.md" --cwd "$REPO" --timeout 1
