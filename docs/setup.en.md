@@ -208,14 +208,14 @@ This makes `codex exec` do work with GLM. Both Stage 1's headless exploration an
    requires_openai_auth = true
    ```
 
-   The provider name must be `custom`: the wrappers pin the provider with `-c model_provider=custom` and pass the model with `-m`; the model and reasoning effort come from the Stage route table (`scripts/stage-route.sh`, default `glm-5.4` / `high`). If the model is not `glm-5.4`, set the `implementation` and `research` stages to a combination in the verified catalog with `/grill-router` (for example `/grill-router use implementation=codex-glm/glm-5.3/high research=codex-glm/glm-5.3/high`) instead of passing `--model` to `codex-worker.sh`. Do not put the key in this repository.
+   The provider name must be `custom` (the `codex-glm` profile runs on it; the `codex-deepseek` profile runs on the `deepseek` provider in the DeepSeek section below): the wrappers pin the provider with `-c model_provider=<the profile's provider>` and pass the model with `-m`; the model and reasoning effort come from the Stage route table (`scripts/stage-route.sh`, default `glm-5.4` / `high`). If the model is not `glm-5.4`, set the `implementation` and `research` stages to a combination in the verified catalog with `/grill-router` (for example `/grill-router use implementation=codex-glm/glm-5.3/high research=codex-glm/glm-5.3/high`) instead of passing `--model` to `codex-worker.sh`. Do not put the key in this repository.
 
    If you follow Zhipu's official Codex recipe (direct to `open.bigmodel.cn`), its provider is named `ZAI`: rename both `model_provider = "ZAI"` and `[model_providers.ZAI]` to `custom`; `name = "ZAI"` can stay (codex 0.164+ requires a non-empty `name`). Otherwise the worker fails with `model_providers.custom: provider name must not be empty`. Support for other provider names is tracked in issue #6.
 
 4. **Preflight before startup**: before each worker starts, `codex-worker.sh` first confirms that the endpoint is reachable. The preflight address is determined in this priority order:
    1. Environment variable `CODEX_WORKER_PREFLIGHT=off`: do no preflight.
    2. Environment variable `CODEX_WORKER_PREFLIGHT=<host>:<port>`: probe this address.
-   3. Otherwise, read `base_url` from `[model_providers.custom]` in `config.toml`. Only loopback addresses (`127.0.0.1`, `localhost`, `::1`) get a TCP probe; remote addresses skip preflight and let codex report its own error.
+   3. Otherwise, read `base_url` from the provider the route's profile uses in `config.toml` (`[model_providers.custom]` for `codex-glm`, `[model_providers.deepseek]` for `codex-deepseek`). Only loopback addresses (`127.0.0.1`, `localhost`, `::1`) get a TCP probe; remote addresses skip preflight and let codex report its own error.
 
    If the local proxy is not running, the worker immediately exits as `transient` with the error `local proxy at <host>:<port> is not listening`.
 
@@ -228,6 +228,90 @@ This makes `codex exec` do work with GLM. Both Stage 1's headless exploration an
    ```
 
 7. **Generate a separate worker home (recommended)**: once `~/.codex/config.toml` is set up as above, run `scripts/setup-worker-home.sh`. It creates `~/.codex-worker/` with only the provider, MCP, and `[agents]` settings, without hooks, projects, or interactive settings. From then on the worker reads only that directory, so you can change your interactive codex freely (for example, switch it to an OpenAI subscription) without affecting the worker. Re-run it after changing worker-relevant parts of `~/.codex/config.toml` (idempotent; it backs up a changed config first). Set `CODEX_WORKER_HOME` to use a different location. Without a worker home the wrapper falls back to `~/.codex` with a warning.
+
+**DeepSeek (optional, 票 #102)**
+
+The Stage route table has two more DeepSeek profiles; neither changes a default (GLM stays the default):
+
+| Profile | Launcher | Verified stages | Notes |
+|---|---|---|---|
+| `codex-deepseek` | `codex` (through `scripts/codex-worker.sh`) | research, implementation | provider `deepseek`; the key comes from `DEEPSEEK_API_KEY` |
+| `claude-deepseek` | `claude-deepseek` (the launcher on PATH; install below) | implementation | Claude Code on DeepSeek's Anthropic-compatible endpoint; design/review/diagnosis are not smoke-tested yet, so they are not in the catalog |
+
+Environment variables (the key lives only in the environment, never in the repository or in `config.toml`). The repository's scripts read only the first two; they do not read the last two — the model and effort on a route come from the route table, not from environment variables — which only this machine's smoke scripts refer to, so leaving them unset changes no route:
+
+```sh
+export DEEPSEEK_API_KEY=<your key>
+export DEEPSEEK_BASE_URL=https://api.deepseek.com
+export DEEPSEEK_MODEL=deepseek-flash          # not read by the repository's scripts; only the local smoke scripts use it
+export DEEPSEEK_REASONING_EFFORT=low          # not read by the repository's scripts; only the local smoke scripts use it
+```
+
+Add this block to `~/.codex/config.toml` (the worker home needs it too: re-run `scripts/setup-worker-home.sh`, or append the same block to `~/.codex-worker/config.toml`):
+
+```toml
+[model_providers.deepseek]
+name = "DeepSeek"
+base_url = "https://api.deepseek.com"
+env_key = "DEEPSEEK_API_KEY"
+wire_api = "responses"
+stream_idle_timeout_ms = 120000
+stream_max_retries = 2
+```
+
+`config.toml` is the source of `base_url`; when `DEEPSEEK_BASE_URL` is set, `codex-worker.sh` overrides the `config.toml` value with it when it starts codex (the `CODEX_WORKER_BASE_URL` test hook comes first). The `custom` (GLM) provider has no equivalent environment override — an existing asymmetry, to be converged in another ticket.
+
+Add a `deepseek-flash` entry to `~/.codex/models.json` (measured by the worker: without it codex reports `Model metadata for deepseek-flash not found` and uses fallback metadata instead). The file is codex's model catalog (a `models` array): copy the `glm-5.4` entry in the same file and change the fields below; keep the rest as it is:
+
+```json
+{
+  "slug": "deepseek-flash",
+  "display_name": "deepseek-flash",
+  "description": "DeepSeek-V4.1-Flash (OpenAI Responses API at api.deepseek.com)",
+  "default_reasoning_level": "high",
+  "supported_reasoning_levels": [
+    {"effort": "low", "description": "Light reasoning"},
+    {"effort": "medium", "description": "Medium reasoning"},
+    {"effort": "high", "description": "Enhanced reasoning"},
+    {"effort": "xhigh", "description": "Extra-high reasoning"}
+  ],
+  "context_window": 1048576,
+  "max_context_window": 1048576,
+  "input_modalities": ["text", "image"]
+}
+```
+
+The worker home's `~/.codex-worker/models.json` needs the same entry: re-running `scripts/setup-worker-home.sh` copies it over from `~/.codex/models.json`, or add it by hand.
+
+Install the `claude-deepseek` launcher: create a file named `claude-deepseek` in a directory on your PATH (for example `~/.local/bin`), `chmod +x` it, with the content below. It has the same shape as `claude-glm`: subcommands pass through unchanged, it only injects DeepSeek-specific settings into the session; the key is read from `DEEPSEEK_API_KEY` only and never written to disk.
+
+```zsh
+#!/bin/zsh
+KEY="${DEEPSEEK_API_KEY:-}"
+[[ -n $KEY ]] || { print -u2 "claude-deepseek: DEEPSEEK_API_KEY is not set"; exit 1; }
+export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
+export ANTHROPIC_AUTH_TOKEN="$KEY"
+unset ANTHROPIC_API_KEY
+# Claude Code's opus / sonnet / haiku tiers all map to deepseek-flash; --model still overrides.
+export ANTHROPIC_DEFAULT_OPUS_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
+# 1M context: Claude Code assumes 200k for a non-claude- model; widen it to the endpoint's window.
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-1000000}"
+# Keep apart from official-subscription sessions: no codex workers, no delegate-guard line limit (same as claude-glm).
+export DELEGATE_GUARD_DISABLE=1
+case $1 in  # management subcommands pass through unchanged; only the session gets the DeepSeek settings
+  agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|project|respawn|rm|setup-token|stop|kill|ultrareview|review|update|upgrade) exec claude "$@" ;;
+esac
+exec claude "$@"
+```
+
+A few notes once it is installed:
+
+- Model name: the verified one is `deepseek-flash` (`/models` also lists `deepseek-v4-pro`, not smoke-tested, not in the verified catalog).
+- Reasoning effort: `low` / `medium` / `high` / `xhigh`, like `codex-glm` (codex has no `max`).
+- Usage: `/grill-router use implementation=codex-deepseek/deepseek-flash/low research=codex-deepseek/deepseek-flash/low`, or `implementation=claude-deepseek/deepseek-flash/medium`; to switch back, copy what the status line says after 切回用.
+- Cost: DeepSeek bills by usage. The minimal smoke of 2026-11-29 (write a `hello.sh` and run it) used 12,860 input tokens (6,784 of them cache hits) + 135 output tokens on the codex side, and 1,890 input + 2,432 cache read + 361 output tokens on the claude side; at DeepSeek's public deepseek-chat prices that is about 0.23 and 0.11 US cents respectively (deepseek-flash's actual price was not found; order of magnitude only). The record is in `docs/orca-smoke-2026-11-29.md`.
 
 **Verify**
 

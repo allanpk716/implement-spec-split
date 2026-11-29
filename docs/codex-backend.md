@@ -31,6 +31,7 @@
 | E16 | 同一任务，33 分钟、212 行事件 | 外层 `wc -l < events.jsonl` 偶发 `No such file or directory`（Windows 上读正在写的文件）。监控读事件文件必须容错（codex-worker.sh 用 node 读、出错按 0 处理） |
 | E14 | hooks：开着 vs `--disable hooks`，进程监控 | 两种情况下都没观察到 Ferryman/Orca 钩子进程，`codex exec` 0.163 实际上不触发它们。注意本会话里 `ORCA_PANE_KEY` 是设了的，若钩子触发会把 worker 的状态报到当前 Orca 面板 |
 | E17 | `-m glm-5.3-flash -c model_provider=custom`（2026-11-27；`codex-glm / glm-5.3-flash` 因此不在阶段路由表的已验证目录里，ADR 0004，`/grill-router` 拒绝这个组合） | **未验证**：flash 不在 `~/.codex-worker/models.json` 目录里（目录只有 glm-5.4、glm-5.3、glm-5-turbo）。验证顺序：先 `scripts/selftest-codex.sh --only L1 --model glm-5.3-flash`；报错指向型号或目录时，在 `~/.codex/models.json` 补条目（`input_modalities: ["text"]`、`supported_reasoning_levels` 照 glm-5.3、`context_window` 暂按 1M 并标试验值），重跑 `scripts/setup-worker-home.sh`，再测。即使通过，也只证明端点接受该型号：`model_reasoning_effort = "high"` 是否被接受、1M 上下文是否可用，未验证；验证通过后再把它加进 `scripts/stage-route.sh` 的目录 |
+| E18 | codex 0.164 + DeepSeek Responses API（`base_url = "https://api.deepseek.com"`、`wire_api = "responses"`，key 经 `env_key = "DEEPSEEK_API_KEY"`；2026-11-29） | ✅ **可用**：`codex exec -m deepseek-flash -c model_provider=deepseek -c model_reasoning_effort=low` 回 `ok`；经 `codex-worker.sh` 的 `implementation=codex-deepseek/deepseek-flash/low` 冒烟写出并运行 `hello.sh`，`status.json` 的 model 是 `deepseek-flash`（docs/orca-smoke-2026-11-29.md 第 2 节）。`POST /responses` 对 low/medium/high/xhigh/max 五档 effort 都返回 completed；codex 0.164 明确不再支持 `wire_api = "chat"`（启动即报错要求改回 `responses`）。 |
 
 ### 失败路径（假服务器 / 真 GLM 杀进程）
 
@@ -139,6 +140,7 @@
 
     这能覆盖 CC 会话关闭、后台任务被系统杀掉之类的情况。
 15. **杀进程后要确认结果。** `taskkill` 之后，按 pid 查询进程是否还在（中文系统下 taskkill 的输出不可靠，插件 #423）；还在就再杀一次，并记录到 `stderr.log`。
+16. **provider 由档案选，不由 config 的默认 provider 决定（票 #102）。** `codex-glm`（以及任何经 codex-glm 跑的 route）传 `-c model_provider=custom` 和 `model_providers.custom.*`；`codex-deepseek` 传 `-c model_provider=deepseek` 和 `model_providers.deepseek.*`，并在启动前要求 `DEEPSEEK_API_KEY` 非空（缺失退出 64，不启动 codex）。`DEEPSEEK_BASE_URL` 设了就覆盖 deepseek provider 的 `base_url`，`CODEX_WORKER_BASE_URL` 这个测试钩子优先于它。`codex-glm` 路径的 codex argv 在这次改动前后逐字节一致（8 组代表性调用的 golden 对照，见 docs/orca-smoke-2026-11-29.md 第 1 节）。key 只经环境（`env_key`）或机器上的 config.toml，绝不进仓库。
 
 ### 平时写代码怎么用
 
@@ -183,6 +185,9 @@
 | 只读运行到 Time limit 后 Resume，Resume 期间违规 | 退出 8；沿用第一段指纹判定 |
 | 只读工作区有大量未跟踪文件；结束取指纹失败 | 分别正常判定；取指纹失败记录 `<fingerprint>` 并判违规 |
 | 只读 Resume 缺少 `fingerprint-start.json` | 退出 64：read-only baseline fingerprint missing or invalid |
+| 路由 `codex-deepseek/deepseek-flash/low`（假 codex，设 `DEEPSEEK_API_KEY`） | 退出 0；codex argv 含 `model_provider=deepseek`、`model_providers.deepseek.stream_idle_timeout_ms=120000`、`model_providers.deepseek.stream_max_retries=2`、`-m deepseek-flash`、`model_reasoning_effort=low`，不含 `model_provider=custom`；`status.json` 的 profile 是 `codex-deepseek` |
+| 路由 `codex-deepseek/deepseek-flash/low` 但未设 `DEEPSEEK_API_KEY` | 退出 64，不启动 codex；错误点名 `DEEPSEEK_API_KEY` |
+| 路由 `codex-deepseek/opus/high`（假 stage-route 应答） | 退出 64，不启动 codex；错误点名 `codex-deepseek` 档案和模型 `opus` |
 
 ### V2 真 codex + 假服务器（不花 GLM）
 用 `CODEX_WORKER_BASE_URL` 指向 `mock.js`，覆盖第一节 F1、F3、F4、F6：

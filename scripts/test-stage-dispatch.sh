@@ -253,7 +253,7 @@ EOF
 chmod +x "$BIN/orca"
 
 # The launchers a route can name: looked up, never started by the module.
-for launcher in claude claude-glm claude-flash codex; do
+for launcher in claude claude-glm claude-flash claude-deepseek codex; do
   cat > "$BIN/$launcher" <<'EOF'
 #!/usr/bin/env bash
 printf '%s %s\n' "${0##*/}" "$*" >> "$LAUNCHER_LOG"
@@ -2188,6 +2188,17 @@ run_module dispatch --stage implementation --brief brief-41.md \
 expect_exit 0 'an implement dispatch with a relative --mcp-config exits 0'
 expect_file_has "--mcp-config $WORK/mcp.json; echo" 'the MCP config reaches the terminal command as a physical absolute path' "$ORCA_LOG"
 cd "$ROOT"
+
+# A claude-deepseek implementation route opens an interactive worker like the other
+# claude profiles (issue #102); its launcher is the profile's own.
+set_route implementation=claude-deepseek/deepseek-flash/medium
+: > "$ORCA_LOG"
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 56
+expect_exit 0 'a claude-deepseek implementation route exits 0'
+expect_file_has 'ARG claude-deepseek --dangerously-skip-permissions --model deepseek-flash --effort medium; echo $? > ' \
+  'the claude-deepseek route runs its launcher with --model and --effort' "$ORCA_LOG"
+set_route implementation=claude-glm/glm-5.4/high
 
 # --- the header, the docs and the library rules --------------------------------------
 

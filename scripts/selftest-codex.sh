@@ -544,10 +544,11 @@ EOF
     # <name> <table file> <content: '-' leaves the file alone, '' removes it> [wrapper args]
     # ROUTE_CWD overrides the worktree (a --read-only dispatch needs a Git one),
     # ROUTE_HOME the worker home, ROUTE_SCENARIO the fake codex scenario, ROUTE_BIN the
-    # table script the wrapper reads and FAKE_ROUTE_MODE what that stand-in answers.
+    # table script the wrapper reads, FAKE_ROUTE_MODE what that stand-in answers and
+    # ROUTE_ENV extra `env` arguments for one call (a key to pass or to unset).
     local name="$1" file="$2" state="$3"; shift 3
     if [ "$state" = - ]; then :; elif [ -z "$state" ]; then rm -f "$file"; else printf '%s\n' "$state" > "$file"; fi
-    env ISS_STAGE_ROUTE_FILE="$file" CODEX_WORKER_HOME="${ROUTE_HOME:-$CODEX_WORKER_HOME}" \
+    env ${ROUTE_ENV[@]+"${ROUTE_ENV[@]}"} ISS_STAGE_ROUTE_FILE="$file" CODEX_WORKER_HOME="${ROUTE_HOME:-$CODEX_WORKER_HOME}" \
       CODEX_WORKER_STAGE_ROUTE="${ROUTE_BIN:-$HERE/stage-route.sh}" FAKE_ROUTE_MODE="${FAKE_ROUTE_MODE:-}" \
       FAKE_CODEX_SCENARIO="${ROUTE_SCENARIO:-ok}" FAKE_CODEX_ARGS_LOG="$ROUTE_DIR/$name.args.jsonl" \
       "$WORKER" --cwd "${ROUTE_CWD:-$ROOT/v1}" --brief "$BRIEF" --run-dir "$ROUTE_DIR/$name" --retries 0 --time-limit 120 --idle-timeout 20 "$@" \
@@ -565,6 +566,11 @@ EOF
       "$(codex_home_for_platform "$ROUTE_DIR/$1/fake-codex-args.jsonl")"
   }
   notice_lines() { local n; n=$(grep -Fc "$1" "$2" 2>/dev/null) || n=0; printf '%s\n' "$n"; }
+  ran_has() {
+    # Succeeds when the last codex invocation of a route run has the argument $2.
+    node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8").trim().split(/\r?\n/).pop());process.exit(a.includes(process.argv[2])?0:1)' \
+      "$(codex_home_for_platform "$ROUTE_DIR/$1/fake-codex-args.jsonl")" "$2"
+  }
 
   # A route off the default overrides an explicit --model and --thinking and says so.
   route_run override "$ROUTE_FILE" implementation=codex-glm/glm-5.3/medium --model glm-5.4
@@ -690,6 +696,7 @@ case "\${FAKE_ROUTE_MODE:-}" in
   empty) exit 0 ;;
   fail) echo "stage-route: boom" >&2; exit 66 ;;
   opus) case "\$3" in profile) echo claude ;; model) echo opus ;; effort) echo high ;; esac; exit 0 ;;
+  deepseek-opus) case "\$3" in profile) echo codex-deepseek ;; model) echo opus ;; effort) echo high ;; esac; exit 0 ;;
 esac
 exec "$HERE/stage-route.sh" "\$@"
 EOF
@@ -769,6 +776,63 @@ EOF
   LR=$?
   LR_LINES=$(grep -c 'codex-worker: 阶段路由' "$ROUTE_DIR/legacy-resume.err")
   check "legacy resume state without a profile resumes without reading the table (got $LR)" test "$LR" -eq 0 -a "$(json "$ROUTE_DIR/default/status.json" profile)" = "" -a "$(json "$ROUTE_DIR/default/status.json" model)" = glm-5.4 -a "$(json "$ROUTE_DIR/default/status.json" thinking)" = "" -a "$LR_LINES" -eq 0
+
+  # The codex-deepseek profile (issue #102): codex runs on the deepseek provider, the key
+  # comes from DEEPSEEK_API_KEY, and the codex-glm cases above still run on custom.
+  ROUTE_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key)
+  route_run deepseek "$ROUTE_FILE" implementation=codex-deepseek/deepseek-flash/low
+  RO=$ROUTE_EXIT
+  check "a codex-deepseek route runs on the deepseek provider (exit $RO)" test "$RO" -eq 0 -a "$(ran_model deepseek)" = deepseek-flash -a "$(ran_effort deepseek)" = low
+  check "codex-deepseek passes model_provider=deepseek" ran_has deepseek model_provider=deepseek
+  check "codex-deepseek passes no model_provider=custom" bash -c "! grep -q 'model_provider=custom' '$ROUTE_DIR/deepseek.args.jsonl'"
+  check "codex-deepseek sets its provider's stream limits" bash -c "grep -q 'model_providers.deepseek.stream_idle_timeout_ms=120000' '$ROUTE_DIR/deepseek.args.jsonl' && grep -q 'model_providers.deepseek.stream_max_retries=2' '$ROUTE_DIR/deepseek.args.jsonl'"
+  check "codex-deepseek status.json records profile, model and effort" test "$(json "$ROUTE_DIR/deepseek/status.json" profile)" = codex-deepseek -a "$(json "$ROUTE_DIR/deepseek/status.json" model)" = deepseek-flash -a "$(json "$ROUTE_DIR/deepseek/status.json" thinking)" = low
+  check "codex-deepseek resume.json records profile, model and effort" test "$(json "$ROUTE_DIR/deepseek/resume.json" profile)" = codex-deepseek -a "$(json "$ROUTE_DIR/deepseek/resume.json" model)" = deepseek-flash -a "$(json "$ROUTE_DIR/deepseek/resume.json" thinking)" = low
+  check "codex-deepseek says the route on stderr" grep -Fq '阶段路由生效：实现（implementation）：codex-deepseek / deepseek-flash / low' "$ROUTE_DIR/deepseek.err"
+  check "codex-deepseek says the route in stderr.log" grep -Fq '阶段路由生效：实现（implementation）：codex-deepseek / deepseek-flash / low' "$ROUTE_DIR/deepseek/stderr.log"
+
+  # DEEPSEEK_BASE_URL sets the provider's endpoint; CODEX_WORKER_BASE_URL keeps priority.
+  ROUTE_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key DEEPSEEK_BASE_URL=https://api.deepseek.com)
+  route_run deepseek-url "$ROUTE_FILE" implementation=codex-deepseek/deepseek-flash/low
+  check "DEEPSEEK_BASE_URL reaches the deepseek provider (exit $ROUTE_EXIT)" bash -c "test $ROUTE_EXIT -eq 0 && grep -q 'model_providers.deepseek.base_url=' '$ROUTE_DIR/deepseek-url.args.jsonl' && grep -q 'https://api.deepseek.com' '$ROUTE_DIR/deepseek-url.args.jsonl'"
+  ROUTE_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key DEEPSEEK_BASE_URL=https://api.deepseek.com CODEX_WORKER_BASE_URL=http://127.0.0.1:1/v1)
+  route_run deepseek-url-hook "$ROUTE_FILE" implementation=codex-deepseek/deepseek-flash/low
+  check "CODEX_WORKER_BASE_URL keeps priority over DEEPSEEK_BASE_URL (exit $ROUTE_EXIT)" bash -c "test $ROUTE_EXIT -eq 0 && grep -q 'model_providers.deepseek.base_url=' '$ROUTE_DIR/deepseek-url-hook.args.jsonl' && grep -q 'http://127.0.0.1:1/v1' '$ROUTE_DIR/deepseek-url-hook.args.jsonl' && ! grep -q 'api.deepseek.com' '$ROUTE_DIR/deepseek-url-hook.args.jsonl'"
+
+  # Without DEEPSEEK_API_KEY the route is a usage error and codex is not started.
+  ROUTE_ENV=(-u DEEPSEEK_API_KEY)
+  route_run deepseek-no-key "$ROUTE_FILE" implementation=codex-deepseek/deepseek-flash/low
+  check "a codex-deepseek route without DEEPSEEK_API_KEY exits 64 without starting codex (got $ROUTE_EXIT)" bash -c "test $ROUTE_EXIT -eq 64 && ! test -e '$ROUTE_DIR/deepseek-no-key/fake-codex-args.jsonl'"
+  check "the missing-key error names DEEPSEEK_API_KEY" grep -Fq 'needs DEEPSEEK_API_KEY in the environment' "$ROUTE_DIR/deepseek-no-key.err"
+  ROUTE_ENV=
+
+  # A model outside codex-deepseek's combinations is refused before codex starts: the
+  # stand-in table answers codex-deepseek / opus.
+  ROUTE_BIN="$FAKE_ROUTE"; FAKE_ROUTE_MODE=deepseek-opus
+  ROUTE_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key)
+  route_run refusal-deepseek-model "$ROUTE_FILE" implementation=codex-deepseek/opus/high
+  check "a model outside codex-deepseek's combinations exits 64 without starting codex (got $ROUTE_EXIT)" bash -c "test $ROUTE_EXIT -eq 64 && ! test -e '$ROUTE_DIR/refusal-deepseek-model/fake-codex-args.jsonl'"
+  check "the refusal names the codex-deepseek route and the model" bash -c "grep -Fq '实现（implementation）阶段是 codex-deepseek / opus / high' '$ROUTE_DIR/refusal-deepseek-model.err' && grep -Fq '模型 opus 不在 codex-deepseek 档案的已验证组合里' '$ROUTE_DIR/refusal-deepseek-model.err'"
+  ROUTE_BIN=; FAKE_ROUTE_MODE=; ROUTE_ENV=
+
+  # A Resume keeps the first segment's codex-deepseek provider.
+  ROUTE_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key)
+  ROUTE_SCENARIO=busy-forever
+  route_run deepseek-resume "$ROUTE_FILE" implementation=codex-deepseek/deepseek-flash/low --time-limit 6
+  ROUTE_SCENARIO=ok
+  check "routed codex-deepseek first segment times out (got $ROUTE_EXIT)" test "$ROUTE_EXIT" -eq 5
+  check "first segment saved the codex-deepseek profile" test "$(json "$ROUTE_DIR/deepseek-resume/resume.json" profile)" = codex-deepseek -a "$(json "$ROUTE_DIR/deepseek-resume/resume.json" model)" = deepseek-flash
+  env ISS_STAGE_ROUTE_FILE="$ROUTE_FILE" DEEPSEEK_API_KEY=selftest-deepseek-key FAKE_CODEX_SCENARIO=ok \
+    "$WORKER" --resume --run-dir "$ROUTE_DIR/deepseek-resume" --retries 0 --time-limit 30 --idle-timeout 20 >"$ROUTE_DIR/deepseek-resume-resumed.out" 2>"$ROUTE_DIR/deepseek-resume-resumed.err"
+  RR=$?
+  check "codex-deepseek resume exit code (got $RR)" test "$RR" -eq 0
+  check "codex-deepseek resume keeps model_provider=deepseek" ran_has deepseek-resume model_provider=deepseek
+  check "codex-deepseek resume keeps the model" test "$(ran_model deepseek-resume)" = deepseek-flash
+  ROUTE_ENV=
+
+  # The codex-glm path is untouched: the cases above still run on the custom provider.
+  check "a codex-glm route keeps model_provider=custom" ran_has override model_provider=custom
+  check "a codex-glm route has no deepseek provider argument" bash -c "! grep -q 'model_providers.deepseek' '$ROUTE_DIR/override.args.jsonl'"
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
   check "every existing V1 case ran codex on \$MODEL ($MODEL)" node -e '

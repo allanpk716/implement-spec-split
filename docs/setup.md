@@ -207,14 +207,14 @@ ln -s ~/.claude/skills/implement-spec-split/grill-router ~/.claude/skills/grill-
    requires_openai_auth = true
    ```
 
-   provider 的名字必须是 `custom`：wrapper 用 `-c model_provider=custom -m <模型>` 钉死 provider 和模型，模型和思考强度取自阶段路由表（`scripts/stage-route.sh`，默认 `glm-5.4` / `high`）。模型不是 `glm-5.4` 时，用 `/grill-router` 把「实现」和「调研起草」两个阶段设到已验证目录里的组合（例如 `/grill-router use implementation=codex-glm/glm-5.3/high research=codex-glm/glm-5.3/high`），不要给 `codex-worker.sh` 传 `--model`。key 不要写进本仓库。
+   provider 的名字必须是 `custom`（`codex-glm` 档案走它；`codex-deepseek` 档案走下面「DeepSeek」一节的 `deepseek` provider）：wrapper 用 `-c model_provider=<档案的 provider> -m <模型>` 钉死 provider 和模型，模型和思考强度取自阶段路由表（`scripts/stage-route.sh`，默认 `glm-5.4` / `high`）。模型不是 `glm-5.4` 时，用 `/grill-router` 把「实现」和「调研起草」两个阶段设到已验证目录里的组合（例如 `/grill-router use implementation=codex-glm/glm-5.3/high research=codex-glm/glm-5.3/high`），不要给 `codex-worker.sh` 传 `--model`。key 不要写进本仓库。
 
    照智谱官方 Codex 教程配置、直连 `open.bigmodel.cn` 的话，教程里的 provider 叫 `ZAI`：把 `model_provider = "ZAI"` 和 `[model_providers.ZAI]` 都改成 `custom`，`name = "ZAI"` 可以保留（codex 0.164 起 `name` 不能为空）。否则 worker 会报 `model_providers.custom: provider name must not be empty`。支持其他 provider 名见 issue #6。
 
 4. **启动前预检**：每次启动 worker 前，`codex-worker.sh` 会先确认端点可达。预检地址按下面的优先级确定：
    1. 环境变量 `CODEX_WORKER_PREFLIGHT=off`：不做预检。
    2. 环境变量 `CODEX_WORKER_PREFLIGHT=<host>:<port>`：探测这个地址。
-   3. 否则读 `config.toml` 里 `[model_providers.custom]` 的 `base_url`。只有回环地址（`127.0.0.1`、`localhost`、`::1`）才会做 TCP 探测；远程地址跳过预检，交给 codex 自己报错。
+   3. 否则读 `config.toml` 里档案所用 provider 的 `base_url`（`codex-glm` 是 `[model_providers.custom]`，`codex-deepseek` 是 `[model_providers.deepseek]`）。只有回环地址（`127.0.0.1`、`localhost`、`::1`）才会做 TCP 探测；远程地址跳过预检，交给 codex 自己报错。
 
    本地代理没开时，worker 会立即以 `transient` 退出，错误信息是 `local proxy at <host>:<port> is not listening`。
 
@@ -227,6 +227,90 @@ ln -s ~/.claude/skills/implement-spec-split/grill-router ~/.claude/skills/grill-
    ```
 
 7. **生成独立的 worker home（推荐）**：上面几步配好 `~/.codex/config.toml` 后，运行 `scripts/setup-worker-home.sh`，它会生成 `~/.codex-worker/`，只带 provider、MCP 和 `[agents]`，不带 hooks、projects 和交互设置。之后 worker 只读这个目录，你交互用的 codex 可以随意改配置（比如切到 OpenAI 订阅），不会影响 worker。改了 `~/.codex/config.toml` 里 worker 相关的部分要重跑一次（幂等，内容变了会先备份）。想放到别处就设 `CODEX_WORKER_HOME`。没有 worker home 时 wrapper 退回 `~/.codex` 并警告。
+
+**DeepSeek（可选，票 #102）**
+
+阶段路由表另有两个 DeepSeek 档案，都不改默认值（默认仍是 GLM）：
+
+| 档案 | 启动器 | 已验证阶段 | 说明 |
+|---|---|---|---|
+| `codex-deepseek` | `codex`（经 `scripts/codex-worker.sh`） | research、implementation | provider 选 `deepseek`，key 取 `DEEPSEEK_API_KEY` |
+| `claude-deepseek` | `claude-deepseek`（PATH 上的启动器，安装见下） | implementation | Claude Code 走 DeepSeek 的 Anthropic 兼容端点；design/review/diagnosis 尚未冒烟，不在目录里 |
+
+环境变量（key 只放环境，不进仓库、不写进 `config.toml`）。仓库脚本只读前两个；后两个仓库脚本不读——路由上的模型和强度来自路由表，不来自环境变量——只被本机的冒烟脚本引用，不设也不影响路由：
+
+```sh
+export DEEPSEEK_API_KEY=<你的 key>
+export DEEPSEEK_BASE_URL=https://api.deepseek.com
+export DEEPSEEK_MODEL=deepseek-flash          # 仓库脚本不读，只被本机冒烟脚本引用
+export DEEPSEEK_REASONING_EFFORT=low          # 仓库脚本不读，只被本机冒烟脚本引用
+```
+
+`~/.codex/config.toml` 加一段（worker home 也要有：重跑 `scripts/setup-worker-home.sh`，或把同一段追加到 `~/.codex-worker/config.toml`）：
+
+```toml
+[model_providers.deepseek]
+name = "DeepSeek"
+base_url = "https://api.deepseek.com"
+env_key = "DEEPSEEK_API_KEY"
+wire_api = "responses"
+stream_idle_timeout_ms = 120000
+stream_max_retries = 2
+```
+
+`base_url` 以 `config.toml` 为准；`DEEPSEEK_BASE_URL` 设了，`codex-worker.sh` 启动 codex 时就用它覆盖 `config.toml` 里的值（测试钩子 `CODEX_WORKER_BASE_URL` 优先于它）。`custom`（GLM）provider 没有对应的环境变量覆盖，这是既有的不对称，收敛归另票。
+
+`~/.codex/models.json` 加一条 `deepseek-flash`（worker 实测不加会报 `Model metadata for deepseek-flash not found` 并退回 fallback 元数据）。它是 codex 的模型目录（`models` 数组）：把同文件里 `glm-5.4` 那一条复制一份，改成下面这几处，其余字段照抄：
+
+```json
+{
+  "slug": "deepseek-flash",
+  "display_name": "deepseek-flash",
+  "description": "DeepSeek-V4.1-Flash (OpenAI Responses API at api.deepseek.com)",
+  "default_reasoning_level": "high",
+  "supported_reasoning_levels": [
+    {"effort": "low", "description": "Light reasoning"},
+    {"effort": "medium", "description": "Medium reasoning"},
+    {"effort": "high", "description": "Enhanced reasoning"},
+    {"effort": "xhigh", "description": "Extra-high reasoning"}
+  ],
+  "context_window": 1048576,
+  "max_context_window": 1048576,
+  "input_modalities": ["text", "image"]
+}
+```
+
+worker home 的 `~/.codex-worker/models.json` 也要有这一条：重跑 `scripts/setup-worker-home.sh` 会从 `~/.codex/models.json` 复制过去，也可以手动把同一条加进去。
+
+安装 `claude-deepseek` 启动器：在 PATH 上的某个目录（例如 `~/.local/bin`）新建名为 `claude-deepseek` 的文件，`chmod +x`，内容如下。它和 `claude-glm` 同形态：子命令原样透传，只给会话注入 DeepSeek 专用设置；key 只从 `DEEPSEEK_API_KEY` 读，不落盘。
+
+```zsh
+#!/bin/zsh
+KEY="${DEEPSEEK_API_KEY:-}"
+[[ -n $KEY ]] || { print -u2 "claude-deepseek: 未设置 DEEPSEEK_API_KEY"; exit 1; }
+export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
+export ANTHROPIC_AUTH_TOKEN="$KEY"
+unset ANTHROPIC_API_KEY
+# Claude Code 的 opus / sonnet / haiku 档位都映射到 deepseek-flash；--model 仍可覆盖。
+export ANTHROPIC_DEFAULT_OPUS_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="${DEEPSEEK_MODEL:-deepseek-flash}"
+# 1M 上下文：Claude Code 对非 claude- 模型默认按 200k 算，这里按端点公布的窗口放宽。
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-1000000}"
+# 与官方订阅会话区分：不派 codex worker、不受 delegate-guard 行数限制（同 claude-glm）。
+export DELEGATE_GUARD_DISABLE=1
+case $1 in  # 管理子命令原样透传，只给会话注入 DeepSeek 专用设置
+  agents|attach|auth|auto-mode|doctor|gateway|import|install|logs|mcp|plugin|plugins|purge|project|respawn|rm|setup-token|stop|kill|ultrareview|review|update|upgrade) exec claude "$@" ;;
+esac
+exec claude "$@"
+```
+
+装好后的几点说明：
+
+- 模型名：已验证的是 `deepseek-flash`（`/models` 另列 `deepseek-v4-pro`，未冒烟，不在已验证目录里）。
+- 思考强度：`low` / `medium` / `high` / `xhigh`，和 `codex-glm` 一样（codex 没有 `max`）。
+- 用法：`/grill-router use implementation=codex-deepseek/deepseek-flash/low research=codex-deepseek/deepseek-flash/low`，或 `implementation=claude-deepseek/deepseek-flash/medium`；切回默认照状态行「切回用」。
+- 成本：DeepSeek 按量计费。2026-11-29 的最小冒烟（写一个 `hello.sh` 并运行）codex 型用了 12,860 输入 token（其中 6,784 命中缓存）+ 135 输出 token，claude 型用了 1,890 输入 + 2,432 缓存读 + 361 输出 token；按 deepseek-chat 公开单价估算分别约 0.23 美分和 0.11 美分（deepseek-flash 的实际单价未查到，只给量级）。记录见 `docs/orca-smoke-2026-11-29.md`。
 
 **验证**
 

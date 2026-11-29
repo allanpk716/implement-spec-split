@@ -732,10 +732,10 @@ fi
 
 # The 编排 route decides which Orca agent slot starts a Spec session, and its
 # profile is the launcher a person restarts a session with (a profile is its
-# launcher's name: claude, claude-glm, claude-flash). Both are read here, once
-# per wave before anything is changed, so a change to the table is picked up by
-# the next dispatch; the stage is locked, so the profile is claude-flash unless
-# the table cannot be read at all.
+# launcher's name: claude, claude-glm, claude-flash, claude-deepseek). Both are
+# read here, once per wave before anything is changed, so a change to the table
+# is picked up by the next dispatch; the stage is locked, so the profile is
+# claude-flash unless the table cannot be read at all.
 ORCHESTRATION_PROFILE=$("$STAGE_ROUTE" --print orchestration profile 2> "$run_err") ||
   die "could not read the 编排 route ($STAGE_ROUTE --print orchestration profile): $(first_line "$run_err")" 64
 orchestration_agent() { # profile -> the Orca agent slot it starts a Spec session with
