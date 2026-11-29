@@ -1314,4 +1314,6 @@ expect_has "sweep-worktrees.sh" "sweep missing: is reported" "$WORK/sweep-missin
 expect_has $'\tSKIP\t' "sweep missing: is a skip" "$WORK/sweep-missing.out"
 
 printf '\n%s\n' "passed=$PASSED failed=$FAILED"
+printf 'KEEPER_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'KEEPER_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

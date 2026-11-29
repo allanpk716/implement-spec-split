@@ -827,4 +827,6 @@ kill "$LIVE_PID" 2>/dev/null || true
 wait "$LIVE_PID" 2>/dev/null || true
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'BOARD_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'BOARD_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

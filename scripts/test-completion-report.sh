@@ -1149,5 +1149,7 @@ run_report "$WORK/u5.out" "$WORK/u5.err" "$REPO" --next-version --spec 101
 expect_exit 64 '--next-version with --spec exits 64'
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'COMPLETION_REPORT_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'COMPLETION_REPORT_FAILED=%d\n' "$FAILED"
 printf 'Scratch retained: %s\n' "$WORK"
 [ "$FAILED" -eq 0 ]

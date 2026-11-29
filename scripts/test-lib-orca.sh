@@ -959,4 +959,6 @@ expect_has 'parent' "worktree create without the parent says what is missing" "$
 expect_empty_log "worktree create without the parent never starts Orca" "$ORCA_LOG"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'LIB_ORCA_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'LIB_ORCA_FAILED=%d\n' "$FAILED"
 [ "$FAILED" -eq 0 ]

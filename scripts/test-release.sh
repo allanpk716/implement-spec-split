@@ -1073,5 +1073,7 @@ run_release "$WORK/u4.out" "$WORK/u4.err" "$WORK/no-such-repo"
 expect_exit 64 'a directory that is no repository exits 64'
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
+printf 'RELEASE_COUNT=%d\n' "$PASSED"
+[ "$FAILED" -eq 0 ] || printf 'RELEASE_FAILED=%d\n' "$FAILED"
 printf 'Scratch retained: %s\n' "$WORK"
 [ "$FAILED" -eq 0 ]
