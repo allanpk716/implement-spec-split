@@ -23,7 +23,8 @@
 # sourced.
 
 # The directory of this file, read without a tool (a bare file name means the
-# current directory): the library locates itself the way lib-graph.sh does.
+# current directory). Kept to line up with lib-graph.sh's structure (the
+# precedent); nothing reads it today.
 GIT_LIB_DIR=${BASH_SOURCE[0]%/*}
 [ "$GIT_LIB_DIR" != "${BASH_SOURCE[0]}" ] || GIT_LIB_DIR=.
 
