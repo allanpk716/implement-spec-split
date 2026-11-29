@@ -129,7 +129,7 @@
     - 实现上把 shell 分词和命令位置识别抽到 `hooks/lib-shell.js`，transcript 扫描抽到 `hooks/lib-transcript.js`；`delegate-guard.js` 和 `unattended-ask-guard.js` 改为复用这两个模块，行为不变。
     - 检查锁：`<git -C <dir> rev-parse --git-common-dir>/implement-spec-split/locks/land.lock/owner.json` 必须存在，`pid` 等于 hook 沿父进程向上找到的第一个 `claude` 进程 pid，`pid_start` 有记录时还要与 `scripts/pid-start.sh` 取到的启动时间一致；不满足就 deny。
     - 为什么做成 hook 而不只改提示词：这次不是模型不知道规则，而是外层 `echo` 把 `lock.sh` 的退出码 2 吃掉了；提示词写得再清楚，也挡不住退出码误读。hook 直接读锁目录和 `owner.json`，不依赖模型理解退出码，也不依赖它主动检查。
-    - 逃生口 `LAND_PUSH_GUARD_DISABLE=1`；任何内部异常、`transcript_path` 缺失或不可读、找不到 claude 祖先进程都 fail open（后者在 stderr 打一行说明）。`LAND_PUSH_GUARD_OWNER_PID` 仅供测试注入本会话 claude pid，与 `scripts/lib-owner.sh` 的 `ISS_OWNER_PID` 同理。
+    - 逃生口 `LAND_PUSH_GUARD_DISABLE=1`；任何内部异常、`transcript_path` 缺失或不可读、找不到 claude 祖先进程都 fail open（后者在 stderr 打一行说明）。`LAND_PUSH_GUARD_OWNER_PID` 仅供测试注入本会话 claude pid，与 `scripts/lib-owner.sh` 的 `ISS_OWNER_PID` 同理。（2026-11-29 注，票 #108：上面「任何内部异常…都 fail open」有一个例外——deny 的只有一种失败：**进程树读不到**（`ps` 取父进程链失败，两平台一致：POSIX 的 `resolveOwnerPidPosix` 与 Git Bash 的 `resolveOwnerPidWindows` 抛 `ProcessTreeError` → `main()` deny）。这些仍然放行：`transcript_path` 缺失或不可读、找不到 claude 祖先进程、`pid_start`（进程启动时间）读不到（`hooks/land-push-guard.js` 约 317-321 行的既有不对称，#108 未动，如要收紧另立票）。逃生口 `LAND_PUSH_GUARD_DISABLE=1` 可整体关闭该 hook，但不要写进 hook 的 deny 理由文案。）
 
 33. **2026-11-26：Opus review 输出后校验「## 需要人取舍」的标记，缺了先用同一模型补标一次。** 11-20 至 11-25 排查：旧审查结果里这一节的条目没有 `可自动采纳` 行，flash 会话按第 29 条只能停车，3 次停车共等了 7.5 小时。决定：
     - 解析 `## 需要人取舍` 一节，每个顶层条目（编号或 `-`/`*` 开头）都必须有 `推荐：` 行和 `可自动采纳：是|否` 行；这一节不存在或只写「无」时通过。

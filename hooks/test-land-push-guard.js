@@ -779,7 +779,7 @@ testCase('MSYS ps: an empty ps output is a failure, not an allow', () => {
   });
 });
 
-testCase('an empty ps output denies on macOS too', () => {
+testCase('ps without -o denies on a POSIX platform too', () => {
   withRepo(({ work, root }) => {
     const bin = platformBin('tree-empty-posix', {
       unameValue: 'Darwin',

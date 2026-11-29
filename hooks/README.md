@@ -265,7 +265,7 @@ node hooks/test-unattended-stop-guard.js
 - **视为落地 push**：refspec 的目标端（`src:dst` 里的 `dst`，或单写的 `<branch>`，允许 `refs/heads/` 前缀）是默认分支名；或者没写 refspec、而当前分支就是默认分支。`HEAD`/`@` 单写按当前分支算。推 `spec-<n>` 等其他分支、`--tags`、`--delete` 其他分支一律放行；`--all`、`--mirror`、`--branches` 和匹配 refspec `:` 会 push 默认分支，按落地 push 处理。
 - **检查锁**：`<git -C <dir> rev-parse --git-common-dir>/implement-spec-split/locks/land.lock/owner.json` 必须存在，其中的 `pid` 等于 hook 沿父进程向上找到的第一个 `claude` 进程 pid；`pid_start` 有记录时还要与 `scripts/pid-start.sh` 取到的启动时间一致。不满足就 deny，理由里给出 `<skill dir>/scripts/lock.sh acquire land --scope repo` 的完整命令，并提醒退出码 2 表示别的 Run 正持锁。
 
-逃生口：`LAND_PUSH_GUARD_DISABLE=1` 时直接放行。任何内部异常、`transcript_path` 缺失或不可读都 fail open（不输出、退出 0）；找不到 claude 祖先进程时也放行，并在 stderr 打一行 `land-push-guard: no claude ancestor process found; allowing the push`。`LAND_PUSH_GUARD_OWNER_PID` 仅供测试注入本会话 claude pid，与 `scripts/lib-owner.sh` 的 `ISS_OWNER_PID` 同理。
+逃生口：`LAND_PUSH_GUARD_DISABLE=1` 时直接放行。任何内部异常、`transcript_path` 缺失或不可读都 fail open（不输出、退出 0），例外是进程树读不到（`ps` 取父进程链失败）→ deny，其余照旧放行（见 `MAINTAINING.md` 条目 32 的 2026-11-29 注）；找不到 claude 祖先进程时也放行，并在 stderr 打一行 `land-push-guard: no claude ancestor process found; allowing the push`。`LAND_PUSH_GUARD_OWNER_PID` 仅供测试注入本会话 claude pid，与 `scripts/lib-owner.sh` 的 `ISS_OWNER_PID` 同理。
 
 注册：在 `~/.claude/settings.json` 的 `hooks.PreToolUse` 数组里**追加**一项（不要覆盖已有的 hook）：
 
