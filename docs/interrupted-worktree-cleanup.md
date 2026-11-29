@@ -39,7 +39,7 @@ scripts/sweep-worktrees.sh --dry-run --repo <owner/name>
 七步，按序走完；任一步不放行就保留该项并写进报告，不跳步。
 
 1. **`status --porcelain` 全空**：工作区里没有未提交或未跟踪的更改。
-2. **orca 判活**：`orca worktree ps --json` 的 worktree 行 `liveTerminalCount > 0` 或 `hasAttachedPty === true` → 活，保留。agent 行按 MAINTAINING 第 68 条的对称规则：`exited` 且终端已关才算不活跃，`done` 仅当 `liveTerminalCount` 与 `hasAttachedPty` 两字段都说终端已关。`result.hostScope.hostIds` 不含该工作区所在 host → 按无法确认保留并报告（照 `sweep-worktrees.sh` 头注的 help 原文：一个 host 的空答案不是它没有 worker 的证据）。
+2. **orca 判活**：跑 `orca worktree ps --json --limit 1000`；`result.truncated === true` → 输出被截断、覆盖范围不可信，保留并报告。worktree 行 `liveTerminalCount > 0` 或 `hasAttachedPty === true` → 活，保留。agent 行按 MAINTAINING 第 68 条的对称规则：`exited` 且终端已关才算不活跃，`done` 仅当 `liveTerminalCount` 与 `hasAttachedPty` 两字段都说终端已关。这条字段级规则的 source of truth 是 `scripts/sweep-worktrees.sh:409-418` 的 `hasLiveTerminal`。`result.hostScope.hostIds` 不含该工作区所在 host → 按无法确认保留并报告（照 `sweep-worktrees.sh:45-46` 头注（英文，此处为译文）：an empty answer for a host is not evidence that it has no workers）。
 3. **parked 检查**：该规格最新 run 目录的 `run.json` 若写 `phase=parked`，不在范围、保留并报告（读法照 `sweep-worktrees.sh` 的 parked 检查：取该规格最新的 `<runs>/<name>-<n>-*/run.json`）。
 4. **merge-base 已并入**：`git merge-base --is-ancestor <分支> origin/<默认分支>` 成立。
 5. **`git worktree remove <路径>`**：不带 force。

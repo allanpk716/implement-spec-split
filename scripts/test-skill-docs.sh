@@ -1744,11 +1744,15 @@ has 'A Spec whose open tickets are all loose source tickets (shelved or human on
 has '按 `docs/interrupted-worktree-cleanup.md` 的一页清单手工做' \
   'find-next 总控 points a claim=interrupted cleanup at the checklist' "$FIND_NEXT"
 has 'claim=interrupted' 'find-next 总控 line names the claim=interrupted trigger' "$FIND_NEXT"
-has '## 盘点来源' 'the checklist has the 盘点来源 section' "$CLEANUP_DOC"
-has '## 证据格式' 'the checklist has the 证据格式 section' "$CLEANUP_DOC"
-has '## 清理顺序' 'the checklist has the 清理顺序 section' "$CLEANUP_DOC"
-has '## 回滚' 'the checklist has the 回滚 section' "$CLEANUP_DOC"
-has '## -fix 与无工作区分支' 'the checklist has the -fix and branch-only section' "$CLEANUP_DOC"
+for section in '## 盘点来源|the checklist has the 盘点来源 section' \
+  '## 证据格式|the checklist has the 证据格式 section' \
+  '## 清理顺序|the checklist has the 清理顺序 section' \
+  '## 回滚|the checklist has the 回滚 section' \
+  '## -fix 与无工作区分支|the checklist has the -fix and branch-only section'; do
+  has "${section%%|*}" "${section#*|}" "$CLEANUP_DOC"
+done
+has '`result.truncated === true` → 输出被截断、覆盖范围不可信，保留并报告' \
+  'the checklist keeps everything when orca worktree ps is truncated' "$CLEANUP_DOC"
 has '有认领（claim.sh status #N：interrupted），不删' \
   'the checklist takes its list from the dry run keep line of a claim=interrupted Spec' "$CLEANUP_DOC"
 has '本文不写死工作区数量，每次执行现取' 'the checklist says the count is taken each time, never written down' "$CLEANUP_DOC"
