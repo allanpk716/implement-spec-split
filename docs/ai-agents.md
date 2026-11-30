@@ -26,7 +26,7 @@ The headless Codex executor additionally needs the Codex CLI and a `custom` prov
 
 ## Verify before a run
 
-For Codex, run the cheapest meaningful preflight from the skill directory:
+For Codex, run the cheapest meaningful L1 diagnostic from the skill directory:
 
 ```bash
 scripts/selftest-codex.sh --only L1

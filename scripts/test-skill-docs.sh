@@ -191,8 +191,7 @@
 # now a manual diagnostic a person runs, and a Run never runs one.
 # 票 #148（规格 #146）pins the quota probe: recovery re-dispatches the failed
 # dispatch in the background instead of running L1. Only the new wording is
-# pinned; the old one is not pinned by itself because 票 #147's needle is a
-# substring of it (the tail of this script's #148 block says why).
+# pinned (the tail of this script's #148 block says why).
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
