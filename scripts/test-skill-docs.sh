@@ -192,6 +192,18 @@
 # 票 #148（规格 #146）pins the quota probe: recovery re-dispatches the failed
 # dispatch in the background instead of running L1. Only the new wording is
 # pinned (the tail of this script's #148 block says why).
+# 票 #161（规格 #153）pins step 7's carry-over path for a one-decision loose
+# ticket: an adopted option that changes code or docs must put a
+# 落地改动清单（开实现票承接） section into the Resolution, a non-empty list opens a
+# mapless `ready-for-agent` implementation ticket in the same round whose number
+# is commented back (落地票：#<n>) before the decision ticket closes, and the old
+# 「单个决策」按推荐拍板后写 Resolution、关票 one-liner is gone (a `without`). The
+# triage brief's cost wording and the GLOSSARY rule sentence are pinned too.
+# 票 #162（规格 #153）pins the other half of the carry-over loop: a carry-over
+# implementation ticket (first line 来源决策：#N) stays out of the rescan of the
+# round that opened it, step 4 and the loose-triage brief route it to
+# 直接起草规格 next round (the Spec's first line is 实现票：#<n>), and step 11
+# reports 本轮承接实现票 as decision ticket → carry-over ticket.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -211,6 +223,8 @@ BRIEF_ROOT_TEMPLATE=$ROOT/templates/brief-implement.md
 HOOKS=$ROOT/hooks/README.md
 GLOSSARY=$ROOT/GLOSSARY.md
 FIND_NEXT=$ROOT/find-next/SKILL.md
+# The loose-ticket triage brief template (票 #161; 规格 #153).
+BRIEF_LOOSE=$ROOT/find-next/templates/brief-loose.md
 CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
@@ -1940,6 +1954,50 @@ has '~/.local/state/implement-spec-split/' 'docs/setup.en.md: the keeper state d
 # preflight"), so a text that brought it back would fail that pin, and a second
 # `without` for it could never fail on its own (票 #79 r3 dropped such a check).
 has 're-dispatch the failed dispatch in the background' 'SKILL.md: quota recovery re-dispatches the failed dispatch' "$SKILL"
+
+# --- step 7 carries a one-decision loose ticket's code/docs change to an implementation ticket (票 #161; 规格 #153) ---
+
+# A one-decision loose ticket used to be closed at once with no one to
+# implement the change. Step 7 now makes its Resolution carry a
+# 落地改动清单（开实现票承接） section and, when the list is not empty, opens a
+# mapless `ready-for-agent` carry-over ticket in the same round whose number is
+# commented back before the decision ticket closes. The rule sentence and the
+# example's section heading are pinned apart, so deleting either turns exactly
+# one check red; the old one-liner is a `without` so it cannot return. The
+# GLOSSARY rule sentence and the triage brief's cost wording carry the same
+# rule to the worker and the glossary.
+has '含代码/文档改动的，Resolution 必须带一节「落地改动清单（开实现票承接）」' \
+  'find-next step 7 requires a carry-over change list in the Resolution' "$FIND_NEXT"
+has '## 落地改动清单（开实现票承接）' \
+  'find-next step 7 example writes the carry-over change-list heading' "$FIND_NEXT"
+# The 回填 comment is what lets a closed decision ticket lead to its 承接实现票
+# (User Story 4); pinned on its own so deleting the clause turns one check red.
+has '关票前在决策票下评论一行「落地票：#<票号>」回填，再关决策票' \
+  'find-next step 7 comments the carry-over ticket number back before closing' "$FIND_NEXT"
+without '「单个决策」按推荐拍板后写 Resolution、关票' \
+  'find-next step 7 no longer closes a one-decision loose ticket on adoption alone' "$FIND_NEXT"
+has 'a non-empty list opens in the same round a mapless `ready-for-agent` carry-over implementation ticket' \
+  'GLOSSARY: Loose ticket triage carries the one-decision code/docs rule' "$GLOSSARY"
+has '要改仓库里的代码或文档就逐项点名改动落点' \
+  'find-next brief-loose names the change points of a decision option' "$BRIEF_LOOSE"
+
+# --- a carry-over ticket waits for next round's drafting, not this round's rescan (票 #162; 规格 #153) ---
+
+# 票 #161 opens the carry-over ticket in step 7; #162 closes the loop. Step 8
+# keeps the freshly opened ticket out of that round's rescan — it is recognized
+# by its first line 来源决策：#N — step 4 and the triage brief send it to
+# 直接起草规格 next round (the same sentence, pinned on both sides), and step
+# 11 reports 本轮承接实现票. The routing sentence appears in SKILL.md and the
+# brief, each pinned on its own, so deleting any one pinned sentence turns
+# exactly its own check red.
+has '第 7 步新开的承接实现票不进本轮再扫描' \
+  "find-next step 8 keeps a carry-over ticket out of this round's rescan" "$FIND_NEXT"
+has '接着列「**本轮承接实现票**」：决策票号 → 承接票号' \
+  'find-next step 11 reports this round carry-over tickets' "$FIND_NEXT"
+has '承接实现票（票面已有「要做的」「验收标准」两节' \
+  'find-next step 4 routes a carry-over ticket to 直接起草规格' "$FIND_NEXT"
+has '承接实现票（票面已有「要做的」「验收标准」两节' \
+  'find-next brief-loose routes a carry-over ticket to 直接起草规格' "$BRIEF_LOOSE"
 
 summary
 exit "$FAILED"
