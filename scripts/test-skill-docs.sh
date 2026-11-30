@@ -434,8 +434,12 @@ without 're-dispatch it once with `--attempt 2`' \
 # Step 5 always passes --close-ticket, and the merger closes a Ticket on its
 # exit 0 only: a merged Ticket left open keeps the Tickets it blocks out of the
 # frontier (票 #26 merged four Tickets without closing them). Closing a merged
-# Ticket is the one closing allowed for every Run, --auto-land or not.
+# Ticket is the one closing allowed for every Run, --auto-land or not. Exit 0
+# does not always close it (票 #158): a report whose item 6 (待主人做的验收) is
+# not 无 makes the merger skip every close and say so, and the session opens a
+# ready-for-human follow-up Ticket before closing the original.
 has '     --close-ticket <m>' 'SKILL.md step 5 passes --close-ticket to the merger' "$SKILL"
+has '     --sidecar <its sidecar>' 'SKILL.md step 5 passes the dispatch sidecar to the merger' "$SKILL"
 has '`--close-ticket <m>` names the Ticket being merged, and this step always passes it: on its exit `0`, and only there, the merger closes the Ticket' \
   'SKILL.md step 5 always passes --close-ticket and closes the Ticket on exit 0 only' "$SKILL"
 has 'Never skip the flag: the frontier reads `blocked_by` and nothing else' \
@@ -444,10 +448,30 @@ has 'It does so in every Run, with or without `--auto-land`, without asking: thi
   'SKILL.md step 5 states the exception: a merged Ticket is closed without asking in every Run' "$SKILL"
 has 'A close that fails is tried once more by the merger' \
   'SKILL.md step 5 says the merger retries a failed close once' "$SKILL"
-has 'and names on stderr one it could not close — close that by hand, the merge stands' \
-  'SKILL.md step 5 exit 0 line keeps the hand action for a Ticket not closed' "$SKILL"
-has '**The merger closes a Ticket only on its own exit `0`.**' \
-  'SKILL.md step 5 says the merger is the only one that closes on a merge' "$SKILL"
+has 'Read the merger'"'"'s stderr and stdout before releasing the implementer' \
+  'SKILL.md step 5 reads the merger prompt before releasing the implementer' "$SKILL"
+has '(i) stderr says `could not close` (gh failed twice): close that Ticket by hand, the tracker doc'"'"'s **Close** — the merge stands' \
+  'SKILL.md step 5 exit 0 line keeps the hand action for a Ticket the merger could not close' "$SKILL"
+has '「开 ready-for-human 跟进票后由会话关原票」' \
+  'SKILL.md step 5 quotes the merger prompt for the HITL skip verbatim' "$SKILL"
+has 'first open a `ready-for-human` follow-up Ticket under this Spec' \
+  'SKILL.md step 5 opens a ready-for-human follow-up Ticket on the HITL skip' "$SKILL"
+has 'its title and body in oa-helper#102'"'"'s shape (背景 / 要主人做的 / 验收标准 / Blocked by)' \
+  'SKILL.md step 5 gives the follow-up Ticket the oa-helper#102 shape' "$SKILL"
+has 'the body copying item 6'"'"'s owner-acceptance items' \
+  'SKILL.md step 5 copies report item 6 into the follow-up body' "$SKILL"
+has '`blocked_by` the original Ticket' \
+  'SKILL.md step 5 registers the follow-up blocked_by the original Ticket' "$SKILL"
+has 'the `ready-for-human` label created first when the repository lacks it' \
+  'SKILL.md step 5 creates the ready-for-human label when missing' "$SKILL"
+has 'post a cross-reference comment on the original naming the follow-up'"'"'s number and `gh issue close <m>`' \
+  'SKILL.md step 5 cross-references then closes the original Ticket' "$SKILL"
+has 'A follow-up Ticket that cannot be opened leaves the original open' \
+  'SKILL.md step 5 keeps the original open when the follow-up cannot be opened' "$SKILL"
+has 'the Spec ends as a Partial landing' \
+  'SKILL.md step 5 ends the Spec as a Partial landing on the HITL skip' "$SKILL"
+has '**The merger closes a Ticket only on its own exit `0`, and exit `0` does not always close it.**' \
+  'SKILL.md step 5 says exit 0 does not always close the Ticket' "$SKILL"
 has "Step 9's landing check refuses to land while such a Ticket is open." \
   'SKILL.md step 5 points the Tickets left open to the landing check' "$SKILL"
 
