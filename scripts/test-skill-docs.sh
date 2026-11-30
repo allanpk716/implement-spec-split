@@ -1800,6 +1800,11 @@ has '在目标仓主检出里跑 `bash <skill>/scripts/claim.sh release <n>` 清
   'the checklist offers the optional claim.sh release step' "$CLEANUP_DOC"
 has '无工作区、不在本次范围' 'the checklist leaves a branch-only spec-* out of scope explicitly' "$CLEANUP_DOC"
 
+# --- L1 is a manual diagnostic, not step 0's preflight (票 #147; 规格 #146) ---
+without "run the executor's preflight" 'SKILL.md no longer runs a preflight from a Run' "$SKILL"
+has "step 2's first exploration dispatch (the research route) is the first real route test" 'SKILL.md step 0 makes the first exploration dispatch the first route test' "$SKILL"
+without '--only L1`）失败时' 'find-next no longer lists an L1 preflight failure as a report trigger' "$FIND_NEXT"
+
 # --- the No-subscription preset of grill-router's SKILL.md (票 #106) ---
 
 # grill-router's SKILL.md tells the user what the preset does and how to undo
