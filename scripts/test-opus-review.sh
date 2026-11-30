@@ -303,6 +303,9 @@ check "code prompt requires human-tradeoff findings" grep -Fq '需要人取舍' 
 check "code prompt requires a recommendation per tradeoff" grep -Fq '推荐：<option>' "$FAKE_CLAUDE_LOG"
 check "code prompt asks whether the recommendation can be auto-applied" grep -Fq '可自动采纳：否' "$FAKE_CLAUDE_LOG"
 check "code prompt carries the spec closed-set rule" grep -Fq 'must be the one that keeps the spec closed, never expanding the set' "$FAKE_CLAUDE_LOG"
+check "code prompt carries the Chinese spec-revision marker" grep -Fq '建议的规格修订：' "$FAKE_CLAUDE_LOG"
+check "code prompt names the landing-report section 要你做的" grep -Fq '要你做的' "$FAKE_CLAUDE_LOG"
+check "code prompt says the closed-set item need not be marked" grep -Fq 'need not be marked' "$FAKE_CLAUDE_LOG"
 
 reset_fake_date 3600
 export FAKE_CLAUDE_LOG="$WORK/code-default-timeout.log" FAKE_CLAUDE_SCENARIO=sleep
