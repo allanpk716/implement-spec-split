@@ -105,7 +105,7 @@ An implementation child issue under a wayfinder map, without a `wayfinder:*` lab
 _Avoid_: map decision
 
 **Loose source ticket**:
-The mapless ticket a Spec was drafted from directly (find-next's `直接起草规格`), named on the Spec's `实现票：#<n>` line the way a map ticket is. Not an execution ticket: no implementer is dispatched for it (`frontier.sh` lists it under `# source`; `pipeline-status.sh --graph` flags it `source`), and it is closed together with its Spec when that lands (SKILL.md step 9). A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec.
+The mapless ticket a Spec was drafted from directly (find-next's `直接起草规格`), named on the Spec's `实现票：#<n>` line the way a map ticket is. Not an execution ticket: no implementer is dispatched for it (`frontier.sh` lists it under `# source`; `pipeline-status.sh --graph` flags it `source`), and it is closed together with its Spec when that lands (SKILL.md step 9). A Spec whose open tickets are all loose source tickets (shelved or human ones beside them) therefore has nothing to implement yet: `pipeline-status.sh` keeps it out of 可以实现 and `--order` and lists it under 有规格、未拆票 (`--graph`: `source_only: true`, status `needs_tickets`), waiting for `/to-tickets` to split execution tickets under the Spec. A carry-over implementation ticket (see Loose ticket triage) becomes a loose source ticket the same way once the next round drafts a Spec from it.
 _Avoid_: execution ticket, map ticket
 
 **Decision ticket**:
@@ -133,7 +133,7 @@ Turning part of a map's fog into new Decision tickets (or ruling it out of scope
 _Avoid_: re-charting (that is drawing a new map), asking the user to approve the graduation
 
 **Loose ticket triage**:
-Classifying an open, unshelved ticket that belongs to no map or Spec as waiting on timing, needing a new map, needing one decision, or duplicate/stale; in Advance mode a read-only worker proposes the classification and the three actionable classes are auto-decided by that recommendation (可推翻) before anything is written to the tracker; waiting on timing is the user's call and is only reported.
+Classifying an open, unshelved ticket that belongs to no map or Spec as waiting on timing, needing a new map, needing one decision, or duplicate/stale; in Advance mode a read-only worker proposes the classification and the three actionable classes are auto-decided by that recommendation (可推翻) before anything is written to the tracker; waiting on timing is the user's call and is only reported. A one-decision loose ticket whose adopted option would change code or docs in the repository is not closed on adoption alone: its Resolution carries a 落地改动清单（开实现票承接） section listing each change, and a non-empty list opens in the same round a mapless `ready-for-agent` carry-over implementation ticket whose number is commented back as 落地票：#<n> before the decision ticket closes; an empty list is written 无 and closes as before.
 _Avoid_: treating every loose ticket as grilling work, waiting for the user's approval of a triage
 
 **Waiting on timing**:
