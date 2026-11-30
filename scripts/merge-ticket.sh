@@ -10,6 +10,7 @@
 #   merge-ticket.sh --worktree <integration worktree> --integration <branch>
 #                   --ticket <branch> --test '<command>'
 #                   [--counter <path>]... [--close-ticket <n>]... [--no-ticket-worktree]
+#                   [--report <path> | --sidecar <path>]
 #   merge-ticket.sh --worktree <integration worktree> --integration spec-<n>
 #                   --ticket origin/<main branch> --test '<command>'
 #                   --no-ticket-worktree
@@ -42,6 +43,22 @@
 # a Ticket left open is what this option is for. A Ticket it still could not
 # close is named on stderr and the exit code stays 0, since the merge and the
 # test run did pass: close that one by hand.
+#
+# A Ticket with acceptance the owner must do by hand is the exception. The
+# worker's report says so in its fixed item 6 (待主人做的验收), and when that
+# item is anything but 无 the merger still merges and runs the tests, but closes
+# no --close-ticket issue at all: it prints one line on stderr and one on
+# stdout, exits 0, and the session opens a ready-for-human follow-up Ticket and
+# closes the original after. Item 5 (未执行的放宽项) never triggers this; a
+# report without item 6 counts as 无, and so does passing no report at all.
+#
+# --report <path> names the worker's report directly; --sidecar <path> names
+# that worker's dispatch sidecar and the merger reads the report path off its
+# worker_done.report_path (stage-dispatch.sh writes the sidecar as pretty-
+# printed JSON, one key per line). Give one or the other: both together is bad
+# usage. A report or sidecar that cannot be read is bad usage too, caught
+# before anything is merged: the merger does not guess and does not take an
+# unreadable report for 无.
 #
 # Gate (all checked before anything is merged; any miss exits 2 and merges
 # nothing): the worktree is the top level of a git worktree and has
@@ -94,8 +111,12 @@
 # stays (a fix role builds on it) and the exit code is 4.
 #
 # Exit codes:
-#   0  merged, the test command passed, and every --close-ticket issue closed
-#      (one the script could not close is named on stderr: close it by hand)
+#   0  merged and the test command passed; each --close-ticket issue is either
+#      closed, or named on stderr because gh could not close it (close that one
+#      by hand), or skipped on purpose because the worker's report (item 6,
+#      待主人做的验收) is not 无: then nothing is closed and stderr and stdout
+#      each carry one line on how to go on (the session opens a ready-for-human
+#      follow-up Ticket and closes the original after)
 #   1  a git command failed for none of the reasons below (stderr says which;
 #      the worktree is clean unless stderr says the abort failed)
 #   2  gate not met: nothing merged, tests not run, stderr says which check
@@ -126,6 +147,7 @@ usage() {
 usage: $SCRIPT_NAME --worktree <integration worktree> --integration <branch>
                    --ticket <branch> --test '<command>'
                    [--counter <path>]... [--close-ticket <n>]... [--no-ticket-worktree]
+                   [--report <path> | --sidecar <path>]
 
 Merge the Ticket branch into the Integration branch in its worktree (a merge
 commit, --no-ff), then run the test command there through bash -c. Nothing is
@@ -138,7 +160,11 @@ leaves the worktree as it was. --no-ticket-worktree lets --ticket be a ref
 nobody has checked out (step 9.1: origin/<main branch>) and skips the Ticket
 worktree checks; --counter adds a version-like file to the built-ins;
 --close-ticket closes an issue once the merge and the test command have both
-passed (exit 0 only; repeatable).
+passed (exit 0 only; repeatable). --report / --sidecar point at the worker's
+report, or at the dispatch sidecar that names it: when the report's item 6
+(待主人做的验收) is not 无, exit 0 closes none of them and prints one line on
+stderr and stdout (the session opens a ready-for-human follow-up Ticket and
+closes the original after).
 EOF
 }
 
@@ -164,6 +190,8 @@ TICKET=
 TEST_CMD=
 EXTRA_COUNTERS=
 CLOSE_TICKETS=
+REPORT=
+SIDECAR=
 NO_TICKET_WORKTREE=
 NL=$'\n'
 
@@ -211,6 +239,22 @@ while [ $# -gt 0 ]; do
       CLOSE_TICKETS=${CLOSE_TICKETS:+$CLOSE_TICKETS$NL}$((10#$2))
       shift 2
       ;;
+    --report)
+      [ $# -ge 2 ] || usage_error '--report requires a path'
+      [ -n "$2" ] || usage_error '--report requires a path'
+      [ -z "$REPORT" ] || usage_error '--report may only be given once'
+      [ -z "$SIDECAR" ] || usage_error '--report and --sidecar may not be given together'
+      REPORT=$2
+      shift 2
+      ;;
+    --sidecar)
+      [ $# -ge 2 ] || usage_error '--sidecar requires a path'
+      [ -n "$2" ] || usage_error '--sidecar requires a path'
+      [ -z "$SIDECAR" ] || usage_error '--sidecar may only be given once'
+      [ -z "$REPORT" ] || usage_error '--report and --sidecar may not be given together'
+      SIDECAR=$2
+      shift 2
+      ;;
     --no-ticket-worktree)
       NO_TICKET_WORKTREE=1
       shift
@@ -229,6 +273,66 @@ done
 [ -n "$INTEGRATION" ] || usage_error '--integration is required'
 [ -n "$TICKET" ] || usage_error '--ticket is required'
 [ -n "$TEST_CMD" ] || usage_error '--test is required'
+
+# --- report entry --------------------------------------------------------------
+# The worker's report, or the dispatch sidecar that names it. Everything here
+# only reads; --sidecar's target and the report file are resolved before the
+# gate, so a bad report entry exits 64 before anything is merged and before gh
+# is ever called.
+
+# Prints the report path a sidecar names in worker_done.report_path. The sidecar
+# is pretty-printed JSON (stage-dispatch.sh writes it with JSON.stringify(...,
+# null, 2)), so worker_done is a line of its own and report_path a nested one;
+# the top-level report_path some sidecars carry is not this field.
+sidecar_report_path() { # sidecar_file
+  awk '
+    /^[[:space:]]*"worker_done"[[:space:]]*:[[:space:]]*\{/ { inwd = 1; next }
+    inwd && /^[[:space:]]*\}/ { inwd = 0; next }
+    inwd && /^[[:space:]]*"report_path"[[:space:]]*:/ {
+      line = $0
+      sub(/^[[:space:]]*"report_path"[[:space:]]*:[[:space:]]*"/, "", line)
+      sub(/",?[[:space:]]*$/, "", line)
+      print line
+      exit
+    }
+  ' "$1"
+}
+
+# Does the report carry item 6, 待主人做的验收? An older five-item report does
+# not, and counts as 无.
+report_has_acceptance() { # report_file
+  grep -q '^6\. .*待主人做的验收' "$1" 2>/dev/null
+}
+
+# Prints the text of report item 6: the label ("6. **待主人做的验收**：") taken
+# off its line, and every following line up to the next top-level numbered item
+# or heading. Prints nothing when the report has no item 6 or the item is empty.
+report_acceptance() { # report_file
+  awk '
+    found { if ($0 ~ /^[0-9]+\. / || $0 ~ /^#/) exit; print; next }
+    $0 ~ /^6\. / && index($0, "待主人做的验收") {
+      found = 1
+      line = substr($0, index($0, "待主人做的验收") + length("待主人做的验收"))
+      sub(/^\*\*/, "", line)
+      sub(/^[:：]/, "", line)
+      sub(/^[ \t]+/, "", line)
+      if (line != "") print line
+      next
+    }
+  ' "$1"
+}
+
+REPORT_FILE=
+if [ -n "$SIDECAR" ]; then
+  [ -f "$SIDECAR" ] && [ -r "$SIDECAR" ] || usage_error "--sidecar cannot be read: $SIDECAR"
+  REPORT_FILE=$(sidecar_report_path "$SIDECAR")
+  [ -n "$REPORT_FILE" ] || usage_error "--sidecar has no worker_done.report_path: $SIDECAR"
+  [ -f "$REPORT_FILE" ] && [ -r "$REPORT_FILE" ] ||
+    usage_error "--report named by the sidecar cannot be read: $REPORT_FILE"
+elif [ -n "$REPORT" ]; then
+  [ -f "$REPORT" ] && [ -r "$REPORT" ] || usage_error "--report cannot be read: $REPORT"
+  REPORT_FILE=$REPORT
+fi
 
 # --- shared counters -----------------------------------------------------------
 # Helpers of the gate that runs after every other check and before the merge.
@@ -514,7 +618,9 @@ printf 'merge-ticket: tests passed\n'
 # Only on this path: on every other exit nothing touches an issue (the header
 # says why). gh runs in the integration worktree, so it resolves the repository
 # from the same remote the session does. What is left for the session never
-# changes the exit code: the merge and the test run did pass.
+# changes the exit code: the merge and the test run did pass. A report whose
+# item 6 (待主人做的验收) is not 无 skips every close below: the merger says so
+# on stderr and stdout and exits 0 without calling gh.
 
 # Closes issue <n> with the comment of the header and reports it on stdout. A
 # close that fails is tried once more, 5 seconds later: gh fails for a moment
@@ -542,6 +648,44 @@ close_ticket() { # n
     printf 'merge-ticket: closed #%s (on the second try)\n' "$n"
   fi
 }
+
+# A report whose item 6 (待主人做的验收) is anything but 无 means the owner
+# still has to accept the work by hand: the session opens a ready-for-human
+# follow-up Ticket and closes the original after. Nothing below runs then.
+hitl=0
+hitl_note=
+if [ -n "$REPORT_FILE" ] && report_has_acceptance "$REPORT_FILE"; then
+  compact=$(report_acceptance "$REPORT_FILE" | tr -d '[:space:]')
+  if [ -z "$compact" ]; then
+    hitl=1
+    hitl_note="（worker 未填第 6 项，见报告 ${REPORT_FILE}）"
+  else
+    core=$compact
+    # Strip trailing sentence marks and a surrounding 「」 pair: only 无 in
+    # those shapes counts as none; any other text, a blank item included, is
+    # acceptance the owner must do.
+    while :; do
+      case $core in
+        *。) core=${core%。} ;;
+        *.) core=${core%.} ;;
+        *！) core=${core%！} ;;
+        *？) core=${core%？} ;;
+        *；) core=${core%；} ;;
+        *) break ;;
+      esac
+    done
+    case $core in
+      「*」) core=${core#「}; core=${core%」} ;;
+    esac
+    [ "$core" = "无" ] || hitl=1
+  fi
+fi
+if [ "$hitl" -eq 1 ]; then
+  note="开 ready-for-human 跟进票后由会话关原票${hitl_note}"
+  warn "$note"
+  printf 'merge-ticket: %s\n' "$note"
+  exit 0
+fi
 
 [ -z "$CLOSE_TICKETS" ] || printf '%s\n' "$CLOSE_TICKETS" |
   awk 'NF && !seen[$0]++' |
