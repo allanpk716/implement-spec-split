@@ -761,9 +761,10 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
   # budget; every other failure is the failure it was. The clock starts here,
   # just before the first attempt: the pause between attempts counts against
   # it, and each attempt is handed only what is left of it.
+  local refusal_category=agent_unconfigured
   local retry_pause_ms=${ISS_DISPATCH_RETRY_PAUSE_MS:-1000}
   local start_budget_ms=$start_timeout_ms start_ms attempt=0 remaining_ms= pause_ms=
-  local worker_start_ok=0 refused_note=
+  local worker_start_ok=0 refused_err=0 refused_note=
   start_ms=$(now_ms)
   while :; do
     remaining_ms=$((start_budget_ms - ($(now_ms) - start_ms)))
@@ -774,7 +775,12 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
       worker_start_ok=1
       break
     fi
-    grep -Fq 'agent_unconfigured' "$dispatch_dir/worker-start.err" ||
+    if grep -Fq "$refusal_category" "$dispatch_dir/worker-start.err"; then
+      refused_err=1
+    else
+      refused_err=0
+    fi
+    [ "$refused_err" -eq 1 ] ||
       die 6 "orca orchestration worker-start failed for terminal $terminal (close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
     [ "$attempt" -lt 3 ] || break
     remaining_ms=$((start_budget_ms - ($(now_ms) - start_ms)))
@@ -786,10 +792,10 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
     fi
   done
   if [ "$worker_start_ok" -ne 1 ]; then
-    refused_note="dispatch-refused: agent_unconfigured x$attempt"
+    refused_note="dispatch-refused: $refusal_category x$attempt"
     json_set "$sidecar" "dispatch_refused=$refused_note" || die 6 "could not write the sidecar $sidecar"
     warn "$refused_note"
-    die 6 "orca orchestration worker-start kept refusing with agent_unconfigured for terminal $terminal ($attempt attempt(s); close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
+    die 6 "orca orchestration worker-start kept refusing with $refusal_category for terminal $terminal ($attempt attempt(s); close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
   fi
   printf '%s\n' "$worker_start_json" > "$dispatch_dir/worker-start.json"
   dispatch_id=$(json_get "$dispatch_dir/worker-start.json" result.dispatchId) ||
