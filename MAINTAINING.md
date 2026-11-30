@@ -17,7 +17,7 @@
 4. **编排的主代理跑在会话模型上。** 只有子代理的模型由本技能决定。主代理要判断 review 意见属于设计层面还是机械修复，所以会话不建议用太弱的模型。
 5. **draft PR 流程。** 如果 tracker 靠 PR 关单，第一次合并后开 draft PR，最后标成可以 review。原版有这一步，最早的 split 版漏了，后来补回。
 6. **找 spec（第 0 步）。** 原版没有这一步，是本技能加的。现在用 `scripts/pipeline-status.sh` 按 to-spec 模板标题 `## Problem Statement` 和 wayfinder 地图结构识别 Spec / Ticket，再保留旧的“开着父 issue + 未完成子票”形状；不要改回依赖标题里的“规格：”字样。原因是单票规格的正文只引用地图实现票（例如“实现票：#58”），实现票自己没有子票，旧的父 issue 查询会把它漏掉。
-7. **push 和关单前先问用户。** 本技能加了这条，原版没有。例外是第 21 条（2026-11-24 由第 28 条修订）的无人值守落地：launch-wave 启动的会话默认带 `--auto-land`，不再问；显式 `--no-auto-land` 的批除外。**2026-11-28 例外注（票 #78，owner 自动拍板授权）：合入即关票对所有 Run 生效**——`merge-ticket.sh --close-ticket <n>` 在合并与测试都通过（退出 0）后直接关执行票，带不带 `--auto-land` 都不问（第 55 条）；关的是一张已合并的票，reopen 即可撤销。push、关规格和其余关票仍按本条先问。
+7. **push 和关单前先问用户。** 本技能加了这条，原版没有。例外是第 21 条（2026-11-24 由第 28 条修订）的无人值守落地：launch-wave 启动的会话默认带 `--auto-land`，不再问；显式 `--no-auto-land` 的批除外。**2026-11-28 例外注（票 #78，owner 自动拍板授权）：合入即关票对所有 Run 生效**——`merge-ticket.sh --close-ticket <n>` 在合并与测试都通过（退出 0）后直接关执行票，带不带 `--auto-land` 都不问（第 55 条）；关的是一张已合并的票，reopen 即可撤销。push、关规格和其余关票仍按本条先问。（2026-11-30 注，票 #151：报告第 6 项「待主人做的验收」非「无」时，merger 退出 0 但不调任何 `gh issue close`，由会话开 ready-for-human 跟进票后关原票。）
 8. **GLM 只能放到会话外面跑（External worker）。**
    - Agent 工具的 `model` 参数只能选 `sonnet`、`opus`、`haiku`、`fable`。
    - 服务地址和 token 是整个进程共用的，所以没法让会话里的某一个子代理单独走 GLM。
@@ -263,7 +263,7 @@
     - **测试**：`bash scripts/test-merge-ticket.sh`（105 → 224 → 271 → 290 → 311；新用例全在新分支组 spec-102 上，既有 105 条一字不改；2026-11-28 审查修复 r2 注：+19 = 9.1 模式下退出 6 首行文案 3 条、第 9.1 步「集成分支侧 re-bump → 重跑 → 0」成对用例 10 条、被引用提交标题含 tab 的一组 6 条；审查修复 r3 注：+21 = 9.1 成对用例的 re-bump 改到两个不同号后「合并结果 docs/adr/ 下无同号条目」1 条、`--diff-filter=A` 守护用例（两侧修改同一既有条目 → 门不列、合并退出 3）7 条、不合回形态的 VERSION 成对用例 13 条；`%P` 父检查的 4 份内联拷贝抽成 `expect_parents`，计数不变）；`bash scripts/test-skill-docs.sh`（144 → 164 → 166 → 171 → 182，票 #74：钉住第 5 / 9.1 步的接线句——退出 6 的派发形态、Brief 覆盖前言、只读对侧、2 轮上限与停车、释放顺序、Watchdog、9.1 经 merger 的命令与退出 5 读法、无人值守与 Flash mode 的 re-bump、「只审一次」、hooks README 的计数器门——既有 144 条一字不改；审查修复 r2 注：+5 = 9.1「门失败后的重派算一轮」1 条、re-bump Brief 文件名 `briefs/fix-<m>.md` 一正一反、重跑的 `4` / `1` 读法一正一反；审查修复 r3 注：+11 = 9.1 重跑的 `3` / `4` 去向、`4` 修绿后同审、重跑 `5` 读作 re-bump 角色自己合了 main、不经测试与审查不去第 2 步 共 4 条，审查触发句指回 9.1（Unattended landing / Flash mode 各 1 条、排除旧的两情形句 1 条），`--attempt` 取下一个空闲号 3 条与排除裸 `--attempt 2` 1 条）。
 55. **2026-11-28：合入即关票，落地前先过校验（票 #78；审查 r2 的取舍 1 / 2 / 3 / 5 按推荐自动采纳，可推翻）。** 起因：规格 #26 的四张执行票合入后没人关，被它们挡住的五张票一直不进前沿，规格看起来已经做完，差一点以 4/9 落地。根因是「关票」只写在流程文字里，合并与关票之间隔着一步会话动作。决定：
     - **关票落在脚本里**：`scripts/merge-ticket.sh --close-ticket <n>`（可重复、去重、前导零归一），只在退出 0（合并成功且测试命令通过）之后逐张 `gh issue close <n> --comment … --reason completed`，评论写明是 merger、票分支、集成分支和合并提交；其余退出码一张票都不碰，没做完的活仍开着可见。SKILL.md 第 5 步必传（"Never skip the flag"）；`3`（merge 角色解冲突之后）、`4`（fix 角色修绿之后）、`5`（发现已落地）三条路做完了票却没有人关，由会话手工关（tracker 文档的 Close）。
-    - **不问用户**（审查取舍 5 选 A）：合入即关票对所有 Run 生效，带不带 `--auto-land` 都不问，是第 7 条的例外；关的是一张已合并的票，reopen 即可撤销。`docs/ai-agents.md` 的 Agent operating rules 与 GLOSSARY「Unattended landing」词条同批补注。
+    - **不问用户**（审查取舍 5 选 A）：合入即关票对所有 Run 生效，带不带 `--auto-land` 都不问，是第 7 条的例外；关的是一张已合并的票，reopen 即可撤销。`docs/ai-agents.md` 的 Agent operating rules 与 GLOSSARY「Unattended landing」词条同批补注。（2026-11-30 注，票 #151：报告第 6 项「待主人做的验收」非「无」时，merger 退出 0 但不调任何 `gh issue close`，由会话开 ready-for-human 跟进票后关原票。）
     - **关票失败不改退出码**（审查取舍 2 选 A，加可选项的重试）：合并是不可逆的那一步且已成功，非零会被读成「合并出问题」，还得为「已合并未关票」另开一条分支和恢复路径；保持退出 0、stderr 点名没关成的票、会话手工关、第 9 步校验兜底。失败后隔 5 秒重试一次（瞬态失败不冒头），第二次仍失败才点名。
     - **落地前校验**：新增 `scripts/landing-check.sh --repo <o/n> --spec <n>`，第 9 步在拿落地锁和确认之前先跑。票集与前沿同源（`pipeline-status.sh --graph`：规格的 sub-issues，否则 `实现票：` 行指向的实现票及其 sub-issues），对开着的执行票查 `dependencies/blocked_by`。退出 0 才许落地；`1` 是 fail closed（图或 gh 查询失败、图里没有这张规格，stdout 为空，按第 1 步的失败规则重试一次、再败停 `transient`）；`2` 是不许落地（`# open` 非空），期间不合并、不推、不关。脚本不判断「合入没合入」：会话用 `git log --first-parent --merges --format=%s spec-<n>` 里出现的 `spec-<n>-t<m>` 区分已合入漏关的（手工关）和没合入的（回第 1 步）。（2026-11-28 注，票 #86、第 62 条：退出 `1` 只剩「查询失败」——「图里没有这张规格」单列为退出 `3`，第 9 步对它直接停 `error`、不重试；不挡落地的开票另加第五类 `# decision`。）
     - **waiting 口径（审查取舍 3 选 A）**：四类开票不挡落地，分节列出进报告——`# waiting`：开着的阻塞在规格票集之外（别的规格的票、独立 issue），或沿规格内的 `blocked_by` 边被人工票 / 搁置票挡住（传播到不动点，链上后一张也等）；`# human`；`# shelved`；`# source`（第 56 条的散源票）。`# open` 只收「规格还欠的」和「合了没关的」。不按规格字面「所有 `ready-for-agent` 票全关才落地」：带一张人工票的规格否则永远落不了，与第 36 条（部分落地）和 frontier.sh 对 human / shelved 的处理都不一致；可见性靠报告。（2026-11-28 注，票 #86、第 62 条：第五类——不带 `ready-for-agent` 的开票，或带 `needs-info` / `needs-triage` / `wontfix` 之一的（后半句是审查 r2 补的），单列 `# decision`；被它挡住的链同样跟着等，报告行写 `等人工 #<t>`。）
@@ -686,6 +686,10 @@
 - 它用 `codex-worker.sh` 在后台运行 worker，22s 就 `ok` 了。
 - 主代理看了 diff、跑了测试（68 项全过），然后自己 commit 并 push。
 - 问它"进行到哪了"时任务已经做完，所以它直接汇报了结果，没有调 `progress.sh`。运行中用 `progress.sh` 查进度，在 V3、V4 里验证过。
+
+## 已知限制
+
+- **跟进票开不出来时，landing-check `2` 的「merged 的手工关掉」与原票留开相抵**（2026-11-30 注，票 #151）：跟进票开不出来（`gh` 持续失败）而原票留开时，SKILL.md 第 5 步「跟进票开不出来时不关原票」与 landing-check `2` 的「merged 的手工关掉」指示相抵——照 `2` 手工关掉原票，主人的 HITL 验收就丢了；不关则落地校验过不去。路径窄（合并成功后 `gh` 恰好持续失败）。是否修订 landing-check `2` 由规格作者另行决定（规格 #151 的落地报告会列出）。本条只记录，不在 #151 改 landing-check。
 
 ## 尚未验证的事项
 

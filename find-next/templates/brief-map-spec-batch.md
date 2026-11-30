@@ -53,6 +53,7 @@ find-next --batch 起草 Brief 模板：一张已收口的地图 → 一份地�
   - 真实环境验证（含规格 Testing Decisions 的「真实冒烟」）→ agent 驱动冒烟运维票：正文写明 Orca 操作序列（`orca` CLI 开终端、发输入、等待、读输出）、预期证据、护栏（本机版样例见下）。
   - 远程服务器或真机 → 先看实现者能不能经 ssh-manager MCP 做：能做的写成运维票——正文写明经 ssh-manager 执行、带一节 `## 护栏`（ssh 版样例见下）。
   - 需要放宽权限 → 不写「本票由 Opus 执行」，在该票的 `unresolved` 或护栏说明里写成放宽项（只记录）：实现者不执行，写进结果报告的「未执行的放宽项」，该条验收按「已记录」算过。
+  - 验收含主人动作（要本人身份 / 凭据 / 物理动作才能验收）的执行票：要么整票按上一句写「本票由 Opus 执行」并标 `ready-for-human`，要么把人工验收拆成一张 `ready-for-human` 子票（`blocked_by` 该执行票），执行票本身保持默认 `ready-for-agent`——不得让一张默认 `ready-for-agent` 的执行票带着需要主人做的验收被派出去。
 - 用中文，遵守目标仓库的写作规范。
 
 运维票的 `## 护栏` 一节最小样例两份（按票的实际情况改写）。经 ssh-manager 执行的：
@@ -103,7 +104,7 @@ find-next --batch 起草 Brief 模板：一张已收口的地图 → 一份地�
 }
 ```
 
-`map_number` 固定为 @@MAP@@。`labels` 省略即可（默认 `ready-for-agent`）；需要本人身份 / 凭据 / 物理动作的票（正文写了「本票由 Opus 执行」的）在该票写 `"labels": ["ready-for-human"]`，否则会按 `ready-for-agent` 派出去。`blocked_by` 的引用只能是本组的 `T<n>`、别组的 `S<n>`（不能是本组 @@KEY@@）、或已有的 `#票号`。没有 `unresolved` 或 `handoffs` 时写空数组。
+`map_number` 固定为 @@MAP@@。`labels` 省略即可（默认 `ready-for-agent`）；需要本人身份 / 凭据 / 物理动作的票（正文写了「本票由 Opus 执行」的）在该票写 `"labels": ["ready-for-human"]`，否则会按 `ready-for-agent` 派出去。验收含主人动作的执行票同样要么整票标 `ready-for-human`，要么拆出一张 `ready-for-human` 的人工验收子票，执行票本身保持默认 `ready-for-agent`。`blocked_by` 的引用只能是本组的 `T<n>`、别组的 `S<n>`（不能是本组 @@KEY@@）、或已有的 `#票号`。没有 `unresolved` 或 `handoffs` 时写空数组。
 
 ## 最终回复
 

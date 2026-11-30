@@ -203,6 +203,9 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SKILL=$ROOT/SKILL.md
 BRIEF_FIND_NEXT=$ROOT/find-next/templates/brief-implement.md
+# The tracker conventions: the Close bullet excepts a Ticket the owner must
+# accept by hand from closing as it merges (票 #157).
+TRACKER_DOC=$ROOT/docs/agents/issue-tracker.md
 # The root template of the Opus / codex division, a different file from BRIEF_FIND_NEXT.
 BRIEF_ROOT_TEMPLATE=$ROOT/templates/brief-implement.md
 HOOKS=$ROOT/hooks/README.md
@@ -431,20 +434,46 @@ without 're-dispatch it once with `--attempt 2`' \
 # Step 5 always passes --close-ticket, and the merger closes a Ticket on its
 # exit 0 only: a merged Ticket left open keeps the Tickets it blocks out of the
 # frontier (票 #26 merged four Tickets without closing them). Closing a merged
-# Ticket is the one closing allowed for every Run, --auto-land or not.
+# Ticket is the one closing allowed for every Run, --auto-land or not. Exit 0
+# does not always close it (票 #158): a report whose item 6 (待主人做的验收) is
+# not 无 makes the merger skip every close and say so, and the session opens a
+# ready-for-human follow-up Ticket before closing the original.
 has '     --close-ticket <m>' 'SKILL.md step 5 passes --close-ticket to the merger' "$SKILL"
+has '     --sidecar <its sidecar>' 'SKILL.md step 5 passes the dispatch sidecar to the merger' "$SKILL"
 has '`--close-ticket <m>` names the Ticket being merged, and this step always passes it: on its exit `0`, and only there, the merger closes the Ticket' \
   'SKILL.md step 5 always passes --close-ticket and closes the Ticket on exit 0 only' "$SKILL"
 has 'Never skip the flag: the frontier reads `blocked_by` and nothing else' \
   'SKILL.md step 5 says never to skip --close-ticket' "$SKILL"
-has 'It does so in every Run, with or without `--auto-land`, without asking: this is the one closing of an issue allowed for all Runs (2026-11-28, 票 #78)' \
+has 'But exit `0` does not always close it: when the report'"'"'s item 6 (待主人做的验收) is not 无, the merger skips the close on purpose' \
+  'SKILL.md step 5 says exit 0 does not always close the Ticket' "$SKILL"
+has 'When it does close, it does so in every Run, with or without `--auto-land`, without asking: this is the one closing of an issue allowed for all Runs (2026-11-28, 票 #78)' \
   'SKILL.md step 5 states the exception: a merged Ticket is closed without asking in every Run' "$SKILL"
 has 'A close that fails is tried once more by the merger' \
   'SKILL.md step 5 says the merger retries a failed close once' "$SKILL"
-has 'and names on stderr one it could not close — close that by hand, the merge stands' \
-  'SKILL.md step 5 exit 0 line keeps the hand action for a Ticket not closed' "$SKILL"
-has '**The merger closes a Ticket only on its own exit `0`.**' \
-  'SKILL.md step 5 says the merger is the only one that closes on a merge' "$SKILL"
+has 'Read the merger'"'"'s stderr and stdout before releasing the implementer' \
+  'SKILL.md step 5 reads the merger prompt before releasing the implementer' "$SKILL"
+has '(i) stderr says `could not close` (gh failed twice): close that Ticket by hand, the tracker doc'"'"'s **Close** — the merge stands' \
+  'SKILL.md step 5 exit 0 line keeps the hand action for a Ticket the merger could not close' "$SKILL"
+has '「开 ready-for-human 跟进票后由会话关原票」' \
+  'SKILL.md step 5 quotes the merger prompt for the HITL skip verbatim' "$SKILL"
+has 'first open a `ready-for-human` follow-up Ticket under this Spec' \
+  'SKILL.md step 5 opens a ready-for-human follow-up Ticket on the HITL skip' "$SKILL"
+has 'its title and body in oa-helper#102'"'"'s shape (背景 / 要主人做的 / 验收标准 / Blocked by)' \
+  'SKILL.md step 5 gives the follow-up Ticket the oa-helper#102 shape' "$SKILL"
+has 'the body copying item 6'"'"'s owner-acceptance items' \
+  'SKILL.md step 5 copies report item 6 into the follow-up body' "$SKILL"
+has '`blocked_by` the original Ticket' \
+  'SKILL.md step 5 registers the follow-up blocked_by the original Ticket' "$SKILL"
+has 'the `ready-for-human` label created first when the repository lacks it' \
+  'SKILL.md step 5 creates the ready-for-human label when missing' "$SKILL"
+has 'post a cross-reference comment on the original naming the follow-up'"'"'s number and `gh issue close <m>`' \
+  'SKILL.md step 5 cross-references then closes the original Ticket' "$SKILL"
+has 'A follow-up Ticket that cannot be opened leaves the original open' \
+  'SKILL.md step 5 keeps the original open when the follow-up cannot be opened' "$SKILL"
+has 'the Spec ends as a Partial landing' \
+  'SKILL.md step 5 ends the Spec as a Partial landing on the HITL skip' "$SKILL"
+has '**The merger closes a Ticket only on its own exit `0`, and exit `0` does not always close it.**' \
+  'SKILL.md step 5 says exit 0 does not always close the Ticket' "$SKILL"
 has "Step 9's landing check refuses to land while such a Ticket is open." \
   'SKILL.md step 5 points the Tickets left open to the landing check' "$SKILL"
 
@@ -655,6 +684,10 @@ without 'behind a human ticket.' \
   'GLOSSARY no longer ends the forms of a partial landing at the human Ticket' "$GLOSSARY"
 has 'closing an execution Ticket as it merges (2026-11-28, 票 #78; allowed by the owner)' \
   'ai-agents guide states the exception for closing a merged Ticket' "$ROOT/docs/ai-agents.md"
+has 'the merger exits 0 and closes nothing, and the session opens a `ready-for-human` follow-up Ticket and closes the original after' \
+  'ai-agents guide excepts a Ticket the owner must accept by hand from closing as it merges' "$ROOT/docs/ai-agents.md"
+has 'the merger exits 0 and closes nothing, and the session opens a `ready-for-human` follow-up Ticket and closes the original after' \
+  'issue-tracker Close convention excepts a Ticket the owner must accept by hand' "$TRACKER_DOC"
 
 # --- SKILL.md: the three reports carry the route table and the check lines (票 #47)
 
@@ -1060,6 +1093,15 @@ for template in brief-spec-batch brief-map-spec-batch brief-tickets-batch; do
     "$template: ready-for-human is not justified by what an external worker cannot do" "$file"
   has '需要本人身份 / 凭据 / 物理动作的票（正文写了「本票由 Opus 执行」的）在该票写 `"labels": ["ready-for-human"]`' \
     "$template: ready-for-human is for identity, credentials or a physical action" "$file"
+  # 规格 #151 Implementation Decisions「拆票规则」: an execution ticket whose
+  # acceptance needs the owner's own action is caught when the ticket is split
+  # — either the whole ticket is marked ready-for-human, or its human
+  # acceptance becomes a ready-for-human sub-ticket and the execution ticket
+  # stays ready-for-agent. #68's narrowing above is unchanged.
+  has '验收含主人动作（要本人身份 / 凭据 / 物理动作才能验收）的执行票' \
+    "$template: an acceptance that needs the owner is caught when the ticket is split" "$file"
+  has '验收含主人动作的执行票同样要么整票标 `ready-for-human`，要么拆出一张 `ready-for-human` 的人工验收子票' \
+    "$template: the labels note carries the acceptance split rule" "$file"
   without '带一节 `## 护栏`（样例见下）' \
     "$template: a guardrail sample pointer no longer points at the ssh sample alone" "$file"
   has '带一节 `## 护栏`（本机版样例见下）' "$template: the local ops ticket points at the local guardrail sample" "$file"
@@ -1438,6 +1480,9 @@ has '删掉上面 ssh-manager 那一行' 'Brief template tells a local ops ticke
 has '某一步只有放宽安全边界（护栏、hook、权限这类）才能做时不执行：把该项记进报告的「未执行的放宽项」，该条验收按「已记录」算过' \
   'Brief template records a loosening instead of taking the step' "$BRIEF_FIND_NEXT"
 has '5. **未执行的放宽项**：' 'Brief template report has the fifth item' "$BRIEF_FIND_NEXT"
+has '6. **待主人做的验收**：' 'Brief template report has the sixth item' "$BRIEF_FIND_NEXT"
+has '默认写「无」；验收要主人本人身份 / 凭据 / 物理动作时逐条列出（动作、入口、需要回传的结果）。' \
+  'Brief template report item 6 says how to write the owner acceptance' "$BRIEF_FIND_NEXT"
 
 # --- the three root Brief templates carry the 环境约束 section verbatim (票 #60, 规格 #58)
 
@@ -1623,6 +1668,15 @@ without '各派一个实现者 worker 执行它的整节步骤' 'find-next step 
 has '每张 task 票各派一个 worker 执行它的整节步骤' 'find-next step 3 dispatches one worker per task ticket' "$FIND_NEXT"
 without '运维步骤由主会话派实现者执行' 'brief-task does not call the codex-worker.sh worker an implementer' "$TASK_TEMPLATE"
 has '运维步骤由主会话派 worker 执行：`codex-worker.sh` 不带 `--read-only`' 'brief-task names codex-worker.sh as the worker of the ops steps' "$TASK_TEMPLATE"
+# 规格 #151 Implementation Decisions「拆票规则」: a task ticket whose
+# acceptance needs the owner (phone/real device, a physical action) is marked
+# ready-for-human as a whole or has its human acceptance split into a
+# ready-for-human sub-ticket, not handed to an implementer to cover in the
+# report. The no-scope-change rule keeps an exception for that sub-ticket.
+has '验收含主人动作（要用户本人身份 / 凭据 / 物理动作才能验收）的票：要么整张标 `ready-for-human`，要么拆出一张 `ready-for-human` 的人工验收子票，不派给实现者后再靠报告兜底' \
+  'brief-task marks a ticket whose acceptance needs the owner ready-for-human or splits it' "$TASK_TEMPLATE"
+has '（上一条拆出的人工验收子票除外）' \
+  'brief-task keeps the human sub-ticket exception to the no-scope-change rule' "$TASK_TEMPLATE"
 
 # --- the Unattended landing entry limits the install only, not the loose tickets (规格 #58 复审 Standards 判断项 5) ---
 
