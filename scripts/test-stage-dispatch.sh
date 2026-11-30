@@ -1080,6 +1080,19 @@ else
   record PASS 'a refused sidecar carries no dispatch id'
 fi
 
+# A budget too small even for the first attempt (the clock alone can spend 1ms)
+# did not refuse anything: exit 6 says so, and nothing is recorded as refused.
+fresh_case
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
+  --start-timeout-ms 1
+expect_exit 6 'a start budget spent before the first attempt exits 6'
+expect_file_has 'spent before the first worker-start attempt' 'the budget-exhausted start says what happened' "$RUN_STDERR"
+expect_file_without 'dispatch-refused' 'a start that made no attempt reports no refusal' "$RUN_STDERR"
+expect_file_without 'dispatch_refused' 'a start that made no attempt records no refusal' \
+  "$RUN_DIR/dispatch-implement-41.json"
+expect_count 'ARG worker-start' 0 'a start budget spent before the first attempt calls no worker-start' "$ORCA_LOG"
+
 # --- --repo names the repository Orca files the worktree under -----------------------
 
 fresh_case

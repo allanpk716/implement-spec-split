@@ -195,10 +195,12 @@
 # terminal a second later. That one category is retried, in the same terminal
 # and on the same Task, within the start budget: up to three attempts, about a
 # second apart, each handed only what is left of --start-timeout-ms. A run of
-# refusals, or a budget spent before the next attempt, ends the dispatch with
-# exit 6 like any other failure, and its sidecar's dispatch_refused and one
-# stderr line name the category and how many attempts it took
-# (dispatch-refused: agent_unconfigured x3). Every other failure is not
+# refusals, or a budget spent before another attempt, ends the dispatch with
+# exit 6 like any other failure; when at least one attempt was made, its
+# sidecar's dispatch_refused and one stderr line name the category and how many
+# attempts it took (dispatch-refused: agent_unconfigured x3). A budget spent
+# before the first attempt exits 6 too, but nothing was refused, so nothing is
+# recorded. Every other failure is not
 # retried: it stops the dispatch where it is, as before.
 #
 # What a refused dispatch leaves behind depends on how far it got. The checks
@@ -792,6 +794,9 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
     fi
   done
   if [ "$worker_start_ok" -ne 1 ]; then
+    if [ "$attempt" -eq 0 ]; then
+      die 6 "the start budget (--start-timeout-ms $start_budget_ms) was spent before the first worker-start attempt for terminal $terminal; nothing was refused and no worker was started (sidecar: $sidecar)"
+    fi
     refused_note="dispatch-refused: $refusal_category x$attempt"
     json_set "$sidecar" "dispatch_refused=$refused_note" || die 6 "could not write the sidecar $sidecar"
     warn "$refused_note"
