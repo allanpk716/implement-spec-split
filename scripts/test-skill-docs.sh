@@ -184,6 +184,15 @@
 # the no-bypass sentence, both rollback commands and the -fix / branch-only
 # scope, pinned whole so an edit cannot drop them silently. The 本机现状 note of
 # MAINTAINING 第 68 条 is left unpinned there by 拍板 i.
+# 票 #147（规格 #146）pins the retirement of step 0's own preflight: SKILL.md's
+# step 0 names step 2's first exploration dispatch (the research route) as the
+# first real route test and no longer runs "the executor's preflight", and
+# find-next no longer lists an L1 preflight failure as a report trigger — L1 is
+# now a manual diagnostic a person runs, and a Run never runs one.
+# 票 #148（规格 #146）pins the quota probe: recovery re-dispatches the failed
+# dispatch in the background instead of running L1. Only the new wording is
+# pinned; the old one is not pinned by itself because 票 #147's needle is a
+# substring of it (the tail of this script's #148 block says why).
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
