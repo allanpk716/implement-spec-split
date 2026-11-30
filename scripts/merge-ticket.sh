@@ -640,11 +640,29 @@ close_ticket() { # n
   fi
 }
 
+# Strips the trailing sentence marks (。 . ！ ？ ；) from $1 and prints the rest.
+# The item-6 check runs it both before and after taking off a 「」 or “” quote
+# pair, so a mark inside the quotes (「无。」, “无。”) counts as 无 too.
+strip_trailing_marks() { # text
+  local text=$1
+  while :; do
+    case $text in
+      *。) text=${text%。} ;;
+      *.) text=${text%.} ;;
+      *！) text=${text%！} ;;
+      *？) text=${text%？} ;;
+      *；) text=${text%；} ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$text"
+}
+
 # A report whose item 6 (待主人做的验收) is anything but 无 means the owner
 # still has to accept the work by hand: the session opens a ready-for-human
 # follow-up Ticket and closes the original after. Nothing below runs then; the
-# note says so only when --close-ticket named an issue, since with none named
-# there is no close to skip.
+# note goes to stderr and stdout whether or not --close-ticket named an issue
+# (item 6 is the owner's either way, and the session still needs the follow-up).
 hitl=0
 hitl_note=
 if [ -n "$REPORT_FILE" ]; then
@@ -656,34 +674,23 @@ if [ -n "$REPORT_FILE" ]; then
       hitl=1
       hitl_note="（worker 未填第 6 项，见报告 ${REPORT_FILE}）"
     else
-      core=$compact
-      # Strip trailing sentence marks and a surrounding quote pair (「」 or
-      # “”): only 无 in those shapes counts as none; any other text, a blank
-      # item included, is acceptance the owner must do.
-      while :; do
-        case $core in
-          *。) core=${core%。} ;;
-          *.) core=${core%.} ;;
-          *！) core=${core%！} ;;
-          *？) core=${core%？} ;;
-          *；) core=${core%；} ;;
-          *) break ;;
-        esac
-      done
+      core=$(strip_trailing_marks "$compact")
+      # Strip a surrounding quote pair (「」 or “”) after the trailing marks,
+      # then the marks again: only 无 in those shapes counts as none; any other
+      # text, a blank item included, is acceptance the owner must do.
       case $core in
         「*」) core=${core#「}; core=${core%」} ;;
         “*”) core=${core#“}; core=${core%”} ;;
       esac
+      core=$(strip_trailing_marks "$core")
       [ "$core" = "无" ] || hitl=1
     fi
   fi
 fi
 if [ "$hitl" -eq 1 ]; then
-  if [ -n "$CLOSE_TICKETS" ]; then
-    note="开 ready-for-human 跟进票后由会话关原票${hitl_note}"
-    warn "$note"
-    printf 'merge-ticket: %s\n' "$note"
-  fi
+  note="开 ready-for-human 跟进票后由会话关原票${hitl_note}"
+  warn "$note"
+  printf 'merge-ticket: %s\n' "$note"
   exit 0
 fi
 

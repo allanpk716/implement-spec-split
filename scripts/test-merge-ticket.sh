@@ -1558,6 +1558,38 @@ expect_merged "$HITL_TIP" "a report with item 6 “无” lands the ticket"
 expect_gh_calls 1 "a report with item 6 “无” makes one gh call"
 expect_has 'merge-ticket: closed #61' "a report with item 6 “无” reports the close" "$WORK/hitl-curl-quoted.out"
 
+# Item 6 = 「无。」 (the 句号 inside the quotes): the quote pair goes before the
+# trailing mark is stripped, so nothing used to strip that mark and 「无。」 was
+# read as acceptance; it closes as usual now (票 #151 审查修复 r2).
+new_hitl_ticket 63
+cat > "$WORK/report-63.md" <<'EOF'
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：「无。」
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-quoted-period.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t63 --test 'fake-test' --close-ticket 63 --report "$WORK/report-63.md"
+expect_exit 0 "a report with item 6 「无。」 closes the Ticket"
+expect_merged "$HITL_TIP" "a report with item 6 「无。」 lands the ticket"
+expect_gh_calls 1 "a report with item 6 「无。」 makes one gh call"
+expect_has 'merge-ticket: closed #63' "a report with item 6 「无。」 reports the close" "$WORK/hitl-quoted-period.out"
+
+# Item 6 = “无。” (the same, with the other 中文引号 pair): closes as usual too.
+new_hitl_ticket 64
+cat > "$WORK/report-64.md" <<'EOF'
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：“无。”
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-curl-quoted-period.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t64 --test 'fake-test' --close-ticket 64 --report "$WORK/report-64.md"
+expect_exit 0 "a report with item 6 “无。” closes the Ticket"
+expect_merged "$HITL_TIP" "a report with item 6 “无。” lands the ticket"
+expect_gh_calls 1 "a report with item 6 “无。” makes one gh call"
+expect_has 'merge-ticket: closed #64' "a report with item 6 “无。” reports the close" "$WORK/hitl-curl-quoted-period.out"
+
 # Item 6 lists owner actions: merge, tests, exit 0, no gh call, one line on each
 # of stderr and stdout, and no "closed #" on stdout.
 new_hitl_ticket 53
@@ -1630,8 +1662,9 @@ expect_exit 0 "a hit with two --close-ticket exits 0"
 expect_merged "$HITL_TIP" "a hit with two --close-ticket lands the ticket"
 expect_gh_none "a hit closes neither of the Tickets it was given"
 
-# With no --close-ticket there is no close to skip: the same report lands the
-# ticket and prints no HITL note at all.
+# With no --close-ticket there is no close to skip, but item 6 is the owner's
+# whichever way the flag went: the same report lands the ticket, calls no gh,
+# and still prints the HITL note on both stderr and stdout (票 #151 审查修复 r2).
 new_hitl_ticket 62
 : > "$GH_LOG"
 run_merge "$WORK/hitl-noclose.out" --worktree "$INTEGRATION" --integration spec-102 \
@@ -1639,10 +1672,10 @@ run_merge "$WORK/hitl-noclose.out" --worktree "$INTEGRATION" --integration spec-
 expect_exit 0 "a hit with no --close-ticket exits 0"
 expect_merged "$HITL_TIP" "a hit with no --close-ticket lands the ticket"
 expect_gh_none "a hit with no --close-ticket calls gh on nothing"
-expect_without '开 ready-for-human 跟进票后由会话关原票' \
-  "a hit with no --close-ticket prints no note on stdout" "$WORK/hitl-noclose.out"
-expect_without '开 ready-for-human 跟进票后由会话关原票' \
-  "a hit with no --close-ticket prints no note on stderr" "$WORK/hitl-noclose.out.err"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "a hit with no --close-ticket prints the note on stdout" "$WORK/hitl-noclose.out"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "a hit with no --close-ticket prints the note on stderr" "$WORK/hitl-noclose.out.err"
 
 # Item 6 present but empty: still no close, and the line names the report.
 new_hitl_ticket 57
