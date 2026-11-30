@@ -1864,5 +1864,13 @@ has '~/.local/state/implement-spec-split/' 'docs/setup.md: the keeper state dire
 has './install.sh --keeper' 'docs/setup.en.md: the keeper is installed by install.sh --keeper' "$ROOT/docs/setup.en.md"
 has '~/.local/state/implement-spec-split/' 'docs/setup.en.md: the keeper state directory is the repository one' "$ROOT/docs/setup.en.md"
 
+# --- quota recovery re-dispatches the failed dispatch, not an L1 preflight (规格 #146 票 #148) ---
+
+# The probe used to reuse the step-0 L1 preflight, which tested a path no Run
+# took; ticket #148 made it retry the dispatch that failed instead. Pinned in
+# both directions so neither wording comes back on its own.
+without "every 30 minutes run the executor's preflight" 'SKILL.md: quota recovery no longer runs a preflight probe' "$SKILL"
+has 're-dispatch the failed dispatch in the background' 'SKILL.md: quota recovery re-dispatches the failed dispatch' "$SKILL"
+
 summary
 exit "$FAILED"
