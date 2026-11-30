@@ -1485,6 +1485,254 @@ expect_exit 6 "a counter collision with --close-ticket exits 6"
 expect_gh_none "a counter collision closes nothing"
 expect_clean "the --close-ticket cases leave a clean worktree"
 
+# --- the report's item 6 decides whether a Ticket is closed (票 #157) -------------
+# The worker report's fixed item 6 (待主人做的验收) is the only trigger: when it is
+# anything but 无, the merger has merged and run the tests, closes no
+# --close-ticket issue at all, says how to go on on both stderr and stdout, and
+# exits 0. Item 5 (未执行的放宽项) never triggers, a five-item report without
+# item 6 counts as 无, and no --report / --sidecar at all keeps every case above
+# exactly as it was. Everything runs off the same repo and fake gh as above.
+
+HITL_BASE=$(git -C "$INTEGRATION" rev-parse HEAD)
+
+# Item 6 = 无: the Ticket is closed as usual.
+new_ticket 51 "$HITL_BASE"
+T51=$T
+printf '%s\n' 'feature fifty-one' > "$T51/feature51.txt"
+commit_in "$T51" 'ticket fifty-one adds a feature'
+TIP51=$(git -C "$T51" rev-parse HEAD)
+cat > "$WORK/report-51.md" <<'EOF'
+1. **改动摘要**：改了 feature51.txt。
+
+2. **验收证据**：无。
+
+3. **未完成或偏离 Brief 之处**：无。
+
+4. **范围外发现 / 设计级疑问**：无。
+
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：无。
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-none.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t51 --test 'fake-test' --close-ticket 51 --report "$WORK/report-51.md"
+expect_exit 0 "a report with item 6 无 closes the Ticket"
+expect_merged "$TIP51" "a report with item 6 无 lands the ticket"
+expect_gh_calls 1 "a report with item 6 无 makes one gh call"
+expect_gh_call 'issue close 51 --comment ' "a report with item 6 无 closes the Ticket with a comment"
+expect_gh_call '--reason completed' "a report with item 6 无 closes as completed"
+expect_has 'merge-ticket: closed #51' "a report with item 6 无 reports the close" "$WORK/hitl-none.out"
+
+# Item 6 = 「无」 (the quoted form, with a sentence mark): closed as usual too.
+new_ticket 52 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T52=$T
+printf '%s\n' 'feature fifty-two' > "$T52/feature52.txt"
+commit_in "$T52" 'ticket fifty-two adds a feature'
+TIP52=$(git -C "$T52" rev-parse HEAD)
+cat > "$WORK/report-52.md" <<'EOF'
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：「无」。
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-quoted.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t52 --test 'fake-test' --close-ticket 52 --report "$WORK/report-52.md"
+expect_exit 0 "a report with item 6 「无」 closes the Ticket"
+expect_merged "$TIP52" "a report with item 6 「无」 lands the ticket"
+expect_gh_calls 1 "a report with item 6 「无」 makes one gh call"
+expect_has 'merge-ticket: closed #52' "a report with item 6 「无」 reports the close" "$WORK/hitl-quoted.out"
+
+# Item 6 lists owner actions: merge, tests, exit 0, no gh call, one line on each
+# of stderr and stdout, and no "closed #" on stdout.
+new_ticket 53 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T53=$T
+printf '%s\n' 'feature fifty-three' > "$T53/feature53.txt"
+commit_in "$T53" 'ticket fifty-three adds a feature'
+TIP53=$(git -C "$T53" rev-parse HEAD)
+cat > "$WORK/report-53.md" <<'EOF'
+1. **改动摘要**：改了 feature53.txt。
+
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：
+   - 动作：在手机上登录并回传截图。
+   - 入口：设置 → 账户。
+   - 需要回传的结果：登录成功的截图。
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-yes.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t53 --test 'fake-test' --close-ticket 53 --report "$WORK/report-53.md"
+expect_exit 0 "a report with item 6 not 无 exits 0"
+expect_merged "$TIP53" "a report with item 6 not 无 lands the ticket"
+expect_test_ran "a report with item 6 not 无 runs the tests"
+expect_gh_none "a report with item 6 not 无 closes nothing"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "a report with item 6 not 无 says how to go on on stderr" "$WORK/hitl-yes.out.err"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "a report with item 6 not 无 says how to go on on stdout too" "$WORK/hitl-yes.out"
+expect_without 'merge-ticket: closed #' "a report with item 6 not 无 reports no close" "$WORK/hitl-yes.out"
+
+# The same, reached through --sidecar: the reader takes worker_done.report_path
+# and not the top-level report_path (which here points at a 无 report, so a
+# reader that took it would close).
+new_ticket 54 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T54=$T
+printf '%s\n' 'feature fifty-four' > "$T54/feature54.txt"
+commit_in "$T54" 'ticket fifty-four adds a feature'
+TIP54=$(git -C "$T54" rev-parse HEAD)
+cat > "$WORK/report-54.md" <<'EOF'
+6. **待主人做的验收**：
+   - 动作：在真机上扫码登录。
+EOF
+cat > "$WORK/decoy-54.md" <<'EOF'
+6. **待主人做的验收**：无。
+EOF
+cat > "$WORK/dispatch-54.json" <<EOF
+{
+  "version": "1",
+  "stage": "implement",
+  "report_path": "$WORK/decoy-54.md",
+  "worker_done": {
+    "outcome": "succeeded",
+    "report_path": "$WORK/report-54.md",
+    "message_id": "msg54",
+    "received_at": "2026-11-30T00:00:00Z"
+  }
+}
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-sidecar.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t54 --test 'fake-test' --close-ticket 54 --sidecar "$WORK/dispatch-54.json"
+expect_exit 0 "--sidecar with item 6 not 无 exits 0"
+expect_merged "$TIP54" "--sidecar with item 6 not 无 lands the ticket"
+expect_test_ran "--sidecar with item 6 not 无 runs the tests"
+expect_gh_none "--sidecar with item 6 not 无 closes nothing"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "--sidecar with item 6 not 无 says how to go on on stderr" "$WORK/hitl-sidecar.out.err"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "--sidecar with item 6 not 无 says how to go on on stdout too" "$WORK/hitl-sidecar.out"
+expect_without 'merge-ticket: closed #' "--sidecar with item 6 not 无 reports no close" "$WORK/hitl-sidecar.out"
+
+# A hit skips every Ticket of that merge, not just the first.
+new_ticket 55 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T55=$T
+printf '%s\n' 'feature fifty-five' > "$T55/feature55.txt"
+commit_in "$T55" 'ticket fifty-five adds a feature'
+TIP55=$(git -C "$T55" rev-parse HEAD)
+: > "$GH_LOG"
+run_merge "$WORK/hitl-many.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t55 --test 'fake-test' --close-ticket 55 --close-ticket 56 --report "$WORK/report-53.md"
+expect_exit 0 "a hit with two --close-ticket exits 0"
+expect_merged "$TIP55" "a hit with two --close-ticket lands the ticket"
+expect_gh_none "a hit closes neither of the Tickets it was given"
+
+# Item 6 present but empty: still no close, and the line names the report.
+new_ticket 57 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T57=$T
+printf '%s\n' 'feature fifty-seven' > "$T57/feature57.txt"
+commit_in "$T57" 'ticket fifty-seven adds a feature'
+TIP57=$(git -C "$T57" rev-parse HEAD)
+cat > "$WORK/report-57.md" <<'EOF'
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：
+
+## 完成后（worker_done）
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-empty.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t57 --test 'fake-test' --close-ticket 57 --report "$WORK/report-57.md"
+expect_exit 0 "an empty item 6 exits 0"
+expect_merged "$TIP57" "an empty item 6 lands the ticket"
+expect_gh_none "an empty item 6 closes nothing"
+expect_has "worker 未填第 6 项，见报告 $WORK/report-57.md" \
+  "an empty item 6 names the empty item and the report on stderr" "$WORK/hitl-empty.out.err"
+expect_has "worker 未填第 6 项，见报告 $WORK/report-57.md" \
+  "an empty item 6 names the empty item and the report on stdout too" "$WORK/hitl-empty.out"
+
+# An older five-item report (no item 6): counts as 无 and closes as usual.
+new_ticket 58 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T58=$T
+printf '%s\n' 'feature fifty-eight' > "$T58/feature58.txt"
+commit_in "$T58" 'ticket fifty-eight adds a feature'
+TIP58=$(git -C "$T58" rev-parse HEAD)
+cat > "$WORK/report-58.md" <<'EOF'
+1. **改动摘要**：改了 feature58.txt。
+
+2. **验收证据**：无。
+
+3. **未完成或偏离 Brief 之处**：无。
+
+4. **范围外发现 / 设计级疑问**：无。
+
+5. **未执行的放宽项**：无。
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-five.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t58 --test 'fake-test' --close-ticket 58 --report "$WORK/report-58.md"
+expect_exit 0 "a five-item report exits 0"
+expect_merged "$TIP58" "a five-item report lands the ticket"
+expect_gh_calls 1 "a five-item report closes the Ticket as usual"
+expect_has 'merge-ticket: closed #58' "a five-item report reports the close" "$WORK/hitl-five.out"
+
+# Item 5 not 无 but item 6 无: the loosening never triggers, the Ticket closes.
+new_ticket 59 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T59=$T
+printf '%s\n' 'feature fifty-nine' > "$T59/feature59.txt"
+commit_in "$T59" 'ticket fifty-nine adds a feature'
+TIP59=$(git -C "$T59" rev-parse HEAD)
+cat > "$WORK/report-59.md" <<'EOF'
+5. **未执行的放宽项**：跳过了需要放宽权限的 smoke 步骤。
+
+6. **待主人做的验收**：无。
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-loosening.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t59 --test 'fake-test' --close-ticket 59 --report "$WORK/report-59.md"
+expect_exit 0 "a loosening with item 6 无 exits 0"
+expect_merged "$TIP59" "a loosening with item 6 无 lands the ticket"
+expect_gh_calls 1 "a loosening with item 6 无 closes the Ticket as usual"
+expect_has 'merge-ticket: closed #59' "a loosening with item 6 无 reports the close" "$WORK/hitl-loosening.out"
+
+# Bad usage of the report entry, caught before the gate: nothing merged, no gh.
+new_ticket 60 "$(git -C "$INTEGRATION" rev-parse HEAD)"
+T60=$T
+printf '%s\n' 'feature sixty' > "$T60/feature60.txt"
+commit_in "$T60" 'ticket sixty adds a feature'
+HEAD_BEFORE_REPORT_USAGE=$(git -C "$INTEGRATION" rev-parse HEAD)
+cat > "$WORK/dispatch-noworker.json" <<'EOF'
+{
+  "version": "1",
+  "stage": "implement"
+}
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-report-lone.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t60 --test 'fake-test' --report
+expect_exit 64 "a --report without a path exits 64"
+expect_has '--report requires a path' "a --report without a path says so" "$WORK/hitl-report-lone.out.err"
+run_merge "$WORK/hitl-report-empty.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t60 --test 'fake-test' --report ''
+expect_exit 64 "an empty --report exits 64"
+run_merge "$WORK/hitl-sidecar-lone.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t60 --test 'fake-test' --sidecar
+expect_exit 64 "a --sidecar without a path exits 64"
+run_merge "$WORK/hitl-both.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t60 --test 'fake-test' --report "$WORK/report-51.md" --sidecar "$WORK/dispatch-54.json"
+expect_exit 64 "giving both --report and --sidecar exits 64"
+expect_has 'may not be given together' "giving both --report and --sidecar says so" "$WORK/hitl-both.out.err"
+run_merge "$WORK/hitl-sidecar-nodone.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t60 --test 'fake-test' --sidecar "$WORK/dispatch-noworker.json"
+expect_exit 64 "a --sidecar without worker_done exits 64"
+expect_has 'worker_done' "a --sidecar without worker_done names the missing key" "$WORK/hitl-sidecar-nodone.out.err"
+run_merge "$WORK/hitl-report-missing.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t60 --test 'fake-test' --report "$WORK/no-such-report.md"
+expect_exit 64 "a --report naming a missing file exits 64"
+expect_gh_none "bad report usage calls gh"
+expect_head "$HEAD_BEFORE_REPORT_USAGE" "bad report usage merges nothing"
+expect_clean "the item 6 cases leave a clean worktree"
+
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'MERGE_TICKET_COUNT=%d\n' "$PASSED"
 [ "$FAILED" -eq 0 ] || printf 'MERGE_TICKET_FAILED=%d\n' "$FAILED"
