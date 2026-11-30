@@ -179,7 +179,8 @@
 # report_path (where the worker was told to write), launch_command, terminal
 # (the handle terminal create returned at dispatch; release and verify ask Orca
 # for the current one, Rule 3), dispatch_refused (why a run of
-# agent_unconfigured refusals stopped the dispatch, once there was one),
+# agent_unconfigured refusals, or the start budget spent before another
+# attempt, stopped the dispatch, once there was one),
 # dispatch_id, task_id; headless: script,
 # brief|input, kind (review, diagnosis), cwd,
 # report_path (the executor's report once it ran), exit_code, finished_at;
@@ -766,7 +767,7 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
   local refusal_category=agent_unconfigured
   local retry_pause_ms=${ISS_DISPATCH_RETRY_PAUSE_MS:-1000}
   local start_budget_ms=$start_timeout_ms start_ms attempt=0 remaining_ms=
-  local worker_start_ok=0 refused_err=0 refused_note=
+  local worker_start_ok=0 refused_note=
   start_ms=$(now_ms)
   while :; do
     remaining_ms=$((start_budget_ms - ($(now_ms) - start_ms)))
@@ -777,12 +778,7 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
       worker_start_ok=1
       break
     fi
-    if grep -Fq "$refusal_category" "$dispatch_dir/worker-start.err"; then
-      refused_err=1
-    else
-      refused_err=0
-    fi
-    [ "$refused_err" -eq 1 ] ||
+    grep -Fq "$refusal_category" "$dispatch_dir/worker-start.err" ||
       die 6 "orca orchestration worker-start failed for terminal $terminal (close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
     [ "$attempt" -lt 3 ] || break
     remaining_ms=$((start_budget_ms - ($(now_ms) - start_ms)))
