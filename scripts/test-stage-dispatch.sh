@@ -275,6 +275,15 @@ case "$command $subcommand" in
     else printf '%s\n' '{"ok":true,"result":{"terminal":{"handle":"term_impl","status":"running","source":"screen","tail":[]}}}'
     fi ;;
   'orchestration worker-start')
+    # ORCA_TEST_START_UNCONFIGURED_CALLS=<n> answers the first n worker-start calls
+    # the way Orca does when the terminal's agent has not registered yet:
+    # agent_unconfigured on stderr and a non-zero exit. The log already holds
+    # this call's own ARG worker-start line, so its count is the call number.
+    if [ "${ORCA_TEST_START_UNCONFIGURED_CALLS:-0}" -gt 0 ] &&
+       [ "$(grep -c '^ARG worker-start$' "$ORCA_LOG")" -le "$ORCA_TEST_START_UNCONFIGURED_CALLS" ]; then
+      printf 'error: agent_unconfigured: Terminal term_impl is not running a recognized agent.\n' >&2
+      exit 70
+    fi
     previous=
     for argument in "$@"; do
       if [ "$previous" = --spec-file ]; then cp "$argument" "$SPEC_LOG"; fi
@@ -402,6 +411,8 @@ run_module() {
       DISPATCH_TEST_FAKE_ROUTE_EXIT="$DISPATCH_TEST_FAKE_ROUTE_EXIT" \
       DISPATCH_TEST_FAKE_LAUNCHER="$DISPATCH_TEST_FAKE_LAUNCHER" \
       ISS_DISPATCH_BARE="$ISS_DISPATCH_BARE" ISS_DISPATCH_LEAN_RULES="$ISS_DISPATCH_LEAN_RULES" \
+      ISS_DISPATCH_RETRY_PAUSE_MS="$ISS_DISPATCH_RETRY_PAUSE_MS" \
+      ORCA_TEST_START_UNCONFIGURED_CALLS="$ORCA_TEST_START_UNCONFIGURED_CALLS" \
       STAGE_DISPATCH_CODEX_WORKER="$STAGE_DISPATCH_CODEX_WORKER" \
       STAGE_DISPATCH_OPUS_REVIEW="$STAGE_DISPATCH_OPUS_REVIEW" \
       STAGE_DISPATCH_STAGE_ROUTE="$STAGE_DISPATCH_STAGE_ROUTE" \
@@ -458,6 +469,7 @@ fresh_case() {
   ORCA_TEST_FAIL=
   ORCA_TEST_CREATE_NO_HANDLE=0
   ORCA_TEST_START_NO_DISPATCH=0
+  ORCA_TEST_START_UNCONFIGURED_CALLS=0
   ORCA_TEST_DISPATCH_ID=ctx_impl
   ORCA_TEST_SHOW_JSON=
   ORCA_TEST_CHECK_JSON=
@@ -469,6 +481,7 @@ fresh_case() {
   DISPATCH_TEST_FAKE_LAUNCHER=claude
   ISS_DISPATCH_BARE=
   ISS_DISPATCH_LEAN_RULES=$WORK/no-such-rules.md
+  ISS_DISPATCH_RETRY_PAUSE_MS=
   STAGE_DISPATCH_CODEX_WORKER=$BIN/fake-codex-worker
   STAGE_DISPATCH_OPUS_REVIEW=$BIN/fake-opus-review
   STAGE_DISPATCH_STAGE_ROUTE=$ROOT/scripts/stage-route.sh
@@ -1023,6 +1036,7 @@ expect_exit 6 'a failing worker-start exits 6'
 expect_file_has 'orca orchestration worker-start failed' 'the worker-start failure is surfaced' "$RUN_STDERR"
 expect_file_has 'term_impl' 'a failed worker-start names the terminal it left open' "$RUN_STDERR"
 expect_json term_impl 'the incomplete sidecar still names the terminal, for a clean-up' "$RUN_DIR/dispatch-implement-44.json" terminal
+expect_count 'ARG worker-start' 1 'a worker-start that is not agent_unconfigured is not retried' "$ORCA_LOG"
 
 ORCA_TEST_FAIL=
 ORCA_TEST_START_NO_DISPATCH=1
@@ -1031,6 +1045,65 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 45
 expect_exit 6 'a worker-start receipt without a dispatch id exits 6'
 expect_file_has 'no dispatch id' 'the missing dispatch id is reported' "$RUN_STDERR"
+
+# --- agent_unconfigured: retried within the start budget, then given up -------------
+
+# Orca's adoption pre-check is a one-shot reading, so a terminal that has just
+# opened often reads as no agent at all and the refusal heals within a second.
+# That one category is retried, in the same terminal and on the same Task,
+# within the start budget; every other failure is not.
+
+fresh_case
+ISS_DISPATCH_RETRY_PAUSE_MS=0
+ORCA_TEST_START_UNCONFIGURED_CALLS=1
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
+expect_exit 0 'a worker-start refused once for agent_unconfigured is retried and succeeds'
+expect_stdout "$RUN_DIR/dispatch-implement-41.json" 'the retried dispatch completes as usual'
+expect_json ctx_impl 'the retried sidecar carries the dispatch id' "$RUN_DIR/dispatch-implement-41.json" dispatch_id
+expect_count 'ARG worker-start' 2 'the retry makes exactly two worker-start calls' "$ORCA_LOG"
+expect_file_without 'dispatch-refused' 'a successful retry records no refusal' "$RUN_STDERR"
+
+fresh_case
+ISS_DISPATCH_RETRY_PAUSE_MS=0
+ORCA_TEST_START_UNCONFIGURED_CALLS=3
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
+expect_exit 6 'three agent_unconfigured refusals in a row exit 6'
+expect_file_has 'dispatch-refused: agent_unconfigured x3' 'the refusal category is on stderr' "$RUN_STDERR"
+expect_file_has 'dispatch-refused: agent_unconfigured x3' 'the refusal category is in the sidecar' \
+  "$RUN_DIR/dispatch-implement-41.json"
+expect_count 'ARG worker-start' 3 'the refused dispatch makes exactly three worker-start calls' "$ORCA_LOG"
+if json_field "$RUN_DIR/dispatch-implement-41.json" dispatch_id >/dev/null; then
+  record FAIL 'a refused sidecar carries no dispatch id'
+else
+  record PASS 'a refused sidecar carries no dispatch id'
+fi
+
+# A budget too small even for the first attempt (the clock alone can spend 1ms)
+# did not refuse anything: exit 6 says so, and nothing is recorded as refused.
+fresh_case
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
+  --start-timeout-ms 1
+expect_exit 6 'a start budget spent before the first attempt exits 6'
+expect_file_has 'spent before the first worker-start attempt' 'the budget-exhausted start says what happened' "$RUN_STDERR"
+expect_file_without 'dispatch-refused' 'a start that made no attempt reports no refusal' "$RUN_STDERR"
+expect_file_without 'dispatch_refused' 'a start that made no attempt records no refusal' \
+  "$RUN_DIR/dispatch-implement-41.json"
+expect_count 'ARG worker-start' 0 'a start budget spent before the first attempt calls no worker-start' "$ORCA_LOG"
+
+# The pause is not worth sleeping when the remainder cannot hold it: the
+# dispatch gives up at once instead of waiting the last ~1s out for nothing.
+fresh_case
+ORCA_TEST_START_UNCONFIGURED_CALLS=3
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
+  --start-timeout-ms 500
+expect_exit 6 'a remainder too small for the next pause exits 6 after the first refusal'
+expect_file_has 'dispatch-refused: agent_unconfigured x1' 'the refusal before an unaffordable pause is recorded' \
+  "$RUN_STDERR"
+expect_count 'ARG worker-start' 1 'no attempt is made after an unaffordable pause' "$ORCA_LOG"
 
 # --- --repo names the repository Orca files the worktree under -----------------------
 
