@@ -47,10 +47,12 @@
 # stays 0, since the merge and the test run did pass: close that one by hand.
 # The report decides that skip through its fixed item 6 (待主人做的验收): when
 # that item is anything but 无, the merger still merges and runs the tests, but
-# closes no --close-ticket issue at all — it prints one line on stderr and one
-# on stdout, exits 0, and the session opens a ready-for-human follow-up Ticket
-# and closes the original after. Item 5 (未执行的放宽项) never triggers this; a
-# report without item 6 counts as 无, and so does passing no report at all.
+# closes no --close-ticket issue at all. With at least one --close-ticket named
+# it prints one line on stderr and one on stdout, exits 0, and the session
+# opens a ready-for-human follow-up Ticket and closes the original after; with
+# none named there is no close to skip and it prints nothing. Item 5
+# (未执行的放宽项) never triggers this; a report without item 6 counts as 无,
+# and so does passing no report at all.
 #
 # --report <path> names the worker's report directly; --sidecar <path> names
 # that worker's dispatch sidecar and the merger reads the report path off its
@@ -640,7 +642,9 @@ close_ticket() { # n
 
 # A report whose item 6 (待主人做的验收) is anything but 无 means the owner
 # still has to accept the work by hand: the session opens a ready-for-human
-# follow-up Ticket and closes the original after. Nothing below runs then.
+# follow-up Ticket and closes the original after. Nothing below runs then; the
+# note says so only when --close-ticket named an issue, since with none named
+# there is no close to skip.
 hitl=0
 hitl_note=
 if [ -n "$REPORT_FILE" ]; then
@@ -675,9 +679,11 @@ if [ -n "$REPORT_FILE" ]; then
   fi
 fi
 if [ "$hitl" -eq 1 ]; then
-  note="开 ready-for-human 跟进票后由会话关原票${hitl_note}"
-  warn "$note"
-  printf 'merge-ticket: %s\n' "$note"
+  if [ -n "$CLOSE_TICKETS" ]; then
+    note="开 ready-for-human 跟进票后由会话关原票${hitl_note}"
+    warn "$note"
+    printf 'merge-ticket: %s\n' "$note"
+  fi
   exit 0
 fi
 

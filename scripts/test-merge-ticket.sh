@@ -1630,6 +1630,20 @@ expect_exit 0 "a hit with two --close-ticket exits 0"
 expect_merged "$HITL_TIP" "a hit with two --close-ticket lands the ticket"
 expect_gh_none "a hit closes neither of the Tickets it was given"
 
+# With no --close-ticket there is no close to skip: the same report lands the
+# ticket and prints no HITL note at all.
+new_hitl_ticket 62
+: > "$GH_LOG"
+run_merge "$WORK/hitl-noclose.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t62 --test 'fake-test' --report "$WORK/report-53.md"
+expect_exit 0 "a hit with no --close-ticket exits 0"
+expect_merged "$HITL_TIP" "a hit with no --close-ticket lands the ticket"
+expect_gh_none "a hit with no --close-ticket calls gh on nothing"
+expect_without '开 ready-for-human 跟进票后由会话关原票' \
+  "a hit with no --close-ticket prints no note on stdout" "$WORK/hitl-noclose.out"
+expect_without '开 ready-for-human 跟进票后由会话关原票' \
+  "a hit with no --close-ticket prints no note on stderr" "$WORK/hitl-noclose.out.err"
+
 # Item 6 present but empty: still no close, and the line names the report.
 new_hitl_ticket 57
 cat > "$WORK/report-57.md" <<'EOF'
