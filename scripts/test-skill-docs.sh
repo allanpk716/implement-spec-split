@@ -1479,7 +1479,7 @@ has '某一步只有放宽安全边界（护栏、hook、权限这类）才能�
   'Brief template records a loosening instead of taking the step' "$BRIEF_FIND_NEXT"
 has '5. **未执行的放宽项**：' 'Brief template report has the fifth item' "$BRIEF_FIND_NEXT"
 has '6. **待主人做的验收**：' 'Brief template report has the sixth item' "$BRIEF_FIND_NEXT"
-has '默认写「无」；验收含主人手机/真机动作时逐条列出（动作、入口、需要回传的结果）。' \
+has '默认写「无」；验收要主人本人身份 / 凭据 / 物理动作时逐条列出（动作、入口、需要回传的结果）。' \
   'Brief template report item 6 says how to write the owner acceptance' "$BRIEF_FIND_NEXT"
 
 # --- the three root Brief templates carry the 环境约束 section verbatim (票 #60, 规格 #58)
