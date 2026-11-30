@@ -1060,6 +1060,15 @@ for template in brief-spec-batch brief-map-spec-batch brief-tickets-batch; do
     "$template: ready-for-human is not justified by what an external worker cannot do" "$file"
   has '需要本人身份 / 凭据 / 物理动作的票（正文写了「本票由 Opus 执行」的）在该票写 `"labels": ["ready-for-human"]`' \
     "$template: ready-for-human is for identity, credentials or a physical action" "$file"
+  # 规格 #151 Implementation Decisions「拆票规则」: an execution ticket whose
+  # acceptance needs the owner's own action is caught when the ticket is split
+  # — either the whole ticket is marked ready-for-human, or its human
+  # acceptance becomes a ready-for-human sub-ticket and the execution ticket
+  # stays ready-for-agent. #68's narrowing above is unchanged.
+  has '验收含主人动作（要本人身份 / 凭据 / 物理动作才能验收）的执行票' \
+    "$template: an acceptance that needs the owner is caught when the ticket is split" "$file"
+  has '验收含主人动作的执行票同样要么整票标 `ready-for-human`，要么拆出一张 `ready-for-human` 的人工验收子票' \
+    "$template: the labels note carries the acceptance split rule" "$file"
   without '带一节 `## 护栏`（样例见下）' \
     "$template: a guardrail sample pointer no longer points at the ssh sample alone" "$file"
   has '带一节 `## 护栏`（本机版样例见下）' "$template: the local ops ticket points at the local guardrail sample" "$file"
@@ -1623,6 +1632,15 @@ without '各派一个实现者 worker 执行它的整节步骤' 'find-next step 
 has '每张 task 票各派一个 worker 执行它的整节步骤' 'find-next step 3 dispatches one worker per task ticket' "$FIND_NEXT"
 without '运维步骤由主会话派实现者执行' 'brief-task does not call the codex-worker.sh worker an implementer' "$TASK_TEMPLATE"
 has '运维步骤由主会话派 worker 执行：`codex-worker.sh` 不带 `--read-only`' 'brief-task names codex-worker.sh as the worker of the ops steps' "$TASK_TEMPLATE"
+# 规格 #151 Implementation Decisions「拆票规则」: a task ticket whose
+# acceptance needs the owner (phone/real device, a physical action) is marked
+# ready-for-human as a whole or has its human acceptance split into a
+# ready-for-human sub-ticket, not handed to an implementer to cover in the
+# report. The no-scope-change rule keeps an exception for that sub-ticket.
+has '验收含主人动作（要用户本人身份 / 凭据 / 物理动作才能验收）的票：要么整张标 `ready-for-human`，要么拆出一张 `ready-for-human` 的人工验收子票，不派给实现者后再靠报告兜底' \
+  'brief-task marks a ticket whose acceptance needs the owner ready-for-human or splits it' "$TASK_TEMPLATE"
+has '（上一条拆出的人工验收子票除外）' \
+  'brief-task keeps the human sub-ticket exception to the no-scope-change rule' "$TASK_TEMPLATE"
 
 # --- the Unattended landing entry limits the install only, not the loose tickets (规格 #58 复审 Standards 判断项 5) ---
 
