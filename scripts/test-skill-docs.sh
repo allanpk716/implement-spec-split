@@ -203,6 +203,9 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SKILL=$ROOT/SKILL.md
 BRIEF_FIND_NEXT=$ROOT/find-next/templates/brief-implement.md
+# The tracker conventions: the Close bullet excepts a Ticket the owner must
+# accept by hand from closing as it merges (票 #157).
+TRACKER_DOC=$ROOT/docs/agents/issue-tracker.md
 # The root template of the Opus / codex division, a different file from BRIEF_FIND_NEXT.
 BRIEF_ROOT_TEMPLATE=$ROOT/templates/brief-implement.md
 HOOKS=$ROOT/hooks/README.md
@@ -655,6 +658,10 @@ without 'behind a human ticket.' \
   'GLOSSARY no longer ends the forms of a partial landing at the human Ticket' "$GLOSSARY"
 has 'closing an execution Ticket as it merges (2026-11-28, 票 #78; allowed by the owner)' \
   'ai-agents guide states the exception for closing a merged Ticket' "$ROOT/docs/ai-agents.md"
+has 'the merger exits 0 and closes nothing, and the session opens a `ready-for-human` follow-up Ticket and closes the original after' \
+  'ai-agents guide excepts a Ticket the owner must accept by hand from closing as it merges' "$ROOT/docs/ai-agents.md"
+has 'the merger exits 0 and closes nothing, and the session opens a `ready-for-human` follow-up Ticket and closes the original after' \
+  'issue-tracker Close convention excepts a Ticket the owner must accept by hand' "$TRACKER_DOC"
 
 # --- SKILL.md: the three reports carry the route table and the check lines (票 #47)
 
@@ -1438,6 +1445,9 @@ has '删掉上面 ssh-manager 那一行' 'Brief template tells a local ops ticke
 has '某一步只有放宽安全边界（护栏、hook、权限这类）才能做时不执行：把该项记进报告的「未执行的放宽项」，该条验收按「已记录」算过' \
   'Brief template records a loosening instead of taking the step' "$BRIEF_FIND_NEXT"
 has '5. **未执行的放宽项**：' 'Brief template report has the fifth item' "$BRIEF_FIND_NEXT"
+has '6. **待主人做的验收**：' 'Brief template report has the sixth item' "$BRIEF_FIND_NEXT"
+has '默认写「无」；验收含主人手机/真机动作时逐条列出（动作、入口、需要回传的结果）。' \
+  'Brief template report item 6 says how to write the owner acceptance' "$BRIEF_FIND_NEXT"
 
 # --- the three root Brief templates carry the 环境约束 section verbatim (票 #60, 规格 #58)
 
