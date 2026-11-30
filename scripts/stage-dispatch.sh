@@ -178,7 +178,9 @@
 # parent_worktree, base_branch, branch, worktree, worktree_created, spec_file,
 # report_path (where the worker was told to write), launch_command, terminal
 # (the handle terminal create returned at dispatch; release and verify ask Orca
-# for the current one, Rule 3), dispatch_id, task_id; headless: script,
+# for the current one, Rule 3), dispatch_refused (why a run of
+# agent_unconfigured refusals stopped the dispatch, once there was one),
+# dispatch_id, task_id; headless: script,
 # brief|input, kind (review, diagnosis), cwd,
 # report_path (the executor's report once it ran), exit_code, finished_at;
 # after a wait: worker_done {outcome, report_path, message_id, received_at};
@@ -186,6 +188,18 @@
 # (and worker_done.report_path naming the copy, when the report had to be
 # taken out of the worktree). A sidecar without dispatch_id is a dispatch that
 # did not complete; it names whatever was created so the caller can clean up.
+#
+# Orca's adoption pre-check is a one-shot reading (a 500ms process-table
+# snapshot; a terminal that has just opened often reads as no process at all),
+# so a worker-start refused with agent_unconfigured can be accepted on the same
+# terminal a second later. That one category is retried, in the same terminal
+# and on the same Task, within the start budget: up to three attempts, about a
+# second apart, each handed only what is left of --start-timeout-ms. A run of
+# refusals, or a budget spent before the next attempt, ends the dispatch with
+# exit 6 like any other failure, and its sidecar's dispatch_refused and one
+# stderr line name the category and how many attempts it took
+# (dispatch-refused: agent_unconfigured x3). Every other failure is not
+# retried: it stops the dispatch where it is, as before.
 #
 # What a refused dispatch leaves behind depends on how far it got. The checks
 # that create nothing -- bad usage, a route that cannot be read, an
@@ -224,7 +238,8 @@
 #
 # Test hooks: STAGE_DISPATCH_STAGE_ROUTE swaps the Stage route table script;
 # STAGE_DISPATCH_CODEX_WORKER and STAGE_DISPATCH_OPUS_REVIEW swap the two
-# headless executors.
+# headless executors; ISS_DISPATCH_RETRY_PAUSE_MS is the pause between
+# agent_unconfigured attempts (default 1000 ms; tests set 0).
 
 set -u
 
@@ -350,6 +365,12 @@ json_set() {
 
 now_iso() {
   date '+%Y-%m-%dT%H:%M:%S%z'
+}
+
+# Milliseconds since the epoch, for the start budget. Node is already required
+# by the JSON helpers, and macOS's date has no %N (it prints a literal "3N").
+now_ms() {
+  node -e 'process.stdout.write(String(Date.now()))'
 }
 
 true_false() { # 1|0 -> true|false
@@ -733,9 +754,43 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
   esac
   json_set "$sidecar" "terminal=$terminal" "launch_command=$launch_command" || die 6 "could not write the sidecar $sidecar"
 
-  worker_start_json=$(orca_orchestration_worker_start "$run_id" --terminal "$terminal" \
-    --spec-file "$spec_file" --timeout-ms "$start_timeout_ms" 2>"$dispatch_dir/worker-start.err") ||
-    die 6 "orca orchestration worker-start failed for terminal $terminal (close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
+  # Orca's adoption pre-check is one shot (a 500ms process-table snapshot; a
+  # terminal that has just opened often reads as no process at all), so an
+  # agent_unconfigured refusal can heal within a second. Retry that one
+  # category, in the same terminal and on the same Task, within the start
+  # budget; every other failure is the failure it was. The clock starts here,
+  # just before the first attempt: the pause between attempts counts against
+  # it, and each attempt is handed only what is left of it.
+  local retry_pause_ms=${ISS_DISPATCH_RETRY_PAUSE_MS:-1000}
+  local start_budget_ms=$start_timeout_ms start_ms attempt=0 remaining_ms= pause_ms=
+  local worker_start_ok=0 refused_note=
+  start_ms=$(now_ms)
+  while :; do
+    remaining_ms=$((start_budget_ms - ($(now_ms) - start_ms)))
+    [ "$remaining_ms" -ge 1 ] || break
+    attempt=$((attempt + 1))
+    if worker_start_json=$(orca_orchestration_worker_start "$run_id" --terminal "$terminal" \
+      --spec-file "$spec_file" --timeout-ms "$remaining_ms" 2>"$dispatch_dir/worker-start.err"); then
+      worker_start_ok=1
+      break
+    fi
+    grep -Fq 'agent_unconfigured' "$dispatch_dir/worker-start.err" ||
+      die 6 "orca orchestration worker-start failed for terminal $terminal (close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
+    [ "$attempt" -lt 3 ] || break
+    remaining_ms=$((start_budget_ms - ($(now_ms) - start_ms)))
+    [ "$remaining_ms" -ge 1 ] || break
+    if [ "$retry_pause_ms" -gt 0 ]; then
+      pause_ms=$retry_pause_ms
+      [ "$pause_ms" -le "$remaining_ms" ] || pause_ms=$remaining_ms
+      sleep "$(printf '%d.%03d' $((pause_ms / 1000)) $((pause_ms % 1000)))"
+    fi
+  done
+  if [ "$worker_start_ok" -ne 1 ]; then
+    refused_note="dispatch-refused: agent_unconfigured x$attempt"
+    json_set "$sidecar" "dispatch_refused=$refused_note" || die 6 "could not write the sidecar $sidecar"
+    warn "$refused_note"
+    die 6 "orca orchestration worker-start kept refusing with agent_unconfigured for terminal $terminal ($attempt attempt(s); close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
+  fi
   printf '%s\n' "$worker_start_json" > "$dispatch_dir/worker-start.json"
   dispatch_id=$(json_get "$dispatch_dir/worker-start.json" result.dispatchId) ||
     die 6 "orca orchestration worker-start returned no dispatch id (terminal $terminal; sidecar: $sidecar)"
