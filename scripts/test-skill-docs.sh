@@ -199,6 +199,11 @@
 # is commented back (落地票：#<n>) before the decision ticket closes, and the old
 # 「单个决策」按推荐拍板后写 Resolution、关票 one-liner is gone (a `without`). The
 # triage brief's cost wording and the GLOSSARY rule sentence are pinned too.
+# 票 #162（规格 #153）pins the other half of the carry-over loop: a carry-over
+# implementation ticket (first line 来源决策：#N) stays out of the rescan of the
+# round that opened it, step 4 and the loose-triage brief route it to
+# 直接起草规格 next round (the Spec's first line is 实现票：#<n>), and step 11
+# reports 本轮承接实现票 as decision ticket → carry-over ticket.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1971,6 +1976,20 @@ has 'a non-empty list opens in the same round a mapless `ready-for-agent` carry-
   'GLOSSARY: Loose ticket triage carries the one-decision code/docs rule' "$GLOSSARY"
 has '要改仓库里的代码或文档就逐项点名改动落点' \
   'find-next brief-loose names the change points of a decision option' "$BRIEF_LOOSE"
+
+# --- a carry-over ticket waits for next round's drafting, not this round's rescan (票 #162; 规格 #153) ---
+
+# 票 #161 opens the carry-over ticket in step 7; #162 closes the loop. Step 8
+# keeps the freshly opened ticket out of that round's rescan — it is recognized
+# by its first line 来源决策：#N — step 4 and the triage brief send it to
+# 直接起草规格 next round, and step 11 reports 本轮承接实现票. The three pins sit
+# in different files, so deleting any one turns exactly its own check red.
+has '第 7 步新开的承接实现票不进本轮再扫描' \
+  "find-next step 8 keeps a carry-over ticket out of this round's rescan" "$FIND_NEXT"
+has '接着列「**本轮承接实现票**」：决策票号 → 承接票号' \
+  'find-next step 11 reports this round carry-over tickets' "$FIND_NEXT"
+has '承接实现票（票面已有「要做的」「验收标准」两节' \
+  'find-next brief-loose routes a carry-over ticket to 直接起草规格' "$BRIEF_LOOSE"
 
 summary
 exit "$FAILED"
