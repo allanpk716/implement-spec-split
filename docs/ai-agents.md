@@ -40,7 +40,7 @@ For a deterministic, token-free wrapper test:
 scripts/selftest-codex.sh --only V1
 ```
 
-The skill's normal invocation performs the Codex L1 preflight automatically before dispatching work. Run it manually here only when installing, troubleshooting, or changing the provider or route configuration.
+The skill no longer runs an L1 preflight itself; run it manually when installing, troubleshooting, or changing the provider or route configuration.
 
 ## Run a spec
 
