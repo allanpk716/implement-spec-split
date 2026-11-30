@@ -302,6 +302,10 @@ check "code prompt pins both review axes to the route's model" bash -c "grep -Fq
 check "code prompt requires human-tradeoff findings" grep -Fq '需要人取舍' "$FAKE_CLAUDE_LOG"
 check "code prompt requires a recommendation per tradeoff" grep -Fq '推荐：<option>' "$FAKE_CLAUDE_LOG"
 check "code prompt asks whether the recommendation can be auto-applied" grep -Fq '可自动采纳：否' "$FAKE_CLAUDE_LOG"
+check "code prompt carries the spec closed-set rule" grep -Fq 'must be the one that keeps the spec closed, never expanding the set' "$FAKE_CLAUDE_LOG"
+check "code prompt carries the Chinese spec-revision marker" grep -Fq '建议的规格修订：' "$FAKE_CLAUDE_LOG"
+check "code prompt names the landing-report section 要你做的" grep -Fq '要你做的' "$FAKE_CLAUDE_LOG"
+check "code prompt says the closed-set item need not be marked" grep -Fq 'need not be marked' "$FAKE_CLAUDE_LOG"
 
 reset_fake_date 3600
 export FAKE_CLAUDE_LOG="$WORK/code-default-timeout.log" FAKE_CLAUDE_SCENARIO=sleep
@@ -326,6 +330,7 @@ check "draft prompt reviews the draft" bash -c "grep -Fqi 'draft' '$FAKE_CLAUDE_
 check "draft prompt requires human-tradeoff findings" grep -Fq '需要人取舍' "$FAKE_CLAUDE_LOG"
 check "draft prompt requires a recommendation per tradeoff" grep -Fq '推荐：<option>' "$FAKE_CLAUDE_LOG"
 check "draft prompt asks whether the recommendation can be auto-applied" grep -Fq '可自动采纳：否' "$FAKE_CLAUDE_LOG"
+check "draft prompt carries the spec closed-set rule" grep -Fq 'must be the one that keeps the spec closed, never expanding the set' "$FAKE_CLAUDE_LOG"
 
 printf 'failure content\n' > "$WORK/failure.md"
 export FAKE_CLAUDE_LOG="$WORK/diagnose-env-args.log"
@@ -336,6 +341,7 @@ check "diagnose prompt offers the three actions" bash -c "grep -Fq '续跑' '$FA
 check "diagnose prompt requires human-tradeoff findings" grep -Fq '需要人取舍' "$FAKE_CLAUDE_LOG"
 check "diagnose prompt requires a recommendation per tradeoff" grep -Fq '推荐：<option>' "$FAKE_CLAUDE_LOG"
 check "diagnose prompt asks whether the recommendation can be auto-applied" grep -Fq '可自动采纳：否' "$FAKE_CLAUDE_LOG"
+check "diagnose prompt carries the spec closed-set rule" grep -Fq 'must be the one that keeps the spec closed, never expanding the set' "$FAKE_CLAUDE_LOG"
 
 reset_fake_date 1200
 export FAKE_CLAUDE_LOG="$WORK/draft-default-timeout.log" FAKE_CLAUDE_SCENARIO=sleep
@@ -988,6 +994,7 @@ check "the in-session draft text is the out-of-session prompt under another firs
   cmp -s <(tail -n +2 "$WORK/prompt.out") <(last_prompt "$WORK/draft-env-args.log" | tail -n +2)
 check "the in-session draft text requires human-tradeoff findings" grep -Fq '需要人取舍' "$WORK/prompt.out"
 check "the in-session draft text asks whether the recommendation can be auto-applied" grep -Fq '可自动采纳：否' "$WORK/prompt.out"
+check "the in-session draft text carries the spec closed-set rule" grep -Fq 'must be the one that keeps the spec closed, never expanding the set' "$WORK/prompt.out"
 check "--prompt starts no launcher" no_launcher_called
 "$ROUTE" use diagnosis=claude-glm/glm-5.4/low >/dev/null 2>&1
 prompt_review diagnose "$WORK/failure.md" "$WORK/in-diagnose-prompt.md"
@@ -996,6 +1003,7 @@ check "the in-session diagnose text is the out-of-session prompt under another f
   cmp -s <(tail -n +2 "$WORK/prompt.out") <(last_prompt "$WORK/diagnose-env-args.log" | tail -n +2)
 check "the in-session diagnose text names the diagnosis model" \
   bash -c "head -n 1 '$WORK/prompt.out' | grep -Fq \"the user's diagnosis route names\""
+check "the in-session diagnose text carries the spec closed-set rule" grep -Fq 'must be the one that keeps the spec closed, never expanding the set' "$WORK/prompt.out"
 "$ROUTE" use diagnosis=claude/opus/high >/dev/null 2>&1
 
 prompt_review code main "$WORK/in-code.md"
@@ -1012,6 +1020,7 @@ check "the code text carries the smell baseline" bash -c \
   "grep -Fq 'Mysterious Name' '$WORK/prompt.out' && grep -Fq 'Refused Bequest' '$WORK/prompt.out'"
 check "the aggregate brief carries the tradeoff rules" bash -c \
   "grep -Fq '推荐：<option>' '$WORK/prompt.out' && grep -Fq '可自动采纳：否' '$WORK/prompt.out'"
+check "the aggregate brief carries the spec closed-set rule" grep -Fq 'must be the one that keeps the spec closed, never expanding the set' "$WORK/prompt.out"
 check "the code text pipes the findings into --stamp with the same --out" \
   grep -Fq -- "$REVIEW --stamp --kind code --out '$WORK/in-code.md'" "$WORK/prompt.out"
 check "the code text does not say the review runs outside the session" \
