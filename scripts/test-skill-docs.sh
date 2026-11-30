@@ -1970,6 +1970,10 @@ has '含代码/文档改动的，Resolution 必须带一节「落地改动清单
   'find-next step 7 requires a carry-over change list in the Resolution' "$FIND_NEXT"
 has '## 落地改动清单（开实现票承接）' \
   'find-next step 7 example writes the carry-over change-list heading' "$FIND_NEXT"
+# The 回填 comment is what lets a closed decision ticket lead to its 承接票
+# (User Story 4); pinned on its own so deleting the clause turns one check red.
+has '关票前在决策票下评论一行「落地票：#<票号>」回填，再关决策票' \
+  'find-next step 7 comments the carry-over ticket number back before closing' "$FIND_NEXT"
 without '「单个决策」按推荐拍板后写 Resolution、关票' \
   'find-next step 7 no longer closes a one-decision loose ticket on adoption alone' "$FIND_NEXT"
 has 'a non-empty list opens in the same round a mapless `ready-for-agent` carry-over implementation ticket' \
