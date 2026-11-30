@@ -32,24 +32,24 @@
 # merges a ref nobody has checked out. It is never inferred from --ticket.
 #
 # --close-ticket <n> (repeatable) names an issue to close once the merge and
-# the test command have both passed: exit 0, and only exit 0, closes each with
-# `gh issue close <n> --comment`, the comment naming the merger, the Ticket
-# branch and the merge commit. On every other exit nothing touches an issue,
-# so a merge or a test run that failed leaves the Ticket open and the work
-# still to do stays visible (票 #78: four Tickets merged and left open emptied
-# a Spec's frontier, and it nearly landed with 4 of its 9 Tickets). The script
-# needs gh on PATH for it. A close that fails is tried once more, 5 seconds
-# later: gh fails for a moment now and then (a dropped connection, a 5xx), and
-# a Ticket left open is what this option is for. A Ticket it still could not
-# close is named on stderr and the exit code stays 0, since the merge and the
-# test run did pass: close that one by hand.
-#
-# A Ticket with acceptance the owner must do by hand is the exception. The
-# worker's report says so in its fixed item 6 (待主人做的验收), and when that
-# item is anything but 无 the merger still merges and runs the tests, but closes
-# no --close-ticket issue at all: it prints one line on stderr and one on
-# stdout, exits 0, and the session opens a ready-for-human follow-up Ticket and
-# closes the original after. Item 5 (未执行的放宽项) never triggers this; a
+# the test command have both passed: exit 0 means merged and the tests passed,
+# and each named issue is then either closed with `gh issue close <n>
+# --comment` (the comment naming the merger, the Ticket branch and the merge
+# commit) or, when the worker's report says the owner still has acceptance to
+# do by hand, skipped on purpose and named on stderr. On every other exit
+# nothing touches an issue, so a merge or a test run that failed leaves the
+# Ticket open and the work still to do stays visible (票 #78: four Tickets
+# merged and left open emptied a Spec's frontier, and it nearly landed with 4
+# of its 9 Tickets). The script needs gh on PATH for it. A close that fails is
+# tried once more, 5 seconds later: gh fails for a moment now and then (a
+# dropped connection, a 5xx), and a Ticket left open is what this option is
+# for. A Ticket it still could not close is named on stderr and the exit code
+# stays 0, since the merge and the test run did pass: close that one by hand.
+# The report decides that skip through its fixed item 6 (待主人做的验收): when
+# that item is anything but 无, the merger still merges and runs the tests, but
+# closes no --close-ticket issue at all — it prints one line on stderr and one
+# on stdout, exits 0, and the session opens a ready-for-human follow-up Ticket
+# and closes the original after. Item 5 (未执行的放宽项) never triggers this; a
 # report without item 6 counts as 无, and so does passing no report at all.
 #
 # --report <path> names the worker's report directly; --sidecar <path> names
