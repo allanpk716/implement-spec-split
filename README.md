@@ -42,7 +42,7 @@ Then run `scripts/doctor.sh` to check your setup.
 
 Invoke manually with `/implement-spec-split [spec ref] [--parallel n]` (normally find-next starts it, see below). Change the defaults in the "Config" section of `SKILL.md`; the per-stage launcher, model and reasoning effort live in the Stage route table (`/grill-router`).
 
-AI agents installing or operating the skill should read [docs/ai-agents.md](docs/ai-agents.md) first: it gives the quick start, backend requirements, preflight commands, progress inspection, and agent-specific safety rules.
+AI agents installing or operating the skill should read [docs/ai-agents.md](docs/ai-agents.md) first: it gives the quick start, backend requirements, the L1 diagnostic, progress inspection, and agent-specific safety rules.
 
 ## Takeover and the worktree tree
 

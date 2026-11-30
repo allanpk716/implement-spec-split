@@ -184,6 +184,14 @@
 # the no-bypass sentence, both rollback commands and the -fix / branch-only
 # scope, pinned whole so an edit cannot drop them silently. The 本机现状 note of
 # MAINTAINING 第 68 条 is left unpinned there by 拍板 i.
+# 票 #147（规格 #146）pins the retirement of step 0's own preflight: SKILL.md's
+# step 0 names step 2's first exploration dispatch (the research route) as the
+# first real route test and no longer runs "the executor's preflight", and
+# find-next no longer lists an L1 preflight failure as a report trigger — L1 is
+# now a manual diagnostic a person runs, and a Run never runs one.
+# 票 #148（规格 #146）pins the quota probe: recovery re-dispatches the failed
+# dispatch in the background instead of running L1. Only the new wording is
+# pinned (the tail of this script's #148 block says why).
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1800,6 +1808,11 @@ has '在目标仓主检出里跑 `bash <skill>/scripts/claim.sh release <n>` 清
   'the checklist offers the optional claim.sh release step' "$CLEANUP_DOC"
 has '无工作区、不在本次范围' 'the checklist leaves a branch-only spec-* out of scope explicitly' "$CLEANUP_DOC"
 
+# --- L1 is a manual diagnostic, not step 0's preflight (票 #147; 规格 #146) ---
+without "run the executor's preflight" 'SKILL.md no longer runs a preflight from a Run' "$SKILL"
+has "step 2's first exploration dispatch (the research route) is the first real route test" 'SKILL.md step 0 makes the first exploration dispatch the first route test' "$SKILL"
+without '--only L1`）失败时' 'find-next no longer lists an L1 preflight failure as a report trigger' "$FIND_NEXT"
+
 # --- the No-subscription preset of grill-router's SKILL.md (票 #106) ---
 
 # grill-router's SKILL.md tells the user what the preset does and how to undo
@@ -1863,6 +1876,16 @@ has './install.sh --keeper' 'docs/setup.md: the keeper is installed by install.s
 has '~/.local/state/implement-spec-split/' 'docs/setup.md: the keeper state directory is the repository one' "$ROOT/docs/setup.md"
 has './install.sh --keeper' 'docs/setup.en.md: the keeper is installed by install.sh --keeper' "$ROOT/docs/setup.en.md"
 has '~/.local/state/implement-spec-split/' 'docs/setup.en.md: the keeper state directory is the repository one' "$ROOT/docs/setup.en.md"
+
+# --- quota recovery re-dispatches the failed dispatch, not an L1 preflight (规格 #146 票 #148) ---
+
+# The probe used to reuse the step-0 L1 preflight, which tested a path no Run
+# took; ticket #148 made it retry the dispatch that failed instead. Only the new
+# wording is pinned here: the old one ("every 30 minutes run the executor's
+# preflight") is a strict superstring of 票 #147's needle ("run the executor's
+# preflight"), so a text that brought it back would fail that pin, and a second
+# `without` for it could never fail on its own (票 #79 r3 dropped such a check).
+has 're-dispatch the failed dispatch in the background' 'SKILL.md: quota recovery re-dispatches the failed dispatch' "$SKILL"
 
 summary
 exit "$FAILED"

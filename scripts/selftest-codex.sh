@@ -15,8 +15,9 @@
 #      its default), so the explicit value is what codex gets: a route off the default
 #      would override it.
 #   2. no --model: the model is the implementation stage's effective route
-#      (stage-route.sh --print implementation model) and the table is not isolated, so
-#      step 0's L1 preflight tests what a worker really runs on.
+#      (stage-route.sh --print implementation model) and the table is not isolated. L1 is
+#      a manual diagnostic now, not a Run step; when diagnosing a failed step-2 dispatch,
+#      pass the research stage's model explicitly with --model.
 #   3. V1, V2 and V3 always keep the wrapper away from the real table; the V1 route
 #      cases point ISS_STAGE_ROUTE_FILE at a scratch file one call at a time. L1 restores
 #      the table file rule 1 or 2 decided on, so a whole-suite run keeps that rule for L1.
