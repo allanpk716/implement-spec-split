@@ -444,7 +444,9 @@ has '`--close-ticket <m>` names the Ticket being merged, and this step always pa
   'SKILL.md step 5 always passes --close-ticket and closes the Ticket on exit 0 only' "$SKILL"
 has 'Never skip the flag: the frontier reads `blocked_by` and nothing else' \
   'SKILL.md step 5 says never to skip --close-ticket' "$SKILL"
-has 'It does so in every Run, with or without `--auto-land`, without asking: this is the one closing of an issue allowed for all Runs (2026-11-28, 票 #78)' \
+has 'But exit `0` does not always close it: when the report'"'"'s item 6 (待主人做的验收) is not 无, the merger skips the close on purpose' \
+  'SKILL.md step 5 says exit 0 does not always close the Ticket' "$SKILL"
+has 'When it does close, it does so in every Run, with or without `--auto-land`, without asking: this is the one closing of an issue allowed for all Runs (2026-11-28, 票 #78)' \
   'SKILL.md step 5 states the exception: a merged Ticket is closed without asking in every Run' "$SKILL"
 has 'A close that fails is tried once more by the merger' \
   'SKILL.md step 5 says the merger retries a failed close once' "$SKILL"
