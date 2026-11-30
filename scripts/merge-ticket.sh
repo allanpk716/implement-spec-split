@@ -141,6 +141,11 @@
 set -u
 
 SCRIPT_NAME=${0##*/}
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+# The sidecar's worker_done.report_path is read through the JSON library, the
+# same reader stage-dispatch.sh uses.
+# shellcheck source=lib-json.sh
+. "$HERE/lib-json.sh"
 
 usage() {
   cat <<EOF
@@ -278,25 +283,9 @@ done
 # The worker's report, or the dispatch sidecar that names it. Everything here
 # only reads; --sidecar's target and the report file are resolved before the
 # gate, so a bad report entry exits 64 before anything is merged and before gh
-# is ever called.
-
-# Prints the report path a sidecar names in worker_done.report_path. The sidecar
-# is pretty-printed JSON (stage-dispatch.sh writes it with JSON.stringify(...,
-# null, 2)), so worker_done is a line of its own and report_path a nested one;
-# the top-level report_path some sidecars carry is not this field.
-sidecar_report_path() { # sidecar_file
-  awk '
-    /^[[:space:]]*"worker_done"[[:space:]]*:[[:space:]]*\{/ { inwd = 1; next }
-    inwd && /^[[:space:]]*\}/ { inwd = 0; next }
-    inwd && /^[[:space:]]*"report_path"[[:space:]]*:/ {
-      line = $0
-      sub(/^[[:space:]]*"report_path"[[:space:]]*:[[:space:]]*"/, "", line)
-      sub(/",?[[:space:]]*$/, "", line)
-      print line
-      exit
-    }
-  ' "$1"
-}
+# is ever called. The sidecar's worker_done.report_path is read through
+# json_get (scripts/lib-json.sh), the same reader stage-dispatch.sh uses; the
+# top-level report_path some sidecars carry is not this field.
 
 # Prints the text of report item 6 (待主人做的验收): the label ("6.
 # **待主人做的验收**：") taken off its line, and every following line up to the
@@ -323,7 +312,9 @@ report_acceptance() { # report_file
 REPORT_FILE=
 if [ -n "$SIDECAR" ]; then
   [ -f "$SIDECAR" ] && [ -r "$SIDECAR" ] || usage_error "--sidecar cannot be read: $SIDECAR"
-  REPORT_FILE=$(sidecar_report_path "$SIDECAR")
+  command -v node >/dev/null 2>&1 ||
+    usage_error "--sidecar is read through node, which was not found on PATH"
+  REPORT_FILE=$(json_get "$SIDECAR" worker_done.report_path) || REPORT_FILE=
   [ -n "$REPORT_FILE" ] || usage_error "--sidecar has no worker_done.report_path: $SIDECAR"
   [ -f "$REPORT_FILE" ] && [ -r "$REPORT_FILE" ] ||
     usage_error "--report named by the sidecar cannot be read: $REPORT_FILE"

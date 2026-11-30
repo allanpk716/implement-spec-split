@@ -251,6 +251,8 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # Every Orca call goes through the library; this script has no Orca variable.
 # shellcheck source=lib-orca.sh
 . "$HERE/lib-orca.sh"
+# shellcheck source=lib-json.sh
+. "$HERE/lib-json.sh"
 
 usage() {
   cat <<'USAGE'
@@ -308,30 +310,9 @@ command -v node >/dev/null 2>&1 || die 6 'node is required but was not found on 
 
 # --- JSON ------------------------------------------------------------------------
 # The sidecar and Orca's receipts are read and written through node, so quotes,
-# backticks and newlines in any value need no shell escaping.
-
-# json_get FILE PATH [PATH...]: prints the first PATH the JSON has, as a string
-# (an object or array as JSON); exits 1 when none is there, 2 when FILE is not
-# JSON.
-json_get() {
-  node -e '
-    const fs = require("fs");
-    let root;
-    try { root = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { process.exit(2); }
-    for (const path of process.argv.slice(2)) {
-      let value = root;
-      for (const key of path.split(".")) {
-        if (value === null || value === undefined) break;
-        value = value[key];
-      }
-      if (value !== undefined && value !== null) {
-        process.stdout.write(typeof value === "string" ? value : JSON.stringify(value));
-        process.exit(0);
-      }
-    }
-    process.exit(1);
-  ' "$@"
-}
+# backticks and newlines in any value need no shell escaping. json_get, the
+# reader, is in scripts/lib-json.sh (merge-ticket.sh reads its sidecar the same
+# way).
 
 # json_set FILE KEY=VALUE...: sets each (dotted) KEY of the JSON file, creating
 # the file and every object on a dotted path; a VALUE is stored as the string
