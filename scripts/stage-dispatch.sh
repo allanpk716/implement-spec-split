@@ -765,7 +765,7 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
   # it, and each attempt is handed only what is left of it.
   local refusal_category=agent_unconfigured
   local retry_pause_ms=${ISS_DISPATCH_RETRY_PAUSE_MS:-1000}
-  local start_budget_ms=$start_timeout_ms start_ms attempt=0 remaining_ms= pause_ms=
+  local start_budget_ms=$start_timeout_ms start_ms attempt=0 remaining_ms=
   local worker_start_ok=0 refused_err=0 refused_note=
   start_ms=$(now_ms)
   while :; do
@@ -786,11 +786,11 @@ run_interactive() { # sidecar dispatch_dir brief run_id parent_worktree repo bas
       die 6 "orca orchestration worker-start failed for terminal $terminal (close it by hand if the launcher is still running there): $(cat "$dispatch_dir/worker-start.err") (sidecar: $sidecar)"
     [ "$attempt" -lt 3 ] || break
     remaining_ms=$((start_budget_ms - ($(now_ms) - start_ms)))
-    [ "$remaining_ms" -ge 1 ] || break
+    # A pause the remainder cannot hold leaves no room for another attempt:
+    # give up now instead of sleeping the rest of the budget out for nothing.
+    [ "$remaining_ms" -gt "$retry_pause_ms" ] || break
     if [ "$retry_pause_ms" -gt 0 ]; then
-      pause_ms=$retry_pause_ms
-      [ "$pause_ms" -le "$remaining_ms" ] || pause_ms=$remaining_ms
-      sleep "$(printf '%d.%03d' $((pause_ms / 1000)) $((pause_ms % 1000)))"
+      sleep "$(printf '%d.%03d' $((retry_pause_ms / 1000)) $((retry_pause_ms % 1000)))"
     fi
   done
   if [ "$worker_start_ok" -ne 1 ]; then

@@ -1093,6 +1093,18 @@ expect_file_without 'dispatch_refused' 'a start that made no attempt records no 
   "$RUN_DIR/dispatch-implement-41.json"
 expect_count 'ARG worker-start' 0 'a start budget spent before the first attempt calls no worker-start' "$ORCA_LOG"
 
+# The pause is not worth sleeping when the remainder cannot hold it: the
+# dispatch gives up at once instead of waiting the last ~1s out for nothing.
+fresh_case
+ORCA_TEST_START_UNCONFIGURED_CALLS=3
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
+  --start-timeout-ms 500
+expect_exit 6 'a remainder too small for the next pause exits 6 after the first refusal'
+expect_file_has 'dispatch-refused: agent_unconfigured x1' 'the refusal before an unaffordable pause is recorded' \
+  "$RUN_STDERR"
+expect_count 'ARG worker-start' 1 'no attempt is made after an unaffordable pause' "$ORCA_LOG"
+
 # --- --repo names the repository Orca files the worktree under -----------------------
 
 fresh_case
