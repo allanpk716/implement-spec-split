@@ -1970,7 +1970,7 @@ has '含代码/文档改动的，Resolution 必须带一节「落地改动清单
   'find-next step 7 requires a carry-over change list in the Resolution' "$FIND_NEXT"
 has '## 落地改动清单（开实现票承接）' \
   'find-next step 7 example writes the carry-over change-list heading' "$FIND_NEXT"
-# The 回填 comment is what lets a closed decision ticket lead to its 承接票
+# The 回填 comment is what lets a closed decision ticket lead to its 承接实现票
 # (User Story 4); pinned on its own so deleting the clause turns one check red.
 has '关票前在决策票下评论一行「落地票：#<票号>」回填，再关决策票' \
   'find-next step 7 comments the carry-over ticket number back before closing' "$FIND_NEXT"
@@ -1986,12 +1986,16 @@ has '要改仓库里的代码或文档就逐项点名改动落点' \
 # 票 #161 opens the carry-over ticket in step 7; #162 closes the loop. Step 8
 # keeps the freshly opened ticket out of that round's rescan — it is recognized
 # by its first line 来源决策：#N — step 4 and the triage brief send it to
-# 直接起草规格 next round, and step 11 reports 本轮承接实现票. The three pins sit
-# in different files, so deleting any one turns exactly its own check red.
+# 直接起草规格 next round (the same sentence, pinned on both sides), and step
+# 11 reports 本轮承接实现票. The routing sentence appears in SKILL.md and the
+# brief, each pinned on its own, so deleting any one pinned sentence turns
+# exactly its own check red.
 has '第 7 步新开的承接实现票不进本轮再扫描' \
   "find-next step 8 keeps a carry-over ticket out of this round's rescan" "$FIND_NEXT"
 has '接着列「**本轮承接实现票**」：决策票号 → 承接票号' \
   'find-next step 11 reports this round carry-over tickets' "$FIND_NEXT"
+has '承接实现票（票面已有「要做的」「验收标准」两节' \
+  'find-next step 4 routes a carry-over ticket to 直接起草规格' "$FIND_NEXT"
 has '承接实现票（票面已有「要做的」「验收标准」两节' \
   'find-next brief-loose routes a carry-over ticket to 直接起草规格' "$BRIEF_LOOSE"
 
