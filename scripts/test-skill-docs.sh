@@ -192,6 +192,13 @@
 # 票 #148（规格 #146）pins the quota probe: recovery re-dispatches the failed
 # dispatch in the background instead of running L1. Only the new wording is
 # pinned (the tail of this script's #148 block says why).
+# 票 #161（规格 #153）pins step 7's carry-over path for a one-decision loose
+# ticket: an adopted option that changes code or docs must put a
+# 落地改动清单（开实现票承接） section into the Resolution, a non-empty list opens a
+# mapless `ready-for-agent` implementation ticket in the same round whose number
+# is commented back (落地票：#<n>) before the decision ticket closes, and the old
+# 「单个决策」按推荐拍板后写 Resolution、关票 one-liner is gone (a `without`). The
+# triage brief's cost wording and the GLOSSARY rule sentence are pinned too.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -211,6 +218,8 @@ BRIEF_ROOT_TEMPLATE=$ROOT/templates/brief-implement.md
 HOOKS=$ROOT/hooks/README.md
 GLOSSARY=$ROOT/GLOSSARY.md
 FIND_NEXT=$ROOT/find-next/SKILL.md
+# The loose-ticket triage brief template (票 #161; 规格 #153).
+BRIEF_LOOSE=$ROOT/find-next/templates/brief-loose.md
 CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
@@ -1940,6 +1949,28 @@ has '~/.local/state/implement-spec-split/' 'docs/setup.en.md: the keeper state d
 # preflight"), so a text that brought it back would fail that pin, and a second
 # `without` for it could never fail on its own (票 #79 r3 dropped such a check).
 has 're-dispatch the failed dispatch in the background' 'SKILL.md: quota recovery re-dispatches the failed dispatch' "$SKILL"
+
+# --- step 7 carries a one-decision loose ticket's code/docs change to an implementation ticket (票 #161; 规格 #153) ---
+
+# A one-decision loose ticket used to be closed at once with no one to
+# implement the change. Step 7 now makes its Resolution carry a
+# 落地改动清单（开实现票承接） section and, when the list is not empty, opens a
+# mapless `ready-for-agent` carry-over ticket in the same round whose number is
+# commented back before the decision ticket closes. The rule sentence and the
+# example's section heading are pinned apart, so deleting either turns exactly
+# one check red; the old one-liner is a `without` so it cannot return. The
+# GLOSSARY rule sentence and the triage brief's cost wording carry the same
+# rule to the worker and the glossary.
+has '含代码/文档改动的，Resolution 必须带一节「落地改动清单（开实现票承接）」' \
+  'find-next step 7 requires a carry-over change list in the Resolution' "$FIND_NEXT"
+has '## 落地改动清单（开实现票承接）' \
+  'find-next step 7 example writes the carry-over change-list heading' "$FIND_NEXT"
+without '「单个决策」按推荐拍板后写 Resolution、关票' \
+  'find-next step 7 no longer closes a one-decision loose ticket on adoption alone' "$FIND_NEXT"
+has 'a non-empty list opens in the same round a mapless `ready-for-agent` carry-over implementation ticket' \
+  'GLOSSARY: Loose ticket triage carries the one-decision code/docs rule' "$GLOSSARY"
+has '要改仓库里的代码或文档就逐项点名改动落点' \
+  'find-next brief-loose names the change points of a decision option' "$BRIEF_LOOSE"
 
 summary
 exit "$FAILED"
