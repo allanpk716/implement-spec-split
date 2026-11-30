@@ -22,7 +22,7 @@ ADR 0002 给了判断模型一个用户开关；Worker model（GLOSSARY.md：Ext
 - **两个开关同时非默认时，无人值守 Run 照常自动落地，这是决定不是遗漏。** 两个开关各自是用户的明确决定（ADR 0002：「开关是用户的明确决定，不是系统自己降级」）。B（落地前停车，类别 `decision`）会在最需要它起作用的额度枯竭期把通宵批次全部停下，正违背 ADR 0002 和 MAINTAINING.md 第 29 条「可自动采纳的不停车」，还要多一处停车规则和 keeper 通知。C（脚本层拒绝「flash 写 + 非 Opus 审」）在 Opus 没额度时直接没得跑，且把两件独立的事耦死。可见性靠落地报告、停车报告（`### 现状` 下）和最终报告同时写两个开关的状态。
 - **一刀切**：读多判断少的活（调研、起草）也降档；flash 的 1M 上下文是试验值，find-next 带 `--mcp all` 的调研 worker 上下文压力最大；规格和票的草稿质量只靠主会话或 Opus review 兜底。
 - **环境未就绪就切 flash**：在用户做完 flash 的 L1 与目录项之前，每个 codex Run 两次失败后停车，一整批无人值守规格可能全停。
-- **中途切换没有预检**：step 0 的 L1 只覆盖切换之后新开的 Run。开关在派发时读取（`acquire_worker_slot` 之前），排队中的 worker 保留派发时的型号，复位后仍会按旧型号起跑一次。
+- **中途切换没有预检**：step 0 的 L1 只覆盖切换之后新开的 Run。开关在派发时读取（`acquire_worker_slot` 之前），排队中的 worker 保留派发时的型号，复位后仍会按旧型号起跑一次。（2026-11-30 注：step 0 的 L1 预检已随规格 #146 退役，L1 降为手动诊断；本条此后只适用于切换前没手动跑过 L1 的情形。）
 - **软约束**：`disable-model-invocation` 挡的是 Skill 工具，会话仍可经 Bash 跑 `scripts/worker-model.sh use …`；`hooks/` 里没有任何 judgment-model 相关拦截。与 ADR 0002 一样是软约束。
 - **`worker-model.sh --print` 是每次 fresh run 的硬依赖**：脚本坏了所有 codex 派发退出 64（Resume 不受影响）。有意选择：宁可停车，不带空 `-m` 启动 codex。`--print`、`--print default` 输出为空时的两处防御没有可测手段，不加测试钩子。
 - mini6 无人值守的默认路径（flash + agent 后端）不受影响；train3060（agent 后端，不调 `codex-worker.sh`）上开关惰性，那边不装 `/worker-model`。
