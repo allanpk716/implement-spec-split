@@ -275,12 +275,12 @@ case "$command $subcommand" in
     else printf '%s\n' '{"ok":true,"result":{"terminal":{"handle":"term_impl","status":"running","source":"screen","tail":[]}}}'
     fi ;;
   'orchestration worker-start')
-    # ORCA_TEST_START_UNCONFIGURED=<n> answers the first n worker-start calls
+    # ORCA_TEST_START_UNCONFIGURED_CALLS=<n> answers the first n worker-start calls
     # the way Orca does when the terminal's agent has not registered yet:
     # agent_unconfigured on stderr and a non-zero exit. The log already holds
     # this call's own ARG worker-start line, so its count is the call number.
-    if [ "${ORCA_TEST_START_UNCONFIGURED:-0}" -gt 0 ] &&
-       [ "$(grep -c '^ARG worker-start$' "$ORCA_LOG")" -le "$ORCA_TEST_START_UNCONFIGURED" ]; then
+    if [ "${ORCA_TEST_START_UNCONFIGURED_CALLS:-0}" -gt 0 ] &&
+       [ "$(grep -c '^ARG worker-start$' "$ORCA_LOG")" -le "$ORCA_TEST_START_UNCONFIGURED_CALLS" ]; then
       printf 'error: agent_unconfigured: Terminal term_impl is not running a recognized agent.\n' >&2
       exit 70
     fi
@@ -412,7 +412,7 @@ run_module() {
       DISPATCH_TEST_FAKE_LAUNCHER="$DISPATCH_TEST_FAKE_LAUNCHER" \
       ISS_DISPATCH_BARE="$ISS_DISPATCH_BARE" ISS_DISPATCH_LEAN_RULES="$ISS_DISPATCH_LEAN_RULES" \
       ISS_DISPATCH_RETRY_PAUSE_MS="$ISS_DISPATCH_RETRY_PAUSE_MS" \
-      ORCA_TEST_START_UNCONFIGURED="$ORCA_TEST_START_UNCONFIGURED" \
+      ORCA_TEST_START_UNCONFIGURED_CALLS="$ORCA_TEST_START_UNCONFIGURED_CALLS" \
       STAGE_DISPATCH_CODEX_WORKER="$STAGE_DISPATCH_CODEX_WORKER" \
       STAGE_DISPATCH_OPUS_REVIEW="$STAGE_DISPATCH_OPUS_REVIEW" \
       STAGE_DISPATCH_STAGE_ROUTE="$STAGE_DISPATCH_STAGE_ROUTE" \
@@ -469,7 +469,7 @@ fresh_case() {
   ORCA_TEST_FAIL=
   ORCA_TEST_CREATE_NO_HANDLE=0
   ORCA_TEST_START_NO_DISPATCH=0
-  ORCA_TEST_START_UNCONFIGURED=0
+  ORCA_TEST_START_UNCONFIGURED_CALLS=0
   ORCA_TEST_DISPATCH_ID=ctx_impl
   ORCA_TEST_SHOW_JSON=
   ORCA_TEST_CHECK_JSON=
@@ -1055,7 +1055,7 @@ expect_file_has 'no dispatch id' 'the missing dispatch id is reported' "$RUN_STD
 
 fresh_case
 ISS_DISPATCH_RETRY_PAUSE_MS=0
-ORCA_TEST_START_UNCONFIGURED=1
+ORCA_TEST_START_UNCONFIGURED_CALLS=1
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
 expect_exit 0 'a worker-start refused once for agent_unconfigured is retried and succeeds'
@@ -1066,7 +1066,7 @@ expect_file_without 'dispatch-refused' 'a successful retry records no refusal' "
 
 fresh_case
 ISS_DISPATCH_RETRY_PAUSE_MS=0
-ORCA_TEST_START_UNCONFIGURED=3
+ORCA_TEST_START_UNCONFIGURED_CALLS=3
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
 expect_exit 6 'three agent_unconfigured refusals in a row exit 6'
