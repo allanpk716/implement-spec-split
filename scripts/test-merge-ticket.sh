@@ -1543,6 +1543,21 @@ expect_merged "$HITL_TIP" "a report with item 6 「无」 lands the ticket"
 expect_gh_calls 1 "a report with item 6 「无」 makes one gh call"
 expect_has 'merge-ticket: closed #52' "a report with item 6 「无」 reports the close" "$WORK/hitl-quoted.out"
 
+# Item 6 = “无” (the other 中文引号 pair): closed as usual too.
+new_hitl_ticket 61
+cat > "$WORK/report-61.md" <<'EOF'
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：“无”
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/hitl-curl-quoted.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t61 --test 'fake-test' --close-ticket 61 --report "$WORK/report-61.md"
+expect_exit 0 "a report with item 6 “无” closes the Ticket"
+expect_merged "$HITL_TIP" "a report with item 6 “无” lands the ticket"
+expect_gh_calls 1 "a report with item 6 “无” makes one gh call"
+expect_has 'merge-ticket: closed #61' "a report with item 6 “无” reports the close" "$WORK/hitl-curl-quoted.out"
+
 # Item 6 lists owner actions: merge, tests, exit 0, no gh call, one line on each
 # of stderr and stdout, and no "closed #" on stdout.
 new_hitl_ticket 53

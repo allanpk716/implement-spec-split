@@ -653,9 +653,9 @@ if [ -n "$REPORT_FILE" ]; then
       hitl_note="（worker 未填第 6 项，见报告 ${REPORT_FILE}）"
     else
       core=$compact
-      # Strip trailing sentence marks and a surrounding 「」 pair: only 无 in
-      # those shapes counts as none; any other text, a blank item included, is
-      # acceptance the owner must do.
+      # Strip trailing sentence marks and a surrounding quote pair (「」 or
+      # “”): only 无 in those shapes counts as none; any other text, a blank
+      # item included, is acceptance the owner must do.
       while :; do
         case $core in
           *。) core=${core%。} ;;
@@ -668,6 +668,7 @@ if [ -n "$REPORT_FILE" ]; then
       done
       case $core in
         「*」) core=${core#「}; core=${core%」} ;;
+        “*”) core=${core#“}; core=${core%”} ;;
       esac
       [ "$core" = "无" ] || hitl=1
     fi
