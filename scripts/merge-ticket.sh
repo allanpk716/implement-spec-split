@@ -298,18 +298,15 @@ sidecar_report_path() { # sidecar_file
   ' "$1"
 }
 
-# Does the report carry item 6, 待主人做的验收? An older five-item report does
-# not, and counts as 无.
-report_has_acceptance() { # report_file
-  grep -q '^6\. .*待主人做的验收' "$1" 2>/dev/null
-}
-
-# Prints the text of report item 6: the label ("6. **待主人做的验收**：") taken
-# off its line, and every following line up to the next top-level numbered item
-# or heading. Prints nothing when the report has no item 6 or the item is empty.
+# Prints the text of report item 6 (待主人做的验收): the label ("6.
+# **待主人做的验收**：") taken off its line, and every following line up to the
+# next top-level numbered item or heading. Exits 0 when the report has that
+# item, 1 when it does not (an older five-item report counts as 无); an item
+# that is there but empty exits 0 and prints nothing. One reader answers both
+# questions, so a report never carries item 6 for one and not for the other.
 report_acceptance() { # report_file
   awk '
-    found { if ($0 ~ /^[0-9]+\. / || $0 ~ /^#/) exit; print; next }
+    found { if ($0 ~ /^[0-9]+\. / || $0 ~ /^#/) exit 0; print; next }
     $0 ~ /^6\. / && index($0, "待主人做的验收") {
       found = 1
       line = substr($0, index($0, "待主人做的验收") + length("待主人做的验收"))
@@ -319,6 +316,7 @@ report_acceptance() { # report_file
       if (line != "") print line
       next
     }
+    END { if (!found) exit 1 }
   ' "$1"
 }
 
@@ -654,30 +652,34 @@ close_ticket() { # n
 # follow-up Ticket and closes the original after. Nothing below runs then.
 hitl=0
 hitl_note=
-if [ -n "$REPORT_FILE" ] && report_has_acceptance "$REPORT_FILE"; then
-  compact=$(report_acceptance "$REPORT_FILE" | tr -d '[:space:]')
-  if [ -z "$compact" ]; then
-    hitl=1
-    hitl_note="（worker 未填第 6 项，见报告 ${REPORT_FILE}）"
-  else
-    core=$compact
-    # Strip trailing sentence marks and a surrounding 「」 pair: only 无 in
-    # those shapes counts as none; any other text, a blank item included, is
-    # acceptance the owner must do.
-    while :; do
+if [ -n "$REPORT_FILE" ]; then
+  body=$(report_acceptance "$REPORT_FILE")
+  acceptance_found=$?
+  if [ "$acceptance_found" -eq 0 ]; then
+    compact=$(printf '%s' "$body" | tr -d '[:space:]')
+    if [ -z "$compact" ]; then
+      hitl=1
+      hitl_note="（worker 未填第 6 项，见报告 ${REPORT_FILE}）"
+    else
+      core=$compact
+      # Strip trailing sentence marks and a surrounding 「」 pair: only 无 in
+      # those shapes counts as none; any other text, a blank item included, is
+      # acceptance the owner must do.
+      while :; do
+        case $core in
+          *。) core=${core%。} ;;
+          *.) core=${core%.} ;;
+          *！) core=${core%！} ;;
+          *？) core=${core%？} ;;
+          *；) core=${core%；} ;;
+          *) break ;;
+        esac
+      done
       case $core in
-        *。) core=${core%。} ;;
-        *.) core=${core%.} ;;
-        *！) core=${core%！} ;;
-        *？) core=${core%？} ;;
-        *；) core=${core%；} ;;
-        *) break ;;
+        「*」) core=${core#「}; core=${core%」} ;;
       esac
-    done
-    case $core in
-      「*」) core=${core#「}; core=${core%」} ;;
-    esac
-    [ "$core" = "无" ] || hitl=1
+      [ "$core" = "无" ] || hitl=1
+    fi
   fi
 fi
 if [ "$hitl" -eq 1 ]; then
