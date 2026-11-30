@@ -47,10 +47,10 @@
 # stays 0, since the merge and the test run did pass: close that one by hand.
 # The report decides that skip through its fixed item 6 (待主人做的验收): when
 # that item is anything but 无, the merger still merges and runs the tests, but
-# closes no --close-ticket issue at all. With at least one --close-ticket named
-# it prints one line on stderr and one on stdout, exits 0, and the session
-# opens a ready-for-human follow-up Ticket and closes the original after; with
-# none named there is no close to skip and it prints nothing. Item 5
+# calls no `gh issue close` at all and exits 0. It prints one line on stderr
+# and one on stdout whether or not a --close-ticket was named (item 6 is the
+# owner's either way), and the session opens a ready-for-human follow-up
+# Ticket and closes the original after. Item 5
 # (未执行的放宽项) never triggers this; a report without item 6 counts as 无,
 # and so does passing no report at all.
 #
