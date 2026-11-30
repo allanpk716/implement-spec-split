@@ -1881,9 +1881,11 @@ has '~/.local/state/implement-spec-split/' 'docs/setup.en.md: the keeper state d
 # --- quota recovery re-dispatches the failed dispatch, not an L1 preflight (规格 #146 票 #148) ---
 
 # The probe used to reuse the step-0 L1 preflight, which tested a path no Run
-# took; ticket #148 made it retry the dispatch that failed instead. Pinned in
-# both directions so neither wording comes back on its own.
-without "every 30 minutes run the executor's preflight" 'SKILL.md: quota recovery no longer runs a preflight probe' "$SKILL"
+# took; ticket #148 made it retry the dispatch that failed instead. Only the new
+# wording is pinned here: the old one ("every 30 minutes run the executor's
+# preflight") is a strict superstring of 票 #147's needle ("run the executor's
+# preflight"), so a text that brought it back would fail that pin, and a second
+# `without` for it could never fail on its own (票 #79 r3 dropped such a check).
 has 're-dispatch the failed dispatch in the background' 'SKILL.md: quota recovery re-dispatches the failed dispatch' "$SKILL"
 
 summary
