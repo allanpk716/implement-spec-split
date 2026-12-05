@@ -78,6 +78,81 @@ platform_msys_path() { # <path>
   fi
 }
 
+# platform_win_path <path>: the backslash form a native Windows tool (cmd,
+# PowerShell) reads, `cygpath -w`. On Windows only; elsewhere, and when cygpath
+# is missing or fails, the path as given, so a caller never loses it.
+platform_win_path() { # <path>
+  [ $# -gt 0 ] || return 0
+  if platform_is_windows && command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$1" 2>/dev/null || printf '%s' "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# platform_link_dir <target> <link>: make <link> a directory link to <target>.
+# Windows: a directory junction (`cmd //c mklink /J`), the link form install.sh
+# makes and reads and the only one Git Bash's `ln -s` cannot stand in for
+# (it deep-copies); elsewhere: `ln -s`. Returns nonzero when the link could not
+# be made, e.g. a Windows junction to a target that does not exist. A caller
+# that needs a dangling link keeps its own platform SKIP.
+platform_link_dir() { # <target> <link>
+  local target=${1:-} link=${2:-}
+  [ -n "$target" ] && [ -n "$link" ] || return 1
+  if platform_is_windows; then
+    command -v cmd >/dev/null 2>&1 || return 1
+    cmd //c mklink /J "$(platform_win_path "$link")" "$(platform_win_path "$target")" >/dev/null 2>&1
+  else
+    ln -s "$target" "$link"
+  fi
+}
+
+# platform_link_target <path>: the stored target of the directory link at
+# <path>, as this shell spells it, or nothing when it is not a link. A symlink
+# is read with readlink; a Windows junction with PowerShell's
+# `(Get-Item).Target` (Git Bash's `[ -L ]` and readlink do not see it), turned
+# back into this shell's spelling with `cygpath -u`.
+platform_link_target() { # <path>
+  local path=${1:-} target=
+  [ -n "$path" ] || return 0
+  if platform_is_windows; then
+    command -v powershell.exe >/dev/null 2>&1 || return 0
+    target=$(powershell.exe -NoProfile -Command "(Get-Item '$(platform_win_path "$path")').Target" 2>/dev/null) || return 0
+    [ -n "$target" ] || return 0
+    platform_msys_path "$target"
+  else
+    readlink "$path" 2>/dev/null
+  fi
+}
+
+# platform_is_dir_link <path>: true (0) when <path> is a directory link — a
+# symlink elsewhere, a junction on Windows (the target read above is the test,
+# since Git Bash's `[ -L ]` does not see a junction).
+platform_is_dir_link() { # <path>
+  local path=${1:-}
+  [ -n "$path" ] || return 1
+  if platform_is_windows; then
+    [ -n "$(platform_link_target "$path")" ]
+  else
+    [ -L "$path" ]
+  fi
+}
+
+# platform_unlink_dir <path>: remove the directory link at <path> without
+# touching what it points at. Windows uses cmd's rmdir — never `rm -r`: a
+# recursive remove of a junction can delete the contents of its target, the one
+# thing this must never do. Elsewhere a plain `rm` of the symlink.
+platform_unlink_dir() { # <path>
+  local path=${1:-}
+  [ -n "$path" ] || return 1
+  if platform_is_windows && platform_is_dir_link "$path"; then
+    command -v cmd >/dev/null 2>&1 || return 1
+    cmd //c rmdir "$(platform_win_path "$path")" >/dev/null 2>&1
+  else
+    rm -f "$path"
+  fi
+}
+
 # platform_ps_table: prints the process table with the PID in the first column
 # and its PPID in the second, and exits nonzero when ps cannot be read. Git Bash's
 # ps has no -o/--format: its default output already lists PID then PPID. Other
