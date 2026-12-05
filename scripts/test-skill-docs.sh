@@ -211,6 +211,11 @@
 # guides, GLOSSARY's Worker model entry and the README's Opus-quota fallback
 # command — each pinned on the sentence the fix left, so a later edit back to
 # glm-5.4 turns a check red.
+# The third review fix (r3) adds the setup verification-table model row in both
+# languages and the four review examples r3 turned to glm-5.3: SKILL.md's
+# findings first line, find-next's in-session and findings first lines, and
+# grill-router's two-setting example (design stays on glm-5.4, review moves to
+# glm-5.3) — each pinned the same way.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -2036,6 +2041,18 @@ has 'glm-5.3 today' \
   'GLOSSARY: the Worker model entry names glm-5.3 as today'"'"'s model' "$GLOSSARY"
 has '/grill-router use review=claude-glm/glm-5.3/high design=claude-glm/glm-5.4/high' \
   'README: the Opus-quota fallback sets review to glm-5.3 and design to glm-5.4' "$ROOT/README.md"
+has '| 模型 | GLM-5.3，经本地代理 |' \
+  'docs/setup.md: the verification table lists glm-5.3 as the model' "$ROOT/docs/setup.md"
+has '| Model | GLM-5.3, through a local proxy |' \
+  'docs/setup.en.md: the verification table lists glm-5.3 as the model' "$ROOT/docs/setup.en.md"
+has '路由：审查（review）claude-glm / glm-5.3 / medium · <time>' \
+  'SKILL.md: the findings first-line example names a glm-5.3 review' "$SKILL"
+has '路由：审查（review）claude-glm / glm-5.3 / high（强度未生效）· <时间>（会话内子代理）' \
+  'find-next: the in-session first-line example names a glm-5.3 review' "$FIND_NEXT"
+has '路由：审查（review）claude-glm / glm-5.3 / medium · <时间>' \
+  'find-next: the findings first-line example names a glm-5.3 review' "$FIND_NEXT"
+has 'use design=claude-glm/glm-5.4/high review=claude-glm/glm-5.3/medium' \
+  'grill-router: the two-setting example keeps design on glm-5.4 and review on glm-5.3' "$ROOT/grill-router/SKILL.md"
 
 summary
 exit "$FAILED"
