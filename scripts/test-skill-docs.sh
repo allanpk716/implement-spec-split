@@ -503,6 +503,41 @@ has '**The merger closes a Ticket only on its own exit `0`, and exit `0` does no
 has "Step 9's landing check refuses to land while such a Ticket is open." \
   'SKILL.md step 5 points the Tickets left open to the landing check' "$SKILL"
 
+# The two manual-close sites (step 5's `3` / `4` / `5` sentence and the step 9
+# landing-check `2` line) each carry the same later-hand-close HITL guard (规格
+# #175, 票 #177): a merged Ticket whose report item 6 (待主人做的验收) is not 无
+# and which has no linked ready-for-human follow-up — open or closed, looked for
+# in the original's comments, its blocked_by edges and the landing check's
+# `# human` section, all three missing falling to the cautious side — opens the
+# follow-up first and only then closes; item 6 为 无 or absent, or a follow-up
+# already linked, closes by hand as before; a missing report opens one too and
+# says 「报告缺失」; a follow-up that cannot be opened leaves the original open.
+# The rule is one canonical sentence, so count_at_least pins the whole sentence
+# (first word to `no new exit`) and proves both sites carry it verbatim, and the
+# two long has() anchors prove each lands where it should.
+count_at_least 'Every later hand closing takes one HITL guard first: when the report of the merged Ticket has item 6 (待主人做的验收) other than 无 and no `ready-for-human` follow-up Ticket is linked to it — open or closed, looked for in three places, the comments on the original Ticket (the cross-reference comment the step 5 HITL path session posted, not the merger), its `blocked_by` edges (`gh issue view <m> --json blockedBy` lists closed ones too, the count-open-blockers entry of `docs/agents/issue-tracker.md`), and the `# human` section of the landing check, with all three finding nothing falling back to the cautious side and opening one follow-up too many rather than none — open that follow-up Ticket first, then close the original by hand. A report missing from `<Spec Run root>/<dispatch name>/` (neither `report.md` nor `report-from-worktree.md`) opens the follow-up too and says 「报告缺失」 in its body. Item 6 为 无, no item 6, or a follow-up already linked (open or closed) closes the original by hand as before, no extra Ticket. A follow-up that cannot be opened leaves the original open: landing-check exit 2 reports it and the existing parking rules of step 9 end the Run, no new exit.' 2 \
+  'SKILL.md carries the later-hand-close HITL guard at both manual-close sites' "$SKILL"
+has 'Every other way a Ticket gets done leaves it open too, and an open Ticket keeps the Tickets it blocks out of the frontier: after a `3` that a merge role resolved and the test command is green, after a `4` that a fix role turned green, and on a `5` that finds the Ticket already landed, close the Ticket by hand — `gh issue comment <m> --body "…"` then `gh issue close <m>`, the tracker doc'"'"'s **Close** — before step 6. Every later hand closing takes one HITL guard first' \
+  'SKILL.md step 5 hand-close sentence takes the later-hand-close HITL guard before closing' "$SKILL"
+has 'A merged one is closed by hand (the tracker doc'"'"'s **Close**) — in Recovery, `git log --first-parent --merges --format=%s spec-<n>` naming `spec-<n>-t<m>` says which merged — and every other one is unmerged, so the Run is not done: go on at step 1 (the frontier names them), and the check runs again when the Run is back here. Nothing is merged, pushed or closed while `# open` is not empty. Every later hand closing takes one HITL guard first' \
+  'SKILL.md step 9 landing-check 2 line takes the later-hand-close HITL guard before closing by hand' "$SKILL"
+has 'looked for in three places, the comments on the original Ticket (the cross-reference comment the step 5 HITL path session posted, not the merger), its `blocked_by` edges (`gh issue view <m> --json blockedBy` lists closed ones too, the count-open-blockers entry of `docs/agents/issue-tracker.md`), and the `# human` section of the landing check' \
+  'SKILL.md later-hand-close guard names the three lookup places, the closed follow-ups included' "$SKILL"
+has 'with all three finding nothing falling back to the cautious side and opening one follow-up too many rather than none' \
+  'SKILL.md later-hand-close guard falls back to opening a follow-up when all three places miss' "$SKILL"
+has 'open that follow-up Ticket first, then close the original by hand' \
+  'SKILL.md later-hand-close guard opens the follow-up before closing a HITL Ticket' "$SKILL"
+has 'Item 6 为 无, no item 6, or a follow-up already linked (open or closed) closes the original by hand as before, no extra Ticket' \
+  'SKILL.md later-hand-close guard still closes a non-HITL Ticket by hand without an extra Ticket' "$SKILL"
+has 'A report missing from `<Spec Run root>/<dispatch name>/` (neither `report.md` nor `report-from-worktree.md`) opens the follow-up too and says 「报告缺失」 in its body' \
+  'SKILL.md later-hand-close guard opens a follow-up naming the missing report' "$SKILL"
+has 'A follow-up that cannot be opened leaves the original open: landing-check exit 2 reports it and the existing parking rules of step 9 end the Run, no new exit' \
+  'SKILL.md later-hand-close guard keeps the original open on a failed follow-up with no new exit' "$SKILL"
+has 'Later hand closing of a merged Ticket' \
+  'GLOSSARY HITL entry says a later hand close takes the follow-up guard too' "$GLOSSARY"
+has 'item 6 other than 无 with no linked `ready-for-human` follow-up (open or closed) opens the follow-up first, a missing report opens one too and says 「报告缺失」' \
+  'GLOSSARY HITL entry names the follow-up-first rule and the missing-report case' "$GLOSSARY"
+
 # Step 9 runs the landing check before the lock and reads its sections: the
 # six it lists (five until 票 #86 added `# decision`) and the report lines it
 # ends with. Exit 2 leads back to step 1,
