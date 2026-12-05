@@ -1888,6 +1888,12 @@ without '--only L1`）失败时' 'find-next no longer lists an L1 preflight fail
 # subcommand; the step 2 command line names the preset command next to use and
 # migrate. Pinned whole, so a later edit cannot quietly drop the reset.
 GRILL_ROUTER=$ROOT/grill-router/SKILL.md
+# The bare-model and profile-only rules read the stage's verified catalog (票
+# #169): glm-5.3 where the stage lists it, glm-5.4 where it does not.
+has '用户只说模型没说档案：按该阶段当前档案的已验证目录（`stage-route.sh --help` 的 Verified catalog 一节，只读）配' \
+  'grill-router: the bare-model rule reads the stage'"'"'s verified catalog' "$GRILL_ROUTER"
+has '用户只说了档案没说模型：按该阶段当前档案的已验证目录选模型（目录以 `stage-route.sh --help` 的 Verified catalog 一节为准，只读）——`claude` 配 `opus`，`codex-deepseek` 和 `claude-deepseek` 配 `deepseek-flash`，`codex-glm` 配 `glm-5.3`，`claude-glm` 配 `glm-5.3`，该阶段目录里没有 `claude-glm/glm-5.3`（例如讨论阶段）时配 `glm-5.4`' \
+  'grill-router: the profile-only rule picks glm-5.3, and glm-5.4 where the stage has no glm-5.3' "$GRILL_ROUTER"
 has '「没有 Claude 订阅」「无订阅预设」「no-claude-subscription」：运行 `stage-route.sh preset no-claude-subscription`。它把档案为 `claude` 的路由（讨论、审查、诊断的默认，以及表里其它的 `claude` 行）一律改成 `claude-glm/glm-5.4/high`，其他路由不动，仍受已验证目录约束；没有 Claude 订阅的机器用它，讨论、审查、诊断不会去调 Opus。' \
   'grill-router: the skill says what the No-subscription preset does' "$GRILL_ROUTER"
 has '还原就是对讨论、审查、诊断逐个设回各阶段默认：`use design=claude/opus/high`、`use review=claude/opus/high`、`use diagnosis=claude/opus/high`，其它自定义路由不动。' \
