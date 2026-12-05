@@ -218,7 +218,8 @@
 #      and --for. use also exits 64 when it wrote the stages it could and
 #      refused the rest (a combination outside the catalog, an effort the
 #      profile does not take, the locked stage, an unknown profile): the table
-#      is changed, and stderr lists what was applied and what was refused.
+#      is changed, and stderr lists what was applied and what was refused; when
+#      every stage is refused the table is unchanged and nothing is applied.
 #   65 the table could not be written
 #   66 --print or --launch has no value to print (the orchestration stage has no
 #      effort in the table); nothing is printed

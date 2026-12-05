@@ -624,7 +624,6 @@ expect_state "$S179_BEFORE" 'an unparseable time writes nothing'
 run_router use design=claude/opus/medium research=claude-glm/glm-5.3/high
 expect_exit 64 'a refused research route does not refuse the valid design route'
 expect_stderr_has 'refused research' 'the refusal names research'
-expect_stderr_has 'codex-glm/glm-5.3' 'the refusal gives codex-glm/glm-5.3 as the same-model route'
 expect_stderr_has 'use codex-glm/glm-5.3 for research' 'the same-model alternative names the stage'
 expect_state 'design=claude/opus/medium' 'the valid stage is written and research stays on its default'
 
@@ -639,7 +638,7 @@ expect_state 'design=claude-glm/glm-5.4/high' 'the valid stage is written and th
 run_router use orchestration=claude-flash/glm-5.3-flash/high design=claude-glm/glm-5.3/high
 expect_exit 64 'the locked stage is refused on its own'
 expect_stderr_has 'refused orchestration' 'the refusal names the locked stage'
-expect_stderr_has 'locked' 'the refusal says the stage is locked'
+expect_stderr_has 'is locked' 'the refusal says the stage is locked'
 expect_state 'design=claude-glm/glm-5.3/high' 'the stages next to the locked one are written'
 
 # The locked stage's default route carries no effort, so a user copying the
@@ -648,7 +647,7 @@ expect_state 'design=claude-glm/glm-5.3/high' 'the stages next to the locked one
 run_router use orchestration=claude-flash/glm-5.3-flash design=claude-glm/glm-5.3/high
 expect_exit 64 'a locked orchestration without effort is refused by stage'
 expect_stderr_has 'refused orchestration' 'the locked refusal names orchestration'
-expect_stderr_has 'locked' 'the locked refusal says the stage is locked'
+expect_stderr_has 'is locked' 'the locked refusal says the stage is locked'
 expect_stderr_lacks 'a route is <profile>/<model>/<effort>' 'the locked stage is not a malformed-route error'
 expect_state 'design=claude-glm/glm-5.3/high' 'design next to locked orchestration is written'
 run_router
@@ -668,7 +667,7 @@ expect_stdout '' 'the refused stage has no expiry to print'
 rm -f "$STATE_FILE"
 run_router use design=claude/opus/high research=claude-glm/glm-5.3/high --for 1h
 expect_exit 64 'an expiry on written defaults is still a whole-command error'
-expect_stderr_has 'default' 'the expiry refusal names the default'
+expect_stderr_has 'every stage this command writes is set to its default' 'the expiry refusal names the default'
 expect_stderr_has 'refused research' 'the expiry refusal still lists the refused stage'
 expect_state '' 'the refused stage gives the expiry no off-default route to time'
 
@@ -681,6 +680,20 @@ expect_state 'implementation=claude-glm/glm-5.4/high' 'the valid implementation 
 run_router use review=claude-glm/glm-5.4/medium
 expect_exit 0 'the written review route is accepted'
 expect_stderr_has '警告' 'a written review on the implementation model still warns'
+
+# The other half of the same-model rule: when the table already has review and
+# implementation on one model, a review refused by this command does not mask
+# the warning -- it is judged on the table left behind. Another stage is
+# written so the command is not refused whole.
+rm -f "$STATE_FILE"
+run_router use implementation=claude-glm/glm-5.3/high review=claude-glm/glm-5.3/high
+expect_exit 0 'review is set to the implementation default model'
+expect_stderr_has '警告' 'setting review to the implementation model warns'
+run_router use review=codex-glm/glm-5.3/high diagnosis=claude/opus/high
+expect_exit 64 'a refused review on the same-model table exits 64'
+expect_stderr_has 'refused review' 'the same-model command names the refused review'
+expect_stderr_has '警告' 'a refused review does not mask the same-model warning'
+expect_state 'review=claude-glm/glm-5.3/high' 'the refused review leaves the same-model table as it was'
 
 # With every stage refused the table stays as it is and only refusals print.
 printf 'design=claude-glm/glm-5.4/high\n' > "$STATE_FILE"
