@@ -129,50 +129,25 @@ say() {
   printf '%s\n' "$1"
 }
 
-# The self-tests of MAINTAINING「自测」, in that section's order, as run from
-# the repository root (the two forms it lists: `bash …`, `node …`; the codex
-# self-test at its token-free V1 level). This list is the branch for this skill's
-# own repository only; a managed repository runs its .release-tests instead (see
-# the branch after REPO_ROOT below). Keep the two lists in step — in order:
-# scripts/test-release.sh compares this list with that section entry by entry.
+# The self-tests of MAINTAINING「自测」 live in scripts/test-all.sh (票 #112), the
+# one list MAINTAINING carries; this script reads them from there and runs each
+# itself, so the list is maintained in one place and scripts/test-release.sh
+# still compares this script's --print-tests output with that section entry by
+# entry. The list is the branch for this skill's own repository only; a managed
+# repository runs its .release-tests instead (see the branch after REPO_ROOT
+# below).
+TEST_ALL=$HERE/test-all.sh
 V1_TEST='bash scripts/selftest-codex.sh --only V1'
 # MAINTAINING 第 62 条 records this suite's attach case flapping under load
 # (four assertions) and passing on a rerun; below it alone is rerun once.
 FLAKY_TEST='bash scripts/test-design-session.sh'
-TESTS=(
-  'bash find-next/scripts/test-publish-batch.sh'
-  'bash find-next/scripts/test-make-batch-briefs.sh'
-  'bash scripts/test-pipeline-status.sh'
-  'bash scripts/test-frontier.sh'
-  'bash scripts/test-landing-check.sh'
-  'node hooks/test-unattended-stop-guard.js'
-  'bash scripts/test-keeper.sh'
-  'bash scripts/test-board.sh'
-  'bash scripts/test-run-phase.sh'
-  'bash scripts/test-run-watchdog.sh'
-  'node hooks/test-delegate-guard.js'
-  'node hooks/test-subagent-guard.js'
-  'node hooks/test-unattended-ask-guard.js'
-  'node hooks/test-land-push-guard.js'
-  'bash scripts/test-doctor.sh'
-  'bash scripts/test-install.sh'
-  'bash scripts/test-locks.sh'
-  "$FLAKY_TEST"
-  'bash scripts/test-lib-orca.sh'
-  'bash scripts/test-close-self.sh'
-  'bash scripts/test-sweep-worktrees.sh'
-  'bash scripts/test-completion-report.sh'
-  'bash scripts/test-release.sh'
-  'bash scripts/test-grill-status.sh'
-  'bash find-next/scripts/test-launch-wave.sh'
-  "$V1_TEST"
-  'bash scripts/test-setup-worker-home.sh'
-  'bash scripts/test-opus-review.sh'
-  'bash scripts/test-stage-route.sh'
-  'bash scripts/test-skill-docs.sh'
-  'bash scripts/test-merge-ticket.sh'
-  'bash scripts/test-stage-dispatch.sh'
-)
+
+# The skill's self-test commands, one per line, in order: the list
+# scripts/test-all.sh owns. --print-tests and the run below both go through it,
+# so the two can never drift apart.
+skill_tests() {
+  bash "$TEST_ALL" --print-tests
+}
 
 DRY_RUN=false
 PRINT_TESTS=false
@@ -254,7 +229,7 @@ fi
 # same wording as the blocking reason.
 if [ "$PRINT_TESTS" = true ]; then
   if [ "$IS_SKILL_REPO" = true ]; then
-    printf '%s\n' "${TESTS[@]}"
+    skill_tests
     exit 0
   fi
   if [ "$MANAGED_TESTS_MISSING" = true ]; then
@@ -598,10 +573,15 @@ fi
 
 TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
 # The list this run follows and where it comes from, said in the header line:
-# the skill's 32 entries, or a managed repository's .release-tests.
+# the skill's MAINTAINING「自测」 entries (read from scripts/test-all.sh, which
+# owns them), or a managed repository's .release-tests.
 if [ "$IS_SKILL_REPO" = true ]; then
-  ACTIVE_TESTS=("${TESTS[@]}")
-  TEST_SOURCE='MAINTAINING「自测」'
+  ACTIVE_TESTS=()
+  while IFS= read -r skill_test_line; do
+    [ -n "$skill_test_line" ] || continue
+    ACTIVE_TESTS+=("$skill_test_line")
+  done < <(skill_tests)
+  TEST_SOURCE='MAINTAINING「自测」（scripts/test-all.sh）'
   APPLY_EXCEPTIONS=true
 else
   ACTIVE_TESTS=(${MANAGED_TESTS[@]+"${MANAGED_TESTS[@]}"})
