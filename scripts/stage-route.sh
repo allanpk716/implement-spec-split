@@ -309,13 +309,17 @@ stage_label() {
   esac
 }
 
-# Prints the (profile, model) pairs verified for a stage, joined by ", ".
+# Prints the (profile, model) pairs verified for a stage, joined by ", ". With a
+# second argument, only the pairs on that model.
 catalog_for_stage() {
-  local pair stages found=
+  local stage=$1 model=${2:-} pair stages found=
   while read -r pair stages; do
     case " $stages " in
-      *" $1 "*) found="${found:+$found, }$pair" ;;
+      *" $stage "*) ;;
+      *) continue ;;
     esac
+    [ -z "$model" ] || [ "${pair#*/}" = "$model" ] || continue
+    found="${found:+$found, }$pair"
   done <<< "$CATALOG"
   printf '%s' "$found"
 }
@@ -610,15 +614,8 @@ epoch_of() {
 # same model on another verified profile for that stage when there is one, and
 # the stage's whole catalog otherwise.
 alternative_for() {
-  local stage=$1 model=$2 pair stages found=
-  while read -r pair stages; do
-    case " $stages " in
-      *" $stage "*) ;;
-      *) continue ;;
-    esac
-    [ "${pair#*/}" = "$model" ] || continue
-    found="${found:+$found, }$pair"
-  done <<< "$CATALOG"
+  local stage=$1 model=$2 found
+  found=$(catalog_for_stage "$stage" "$model")
   if [ -n "$found" ]; then
     printf 'use %s for %s' "$found" "$stage"
   else
@@ -652,6 +649,17 @@ use_routes() {
         case " $named " in
           *" $stage "*) die "use names $stage twice" ;;
         esac
+        # The locked stage is refused by stage, before the route's shape is
+        # judged: its default route carries no effort, so a user copying the
+        # status line would otherwise be told the whole command is malformed.
+        # It is still recorded in `named`, so naming it twice is caught above.
+        if [ "$stage" = "$LOCKED" ]; then
+          route=$(default_route "$stage")
+          refused="${refused}stage-route: refused $stage: $stage is locked on ${route%\/} in v1: it is the main session you are already in, and no script starts it"$'\n'
+          named="$named $stage"
+          shift
+          continue
+        fi
         if ! [[ "$value" =~ ^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/([a-z]+)$ ]]; then
           die "a route is <profile>/<model>/<effort>, e.g. claude-glm/glm-5.4/high (got '$1')"
         fi
@@ -682,12 +690,11 @@ use_routes() {
   # Stage by stage: a stage refused here is dropped from this write; the rest
   # of the command still applies.
   for stage in $named; do
+    # The locked stage was refused and recorded while parsing, above.
+    [ "$stage" != "$LOCKED" ] || continue
     eval "profile=\$N_${stage}_PROFILE; model=\$N_${stage}_MODEL; effort=\$N_${stage}_EFFORT"
     reason=
-    if [ "$stage" = "$LOCKED" ]; then
-      route=$(default_route "$stage")
-      reason="$stage is locked on ${route%\/} in v1: it is the main session you are already in, and no script starts it"
-    elif ! is_known_profile "$profile"; then
+    if ! is_known_profile "$profile"; then
       reason="unknown profile '$profile' for $stage (profiles: ${PROFILES// /, })"
       reason="$reason; $(alternative_for "$stage" "$model")"
     elif ! is_verified "$profile" "$model" "$stage"; then
@@ -714,8 +721,12 @@ use_routes() {
       eval "profile=\$N_${stage}_PROFILE; model=\$N_${stage}_MODEL; effort=\$N_${stage}_EFFORT"
       [ "$profile/$model/$effort" != "$(default_route "$stage")" ] && off_default=1
     done
-    [ "$off_default" -eq 1 ] ||
-      die "--until and --for only apply to a route that differs from the default; every stage in this command is set to its default, so there is nothing to switch back from"
+    if [ "$off_default" -eq 0 ]; then
+      # The refusal list was worked out above; without it the user would not
+      # learn why a stage that looks off default is not written.
+      printf '%s' "$refused" >&2
+      die "--until and --for only apply to a route that differs from the default; every stage this command writes is set to its default, so there is nothing to switch back from"
+    fi
   fi
   load_table
   for stage in $write; do

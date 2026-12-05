@@ -94,7 +94,7 @@ expect_stderr_empty() {
   fi
 }
 
-expect_stderr_absent() {
+expect_stderr_lacks() {
   text=$1
   name=$2
   if grep -Fq -- "$text" "$RUN_STDERR" 2>/dev/null; then
@@ -642,6 +642,18 @@ expect_stderr_has 'refused orchestration' 'the refusal names the locked stage'
 expect_stderr_has 'locked' 'the refusal says the stage is locked'
 expect_state 'design=claude-glm/glm-5.3/high' 'the stages next to the locked one are written'
 
+# The locked stage's default route carries no effort, so a user copying the
+# status line names it without one. It is still refused by stage, not treated
+# as a malformed route that refuses the whole command.
+run_router use orchestration=claude-flash/glm-5.3-flash design=claude-glm/glm-5.3/high
+expect_exit 64 'a locked orchestration without effort is refused by stage'
+expect_stderr_has 'refused orchestration' 'the locked refusal names orchestration'
+expect_stderr_has 'locked' 'the locked refusal says the stage is locked'
+expect_stderr_lacks 'a route is <profile>/<model>/<effort>' 'the locked stage is not a malformed-route error'
+expect_state 'design=claude-glm/glm-5.3/high' 'design next to locked orchestration is written'
+run_router
+expect_stdout_has "$ORCH_LOCKED" 'the locked orchestration row keeps its default in the status'
+
 # --until applies only to the stages actually written.
 rm -f "$STATE_FILE"
 run_router use review=claude-glm/glm-5.4/medium research=claude-glm/glm-5.3/high --for 1h
@@ -651,18 +663,20 @@ run_router --print research until
 expect_stdout '' 'the refused stage has no expiry to print'
 
 # When every written stage is the default, an expiry is still refused, and the
-# refused stage does not make it count as off default.
+# refused stage does not make it count as off default. The refused list is not
+# swallowed by the expiry error: the user still learns research was refused.
 rm -f "$STATE_FILE"
 run_router use design=claude/opus/high research=claude-glm/glm-5.3/high --for 1h
 expect_exit 64 'an expiry on written defaults is still a whole-command error'
 expect_stderr_has 'default' 'the expiry refusal names the default'
+expect_stderr_has 'refused research' 'the expiry refusal still lists the refused stage'
 expect_state '' 'the refused stage gives the expiry no off-default route to time'
 
 # The same-model warning is judged on the table actually written.
 rm -f "$STATE_FILE"
 run_router use implementation=claude-glm/glm-5.4/high review=codex-glm/glm-5.4/high
 expect_exit 64 'a refused review does not warn'
-expect_stderr_absent '警告' 'a refused stage does not trigger the same-model warning'
+expect_stderr_lacks '警告' 'a refused stage does not trigger the same-model warning'
 expect_state 'implementation=claude-glm/glm-5.4/high' 'the valid implementation stage is written'
 run_router use review=claude-glm/glm-5.4/medium
 expect_exit 0 'the written review route is accepted'
@@ -674,7 +688,7 @@ run_router use research=claude-glm/glm-5.3/high implementation=claude/opus/high
 expect_exit 64 'a command whose every stage is refused exits 64'
 expect_stderr_has 'refused research' 'the all-refused command names the first refusal'
 expect_stderr_has 'refused implementation' 'the all-refused command names the second refusal'
-expect_stderr_absent 'applied:' 'the all-refused command lists nothing applied'
+expect_stderr_lacks 'applied:' 'the all-refused command lists nothing applied'
 expect_state 'design=claude-glm/glm-5.4/high' 'the all-refused command changes nothing'
 
 # A fully valid command still exits 0 and prints nothing on stderr.
@@ -683,19 +697,39 @@ run_router use design=claude-glm/glm-5.4/high
 expect_exit 0 'a fully valid use still exits 0'
 expect_stderr_empty 'a fully valid use still prints nothing on stderr'
 
-# Regression: the five-stage command from 规格 #179. research is refused and
-# told to use codex-glm/glm-5.3; design and implementation are written;
-# review and diagnosis stay on their defaults and leave no line.
+# Regression: the five-stage command from 规格 #179, run from the user's state
+# with review and diagnosis on claude-glm/glm-5.3. research is refused and told
+# to use codex-glm/glm-5.3; design and implementation are written; review and
+# diagnosis are written back to their defaults and leave the table. Starting
+# from that state, "written and left the table" is not confused with "never
+# handled": the applied list must name both routes the command wrote.
 rm -f "$STATE_FILE"
+run_router use review=claude-glm/glm-5.3/high diagnosis=claude-glm/glm-5.3/high
+expect_exit 0 'the five-stage regression starts from review and diagnosis on claude-glm/glm-5.3'
+expect_state 'review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'the regression starts from the user state'
 run_router use design=claude/opus/medium research=claude-glm/glm-5.3/high implementation=claude-deepseek/deepseek-flash/high review=claude/opus/high diagnosis=claude/opus/high
 expect_exit 64 'the five-stage command exits 64 because research is refused'
 expect_stderr_has 'refused research' 'the five-stage command refuses research'
 expect_stderr_has 'use codex-glm/glm-5.3 for research' 'research is pointed at codex-glm/glm-5.3'
 expect_stderr_has 'applied:' 'the five-stage command lists what took effect'
-expect_stderr_absent '警告' 'the five-stage command does not warn about the review and implementation models'
+expect_stderr_has 'review=claude/opus/high' 'the applied list names review written back to its default'
+expect_stderr_has 'diagnosis=claude/opus/high' 'the applied list names diagnosis written back to its default'
+expect_stderr_lacks '警告' 'the five-stage command does not warn about the review and implementation models'
 expect_state 'design=claude/opus/medium
-implementation=claude-deepseek/deepseek-flash/high' 'the five-stage command writes design and implementation only'
+implementation=claude-deepseek/deepseek-flash/high' 'the five-stage command drops review and diagnosis from the table'
+expect_stdout_has '审查（review）：claude / opus / high（默认）' 'the five-stage command puts review back on its default in the status'
+expect_stdout_has '诊断（diagnosis）：claude / opus / high（默认）' 'the five-stage command puts diagnosis back on its default in the status'
 expect_stdout_has '调研起草（research）：codex-glm / glm-5.3 / high（默认）' 'the five-stage command leaves research on its default in the status'
+
+# An unknown profile is refused on its own stage, as a pair outside the catalog
+# is; a valid stage in the same command still applies.
+rm -f "$STATE_FILE"
+run_router use design=claude/opus/medium review=gpt/opus/high
+expect_exit 64 'an unknown profile next to a valid stage exits 64'
+expect_stderr_has 'refused review' 'the unknown profile names its stage'
+expect_stderr_has "unknown profile 'gpt'" 'the refusal names the unknown profile'
+expect_state 'design=claude/opus/medium' 'the valid stage next to an unknown profile is written'
 
 # Restore the baseline route this block started from.
 rm -f "$STATE_FILE"
@@ -1146,16 +1180,6 @@ expect_file_content 'review=gpt
 review.until=' 'the old file with the unknown model stays as it was' "$OLD_JUDGMENT"
 
 # --- migrate on request ---
-
-expect_stderr_lacks() {
-  text=$1
-  name=$2
-  if grep -Fq -- "$text" "$RUN_STDERR" 2>/dev/null; then
-    record FAIL "$name" "unexpected [$text] in stderr"
-  else
-    record PASS "$name"
-  fi
-}
 
 # $1 is a copy taken before the command ran.
 expect_file_unchanged() {
