@@ -1954,6 +1954,7 @@ git -C "$REPO" worktree add --quiet "$WORK/wt-spec-904" -b spec-904
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-907" -b spec-907
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-908" -b spec-908
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-909" -b spec-909
+git -C "$REPO" worktree add --quiet "$WORK/wt-spec-910" -b spec-910
 
 write_leftover_log 900 20261201-1000 <<EOF
 2026-12-01T10:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-900 land_n=900
@@ -2018,6 +2019,21 @@ write_leftover_log 909 20261202-1400 <<EOF
 2026-12-02T14:00:05Z close method=terminal-close dispatch=none settled=na
 EOF
 
+# #910 is the real close-self order from a dispatch that is not settled: the
+# rm rc= line is written before its prefixed stream lines (bash 3.2's `wait`
+# not covering the process substitution), and every exit record is followed by
+# the close-method record `close method=terminal-close ... reason=dispatch not
+# settled`. That close-method line carries ` reason=` but no ` exit=`; the
+# naming must still pick the last exit record, not this trailing line.
+write_leftover_log 910 20261202-1500 <<EOF
+2026-12-02T15:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-910 land_n=910
+2026-12-02T15:00:01Z mode=landing exit=rm reason=about to run orca worktree rm (dispatch none) path=$WORK/wt-spec-910 orca_wt= path_norm=$WORK/wt-spec-910 rc=pending
+2026-12-02T15:00:02Z mode=landing exit=rm reason=orca worktree rm finished path=$WORK/wt-spec-910 orca_wt= path_norm=$WORK/wt-spec-910 rc=1
+2026-12-02T15:00:03Z mode=landing exit=rm stdout: removing $WORK/wt-spec-910
+2026-12-02T15:00:04Z mode=landing exit=rm stderr: fake orca: worktree rm failed
+2026-12-02T15:00:05Z close method=terminal-close dispatch=disp_910 settled=0 reason=dispatch not settled
+EOF
+
 # The read-only switch: the same lines --next-wave prints, without a lock, a
 # claim, a launch, or a launch-state write, and without needing --workers.
 : > "$CLAIM_LOG"; : > "$ORCA_LOG"; : > "$SEQUENCE_LOG"
@@ -2044,6 +2060,8 @@ expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-9
   'a spec that left both a spec and a land worktree names both' "$WORK/leftover-readonly.out"
 expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished）" \
   'the reason-bearing rc line wins over later stdout/stderr lines' "$WORK/leftover-readonly.out"
+expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
+  'the last exit record wins over a trailing close-method reason line' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
 expect_without ' #904（残留工作区' 'a Run with no close-self log is not named' "$WORK/leftover-readonly.out"
 expect_without ' #906（残留工作区' 'a spec with nothing left behind is not named' "$WORK/leftover-readonly.out"
@@ -2088,6 +2106,8 @@ expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-9
   'next wave names both worktrees a spec left behind' "$WORK/leftover-next-wave.out"
 expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished）" \
   'next wave picks the reason-bearing rc line over later stream lines' "$WORK/leftover-next-wave.out"
+expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
+  'next wave picks the last exit record over a trailing close-method reason line' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"
 

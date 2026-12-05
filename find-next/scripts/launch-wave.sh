@@ -498,9 +498,11 @@ last_mode_record() { # <log file>: the last line carrying a mode (exit or land)
 last_exit_record() { # <log file>: the last exit record carrying a reason
   # The rm stream lines (`exit=rm stdout: ...`, `exit=rm stderr: ...`) carry no
   # reason; on bash 3.2 `wait` does not cover the process substitution, so they
-  # can land after the rc= line that does. Picking the last reason-bearing line
-  # names the real exit and reason instead of the trailing stream line.
-  grep -- ' reason=' "$1" 2>/dev/null | tail -n 1
+  # can land after the rc= line that does. The close-method records
+  # (`close method=terminal-close ... reason=...`, written after log_exit) do
+  # carry a reason but no exit; anchoring on ` exit=<key> reason=` keeps both
+  # out and names the real exit and reason.
+  grep -E -- ' exit=[a-z_]+ reason=' "$1" 2>/dev/null | tail -n 1
 }
 
 last_land_leftover_path() { # <log file>: land_path of the last land=leftover line
