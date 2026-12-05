@@ -800,71 +800,71 @@ expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测
 # two release exceptions and must really be covered there (票 #112). Only
 # scenario 22 needs a directory link, made with platform_link_dir; only it SKIPs,
 # and only when that cannot make one.
-  # Scenario 19: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
-  # the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
-  # to start a worker there, V1 would fail wholesale — and the other entries run
-  # in their order; the release goes through (review r2, 取舍 1 = B).
-  make_skill_repo o
-  post_commits "$CLONE" 'post one'
-  GH_DATA=$GH_A
-  STUB_LOG=$WORK/stub-o.log
-  : > "$STUB_LOG"
-  FLASH_ORCHESTRATOR=1
-  run_release_as "$CLONE/scripts/release.sh" "$WORK/s19.out" "$WORK/s19.err" "$CLONE"
-  FLASH_ORCHESTRATOR=
-  expect_exit 0 'a flash session releases past the skipped V1 entry'
-  expect_not_has 'scripts/selftest-codex.sh' 'the V1 entry did not run in a flash session' "$STUB_LOG"
-  expect_count "$((TEST_COUNT - 1))" 'every other self-test ran in a flash session' "$STUB_LOG"
-  grep -v '^scripts/selftest-codex.sh$' "$WORK/expected-order.txt" > "$WORK/expected-order-flash.txt"
-  if cmp -s "$WORK/expected-order-flash.txt" "$STUB_LOG"; then
-    record PASS 'the other self-tests kept their order in a flash session'
-  else
-    record FAIL 'the other self-tests kept their order in a flash session' "log $STUB_LOG vs $WORK/expected-order-flash.txt"
-  fi
-  expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s19.out"
-  expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s19.out"
-  expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s19.out"
-  expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
+# Scenario 19: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
+# the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
+# to start a worker there, V1 would fail wholesale — and the other entries run
+# in their order; the release goes through (review r2, 取舍 1 = B).
+make_skill_repo o
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=$WORK/stub-o.log
+: > "$STUB_LOG"
+FLASH_ORCHESTRATOR=1
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19.out" "$WORK/s19.err" "$CLONE"
+FLASH_ORCHESTRATOR=
+expect_exit 0 'a flash session releases past the skipped V1 entry'
+expect_not_has 'scripts/selftest-codex.sh' 'the V1 entry did not run in a flash session' "$STUB_LOG"
+expect_count "$((TEST_COUNT - 1))" 'every other self-test ran in a flash session' "$STUB_LOG"
+grep -v '^scripts/selftest-codex.sh$' "$WORK/expected-order.txt" > "$WORK/expected-order-flash.txt"
+if cmp -s "$WORK/expected-order-flash.txt" "$STUB_LOG"; then
+  record PASS 'the other self-tests kept their order in a flash session'
+else
+  record FAIL 'the other self-tests kept their order in a flash session' "log $STUB_LOG vs $WORK/expected-order-flash.txt"
+fi
+expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s19.out"
+expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s19.out"
+expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s19.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
 
-  # Scenario 20: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
-  # records — and is rerun once as it stands; the rerun passes, both results are
-  # shown and the release goes through (review r2, 取舍 2 = ii).
-  make_skill_repo p
-  post_commits "$CLONE" 'post one'
-  STUB_LOG=$WORK/stub-p.log
-  : > "$STUB_LOG"
-  STUB_FAIL_ONCE=scripts/test-design-session.sh
-  STUB_ONCE_MARKER=$WORK/once-p.marker
-  run_release_as "$CLONE/scripts/release.sh" "$WORK/s20.out" "$WORK/s20.err" "$CLONE"
-  STUB_FAIL_ONCE=
-  expect_exit 0 'a flaky suite that passes on its rerun does not block'
-  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s20.out"
-  expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s20.out"
-  expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s20.out"
-  expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s20.out"
-  expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s20.out"
-  expect_count "$((TEST_COUNT + 1))" 'the flaky suite ran twice, every other entry once' "$STUB_LOG"
-  expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s20.out"
-  expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s20.out"
-  expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
+# Scenario 20: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
+# records — and is rerun once as it stands; the rerun passes, both results are
+# shown and the release goes through (review r2, 取舍 2 = ii).
+make_skill_repo p
+post_commits "$CLONE" 'post one'
+STUB_LOG=$WORK/stub-p.log
+: > "$STUB_LOG"
+STUB_FAIL_ONCE=scripts/test-design-session.sh
+STUB_ONCE_MARKER=$WORK/once-p.marker
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s20.out" "$WORK/s20.err" "$CLONE"
+STUB_FAIL_ONCE=
+expect_exit 0 'a flaky suite that passes on its rerun does not block'
+expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s20.out"
+expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s20.out"
+expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s20.out"
+expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s20.out"
+expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s20.out"
+expect_count "$((TEST_COUNT + 1))" 'the flaky suite ran twice, every other entry once' "$STUB_LOG"
+expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s20.out"
+expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s20.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
 
-  # Scenario 21: the same suite fails twice → blocked like any other failure,
-  # both results shown, nothing after it run.
-  make_skill_repo q
-  post_commits "$CLONE" 'post one'
-  STUB_LOG=$WORK/stub-q.log
-  : > "$STUB_LOG"
-  STUB_FAIL=scripts/test-design-session.sh
-  run_release_as "$CLONE/scripts/release.sh" "$WORK/s21.out" "$WORK/s21.err" "$CLONE"
-  STUB_FAIL=
-  expect_exit 1 'a flaky suite that fails twice blocks the release'
-  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s21.out"
-  expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s21.out"
-  expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s21.out"
-  expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s21.out"
-  expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
-  expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
-  expect_has "自测 18/${TEST_COUNT} 重跑：bash scripts/test-design-session.sh" 'the rerun is announced on stderr' "$WORK/s21.err"
+# Scenario 21: the same suite fails twice → blocked like any other failure,
+# both results shown, nothing after it run.
+make_skill_repo q
+post_commits "$CLONE" 'post one'
+STUB_LOG=$WORK/stub-q.log
+: > "$STUB_LOG"
+STUB_FAIL=scripts/test-design-session.sh
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s21.out" "$WORK/s21.err" "$CLONE"
+STUB_FAIL=
+expect_exit 1 'a flaky suite that fails twice blocks the release'
+expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s21.out"
+expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s21.out"
+expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s21.out"
+expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s21.out"
+expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
+expect_has "自测 18/${TEST_COUNT} 重跑：bash scripts/test-design-session.sh" 'the rerun is announced on stderr' "$WORK/s21.err"
 
   # Scenario 22 (⑤): this skill's repository reached through a directory link,
   # with no .release-tests — the real-path comparison must still recognize it.
@@ -877,14 +877,14 @@ expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测
   post_commits "$CLONE" 'post one'
   GH_DATA=$GH_A
   SKILL_LINK=$WORK/skill-link-r
-  if platform_link_dir "$CLONE" "$SKILL_LINK"; then
-  run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22p.out" "$WORK/s22p.err" --print-tests "$CLONE"
-  expect_exit 0 '--print-tests through a symlinked path exits zero'
-  expect_count "$TEST_COUNT" '--print-tests through a symlinked path lists every self-test' "$WORK/s22p.out"
-  run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22.out" "$WORK/s22.err" --dry-run "$CLONE"
-  expect_exit 0 'a symlinked dry-run of the skill repository is not blocked'
-  expect_has '👉 会发布 v0.4.1' 'a symlinked dry-run names the version it would release' "$WORK/s22.out"
-  expect_not_has '没有 .release-tests' 'a symlinked run is not sent to the managed branch' "$WORK/s22.out"
+  if platform_link_dir "$CLONE" "$SKILL_LINK" 2>/dev/null; then
+    run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22p.out" "$WORK/s22p.err" --print-tests "$CLONE"
+    expect_exit 0 '--print-tests through a symlinked path exits zero'
+    expect_count "$TEST_COUNT" '--print-tests through a symlinked path lists every self-test' "$WORK/s22p.out"
+    run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22.out" "$WORK/s22.err" --dry-run "$CLONE"
+    expect_exit 0 'a symlinked dry-run of the skill repository is not blocked'
+    expect_has '👉 会发布 v0.4.1' 'a symlinked dry-run names the version it would release' "$WORK/s22.out"
+    expect_not_has '没有 .release-tests' 'a symlinked run is not sent to the managed branch' "$WORK/s22.out"
   else
     printf 'SKIP scenario 22 (platform_link_dir could not make a directory link here)\n'
   fi

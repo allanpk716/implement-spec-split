@@ -319,7 +319,7 @@ fi
 DIRTY=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 [ "$DIRTY" -eq 0 ] || block "工作区不干净（$DIRTY 处改动或未跟踪文件，先提交或收走）"
 # A managed repository must say what its own self-tests are before the release
-# runs any of them; the skill's 32-entry list lives in this repository alone.
+# runs any of them; the skill's 38-entry list lives in this repository alone.
 if [ "$IS_SKILL_REPO" = false ] && [ "$MANAGED_TESTS_MISSING" = true ]; then
   block "$NO_RELEASE_TESTS"
 fi

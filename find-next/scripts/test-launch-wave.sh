@@ -110,13 +110,13 @@ native_text() { # text
   printf '%s' "${1//"$WORK"/"$NATIVE_WORK"}"
 }
 
-# try_both <file> <text> <check> [extra...]: run <check> against <file> with the
-# text in the form this platform's Orca boundary takes -- the native spelling on
-# Windows, the text as written elsewhere. Only one form is accepted: a
-# launch-wave that handed Orca an MSYS path must fail here, not pass on a
-# fallback (票 #112). The three expectations below share this instead of each
-# carrying its own copy.
-try_both() { # <file> <text> <check> [extra...]
+# accept_native_form <file> <text> <check> [extra...]: run <check> against
+# <file> with the text in the form this platform's Orca boundary takes -- the
+# native spelling on Windows, the text as written elsewhere. Only that one form
+# is accepted: a launch-wave that handed Orca an MSYS path must fail here, not
+# pass on a fallback (票 #112). The three expectations below share this instead
+# of each carrying its own copy.
+accept_native_form() { # <file> <text> <check> [extra...]
   local file=$1 text=$2 check=$3
   shift 3
   if [ "$NATIVE_WORK" != "$WORK" ]; then
@@ -142,7 +142,7 @@ expect_has() {
   text=$1
   name=$2
   file=$3
-  if try_both "$file" "$text" grep_has; then
+  if accept_native_form "$file" "$text" grep_has; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$text]; $(tail -n 5 "$file" 2>/dev/null)"
@@ -201,7 +201,7 @@ expect_arg_after() {
   value=$2
   name=$3
   file=$4
-  if try_both "$file" "$value" grep_arg_after "$marker"; then
+  if accept_native_form "$file" "$value" grep_arg_after "$marker"; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$marker $value]"
@@ -228,7 +228,7 @@ expect_log() {
   expected=$1
   name=$2
   file=$3
-  if try_both "$file" "$expected" same_text; then
+  if accept_native_form "$file" "$expected" same_text; then
     record PASS "$name"
   else
     record FAIL "$name" "$(diff <(printf '%s\n' "$expected") "$file" 2>/dev/null | tail -n 6 | tr '\n' ' ')"
