@@ -1955,6 +1955,7 @@ git -C "$REPO" worktree add --quiet "$WORK/wt-spec-907" -b spec-907
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-908" -b spec-908
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-909" -b spec-909
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-910" -b spec-910
+git -C "$REPO" worktree add --quiet "$WORK/wt-spec-1" -b spec-1
 
 write_leftover_log 900 20261201-1000 <<EOF
 2026-12-01T10:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-900 land_n=900
@@ -2034,6 +2035,21 @@ write_leftover_log 910 20261202-1500 <<EOF
 2026-12-02T15:00:05Z close method=terminal-close dispatch=disp_910 settled=0 reason=dispatch not settled
 EOF
 
+# #1's Run root shares a prefix with another repository's: on one machine a repo
+# `git-repo` and its sibling `git-repo-1` both exist, and `git-repo`'s spec 1
+# used to match `git-repo-1-8-<ts>` (another repo, another spec). The Run root
+# glob must fix the timestamp's width, so `git-repo-1-8-<ts>` is not read and the
+# real `git-repo-1-<ts>` landing record names #1.
+write_leftover_log 1 20261201-1000 <<EOF
+2026-12-01T10:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-1 land_n=1
+2026-12-01T10:00:01Z mode=landing exit=dirty reason=worktree $WORK/wt-spec-1 has uncommitted or untracked changes path=$WORK/wt-spec-1 orca_wt= path_norm=$WORK/wt-spec-1 rc=0
+2026-12-01T10:00:02Z close method=terminal-close dispatch=none settled=na
+EOF
+mkdir -p "$LEFTOVER_RUNS/git-repo-1-8-20261231-2359"
+cat > "$LEFTOVER_RUNS/git-repo-1-8-20261231-2359/close-self.log" <<EOF
+2026-12-31T23:59:00Z mode=park exit=park reason=no --remove-worktree (parked) path= orca_wt= path_norm= rc=0
+EOF
+
 # The read-only switch: the same lines --next-wave prints, without a lock, a
 # claim, a launch, or a launch-state write, and without needing --workers.
 : > "$CLAIM_LOG"; : > "$ORCA_LOG"; : > "$SEQUENCE_LOG"
@@ -2062,6 +2078,8 @@ expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/o
   'the reason-bearing rc line wins over later stdout/stderr lines' "$WORK/leftover-readonly.out"
 expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
   'the last exit record wins over a trailing close-method reason line' "$WORK/leftover-readonly.out"
+expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
+  'the Run root glob keeps a sibling repository out of this repository name' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
 expect_without ' #904（残留工作区' 'a Run with no close-self log is not named' "$WORK/leftover-readonly.out"
 expect_without ' #906（残留工作区' 'a spec with nothing left behind is not named' "$WORK/leftover-readonly.out"
@@ -2108,6 +2126,8 @@ expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/o
   'next wave picks the reason-bearing rc line over later stream lines' "$WORK/leftover-next-wave.out"
 expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
   'next wave picks the last exit record over a trailing close-method reason line' "$WORK/leftover-next-wave.out"
+expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
+  'next wave keeps a sibling repository out of this repository name' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"
 
