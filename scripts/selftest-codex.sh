@@ -42,13 +42,14 @@ done
 case "${ONLY:-all}" in L1|V1|V2|V3|all) ;; *) echo "--only must be L1, V1, V2, or V3" >&2; exit 64 ;; esac
 
 # Every level drives scripts/codex-worker.sh directly and must see the same worker
-# behavior a normal shell sees. A flash session exports FLASH_ORCHESTRATOR=1 to
-# every child, where codex-worker.sh refuses to start (exit 64), so V1 would fail
-# wholesale and, before the guard in kill_tree_test below, its dead-run case would
-# TERM the caller's process group. Drop it here, as scripts/test-launchers.sh does
-# for its own children; the wrapper's flash guard keeps its coverage where it is
-# documented (MAINTAINING 第 66 条 (e)), not through this harness.
-unset FLASH_ORCHESTRATOR
+# behavior a normal shell sees: L1, V2 and V3 keep the flash guard on. V1 alone is
+# the exception (票 #112): a flash session exports FLASH_ORCHESTRATOR=1 to every
+# child, where codex-worker.sh refuses to start (exit 64), so the V1 block below
+# drops it for its own duration and puts it back before the real-codex levels. V1
+# drives only the deterministic fake codex, costs no tokens, and is what gives the
+# wrapper its coverage. The release gate keeps its own flash skip as a regression
+# guard (scripts/release.sh, MAINTAINING 第 66 条 (e)); that entry records the
+# release skip, not this harness, so it is not the authority for this rule.
 
 ROOT="$HOME/.cache/implement-spec-split-selftest-codex/$(date +%Y%m%d-%H%M%S)-$$"
 if $GOT_MODEL; then
@@ -154,6 +155,10 @@ write_config() {
 
 if [ -z "$ONLY" ] || [ "$ONLY" = V1 ]; then
   echo "V1 fake codex"
+  # 票 #112: the flash guard is dropped for this block only (see the top comment);
+  # it is put back before L1/V2/V3, which must keep seeing it.
+  V1_FLASH_ORCHESTRATOR=${FLASH_ORCHESTRATOR-__unset__}
+  unset FLASH_ORCHESTRATOR
   CODEX_WORKER_HOME="$ROOT/v1-home"; mkdir -p "$CODEX_WORKER_HOME/sessions" "$ROOT/v1"
   cat > "$CODEX_WORKER_HOME/config.toml" <<'EOF'
 [model_providers.custom]
@@ -902,6 +907,12 @@ EOF
   # home and test hooks would follow them too (票 #112).
   HOME=$V1_CALLER_HOME
   unset CODEX_WORKER_HOME CODEX_WORKER_CODEX CODEX_WORKER_SKIP_PREFLIGHT CODEX_WORKER_POLL
+  # Put the caller's flash guard back for L1/V2/V3 (票 #112): only V1 drops it.
+  if [ "$V1_FLASH_ORCHESTRATOR" = __unset__ ]; then
+    unset FLASH_ORCHESTRATOR
+  else
+    export FLASH_ORCHESTRATOR="$V1_FLASH_ORCHESTRATOR"
+  fi
 fi
 
 if [ -z "$ONLY" ] || [ "$ONLY" = V2 ]; then
