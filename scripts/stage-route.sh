@@ -76,11 +76,12 @@
 #                               implementation               as glm-5.4 on the 5.3 model
 #                                                            codex-glm already ran; added by
 #                                                            规格 #167 on 2026-12-05; review
-#                                                            and diagnosis in
-#                                                            docs/orca-smoke-2026-12-05.md
-#                                                            section 3, implementation in
-#                                                            section 4; design is not listed
-#                                                            in this step
+#                                                            in section 3, diagnosis in
+#                                                            section 4, implementation in
+#                                                            section 5 of
+#                                                            docs/orca-smoke-2026-12-05.md;
+#                                                            design is not listed in this
+#                                                            step
 #   claude-glm / glm-5.4        design, review, diagnosis   the headless smoke and two
 #                                                            findings of 2026-11-27; review
 #                                                            and diagnosis at medium on
@@ -135,7 +136,7 @@
 # claude, claude-glm, claude-deepseek and claude-flash accept low, medium, high,
 # xhigh and max; codex-glm and codex-deepseek accept low, medium, high and xhigh
 # (codex has no max). The [1m] suffix is the GLM launchers' own convention for
-# their 1M-context models (glm-5.4, glm-5.3-flash): Claude Code assumes 200k for a
+# their 1M-context models (glm-5.4, glm-5.3, glm-5.3-flash): Claude Code assumes 200k for a
 # model it does not recognise, so the suffix keeps the 1M window these launchers
 # already give their opus and sonnet tiers. codex-glm has no launcher of its own:
 # it is codex on the GLM provider, run headless through scripts/codex-worker.sh,

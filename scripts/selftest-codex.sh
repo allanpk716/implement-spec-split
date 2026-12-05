@@ -621,19 +621,19 @@ EOF
   RO=$ROUTE_EXIT
   check "an implementation route does not reach a --read-only dispatch (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-implementation-2)" = glm-5.3 -a "$(ran_effort stage-implementation-2)" = high -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/stage-implementation-2.err")" = 0
   ROUTE_CWD=
-  route_run stage-implementation "$ROUTE_FILE" research=codex-glm/glm-5.3/high
+  route_run stage-implementation "$ROUTE_FILE" research=codex-glm/glm-5.4/high
   RO=$ROUTE_EXIT
   check "a dispatch without --read-only stays on the implementation route (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-implementation)" = glm-5.3 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/stage-implementation.err")" = 0
 
   # The default route: nothing is overridden, one line says it is the default, and an
   # explicit --model / --thinking is what codex runs on.
-  route_run default-model "$ROUTE_FILE" '' --model glm-5.3
+  route_run default-model "$ROUTE_FILE" '' --model glm-5.4
   RO=$ROUTE_EXIT
-  check "without a table an explicit --model is honoured (exit $RO)" test "$RO" -eq 0 -a "$(ran_model default-model)" = glm-5.3 -a "$(ran_effort default-model)" = high
+  check "without a table an explicit --model is honoured (exit $RO)" test "$RO" -eq 0 -a "$(ran_model default-model)" = glm-5.4 -a "$(ran_effort default-model)" = high
   check "no line says a route is in effect" test "$(notice_lines '阶段路由生效' "$ROUTE_DIR/default-model.err")" = 0
-  check "the default route line names the default and the --model in effect" grep -Fq '阶段路由：实现（implementation）：claude-glm / glm-5.3 / high（默认）；--model glm-5.3 生效' "$ROUTE_DIR/default-model.err"
+  check "the default route line names the default and the --model in effect" grep -Fq '阶段路由：实现（implementation）：claude-glm / glm-5.3 / high（默认）；--model glm-5.4 生效' "$ROUTE_DIR/default-model.err"
   check "the default route line is in stderr.log too" grep -Fq '阶段路由：实现（implementation）：claude-glm / glm-5.3 / high（默认）' "$ROUTE_DIR/default-model/stderr.log"
-  check "status.json records the explicit model on the default route" test "$(json "$ROUTE_DIR/default-model/status.json" model)" = glm-5.3 -a "$(json "$ROUTE_DIR/default-model/status.json" thinking)" = high -a "$(json "$ROUTE_DIR/default-model/status.json" profile)" = claude-glm
+  check "status.json records the explicit model on the default route" test "$(json "$ROUTE_DIR/default-model/status.json" model)" = glm-5.4 -a "$(json "$ROUTE_DIR/default-model/status.json" thinking)" = high -a "$(json "$ROUTE_DIR/default-model/status.json" profile)" = claude-glm
   route_run default "$ROUTE_FILE" ''
   RO=$ROUTE_EXIT
   check "without a table the default route runs (exit $RO)" test "$RO" -eq 0 -a "$(ran_model default)" = glm-5.3 -a "$(ran_effort default)" = high
@@ -687,9 +687,9 @@ EOF
   RO=$ROUTE_EXIT
   check "a route on the default model and effort honours --model (exit $RO)" test "$RO" -eq 0 -a "$(ran_model same-as-default)" = glm-5.4 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/same-as-default.err")" = 0
   # Once the implementation stage is back on its default, --model is honoured again.
-  route_run reset "$ROUTE_FILE" $'research=codex-glm/glm-5.3/high\n' --model glm-5.3
+  route_run reset "$ROUTE_FILE" $'research=codex-glm/glm-5.3/high\n' --model glm-5.4
   RO=$ROUTE_EXIT
-  check "after the implementation route is reset --model is honoured again (exit $RO)" test "$RO" -eq 0 -a "$(ran_model reset)" = glm-5.3 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/reset.err")" = 0
+  check "after the implementation route is reset --model is honoured again (exit $RO)" test "$RO" -eq 0 -a "$(ran_model reset)" = glm-5.4 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/reset.err")" = 0
 
   # A route codex cannot run is a usage error that names the route and the reset
   # command: codex is not started.
@@ -749,9 +749,9 @@ EOF
   # model is what codex gets even on a machine whose route is off the default; without
   # --model the wrapper takes the route from the table file the caller named.
   printf 'implementation=codex-glm/glm-5.3/medium\n' > "$ROUTE_DIR/outer.table"
-  route_run rule1 /dev/null - --model glm-5.3
+  route_run rule1 /dev/null - --model glm-5.4
   RO=$ROUTE_EXIT
-  check "rule 1: an explicit --model is isolated from a routed machine (exit $RO)" test "$RO" -eq 0 -a "$(ran_model rule1)" = glm-5.3 -a "$(ran_effort rule1)" = high -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/rule1.err")" = 0
+  check "rule 1: an explicit --model is isolated from a routed machine (exit $RO)" test "$RO" -eq 0 -a "$(ran_model rule1)" = glm-5.4 -a "$(ran_effort rule1)" = high -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/rule1.err")" = 0
   route_run rule2 "$ROUTE_DIR/outer.table" -
   RO=$ROUTE_EXIT
   check "rule 2: without --model the wrapper runs on the table's route (exit $RO, -m $(ran_model rule2))" test "$RO" -eq 0 -a "$(ran_model rule2)" = glm-5.3 -a "$(ran_effort rule2)" = medium -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/rule2.err")" = 1
