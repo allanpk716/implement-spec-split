@@ -48,6 +48,17 @@ record() {
   fi
 }
 
+# platform_powershell_quote doubles a single quote in a path, PowerShell's own
+# escape, so a path with `'` cannot end the string early (票 #112). The body has
+# to come out the same under bash 3.2, which does not strip quotes from the
+# replacement string -- hence the fixture with a quote in it.
+quoted=$(platform_powershell_quote "C:/Users/o'brien/implement-spec-split")
+if [ "$quoted" = "C:/Users/o''brien/implement-spec-split" ]; then
+  record PASS 'platform_powershell_quote doubles a single quote in a path'
+else
+  record FAIL 'platform_powershell_quote doubles a single quote in a path' "got [$quoted]"
+fi
+
 new_case() {
   CASE_INDEX=$((CASE_INDEX + 1))
   CASE_DIR=$WORK/case-$CASE_INDEX

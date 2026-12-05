@@ -131,8 +131,12 @@ platform_link_dir() { # <target> <link>
 # A single quote inside is doubled, PowerShell's own escape, so a path with a
 # `'` in it cannot end the string early (票 #112).
 platform_powershell_quote() { # <text>
-  local text=${1-}
-  printf '%s' "${text//\'/\'\'}"
+  # The replacement goes through a variable: bash <= 4.2 (macOS's 3.2 included)
+  # does not strip quotes from a literal replacement string, so the older
+  # `"${text//\'/\'\'}"` spelling would emit `\'\'` there. With `q` it is the
+  # same body on every bash (票 #112).
+  local text=${1-} q="''"
+  printf '%s' "${text//\'/$q}"
 }
 
 # platform_link_target <path>: the stored target of the directory link at
