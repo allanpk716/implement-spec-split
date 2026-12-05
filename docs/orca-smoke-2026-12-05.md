@@ -16,7 +16,7 @@
 
 ## 1. 证据取法：临时路由表，不动全局表
 
-路由表读取位置是 `scripts/stage-route.sh:214`：`STATE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}`。因此所有取证命令都带 `ISS_STAGE_ROUTE_FILE=<临时文件>`，只写临时表。
+路由表读取位置是 `scripts/stage-route.sh` 的 `STATE_FILE` 变量：`STATE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}`。因此所有取证命令都带 `ISS_STAGE_ROUTE_FILE=<临时文件>`，只写临时表。
 
 开场：先建一个**空**临时表，避免首次迁移把取证弄脏；再用实现分支上的脚本写三行。
 
@@ -29,7 +29,7 @@ ISS_STAGE_ROUTE_FILE="$TMP_ROUTE" bash scripts/stage-route.sh use \
   implementation=claude-glm/glm-5.3/high
 ```
 
-退出 0。stdout 状态里 review / diagnosis 显示已切到 `claude-glm / glm-5.3 / high`；**implementation 本来默认就是 `claude-glm / glm-5.3 / high`**（`scripts/stage-route.sh:220-225` 的 DEFAULTS），设成默认值会被 `use` 从表里丢掉，所以临时表文件最终只有两行：
+退出 0。stdout 状态里 review / diagnosis 显示已切到 `claude-glm / glm-5.3 / high`；**implementation 本来默认就是 `claude-glm / glm-5.3 / high`**（`scripts/stage-route.sh` 的 `DEFAULTS`），设成默认值会被 `use` 从表里丢掉，所以临时表文件最终只有两行：
 
 ```text
 review=claude-glm/glm-5.3/high
@@ -46,7 +46,7 @@ stage-route: 警告：审查（review）和实现（implementation）现在是�
 
 ### 负例：目录外 `use` 退出 64
 
-`design` 没有 `claude-glm/glm-5.3` 目录（`scripts/stage-route.sh:74-83` 写明 design 不在这一步的目录里）。命令与输出：
+`design` 没有 `claude-glm/glm-5.3` 目录（`scripts/stage-route.sh` 的 Verified catalog 一节写明 design 不在这一步的目录里）。命令与输出：
 
 ```bash
 ISS_STAGE_ROUTE_FILE="$TMP_ROUTE" bash scripts/stage-route.sh use design=claude-glm/glm-5.3/high
@@ -59,7 +59,7 @@ stderr：
 stage-route: claude-glm/glm-5.3 is not in the verified catalog for design; verified for design: claude/opus, claude-glm/glm-5.4, claude-flash/glm-5.4
 ```
 
-判据：目录外 `use` 退出 **64**，且临时表内容不变（仍是上面两行）。通过。这条退出路径来自 `scripts/stage-route.sh:625-626` 的 `is_verified` 校验，`die()` 退出 64（`:254-257`）。
+判据：目录外 `use` 退出 **64**，且临时表内容不变（仍是上面两行）。通过。这条退出路径来自 `scripts/stage-route.sh` 的 `is_verified` 校验，`die()` 退出 64。
 
 ### 回滚
 
@@ -67,7 +67,7 @@ stage-route: claude-glm/glm-5.3 is not in the verified catalog for design; verif
 
 ## 2. `[1m]` 实际读数（三个独立来源）
 
-票面「两者都是 1M 上下文」不作证据；下面三处读数是实际输出。`claude-glm` 的 `--model` 里模型名带 `[1m]` 后缀（`scripts/stage-route.sh:495-505` 的 `model_arg`）。
+票面「两者都是 1M 上下文」不作证据；下面三处读数是实际输出。`claude-glm` 的 `--model` 里模型名带 `[1m]` 后缀（`scripts/stage-route.sh` 的 `model_arg`）。
 
 **(a) `stage-route.sh --launch` 输出**（一个参数一行）
 
@@ -277,6 +277,7 @@ Design session 的冒烟证据归 #172；本票不写。真实 flash 会话在 D
 2. 会话内跑 `opus-review.sh --where --kind code`，确认 stdout 为 `in-session`、stderr 是 `审查中（claude-glm / glm-5.3，会话内）…`。
 3. 按 `--prompt` / `--stamp` 流程跑一次真实审查，把 findings 首行的 `路由：审查（review）claude-glm / glm-5.3 / high（强度未生效）· …（会话内子代理）` 原样记进来；同时记 `/status`（或状态行）的模型读数。
 4. 补记时写明日期与主机。
+5. 另取一次**带 Skill 工具**的出会话审查读数：在 mini6 上用 `mattpocock-skills:code-review` 的双轴子代理形态（Standards / Spec 两个子代理）跑一次 5.3 出会话审查，而不是像第 3 节那样在沙箱里手工完成双轴，确认这次确实经 Skill 工具加载；可并入跟进票 #173 第 1 项。
 
 ## 9. 范围与未改项
 
