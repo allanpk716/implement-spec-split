@@ -222,6 +222,10 @@
 # GLOSSARY's Spec Run root entry lists close-self.log among the Run's files.
 # Each is one `has` on the sentence this ticket added, so dropping it turns the
 # check red.
+# Ticket #191 (规格 #189) pins the same for the temporary landing worktree:
+# SKILL.md's step 9.3 says the close-self step checks whether it is gone and
+# records the cleanup result in its log, pinned on the sentence this ticket
+# added, so deleting it turns the check red.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -2132,6 +2136,13 @@ has 'to `<Spec Run root>/close-self.log`' \
   'SKILL.md: close-self writes the log under the Spec Run root' "$SKILL"
 has 'the `close-self.log` the closing session appends its last decisions to' \
   'GLOSSARY: the Spec Run root entry lists close-self.log' "$GLOSSARY"
+
+# --- the temporary landing worktree's cleanup is checked (票 #191; 规格 #189) --
+# Step 9.3 removes the temporary land-<n> worktree and says the close-self step
+# checks whether it is gone and records the cleanup result in its log. The pin
+# is on the sentence this ticket added, so deleting it turns the check red.
+has 'The close-self step checks whether it is gone and records the cleanup result in its log.' \
+  'SKILL.md: close-self checks and records the land worktree cleanup' "$SKILL"
 
 summary
 exit "$FAILED"
