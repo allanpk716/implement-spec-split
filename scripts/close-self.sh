@@ -162,14 +162,27 @@ spec_number() { # worktree -> n when its branch is spec-<n>, else nothing
 # --- the close-self log (规格 #189, ticket #190) --------------------------------
 # One record per exit branch, appended to <Spec Run root>/close-self.log before
 # the terminal is closed, so what a closing session decided stays readable
-# after the terminal (and, with a worktree removal, the session) is gone. The
-# format is fixed: a timestamp, mode=landing|park, exit=<key>, reason=...,
-# path=..., orca_wt=<the worktreePath Orca returned, verbatim>, path_norm=<the
-# normalised --remove-worktree path> and rc=..., one record per line. The output
-# of `orca worktree rm` goes into the same file, every line prefixed. Nothing is
-# written with --dry-run or without --run-dir; a log that cannot be written only
-# warns once and never changes the exit code or the close. The log is diagnosis
-# only: no decision below reads it.
+# after the terminal (and, with a worktree removal, the session) is gone. An
+# exit record's format is fixed: a timestamp, mode=landing|park, exit=<key>,
+# reason=..., path=..., orca_wt=<the worktreePath Orca returned, verbatim>,
+# path_norm=<the normalised --remove-worktree path> and rc=..., one record per
+# line. The output of `orca worktree rm` goes into the same file, every line
+# prefixed.
+#
+# The file holds three line shapes, and only the first is an exit record:
+#   - exit records:        `mode=<landing|park> exit=<key> reason=... path=...`
+#   - the close-method:    `close method=<worker-release|terminal-close> ...`
+#   - the land check:      `mode=landing land=<leftover|removed|unknown> ...`
+# The reader (find-next/scripts/launch-wave.sh) anchors on `mode=` for the last
+# mode line and on ` exit=<key> reason=` for the last exit, which keeps the
+# close-method and land lines -- they carry neither that exit/reason pair -- out
+# of the reader's way. This is a fixed internal contract: the exit-key closed
+# set is not widened for these helper lines, they gain no `exit=`/`reason=`
+# fields, and the reader's anchoring stays as it is.
+#
+# Nothing is written with --dry-run or without --run-dir; a log that cannot be
+# written only warns once and never changes the exit code or the close. The log
+# is diagnosis only: no decision below reads it.
 
 MODE=park
 [ -n "$REMOVE" ] && MODE=landing
