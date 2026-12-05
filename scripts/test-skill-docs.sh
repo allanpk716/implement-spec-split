@@ -2135,7 +2135,7 @@ has 'use design=claude-glm/glm-5.4/high review=claude-glm/glm-5.3/medium' \
 # before it closes the terminal; the Spec Run root entry lists that log among
 # the Run's files. Each pin is on what this ticket added, so deleting either
 # sentence turns its check red.
-has 'it appends what it decided' \
+has 'Before it closes the terminal it appends what it decided — the exit it took and why, and, when it removes a worktree, that command'\''s exit code and output — to `<Spec Run root>/close-self.log`, so a Run that dies with the removal can still be read afterwards.' \
   'SKILL.md: close-self appends its decisions before closing the terminal' "$SKILL"
 has 'to `<Spec Run root>/close-self.log`' \
   'SKILL.md: close-self writes the log under the Spec Run root' "$SKILL"
