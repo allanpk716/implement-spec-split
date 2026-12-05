@@ -150,6 +150,17 @@ make_issue() { # data-dir n key=value...
 bash "$RELEASE" --print-tests "$ROOT" > "$WORK/tests.txt"
 TEST_COUNT=$(wc -l < "$WORK/tests.txt" | tr -d ' ')
 
+# release.sh's two exceptions are literal command strings (V1_TEST, FLAKY_TEST):
+# if test-all.sh ever respells either, the flash skip and the rerun would go
+# quiet with nothing failing. Require both verbatim in the printed list (票 #112).
+for expected_exception in 'bash scripts/selftest-codex.sh --only V1' 'bash scripts/test-design-session.sh'; do
+  if grep -Fxq -- "$expected_exception" "$WORK/tests.txt"; then
+    record PASS "the list carries release.sh's exception verbatim: ${expected_exception}"
+  else
+    record FAIL "the list carries release.sh's exception verbatim: ${expected_exception}" 'not in --print-tests output'
+  fi
+done
+
 install_stubs() { # clone
   clone=$1
   local cmd path
