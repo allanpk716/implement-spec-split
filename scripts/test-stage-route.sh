@@ -627,6 +627,15 @@ expect_stderr_has 'refused research' 'the refusal names research'
 expect_stderr_has 'use codex-glm/glm-5.3 for research' 'the same-model alternative names the stage'
 expect_state 'design=claude/opus/medium' 'the valid stage is written and research stays on its default'
 
+# When the refused stage has no same-model pair in its catalog, the alternative
+# falls back to the stage's whole verified catalog. claude/opus is not verified
+# for implementation and the implementation catalog has no opus model, so the
+# refusal lists every verified implementation combination.
+run_router use design=claude/opus/medium implementation=claude/opus/high
+expect_exit 64 'a refused implementation route with no same-model pair exits 64'
+expect_stderr_has 'verified for implementation:' 'the alternative falls back to the whole implementation catalog'
+expect_state 'design=claude/opus/medium' 'the valid stage next to the fallback refusal is written'
+
 # An effort the profile does not take refuses only that stage.
 run_router use design=claude-glm/glm-5.4/high implementation=codex-glm/glm-5.3/max
 expect_exit 64 'a refused effort does not refuse the valid stage'
@@ -1036,6 +1045,7 @@ expect_stdout_has 'refused on its own' 'help says a refused stage does not refus
 expect_stdout_has 'the other stages of the command still apply' 'help says the other stages still apply'
 expect_stdout_has 'whole command and writes nothing' 'help says a command-level error writes nothing'
 expect_stdout_has 'the exit code is 64' 'help says a partial command exits 64'
+expect_stdout_has 'refused on its own whatever its value' 'help says the locked stage is refused whatever its value'
 
 # --- The two old switches migrate into the table (#29) ---
 # The old settings are read from next to the table, as judgment-model and

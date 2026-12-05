@@ -37,8 +37,10 @@
 #   refused on its own: the other stages of the command still apply, stderr
 #   lists the applied and the refused stages with the reason and an alternative
 #   (the same model on a verified profile for the stage, else the stage's whole
-#   catalog), and the exit code is 64. A mistake in the command itself -- a
-#   route that does not parse, an unknown stage, a stage named twice, both
+#   catalog), and the exit code is 64. The locked stage is
+#   refused on its own whatever its value, even one that does not parse. A
+#   mistake in the command itself -- a route that does not parse, an unknown
+#   stage, a stage named twice, both
 #   --until and --for, a time or duration that does not parse -- refuses the
 #   whole command and writes nothing. Without any refusal the exit code is 0.
 #   --until   an ISO 8601 time with its UTC offset, e.g. 2026-11-28T10:00:00+08:00
@@ -737,7 +739,7 @@ use_routes() {
     [ "$profile/$model/$effort" != "$(default_route "$stage")" ] || { profile=; model=; effort=; until=; }
     eval "R_${stage}_PROFILE=\$profile; R_${stage}_MODEL=\$model; R_${stage}_EFFORT=\$effort; R_${stage}_UNTIL=\$until"
   done
-  write_table "$(stored_lines)" || exit 65
+  write_table "$(stored_lines)" || { printf '%s' "$refused" >&2; exit 65; }
   # The status is read back from the file just written, so it says exactly what
   # the next dispatch will see; the second read stays quiet about lines this
   # run already reported.
