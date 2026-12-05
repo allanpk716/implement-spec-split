@@ -69,8 +69,8 @@
 #                   CLAUDE_CODE_SUBAGENT_MODEL_FORCE is not exactly 1. The
 #                   route is never switched quietly, so the review leaves the
 #                   session as before.
-#   in-session      The route is claude-glm / glm-5.4 and this session forces
-#                   every subagent onto glm-5.4, the flash session's settings
+#   in-session      The route is claude-glm / glm-5.3 and this session forces
+#                   every subagent onto glm-5.3, the flash session's settings
 #                   (~/ops/etc/claude-flash/settings.json). The user chose
 #                   GLM for the Stage, so a GLM review is the review they
 #                   asked for; a headless process on the same model only adds
@@ -86,7 +86,7 @@
 # --stamp reads the findings from stdin and writes --out with the same first
 # line as an out-of-session review plus two marks, that it ran in session and
 # that the route's effort did not apply (no effort can be set on a subagent):
-#   路由：审查（review）claude-glm / glm-5.4 / high（强度未生效）· 2026-11-28 16:30:00 +0800（会话内子代理）
+#   路由：审查（review）claude-glm / glm-5.3 / high（强度未生效）· 2026-11-28 16:30:00 +0800（会话内子代理）
 # It applies to what it is given the checks of the 需要人取舍 section that the
 # out-of-session pass applies to its own output, and exits 7 without writing
 # --out when they fail. The first --stamp at an --out checks what the
@@ -112,7 +112,7 @@
 #
 # Every findings file starts with the route that produced it, on the default
 # route as on a switched one, then a blank line, then the model's findings:
-#   路由：审查（review）claude-glm / glm-5.4 / medium · 2026-11-27 16:30:00 +0800
+#   路由：审查（review）claude-glm / glm-5.3 / medium · 2026-11-27 16:30:00 +0800
 #
 # Exit codes:
 #   0  success; findings are in --out (--where: the verdict is on stdout;
@@ -290,7 +290,7 @@ route_field() {
 
 # The command that starts the route's profile headless with the route's model
 # and effort, one argument per line, the launcher first. The model is in the
-# profile's own form on the command line (the GLM launchers take glm-5.4[1m]);
+# profile's own form on the command line (the GLM launchers take glm-5.3[1m]);
 # the reports below name it as the table does. Only the default form starts
 # anything, so only it reads the launch command.
 ROUTE_ARGS=()
@@ -813,7 +813,7 @@ CLAUDE_ARGS=(
 
 # The review axes are pinned to opus on every profile, never to $ROUTE_MODEL:
 # the Agent tool's model takes only the aliases sonnet|opus|haiku|fable, and the
-# GLM launcher maps opus to its GLM model, so the route's own name (glm-5.4)
+# GLM launcher maps opus to its GLM model, so the route's own name (glm-5.3)
 # would be rejected by the tool's schema.
 build_prompt "$REVIEWER_LINE"
 

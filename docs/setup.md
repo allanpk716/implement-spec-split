@@ -209,7 +209,7 @@ ln -s ~/.claude/skills/implement-spec-split/grill-router ~/.claude/skills/grill-
    requires_openai_auth = true
    ```
 
-   provider 的名字必须是 `custom`（`codex-glm` 档案走它；`codex-deepseek` 档案走下面「DeepSeek」一节的 `deepseek` provider）：wrapper 用 `-c model_provider=<档案的 provider> -m <模型>` 钉死 provider 和模型，模型和思考强度取自阶段路由表（`scripts/stage-route.sh`，默认 `glm-5.4` / `high`）。模型不是 `glm-5.4` 时，用 `/grill-router` 把「实现」和「调研起草」两个阶段设到已验证目录里的组合（例如 `/grill-router use implementation=codex-glm/glm-5.3/high research=codex-glm/glm-5.3/high`），不要给 `codex-worker.sh` 传 `--model`。key 不要写进本仓库。
+   provider 的名字必须是 `custom`（`codex-glm` 档案走它；`codex-deepseek` 档案走下面「DeepSeek」一节的 `deepseek` provider）：wrapper 用 `-c model_provider=<档案的 provider> -m <模型>` 钉死 provider 和模型，模型和思考强度取自阶段路由表（`scripts/stage-route.sh`，默认 `glm-5.3` / `high`）。模型不是 `glm-5.3` 时，用 `/grill-router` 把「实现」和「调研起草」两个阶段设到已验证目录里的组合（例如 `/grill-router use implementation=codex-glm/glm-5.4/high research=codex-glm/glm-5.4/high`），不要给 `codex-worker.sh` 传 `--model`。key 不要写进本仓库。
 
    照智谱官方 Codex 教程配置、直连 `open.bigmodel.cn` 的话，教程里的 provider 叫 `ZAI`：把 `model_provider = "ZAI"` 和 `[model_providers.ZAI]` 都改成 `custom`，`name = "ZAI"` 可以保留（codex 0.164 起 `name` 不能为空）。否则 worker 会报 `model_providers.custom: provider name must not be empty`。支持其他 provider 名见 issue #6。
 
@@ -496,7 +496,7 @@ node -e 'console.log(JSON.stringify({tool_name:"Write",tool_input:{file_path:"C:
 
 ## 阶段 4：flash 模式（便宜主会话）
 
-日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.4 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）交给审查 / 诊断路由上的模型：默认出会话给官方订阅的 Opus，路由切到 GLM 时在会话内用只读子代理跑（`scripts/opus-review.sh --where` 决定在哪跑，票 #84；[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。启动器由仓库提供，`./install.sh` 把它们装到 PATH（ADR 0005），macOS、Linux 和 Windows（Git Bash）走同一套启动器。
+日常调度不花订阅额度：主会话（Orchestrator）由智谱 `glm-5.3-flash` 驱动，只做白名单内的执行与转述；源码修改和大量阅读由规格会话经 `scripts/stage-dispatch.sh` 按路由表（「实现」「调研起草」）派给 glm-5.3 worker 在各自的工作区里做（规格 #26 起不再用会话内子代理，hook 会拦）；所有结论性判断（审核、根因、取舍、能否落地、是否停车）交给审查 / 诊断路由上的模型：默认出会话给官方订阅的 Opus，路由切到 GLM 时在会话内用只读子代理跑（`scripts/opus-review.sh --where` 决定在哪跑，票 #84；[ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)）。启动器由仓库提供，`./install.sh` 把它们装到 PATH（ADR 0005），macOS、Linux 和 Windows（Git Bash）走同一套启动器。
 
 **前提**
 
@@ -524,12 +524,12 @@ node -e 'console.log(JSON.stringify({tool_name:"Write",tool_input:{file_path:"C:
 
 **规格会话与审查（review）**
 
-- flash 主会话里跑 `/find-next` 时，launch-wave 用 OpenClaude 槽位（即 flash）开规格会话；票的实现由规格会话经 `scripts/stage-dispatch.sh` 按「实现」路由派成 Orca worker（默认 claude-glm / glm-5.4），一份规格从头跑到尾不占订阅额度。
+- flash 主会话里跑 `/find-next` 时，launch-wave 用 OpenClaude 槽位（即 flash）开规格会话；票的实现由规格会话经 `scripts/stage-dispatch.sh` 按「实现」路由派成 Orca worker（默认 claude-glm / glm-5.3），一份规格从头跑到尾不占订阅额度。
 - flash 规格会话里的代码审核、草稿审读、连续失败诊断一律调 `scripts/opus-review.sh`，按「审查」「诊断」阶段的路由跑（默认官方 Opus），在哪跑由它按路由决定（`--where`，票 #84）：官方路由出会话执行，绝不在 GLM 会话里拿 "opus" 子代理冒充（那实际是 GLM，等于假审核）；GLM 路由且会话子代理被强制跑路由模型时（flash 规格会话就是）在会话内用只读 Explore 子代理跑，findings 首行标「（会话内子代理）」，会话自己不写 findings。`--kind code`（审分支/固定点）、`--kind draft`（审规格/票草稿）、`--kind diagnose`（诊断失败、建议续跑/改 Brief/停车）。任何非 0 退出码都停车并说明（含义见脚本头注释），不自动重试、不悄悄换模型。
 
 **阶段路由表：每个阶段用哪个启动器、模型和思考强度（`/grill-router`）**
 
-讨论、调研起草、实现、审查、诊断各用哪个启动器档案、模型和思考强度，由一张全局路由表决定（薄包装技能 `grill-router/`，按上文软链安装；ADR 0004）。编排阶段锁定在 flash，不可改。Opus 没额度时，在任意 Claude Code 会话里敲一条斜杠命令就能把审查、讨论切到 glm-5.4，一条命令可以同时定几个阶段：
+讨论、调研起草、实现、审查、诊断各用哪个启动器档案、模型和思考强度，由一张全局路由表决定（薄包装技能 `grill-router/`，按上文软链安装；ADR 0004）。编排阶段锁定在 flash，不可改。Opus 没额度时，在任意 Claude Code 会话里敲一条斜杠命令就能把审查、讨论切到 glm-5.3，一条命令可以同时定几个阶段：
 
 ```text
 /grill-router                                      # 查看六个阶段当前的路由
@@ -551,7 +551,7 @@ $S                                                                      # 查看
 $S migrate                                                              # 迁移旧开关里未到期的设置
 ```
 
-- 六个阶段和默认路由：编排 `claude-flash` / glm-5.3-flash（锁定）；讨论 `claude` / opus / high；调研起草 `codex-glm` / glm-5.4 / high；实现 `claude-glm` / glm-5.4 / high；审查、诊断 `claude` / opus / high。档案 `claude` 是官方订阅的裸 `claude`，`claude-glm`、`claude-flash` 是两个 GLM 启动器，`codex-glm` 是经 `codex-worker.sh` 跑的 codex。不在默认上的那一行会在「切回用 /grill-router use」后面写出它的默认路由，照抄就是切回。
+- 六个阶段和默认路由：编排 `claude-flash` / glm-5.3-flash（锁定）；讨论 `claude` / opus / high；调研起草 `codex-glm` / glm-5.3 / high；实现 `claude-glm` / glm-5.3 / high；审查、诊断 `claude` / opus / high。档案 `claude` 是官方订阅的裸 `claude`，`claude-glm`、`claude-flash` 是两个 GLM 启动器，`codex-glm` 是经 `codex-worker.sh` 跑的 codex。不在默认上的那一行会在「切回用 /grill-router use」后面写出它的默认路由，照抄就是切回。
 - 哪个脚本读哪一行：`design-session.sh` 读「讨论」；`opus-review.sh --kind code|draft` 读「审查」、`--kind diagnose` 读「诊断」；`codex-worker.sh` 带 `--read-only` 读「调研起草」，否则读「实现」。都是每次派发时读一次，所以**已经在跑的 flash 规格会话和 find-next 会话不用重开**：路由改了以后，正在进行的这一次不受影响，下一次派发才生效。
 - 路由表是 `~/.claude/state/stage-route`，对本机所有仓库、所有会话生效。只接受冒烟测试过的（档案、模型）组合，目录外的写法退出码 64、不改表；思考强度可选 low、medium、high、xhigh、max（codex 没有 max）。到期、目录外的组合、文件损坏都自动回到默认并在 stderr 提示。审查和实现被设成同一个模型时警告一次（等于没换模型审查），不拦。
 - 审查仍走 `opus-review.sh`，在哪跑由路由决定（`--where`，票 #84）：官方路由出会话，不会变成会话内子代理；切到 glm-5.4 后，子代理被强制跑 glm-5.4 的 flash 规格会话在会话内用只读 Explore 子代理审查，其他会话仍经 `claude-glm` 出会话执行。两种情况的 stderr 和 findings 文件首行都写明本次路由（阶段、档案、模型、思考强度），会话内的另标「（会话内子代理）」「（强度未生效）」。glm-5.4 审 glm-5.4 写的代码不如 Opus，看落地报告时留意这一行。
