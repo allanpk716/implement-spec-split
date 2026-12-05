@@ -11,6 +11,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/sweep-worktrees.sh
+# ~/orca/<name> is a directory link to the checkout, a junction on Windows
+# (Git Bash's `ln -s` deep-copies a directory there); the platform library
+# decides (票 #112).
+# shellcheck source=lib-platform.sh
+. "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/sweep-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 WORK=$(cd "$WORK" && pwd -P)
@@ -883,7 +888,7 @@ expect_has '主工作区' "and says so" "$OUT"
 # registration only Orca knows is out of reach.
 new_fixture
 mkdir -p "$WORK/home/orca"
-ln -s "$REPO" "$WORK/home/orca/repo"
+platform_link_dir "$REPO" "$WORK/home/orca/repo"
 OTHER=$WORK/other-repo
 OTHER_WT=$WORK/other-spec-99
 git init --quiet --initial-branch=main "$OTHER"

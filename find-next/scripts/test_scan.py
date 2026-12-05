@@ -463,7 +463,13 @@ class CliTests(unittest.TestCase):
         )
 
     def test_nonexistent_tracker_exits_2(self):
-        proc = self.run_scan("--tracker", os.path.join(os.sep, "nonexistent"))
+        # A path guaranteed not to exist, under a fresh temporary directory:
+        # a bare root path such as os.path.join(os.sep, "nonexistent") turns
+        # into a drive-relative path on Windows (and MSYS may rewrite it), so
+        # it is not a portable "does not exist" fixture (票 #112).
+        with tempfile.TemporaryDirectory() as root:
+            missing = os.path.join(root, "nonexistent")
+            proc = self.run_scan("--tracker", missing)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("does not exist", proc.stderr)
 

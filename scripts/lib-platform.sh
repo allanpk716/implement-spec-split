@@ -20,8 +20,24 @@
 #      it (`cygpath -u`); unchanged when cygpath cannot translate it.
 #   5. platform_ps_table: the process table with PID then PPID in its first two
 #      columns, the one form both process-tree walkers read.
-#   6. platform_ppid: pid -> ppid, the single step platform_ps_table makes
+#   6. platform_python_command: the test command with a leading `python3`
+#      spelled the way this shell has it (`python` on Git Bash for Windows
+#      runners), so one test list runs on every platform (票 #112).
+#   7. platform_ppid: pid -> ppid, the single step platform_ps_table makes
 #      possible.
+#   8. platform_win_path: the backslash form a native Windows tool (cmd,
+#      PowerShell) reads, `cygpath -w`; unchanged elsewhere.
+#   9. platform_link_dir: make a directory link -- a junction on Windows,
+#      `ln -s` elsewhere -- so the installer and its tests agree on what a
+#      junction is.
+#  10. platform_link_target: where a directory link points, read with readlink
+#      or PowerShell's Target, in this shell's spelling.
+#  11. platform_is_dir_link: whether a path is a directory link (a junction on
+#      Windows, which `[ -L ]` does not see).
+#  12. platform_unlink_dir: remove a directory link without touching its
+#      target (cmd's rmdir on Windows, never `rm -r`).
+#  13. platform_powershell_quote: text as a PowerShell single-quoted string
+#      body, a single quote doubled.
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -75,6 +91,117 @@ platform_msys_path() { # <path>
     cygpath -u "$1" 2>/dev/null || printf '%s' "$1"
   else
     printf '%s' "$1"
+  fi
+}
+
+# platform_python_command <command>: the test command to run on this machine.
+# A list entry written `python3 …` runs as `python …` where this shell has no
+# `python3` but has `python` (Git Bash on GitHub's Windows runners spells it
+# that way), so the one list keeps one spelling and every platform can run it
+# (票 #112). Anything else is returned unchanged.
+platform_python_command() { # <command>
+  case "${1-}" in
+    'python3 '*)
+      if ! command -v python3 >/dev/null 2>&1 && command -v python >/dev/null 2>&1; then
+        printf 'python %s' "${1#python3 }"
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s' "${1-}"
+}
+
+# platform_win_path <path>: the backslash form a native Windows tool (cmd,
+# PowerShell) reads, `cygpath -w`. On Windows only; elsewhere, and when cygpath
+# is missing or fails, the path as given, so a caller never loses it.
+platform_win_path() { # <path>
+  [ $# -gt 0 ] || return 0
+  if platform_is_windows && command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$1" 2>/dev/null || printf '%s' "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+# platform_link_dir <target> <link>: make <link> a directory link to <target>.
+# Windows: a directory junction (`cmd //c mklink /J`), the link form install.sh
+# makes and reads and the only one Git Bash's `ln -s` cannot stand in for
+# (it deep-copies); elsewhere: `ln -s`. Returns nonzero when the link could not
+# be made, e.g. a Windows junction to a target that does not exist. A caller
+# that needs a dangling link keeps its own platform SKIP. Only stdout is
+# discarded: the tool's error stays on stderr for a caller that redirects it
+# (`2>"$FILE"`) to report why (票 #112).
+platform_link_dir() { # <target> <link>
+  local target=${1:-} link=${2:-}
+  [ -n "$target" ] && [ -n "$link" ] || return 1
+  if platform_is_windows; then
+    command -v cmd >/dev/null 2>&1 || return 1
+    cmd //c mklink /J "$(platform_win_path "$link")" "$(platform_win_path "$target")" >/dev/null
+  else
+    ln -s "$target" "$link"
+  fi
+}
+
+# platform_powershell_quote <text>: <text> as a PowerShell single-quoted string body.
+# A single quote inside is doubled, PowerShell's own escape, so a path with a
+# `'` in it cannot end the string early (票 #112).
+platform_powershell_quote() { # <text>
+  # The replacement goes through a variable: bash <= 4.2 (macOS's 3.2 included)
+  # does not strip quotes from a literal replacement string, so the older
+  # `"${text//\'/\'\'}"` spelling would emit `\'\'` there. With `q` it is the
+  # same body on every bash (票 #112).
+  local text=${1-} q="''"
+  printf '%s' "${text//\'/$q}"
+}
+
+# platform_link_target <path>: the stored target of the directory link at
+# <path>, as this shell spells it, or nothing when it is not a link. A symlink
+# is read with readlink; a Windows junction with PowerShell's
+# `(Get-Item -LiteralPath …).Target` (Git Bash's `[ -L ]` and readlink do not
+# see it), turned back into this shell's spelling with `cygpath -u`. The path
+# goes in as a PowerShell single-quoted literal with its quotes doubled, so a
+# `'` in it cannot end the string early (票 #112).
+platform_link_target() { # <path>
+  local path=${1:-} target= winpath=
+  [ -n "$path" ] || return 0
+  if platform_is_windows; then
+    command -v powershell.exe >/dev/null 2>&1 || return 0
+    winpath=$(platform_powershell_quote "$(platform_win_path "$path")")
+    target=$(powershell.exe -NoProfile -Command "(Get-Item -LiteralPath '$winpath').Target" 2>/dev/null) || target=
+    [ -n "$target" ] || return 0
+    platform_msys_path "$target"
+  else
+    readlink "$path" 2>/dev/null
+  fi
+}
+
+# platform_is_dir_link <path>: true (0) when <path> is a directory link — a
+# symlink elsewhere, a junction on Windows (the target read above is the test,
+# since Git Bash's `[ -L ]` does not see a junction).
+platform_is_dir_link() { # <path>
+  local path=${1:-}
+  [ -n "$path" ] || return 1
+  if platform_is_windows; then
+    [ -n "$(platform_link_target "$path")" ]
+  else
+    [ -L "$path" ]
+  fi
+}
+
+# platform_unlink_dir <path>: remove the directory link at <path> without
+# touching what it points at. Windows uses cmd's rmdir — never `rm -r`: a
+# recursive remove of a junction can delete the contents of its target, the one
+# thing this must never do. Elsewhere a plain `rm` of the symlink. Only stdout
+# is discarded: a Windows rmdir error stays on stderr for a caller that
+# redirects it to report why (票 #112).
+platform_unlink_dir() { # <path>
+  local path=${1:-}
+  [ -n "$path" ] || return 1
+  if platform_is_windows && platform_is_dir_link "$path"; then
+    command -v cmd >/dev/null 2>&1 || return 1
+    cmd //c rmdir "$(platform_win_path "$path")" >/dev/null
+  else
+    rm -f "$path"
   fi
 }
 

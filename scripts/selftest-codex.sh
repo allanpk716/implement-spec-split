@@ -41,6 +41,14 @@ while [ $# -gt 0 ]; do
 done
 case "${ONLY:-all}" in L1|V1|V2|V3|all) ;; *) echo "--only must be L1, V1, V2, or V3" >&2; exit 64 ;; esac
 
+# Every level drives scripts/codex-worker.sh directly and must see the same worker
+# behavior a normal shell sees. That includes the flash guard: codex-worker.sh
+# refuses to start a worker in a flash session (FLASH_ORCHESTRATOR=1) without
+# WORKER_ALLOW_FLASH=1, so V1 cannot run there either. The unified entry
+# (scripts/test-all.sh) and release.sh skip V1 in a flash session with a line
+# saying so (MAINTAINING 第 66 条 (e)); V1 is covered by CI and the non-flash
+# full run. This harness never drops the variable itself (票 #112).
+
 ROOT="$HOME/.cache/implement-spec-split-selftest-codex/$(date +%Y%m%d-%H%M%S)-$$"
 if $GOT_MODEL; then
   # Rule 1: test the explicit model, isolated from the machine's real route table.
@@ -87,13 +95,16 @@ start_identifier() {
 }
 kill_tree_test() {
   local pid="$1" winpid
+  # A pid file the worker never wrote makes a case fall through to 0, and kill(1)
+  # reads pid 0 as "the calling process group": kill -TERM 0 there would take the
+  # caller's shell down with it. Only a positive integer names a tree to kill.
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   if [ -r "/proc/$$/winpid" ] && command -v taskkill >/dev/null 2>&1; then
     winpid="$pid"
     taskkill //T //F //PID "$winpid" >/dev/null 2>&1 || true
     return
   fi
   local pid_output child i alive=""
-  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
   pid_output=$(PID_ROOT="$pid" node -e '
     const {spawnSync} = require("child_process");
     const table = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], {encoding: "utf8"});
@@ -140,7 +151,7 @@ write_config() {
   printf '[model_providers.custom]\nname = "custom"\nbase_url = %s%s%s\n' "$quote" "$url" "$quote" > "$home/config.toml"
 }
 
-if [ -z "$ONLY" ] || [ "$ONLY" = V1 ]; then
+if { [ -z "$ONLY" ] || [ "$ONLY" = V1 ]; } && [ "${FLASH_ORCHESTRATOR:-}" != 1 ]; then
   echo "V1 fake codex"
   CODEX_WORKER_HOME="$ROOT/v1-home"; mkdir -p "$CODEX_WORKER_HOME/sessions" "$ROOT/v1"
   cat > "$CODEX_WORKER_HOME/config.toml" <<'EOF'
@@ -884,8 +895,19 @@ EOF
     if (bad.length) console.error(bad.join("\n"));
     process.exit(bad.length ? 1 : 0);
   ' "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")"
-  # The levels below run the real codex: back on the real HOME.
+  # The levels below run the real codex: back on the real HOME, and without the
+  # V1 fake still exported — a leaked CODEX_WORKER_CODEX would make V2/L1/V3 run
+  # the fake codex and never reach their provider, and the leaked scratch worker
+  # home and test hooks would follow them too (票 #112).
   HOME=$V1_CALLER_HOME
+  unset CODEX_WORKER_HOME CODEX_WORKER_CODEX CODEX_WORKER_SKIP_PREFLIGHT CODEX_WORKER_POLL
+fi
+
+# A flash session cannot run V1: codex-worker.sh refuses (exit 64) and V1 drives
+# it directly. Say so and exit 0 rather than fail every check; the unified entry
+# and release.sh skip the same entry (票 #112).
+if { [ -z "$ONLY" ] || [ "$ONLY" = V1 ]; } && [ "${FLASH_ORCHESTRATOR:-}" = 1 ]; then
+  echo "SKIP V1 fake codex (flash session: codex-worker.sh refuses to start with FLASH_ORCHESTRATOR=1; run outside a flash session, where CI and the non-flash full run cover V1)"
 fi
 
 if [ -z "$ONLY" ] || [ "$ONLY" = V2 ]; then

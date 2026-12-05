@@ -1,0 +1,59 @@
+# Three-platform CI for the unified test entry scripts/test-all.sh (票 #112,
+# 规格 #188). Runs every self-test that needs no model on macOS, Ubuntu and
+# Windows (Git Bash, as ADR 0005 requires); the tests use fake gh / orca /
+# codex, so no secret, codex, claude, orca or gh is installed. Serial: the
+# suites share no state, but test-design-session.sh is known to flap under load
+# (MAINTAINING 第 62 条), so the run stays sequential and the timeout is
+# generous (a full local run is 十几分钟).
+name: tests
+
+on:
+  push:            # any branch
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: self-tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - name: Check out (full history, the pre-flash-orchestrator tag)
+        uses: actions/checkout@v4
+        with:
+          # find-next/scripts/test-launch-wave.sh reads a historical tag with
+          # `git show pre-flash-orchestrator:…`, which a shallow clone lacks.
+          fetch-depth: 0
+
+      - name: Set up Node (>= 14; hooks and the scripts run on node)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # Pin the interpreter for find-next/scripts/test_scan.py: the runner
+      # images' own python varies (and Windows Git Bash often spells it
+      # `python`); no other dependency is installed (票 #112).
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Show the tool versions
+        shell: bash
+        run: |
+          bash --version | head -n 1
+          node --version
+          python --version
+          git --version
+          uname -s
+
+      - name: Run the unified test entry
+        shell: bash
+        run: bash scripts/test-all.sh

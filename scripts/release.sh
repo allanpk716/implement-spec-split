@@ -39,9 +39,8 @@
 #      said in the output and both for the skill's own list only: in a flash
 #      session (FLASH_ORCHESTRATOR=1, the Supervisor's own) that V1 entry is
 #      skipped — codex-worker.sh refuses to start a worker there without
-#      WORKER_ALLOW_FLASH=1, so V1 would fail wholesale and its dead-run case
-#      would TERM its own process group — and the other entries run as usual
-#      (V1 stays covered by the full self-test outside flash; MAINTAINING
+#      WORKER_ALLOW_FLASH=1; the skip is kept as a regression guard (V1 stays
+#      covered by the full self-test outside flash; MAINTAINING
 #      第 66 条 (e)); test-design-session.sh, whose attach case is known to
 #      flap under load (MAINTAINING 第 62 条), is rerun once as it stands when
 #      it fails, both results printed, a second failure blocking like any other.
@@ -84,6 +83,8 @@ CLAIM_SH=$HERE/claim.sh
 source "$HERE/lib-git.sh"
 # shellcheck source=lib-labels.sh
 source "$HERE/lib-labels.sh"
+# shellcheck source=lib-platform.sh
+source "$HERE/lib-platform.sh"
 
 usage() {
   cat <<'USAGE'
@@ -129,50 +130,28 @@ say() {
   printf '%s\n' "$1"
 }
 
-# The self-tests of MAINTAINING「自测」, in that section's order, as run from
-# the repository root (the two forms it lists: `bash …`, `node …`; the codex
-# self-test at its token-free V1 level). This list is the branch for this skill's
-# own repository only; a managed repository runs its .release-tests instead (see
-# the branch after REPO_ROOT below). Keep the two lists in step — in order:
-# scripts/test-release.sh compares this list with that section entry by entry.
+# The self-tests of MAINTAINING「自测」 live in scripts/test-all.sh (票 #112), the
+# one list MAINTAINING carries; this script reads them from there and runs each
+# itself, so the list is maintained in one place and scripts/test-release.sh
+# still compares this script's --print-tests output with that section entry by
+# entry. The list is the branch for this skill's own repository only; a managed
+# repository runs its .release-tests instead (see the branch after REPO_ROOT
+# below).
+TEST_ALL=$HERE/test-all.sh
 V1_TEST='bash scripts/selftest-codex.sh --only V1'
 # MAINTAINING 第 62 条 records this suite's attach case flapping under load
 # (four assertions) and passing on a rerun; below it alone is rerun once.
 FLAKY_TEST='bash scripts/test-design-session.sh'
-TESTS=(
-  'bash find-next/scripts/test-publish-batch.sh'
-  'bash find-next/scripts/test-make-batch-briefs.sh'
-  'bash scripts/test-pipeline-status.sh'
-  'bash scripts/test-frontier.sh'
-  'bash scripts/test-landing-check.sh'
-  'node hooks/test-unattended-stop-guard.js'
-  'bash scripts/test-keeper.sh'
-  'bash scripts/test-board.sh'
-  'bash scripts/test-run-phase.sh'
-  'bash scripts/test-run-watchdog.sh'
-  'node hooks/test-delegate-guard.js'
-  'node hooks/test-subagent-guard.js'
-  'node hooks/test-unattended-ask-guard.js'
-  'node hooks/test-land-push-guard.js'
-  'bash scripts/test-doctor.sh'
-  'bash scripts/test-install.sh'
-  'bash scripts/test-locks.sh'
-  "$FLAKY_TEST"
-  'bash scripts/test-lib-orca.sh'
-  'bash scripts/test-close-self.sh'
-  'bash scripts/test-sweep-worktrees.sh'
-  'bash scripts/test-completion-report.sh'
-  'bash scripts/test-release.sh'
-  'bash scripts/test-grill-status.sh'
-  'bash find-next/scripts/test-launch-wave.sh'
-  "$V1_TEST"
-  'bash scripts/test-setup-worker-home.sh'
-  'bash scripts/test-opus-review.sh'
-  'bash scripts/test-stage-route.sh'
-  'bash scripts/test-skill-docs.sh'
-  'bash scripts/test-merge-ticket.sh'
-  'bash scripts/test-stage-dispatch.sh'
-)
+
+# The skill's self-test commands, one per line, in order: the list
+# scripts/test-all.sh owns. --print-tests and the run below both go through it,
+# so the two can never drift apart. TEST_ALL_LIST_FILE is test-test-all.sh's
+# seam; it is dropped here so a leftover value cannot swap the release gate's
+# list for a smaller one (票 #112). A list that cannot be read is not an empty
+# list: the caller checks the exit code and blocks.
+skill_tests() {
+  ( unset TEST_ALL_LIST_FILE; bash "$TEST_ALL" --print-tests )
+}
 
 DRY_RUN=false
 PRINT_TESTS=false
@@ -254,8 +233,9 @@ fi
 # same wording as the blocking reason.
 if [ "$PRINT_TESTS" = true ]; then
   if [ "$IS_SKILL_REPO" = true ]; then
-    printf '%s\n' "${TESTS[@]}"
-    exit 0
+    print_rc=0
+    skill_tests || print_rc=$?
+    exit "$print_rc"
   fi
   if [ "$MANAGED_TESTS_MISSING" = true ]; then
     printf '%s\n' "$NO_RELEASE_TESTS" >&2
@@ -339,7 +319,7 @@ fi
 DIRTY=$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 [ "$DIRTY" -eq 0 ] || block "工作区不干净（$DIRTY 处改动或未跟踪文件，先提交或收走）"
 # A managed repository must say what its own self-tests are before the release
-# runs any of them; the skill's 32-entry list lives in this repository alone.
+# runs any of them; the skill's 38-entry list lives in this repository alone.
 if [ "$IS_SKILL_REPO" = false ] && [ "$MANAGED_TESTS_MISSING" = true ]; then
   block "$NO_RELEASE_TESTS"
 fi
@@ -596,25 +576,51 @@ fi
 
 # ---------------------------------------------------------------- tests
 
-TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
 # The list this run follows and where it comes from, said in the header line:
-# the skill's 32 entries, or a managed repository's .release-tests.
+# the skill's MAINTAINING「自测」 entries (read from scripts/test-all.sh, which
+# owns them), or a managed repository's .release-tests.
 if [ "$IS_SKILL_REPO" = true ]; then
-  ACTIVE_TESTS=("${TESTS[@]}")
-  TEST_SOURCE='MAINTAINING「自测」'
+  ACTIVE_TESTS=()
+  # Take the list and check how it went: a test-all.sh that errors, or prints
+  # nothing, must block the release as a missing gate — an empty ACTIVE_TESTS
+  # would otherwise run nothing and let the release through (票 #112).
+  skill_tests_out=
+  skill_tests_rc=0
+  skill_tests_out=$(skill_tests) || skill_tests_rc=$?
+  if [ "$skill_tests_rc" -ne 0 ]; then
+    block "自测清单取不到：scripts/test-all.sh --print-tests 退出码 ${skill_tests_rc}，发布门不运行空清单（票 #112）"
+  else
+    while IFS= read -r skill_test_line; do
+      [ -n "$skill_test_line" ] || continue
+      ACTIVE_TESTS+=("$skill_test_line")
+    done <<< "$skill_tests_out"
+    if [ "${#ACTIVE_TESTS[@]}" -eq 0 ]; then
+      block "自测清单为空：scripts/test-all.sh --print-tests 没有列出任何测试，发布门不运行空清单（票 #112）"
+    fi
+  fi
+  TEST_SOURCE='MAINTAINING「自测」（scripts/test-all.sh）'
   APPLY_EXCEPTIONS=true
 else
   ACTIVE_TESTS=(${MANAGED_TESTS[@]+"${MANAGED_TESTS[@]}"})
   TEST_SOURCE='仓库根的 .release-tests'
   APPLY_EXCEPTIONS=false
 fi
+if [ "${#REASONS[@]}" -gt 0 ]; then
+  print_reasons
+  print_notes
+  exit 1
+fi
+# Created only now that the list is known: a run that stops because the list
+# could not be taken leaves no empty log directory behind (票 #112).
+TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
 say "   自测 ${#ACTIVE_TESTS[@]} 项（${TEST_SOURCE}；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
 # In a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own) codex-worker.sh
 # refuses to start a worker without WORKER_ALLOW_FLASH=1 (scripts/codex-worker.sh),
-# so the V1 level would fail wholesale and its dead-run case would TERM its own
-# process group: that one entry is skipped with a line saying so, and only that
-# one (MAINTAINING 第 66 条 (e)). Letting V1 run here with WORKER_ALLOW_FLASH=1
-# would loosen that guardrail — recorded there as 未执行的放宽项, not taken.
+# so V1 -- which drives the wrapper directly -- cannot run there. That one entry
+# is skipped with a line saying so, and only that one (MAINTAINING 第 66 条 (e));
+# CI and the non-flash full run cover V1. Selftest's V1 obeys the same guard and
+# does not drop the variable. Letting V1 run here with WORKER_ALLOW_FLASH=1 would
+# loosen that guardrail — recorded there as 未执行的放宽项, not taken.
 FLASH_SESSION=false
 [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && FLASH_SESSION=true
 # The claude-glm launcher exports DELEGATE_GUARD_DISABLE=1, with which
@@ -642,10 +648,13 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   # neither the flash skip nor the rerun.
   if [ "$APPLY_EXCEPTIONS" = true ] && [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
     SKIPPED_TESTS+=("$cmd")
-    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在这里不起 worker，V1 只会全败；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
+    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在 flash 下不起 worker，守卫语义以它的拒跑为准，这条跳过保留为回归防护；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
     continue
   fi
-  run_test "$log" $cmd || rc=$?
+  # `python3 …` runs as `python …` where that is the only name (Windows Git
+  # Bash); the printed command keeps the list's spelling (票 #112).
+  cmd_to_run=$(platform_python_command "$cmd")
+  run_test "$log" $cmd_to_run || rc=$?
   if [ "$APPLY_EXCEPTIONS" = true ] && [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
     # MAINTAINING 第 62 条: under load this suite's attach case flaps on four
     # assertions and passes on a rerun. It alone is rerun once, as it stands;
@@ -656,7 +665,7 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
     retry_log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").retry.log
     printf 'release.sh: 自测 %d/%d 重跑：%s\n' "$test_index" "${#ACTIVE_TESTS[@]}" "$cmd" >&2
     rc=0
-    run_test "$retry_log" $cmd || rc=$?
+    run_test "$retry_log" $cmd_to_run || rc=$?
     if [ "$rc" -eq 0 ]; then
       say "   重跑通过：${cmd}（退出码 0），输出末尾："
     else

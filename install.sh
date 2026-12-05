@@ -296,54 +296,23 @@ phys() {
   (cd "$1" 2>/dev/null && pwd -P)
 }
 
-win_path() {
-  if command -v cygpath >/dev/null 2>&1; then
-    cygpath -w "$1" 2>/dev/null || printf '%s' "$1"
-  else
-    printf '%s' "$1"
-  fi
-}
-
 # manual_hint <link> <target> [remove-first]: the Windows manual step, README's
 # wording (mklink /J, or copy) with the two paths filled in. Printed only when
 # the junction cannot be made automatically (cmd missing, mklink failed).
 manual_hint() {
   local step
-  step="在 cmd.exe 里执行：mklink /J \"$(win_path "$1")\" \"$(win_path "$2")\"，或者直接复制"
+  step="在 cmd.exe 里执行：mklink /J \"$(platform_win_path "$1")\" \"$(platform_win_path "$2")\"，或者直接复制"
   if [ -n "${3:-}" ]; then
-    printf '先删除 "%s"，再%s' "$(win_path "$1")" "$step"
+    printf '先删除 "%s"，再%s' "$(platform_win_path "$1")" "$step"
   else
     printf '%s' "$step"
   fi
 }
 
-# junction_target <path>: where the directory junction at <path> points, as
-# PowerShell reports it -- `(Get-Item '<path>').Target`, the reader the ticket
-# names -- or nothing when <path> is not a junction, does not exist, or
-# PowerShell is missing. Git Bash's `[ -L ]` and readlink do not see a
-# junction: PowerShell is the only way to tell one from a real directory.
-junction_target() {
-  local ps out
-  ps=$(command -v powershell.exe 2>/dev/null) || return 0
-  out=$("$ps" -NoProfile -Command "(Get-Item '$(win_path "$1")').Target" 2>/dev/null) || return 0
-  [ -n "$out" ] || return 0
-  printf '%s' "$out"
-}
-
-# windows_junction <link> <target>: make the directory junction at <link> with
-# `cmd //c mklink /J` (`//c` is what Git Bash passes so /c is not taken for a
-# path). mklink /J needs no administrator rights; a symlink would. The command
-# talks on stdout ("Junction created ..."), which must not reach our output.
-windows_junction() {
-  cmd //c mklink /J "$(win_path "$1")" "$(win_path "$2")" >/dev/null 2>"$ERR"
-}
-
-# windows_unlink <link>: remove the junction at <link> with cmd's rmdir. Never
-# `rm`/`rm -r`: recursively removing a junction can delete the contents of the
-# directory it points at -- the one thing this script must never do.
-windows_unlink() {
-  cmd //c rmdir "$(win_path "$1")" >/dev/null 2>"$ERR"
-}
+# The directory links are made and read through scripts/lib-platform.sh's
+# platform_link_dir / platform_link_target / platform_unlink_dir (ADR 0005), so
+# this installer and the tests that read its links agree on what a junction is
+# (票 #112). They translate paths with platform_win_path themselves.
 
 # skill_name <SKILL.md>: the frontmatter name, or nothing.
 skill_name() {
@@ -409,16 +378,16 @@ windows_skill() {
       fi
       return
     fi
-    if rm -f "$link" && windows_junction "$link" "$target"; then
+    if rm -f "$link" && platform_link_dir "$target" "$link" 2>"$ERR"; then
       add PASS relinked 1 "$name" "$dir" "$link" "$target" "${name} 已改指（原为软链 ${old}）" "$target"
     else
       add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 软链改指失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
     fi
     return
   fi
-  jt=$(junction_target "$link")
+  jt=$(platform_link_target "$link")
   if [ -n "$jt" ]; then
-    actual=$(platform_msys_path "$jt")
+    actual=$jt
     actual=${actual%/}
     if [ "$actual" = "${target%/}" ] || { [ -e "$link" ] && [ "$(phys "$link")" = "$target" ]; }; then
       add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} junction 已指向主 checkout" "$target"
@@ -433,8 +402,8 @@ windows_skill() {
       fi
       return
     fi
-    if windows_unlink "$link"; then
-      if windows_junction "$link" "$target"; then
+    if platform_unlink_dir "$link" 2>"$ERR"; then
+      if platform_link_dir "$target" "$link" 2>"$ERR"; then
         add PASS relinked 1 "$name" "$dir" "$link" "$target" "${name} 已改指（原 junction ${what}）" "$target"
       else
         add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} junction 已删除，建新 junction 失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
@@ -458,7 +427,7 @@ windows_skill() {
     add FAIL missing 0 "$name" "$dir" "$link" "$target" "${name} 缺 junction：${link}" "运行 ${REPO_ROOT}/install.sh 建 junction"
     return
   fi
-  if windows_junction "$link" "$target"; then
+  if platform_link_dir "$target" "$link" 2>"$ERR"; then
     add PASS created 1 "$name" "$dir" "$link" "$target" "${name} 已建 junction" "$target"
   else
     add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 建 junction 失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
@@ -544,15 +513,15 @@ stale_links() {
       continue
     fi
     [ "$IS_WINDOWS" -eq 1 ] || continue
-    jt=$(junction_target "$entry")
+    jt=$(platform_link_target "$entry")
     [ -n "$jt" ] || continue
-    target=$(platform_msys_path "$jt")
+    target=$jt
     target=${target%/}
     [ -e "$target" ] && continue
     inside_repo "$target" || continue
     if [ "$CHECK_MODE" -eq 1 ]; then
       add FAIL dangling 0 "$name" "" "$entry" "" "${name} 悬空 junction：仓库里已没有这个技能，${target} 不存在" "运行 ${REPO_ROOT}/install.sh 删除"
-    elif windows_unlink "$entry"; then
+    elif platform_unlink_dir "$entry" 2>"$ERR"; then
       add PASS removed 1 "$name" "" "$entry" "" "${name} 已删除悬空 junction（原指向 ${target}）" ""
     else
       add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空 junction 失败：${entry}（$(tr '\n' ' ' < "$ERR")）" "$(manual_hint "$entry" "$target" remove)"
@@ -885,13 +854,13 @@ render_settings() {
 }
 
 # native_bash_path: the bash this install runs, as cmd.exe spells it -- the
-# absolute path resolved now and converted with win_path, so a .cmd shim does not
-# assume `bash` is on the user's PATH. keeper_task_command calls it for the
-# scheduled task.
+# absolute path resolved now and converted with platform_win_path, so a .cmd shim
+# does not assume `bash` is on the user's PATH. keeper_task_command calls it for
+# the scheduled task.
 native_bash_path() {
   local bash_bin
   bash_bin=$(command -v bash 2>/dev/null) || bash_bin=/bin/bash
-  win_path "$bash_bin"
+  platform_win_path "$bash_bin"
 }
 
 # launcher_cmd_text <profile>: the Windows shim beside the bash launcher. Git
@@ -1200,7 +1169,7 @@ EOF
 # Git Bash's bash and this checkout's keeper script, both as native Windows
 # paths, then --once.
 keeper_task_command() {
-  printf '"%s" "%s" --once' "$(native_bash_path)" "$(win_path "$1")"
+  printf '"%s" "%s" --once' "$(native_bash_path)" "$(platform_win_path "$1")"
 }
 
 # run_schtasks <args...>: schtasks with every argument taken literally. Git Bash
@@ -1219,7 +1188,7 @@ run_schtasks() {
 keeper_task_state() {
   local out
   out=$(run_schtasks /Query /TN "$KEEPER_LABEL" /XML 2>/dev/null) || { printf 'absent'; return 0; }
-  if printf '%s' "$out" | grep -Fq -- "$(win_path "$1")" &&
+  if printf '%s' "$out" | grep -Fq -- "$(platform_win_path "$1")" &&
      printf '%s' "$out" | grep -Fq -- '--once'; then
     printf 'ok'
   else
