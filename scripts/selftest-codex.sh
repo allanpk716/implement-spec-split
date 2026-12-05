@@ -41,6 +41,15 @@ while [ $# -gt 0 ]; do
 done
 case "${ONLY:-all}" in L1|V1|V2|V3|all) ;; *) echo "--only must be L1, V1, V2, or V3" >&2; exit 64 ;; esac
 
+# Every level drives scripts/codex-worker.sh directly and must see the same worker
+# behavior a normal shell sees. A flash session exports FLASH_ORCHESTRATOR=1 to
+# every child, where codex-worker.sh refuses to start (exit 64), so V1 would fail
+# wholesale and, before the guard in kill_tree_test below, its dead-run case would
+# TERM the caller's process group. Drop it here, as scripts/test-launchers.sh does
+# for its own children; the wrapper's flash guard keeps its coverage where it is
+# documented (MAINTAINING 第 66 条 (e)), not through this harness.
+unset FLASH_ORCHESTRATOR
+
 ROOT="$HOME/.cache/implement-spec-split-selftest-codex/$(date +%Y%m%d-%H%M%S)-$$"
 if $GOT_MODEL; then
   # Rule 1: test the explicit model, isolated from the machine's real route table.
