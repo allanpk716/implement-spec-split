@@ -1931,6 +1931,9 @@ LEFTOVER_STATE=$WORK/leftover-state
 LEFTOVER_LAUNCH_STATE=$WORK/leftover-launch-state
 LEFTOVER_RUNS=$LEFTOVER_STATE/runs
 LAND_ROOT=$WORK/git-repo-wt
+# `git worktree list` reports real paths (/private/var on macOS); the spec
+# worktree names a leftover, so expect the canonical path there.
+WORK_REAL=$(cd "$WORK" && pwd -P)
 mkdir -p "$LEFTOVER_RUNS" "$LEFTOVER_LAUNCH_STATE" "$LAND_ROOT/land-905"
 
 write_leftover_log() { # <n> <stamp>; the close-self.log lines on stdin
@@ -2005,13 +2008,13 @@ export LAUNCH_WORKER_STATE_DIR_OVERRIDE LAUNCH_STATE_DIR_OVERRIDE \
 run_launch "$WORK/leftover-readonly.out" --list-leftovers
 LOCK_AFTER=0; [ -d "$LOCK_DIR" ] && LOCK_AFTER=1
 expect_exit 0 "the read-only switch exits zero without worker configuration"
-expect_has " #900（残留工作区：$WORK/wt-spec-900；close-self：dirty/" \
+expect_has " #900（残留工作区：$WORK_REAL/wt-spec-900；close-self：dirty/" \
   'the read-only switch names a leftover spec worktree with its exit' "$WORK/leftover-readonly.out"
 expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
   'the read-only switch names a leftover land worktree' "$WORK/leftover-readonly.out"
-expect_has " #903（残留工作区：$WORK/wt-spec-903；close-self：not_merged/" \
+expect_has " #903（残留工作区：$WORK_REAL/wt-spec-903；close-self：not_merged/" \
   'a park-then-land spec is named by its last landing record' "$WORK/leftover-readonly.out"
-expect_has " #907（残留工作区：$WORK/wt-spec-907；close-self：dirty/" \
+expect_has " #907（残留工作区：$WORK_REAL/wt-spec-907；close-self：dirty/" \
   'the newest Run root decides, not an older parked one' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
 expect_without ' #904（残留工作区' 'a Run with no close-self log is not named' "$WORK/leftover-readonly.out"
@@ -2049,7 +2052,7 @@ unset LAUNCH_OMIT_WORKERS
 run_launch "$WORK/leftover-next-wave.out" --next-wave
 expect_exit 0 "next wave with nothing to launch still exits zero"
 expect_has '无可启动' 'next wave with nothing to launch says so' "$WORK/leftover-next-wave.out"
-expect_has " #900（残留工作区：$WORK/wt-spec-900；close-self：dirty/" \
+expect_has " #900（残留工作区：$WORK_REAL/wt-spec-900；close-self：dirty/" \
   'next wave names a leftover spec worktree' "$WORK/leftover-next-wave.out"
 expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
   'next wave names a leftover land worktree' "$WORK/leftover-next-wave.out"
