@@ -146,6 +146,19 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The main worktree of the repository a path belongs to, and the n of a
+# worktree whose branch is spec-<n>. Both are pure reads, shared by the Ticket
+# release below and the land worktree check of ticket #191.
+main_worktree_path() {
+  git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | head -n 1
+}
+
+spec_number() { # worktree -> n when its branch is spec-<n>, else nothing
+  local branch
+  branch=$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 0
+  printf '%s\n' "$branch" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p'
+}
+
 # --- the close-self log (规格 #189, ticket #190) --------------------------------
 # One record per exit branch, appended to <Spec Run root>/close-self.log before
 # the terminal is closed, so what a closing session decided stays readable
@@ -193,6 +206,40 @@ close_log_init() {
 
 close_log_init
 
+# --- the temporary landing worktree (规格 #189, ticket #191) --------------------
+# A Run that landed went through step 9.2/9.3: 9.2 creates the temporary
+# worktree <repo parent>/<repo>-wt/land-<n> and 9.3 removes it. A close with
+# --remove-worktree (mode=landing) is such a Run, so it checks once whether that
+# worktree is still there and appends the result to the same log:
+# land=leftover|removed|unknown, land_path=<where it is>, land_n=<n>, and a
+# reason when it cannot be told. It only looks (-d on the path, `git worktree
+# list` to find the main worktree): nothing is ever deleted. A parked close (no
+# --remove-worktree) never went through 9.3 and writes no land line. <n> comes
+# from the branch of the --remove-worktree path (spec-<n>); <repo parent>/<repo>
+# from its main worktree. When either cannot be had the record says
+# land=unknown rather than being skipped.
+land_record() {
+  local n main land
+  main=$(main_worktree_path "$REMOVE")
+  n=$(spec_number "$REMOVE")
+  if [ -z "$main" ]; then
+    close_log "mode=landing land=unknown land_path= land_n= reason=could not read the main worktree of $REMOVE"
+    return 0
+  fi
+  if [ -z "$n" ]; then
+    close_log "mode=landing land=unknown land_path= land_n= reason=branch of $REMOVE is not spec-<n>"
+    return 0
+  fi
+  land=$(printf '%s/%s-wt/land-%s\n' "$(dirname -- "$main")" "$(basename -- "$main")" "$n")
+  if [ -d "$land" ]; then
+    close_log "mode=landing land=leftover land_path=$land land_n=$n"
+  else
+    close_log "mode=landing land=removed land_path=$land land_n=$n"
+  fi
+}
+
+[ "$MODE" = landing ] && land_record
+
 if ! command -v "$(orca_exe)" >/dev/null 2>&1; then
   log_exit no_terminal "Orca is not installed (skip: not in Orca)" "$REMOVE" "" "" 0
   printf 'skip: not in Orca\n'
@@ -205,10 +252,6 @@ norm_path() {
   else
     printf '%s\n' "$1"
   fi
-}
-
-main_worktree_path() {
-  git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | head -n 1
 }
 
 worktree_clean() {
@@ -316,12 +359,6 @@ fi
 STAGE_DISPATCH=${CLOSE_SELF_STAGE_DISPATCH:-$SCRIPT_DIR/stage-dispatch.sh}
 SEEN=' '
 WOULD_RELEASE=' '
-
-spec_number() { # worktree -> n when its branch is spec-<n>, else nothing
-  local branch
-  branch=$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 0
-  printf '%s\n' "$branch" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p'
-}
 
 # The Ticket worktrees git still registers under a Spec worktree: the ones on
 # a branch spec-<n>-t<m>, one path per line.
