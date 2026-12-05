@@ -294,6 +294,8 @@ claude-glm --dangerously-skip-permissions --model 'glm-5.3[1m]' --effort high
 
 **插曲（如实记录）**：本次触发的 Design session 跳转会话（PID 82193）疑似在 17:42:14 改写了 mini6 的 `~/.claude/state/stage-route`（删去 review/diagnosis 两行、回退官方默认）。写入者未实证：监视器挂上后 40 分钟内（20+ 采样点）无再次写入，与该会话的生存窗吻合、为最强嫌疑但非直接证据；总控已恢复路由表并清理该会话。
 
+> 2026-12-05 19:36 复核（总控经 ssh-manager 只读）：mini6 `~/.claude/state/stage-route` 五行完整：`design=claude/opus/medium`、`research=codex-glm/glm-5.3/high`、`implementation=claude-deepseek/deepseek-flash/high`、`review=claude-glm/glm-5.3/high`、`diagnosis=claude-glm/glm-5.3/high`——插曲中被改写的两行确已恢复。
+
 ## 8. mini6 补记：真实 flash 会话的 in-session 读数（2026-12-05 已补）
 
 本票取不到真实 flash 会话的 in-session 读数（精简启动 worker 的会话不强制子代理到路由模型，`opus-review.sh --where` 判出会话；in-session 形态只在 flash 会话里 `CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3[1m]`、`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` 时成立）。以下为 2026-12-05 的 mini6 补记（#173 第 1 项；主机 mini6、日期 2026-12-05；仓库 14d9396，`install.sh` PASS 10 / FAIL 0，flash.env 已是 glm-5.3[1m] 口径且 `subagent_model_force=1`）：
