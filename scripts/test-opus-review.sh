@@ -590,6 +590,19 @@ check "the unset-locale pass needs no repair retry" test "$(call_count)" = 1
 check "the unset-locale findings are kept verbatim after the route line" cmp -s <(tail -n +3 "$WORK/marks-ok-locale.md") "$WORK/expected-fullmarks.md"
 check "the unset-locale pass leaves no rejected file" test ! -e "$WORK/marks-ok-locale.md.rejected"
 
+# The negative control for the resident guard above: a truly-missing body
+# through the out-of-session entry with LANG and LC_ALL unset. Missing marks,
+# the repair retry still missing, exits 7 with the item named on stderr, no
+# findings written, one retry. Mirrors the in-session guard's positive/negative
+# pair (票 #178).
+reset_calls
+export FAKE_CLAUDE_LOG="$WORK/marks-failed-locale.log" FAKE_CLAUDE_SCENARIO=missingmarks FAKE_CLAUDE_SCENARIO_2=missingmarks
+run_review_without_locale --kind draft --input "$WORK/draft.md" --out "$WORK/marks-failed-locale.md" --cwd "$REPO" --timeout 5
+expect_rc "unrepaired marks exit 7 with LANG and LC_ALL unset" 7 "$RUN_RC"
+check "unset-locale unrepaired marks list the item on stderr" grep -Fq '1. 是否删除旧表' "$WORK/run.err"
+check "unset-locale unrepaired marks write no findings" test ! -e "$WORK/marks-failed-locale.md"
+check "unset-locale unrepaired marks were retried once" test "$(call_count)" = 2
+
 reset_calls
 export FAKE_CLAUDE_LOG="$WORK/marks-repair.log" FAKE_CLAUDE_SCENARIO=missingmarks FAKE_CLAUDE_SCENARIO_2=fullmarks
 run_review --kind draft --input "$WORK/draft.md" --out "$WORK/marks-repaired.md" --cwd "$REPO" --timeout 5
