@@ -987,6 +987,20 @@ expect_exit 0 "logging: a plain git removal exits 0"
 expect_has 'mode=landing exit=plain_git_remove' "logging: a plain git removal is recorded" "$RUN_LOG/close-self.log"
 expect_no_dir "$WT_LOG_PG" "logging: the plain git removal removed the worktree"
 
+# plain_git_remove records the real exit codes of both git commands, not 0/1: a
+# dirty worktree makes `git worktree remove` fail with 128, and the branch it
+# still holds makes `git branch -d` fail with 1; each real code reaches the log.
+new_spec_worktree 140 WT_LOG_PGFAIL
+printf '%s\n' 'untracked' > "$WT_LOG_PGFAIL/untracked.txt"
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-clean.json
+run_close "$WORK/log-plainfail.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_PGFAIL"
+expect_exit 0 "logging: a failed plain git removal exits 0"
+expect_has 'mode=landing exit=plain_git_remove' "logging: a failed plain git removal is recorded" "$RUN_LOG/close-self.log"
+expect_has 'rc=128' "logging: the failed git worktree remove records its real exit code" "$RUN_LOG/close-self.log"
+expect_has 'branch -d rc=1' "logging: the failed git branch -d records its real exit code" "$RUN_LOG/close-self.log"
+expect_dir "$WT_LOG_PGFAIL" "logging: a failed plain git removal leaves the worktree"
+
 # no_terminal: a session that names a terminal Orca does not list, and one run
 # where Orca itself is not installed.
 rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"

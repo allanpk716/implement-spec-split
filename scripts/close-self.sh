@@ -660,18 +660,25 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
     close_self
     exit 0
   fi
+  # Each git command records its own real exit code: a failing `git worktree
+  # remove` (a dirty worktree, 128) is not flattened to 1, and the rc= field
+  # keeps the first failure while a failing `git branch -d` adds its own real
+  # code to the reason. Both codes stay readable in the one exit record.
   rc=0
-  if ! git -C "$REMOVE_NORM" worktree remove "$REMOVE_NORM"; then
-    rc=1
+  branch_note=
+  git -C "$REMOVE_NORM" worktree remove "$REMOVE_NORM" || {
+    rc=$?
     warn "git worktree remove $REMOVE_NORM failed; it may still exist"
-  fi
+  }
   if [ -n "$BRANCH" ]; then
-    if ! git -C "${MAIN_WT:-$REMOVE_NORM}" branch -d "$BRANCH"; then
-      rc=1
+    git -C "${MAIN_WT:-$REMOVE_NORM}" branch -d "$BRANCH" || {
+      branch_rc=$?
+      branch_note="; branch -d rc=$branch_rc"
+      [ "$rc" -ne 0 ] || rc=$branch_rc
       warn "git branch -d $BRANCH failed; the branch is kept"
-    fi
+    }
   fi
-  log_exit plain_git_remove "removed with plain git (branch ${BRANCH:-none})" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" "$rc"
+  log_exit plain_git_remove "removed with plain git (branch ${BRANCH:-none}${branch_note})" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" "$rc"
   close_self || { warn "orca terminal close failed"; exit 1; }
   exit 0
 fi
