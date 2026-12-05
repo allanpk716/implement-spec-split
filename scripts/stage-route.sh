@@ -136,8 +136,9 @@
 # claude, claude-glm, claude-deepseek and claude-flash accept low, medium, high,
 # xhigh and max; codex-glm and codex-deepseek accept low, medium, high and xhigh
 # (codex has no max). The [1m] suffix is the GLM launchers' own convention for
-# their 1M-context models (glm-5.4, glm-5.3, glm-5.3-flash): Claude Code assumes 200k for a
-# model it does not recognise, so the suffix keeps the 1M window these launchers
+# their 1M-context models (glm-5.4, glm-5.3, glm-5.3-flash): Claude Code
+# assumes 200k for a model it does not recognise, so the suffix keeps the 1M
+# window these launchers
 # already give their opus and sonnet tiers. codex-glm has no launcher of its own:
 # it is codex on the GLM provider, run headless through scripts/codex-worker.sh,
 # which adds the provider and worker-home settings around the two arguments above.

@@ -744,9 +744,9 @@ expect_file_has '本次派发路由：实现（implementation）：claude-glm / 
 
 # --- a route change reaches the next dispatch only ---------------------------------
 # The verified catalog lists one claude profile for the implementation stage,
-# so the real table can change its effort alone; the launcher change is covered
-# below through the fake table, as test-design-session.sh does for faults the
-# real table cannot produce.
+# so the real table changes model and effort together and the next dispatch
+# follows; the launcher change is covered below through the fake table, as
+# test-design-session.sh does for faults the real table cannot produce.
 
 fresh_case
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
