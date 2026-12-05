@@ -365,8 +365,8 @@ run_router use design=claude-glm/glm-5.4/high
 expect_exit 0 'a baseline route is set before the refusals'
 BEFORE_STATE=$(cat "$STATE_FILE")
 
-# 规格 #167's first step: claude-glm / glm-5.3 is verified for review, diagnosis
-# and implementation, and still not for design. glm-5.4 stays in the catalog.
+# 规格 #167's second step: claude-glm / glm-5.3 is verified for design too,
+# and glm-5.4 stays in the catalog.
 run_router use review=claude-glm/glm-5.3/high
 expect_exit 0 'claude-glm/glm-5.3 is accepted for review'
 expect_state 'design=claude-glm/glm-5.4/high
@@ -380,16 +380,18 @@ implementation=claude-glm/glm-5.3/medium
 review=claude-glm/glm-5.3/high
 diagnosis=claude-glm/glm-5.3/high' 'every stage that lists glm-5.3 can be set to it'
 run_router use design=claude-glm/glm-5.3/high
-expect_exit 64 'claude-glm/glm-5.3 is not accepted for design'
-expect_stderr_has 'verified for design: claude/opus, claude-glm/glm-5.4, claude-flash/glm-5.4' \
-  'the design refusal still lists only glm-5.4 on claude-glm'
+expect_exit 0 'claude-glm/glm-5.3 is accepted for design'
+expect_state 'design=claude-glm/glm-5.3/high
+implementation=claude-glm/glm-5.3/medium
+review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'design is recorded on glm-5.3'
 run_router use review=claude-glm/glm-5.4/high
 expect_exit 0 'glm-5.4 stays in the catalog: a glm-5.4 review route is accepted'
-expect_state 'design=claude-glm/glm-5.4/high
+expect_state 'design=claude-glm/glm-5.3/high
 implementation=claude-glm/glm-5.3/medium
 review=claude-glm/glm-5.4/high
 diagnosis=claude-glm/glm-5.3/high' 'a glm-5.4 review route can be set back'
-run_router use review=claude/opus/high diagnosis=claude/opus/high implementation=claude-glm/glm-5.3/high
+run_router use design=claude-glm/glm-5.4/high review=claude/opus/high diagnosis=claude/opus/high implementation=claude-glm/glm-5.3/high
 expect_exit 0 'the baseline route is restored before the refusals'
 expect_state "$BEFORE_STATE" 'the table is back to the baseline before the refusals'
 
@@ -401,7 +403,7 @@ expect_stderr_has 'verified for implementation: claude-glm/glm-5.3, claude-glm/g
   'the refusal lists what is verified for the stage, its default first'
 run_router use design=codex-glm/glm-5.4/high
 expect_exit 64 'codex-glm is not accepted for design'
-expect_stderr_has 'verified for design: claude/opus, claude-glm/glm-5.4, claude-flash/glm-5.4' \
+expect_stderr_has 'verified for design: claude/opus, claude-glm/glm-5.3, claude-glm/glm-5.4, claude-flash/glm-5.4' \
   'the refusal lists what is verified for design'
 run_router use research=claude-glm/glm-5.4/high
 expect_exit 64 'claude-glm is not accepted for research'
@@ -733,6 +735,20 @@ expect_stdout 'claude
 opus
 --effort
 high' 'the headless form of a claude profile adds -p'
+run_router use design=claude-glm/glm-5.3/high
+run_router --launch design interactive
+expect_stdout 'claude-glm
+--model
+glm-5.3[1m]
+--effort
+high' 'a design route on claude-glm/glm-5.3 passes glm-5.3 in the 1M form'
+run_router --launch design headless
+expect_stdout 'claude-glm
+-p
+--model
+glm-5.3[1m]
+--effort
+high' 'a design route on claude-glm/glm-5.3 has a headless form'
 run_router use design=claude-glm/glm-5.4/medium
 run_router --launch design interactive
 expect_stdout 'claude-glm
@@ -1295,37 +1311,37 @@ rm -f "$OLD_JUDGMENT" "$OTHER_FILE"
 # --- The No-subscription preset (#106) ---
 
 # On a fresh table every route that lands on the official claude profile (the
-# design/review/diagnosis defaults) is moved to claude-glm/glm-5.4/high.
+# design/review/diagnosis defaults) is moved to claude-glm/glm-5.3/high.
 FAKE_DATE_NOW=1000000000
 rm -f "$STATE_FILE" "$OLD_JUDGMENT" "$OLD_WORKER"
 run_router preset no-claude-subscription
 expect_exit 0 'preset no-claude-subscription is accepted'
-expect_state 'design=claude-glm/glm-5.4/high
-review=claude-glm/glm-5.4/high
-diagnosis=claude-glm/glm-5.4/high' 'the preset moves the three claude defaults to claude-glm'
-expect_stderr_empty 'the preset review on glm-5.4 and the implementation default on glm-5.3 differ, so no same-model warning'
+expect_state 'design=claude-glm/glm-5.3/high
+review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'the preset moves the three claude defaults to claude-glm'
+expect_stderr_has '现在是同一个模型 glm-5.3' 'the preset review and the implementation default are now both glm-5.3, so the same-model warning is printed'
 run_router --print design profile
 expect_stdout claude-glm '--print shows the preset design profile'
 run_router --print design model
-expect_stdout glm-5.4 '--print shows the preset design model'
+expect_stdout glm-5.3 '--print shows the preset design model'
 run_router --print design effort
 expect_stdout high '--print shows the preset design effort'
 run_router --print review profile
 expect_stdout claude-glm '--print shows the preset review profile'
 run_router --print diagnosis model
-expect_stdout glm-5.4 '--print shows the preset diagnosis model'
+expect_stdout glm-5.3 '--print shows the preset diagnosis model'
 run_router --print research profile
 expect_stdout codex-glm 'the preset leaves research on its codex-glm default'
 run_router
-expect_stdout_has '讨论（design）：claude-glm / glm-5.4 / high，不会自动切回；切回用 /grill-router use design=claude/opus/high' \
+expect_stdout_has '讨论（design）：claude-glm / glm-5.3 / high，不会自动切回；切回用 /grill-router use design=claude/opus/high' \
   'status shows the preset design route and how to switch back'
 
 # Running it again changes nothing.
 run_router preset no-claude-subscription
 expect_exit 0 'the preset can be run twice'
-expect_state 'design=claude-glm/glm-5.4/high
-review=claude-glm/glm-5.4/high
-diagnosis=claude-glm/glm-5.4/high' 'the second preset leaves the table as it was'
+expect_state 'design=claude-glm/glm-5.3/high
+review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'the second preset leaves the table as it was'
 
 # On a table with routes of its own the preset changes the claude ones and
 # leaves every other line alone, expiry included.
@@ -1335,11 +1351,11 @@ run_router use design=claude/opus/medium implementation=claude-glm/glm-5.4/max r
 expect_exit 0 'a table with custom routes is set before the preset'
 run_router preset no-claude-subscription
 expect_exit 0 'the preset works on a table with custom routes'
-expect_state 'design=claude-glm/glm-5.4/high
+expect_state 'design=claude-glm/glm-5.3/high
 research=codex-deepseek/deepseek-flash/low@1000003600
 implementation=claude-glm/glm-5.4/max
 review=claude-glm/glm-5.4/medium
-diagnosis=claude-glm/glm-5.4/high' 'the preset rewrites the claude line and adds the default claude stages, the others stay'
+diagnosis=claude-glm/glm-5.3/high' 'the preset rewrites the claude line and adds the default claude stages, the others stay'
 
 # Reset is the existing way back: each stage set to its own default leaves the
 # table. The custom lines stay as they were.
@@ -1370,9 +1386,9 @@ rm -f "$STATE_FILE"
 run_router use design=claude/opus/medium --for 1h
 run_router preset no-claude-subscription
 expect_exit 0 'the preset takes a timed claude route'
-expect_state 'design=claude-glm/glm-5.4/high
-review=claude-glm/glm-5.4/high
-diagnosis=claude-glm/glm-5.4/high' 'the preset drops the expiry of the route it moves'
+expect_state 'design=claude-glm/glm-5.3/high
+review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'the preset drops the expiry of the route it moves'
 
 # The preset never writes a route the catalog does not verify for the stage: a
 # stored line whose route is not in effect is left as it is.
@@ -1380,10 +1396,10 @@ rm -f "$STATE_FILE"
 printf 'research=claude/opus/high\n' > "$STATE_FILE"
 run_router preset no-claude-subscription
 expect_exit 0 'the preset accepts a table with a line outside the catalog'
-expect_state 'design=claude-glm/glm-5.4/high
+expect_state 'design=claude-glm/glm-5.3/high
 research=claude/opus/high
-review=claude-glm/glm-5.4/high
-diagnosis=claude-glm/glm-5.4/high' 'the preset leaves a line outside the catalog as it is'
+review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'the preset leaves a line outside the catalog as it is'
 expect_stderr_has 'research=claude/opus/high' 'the line outside the catalog is reported'
 
 # preset names are checked: the one preset is named, and bad usage changes
@@ -1396,10 +1412,10 @@ expect_exit 64 'an unknown preset is a usage error'
 expect_stderr_has "unknown preset 'no-subscription'" 'the refusal names the preset asked for'
 run_router preset no-claude-subscription extra
 expect_exit 64 'preset with a second argument is a usage error'
-expect_state 'design=claude-glm/glm-5.4/high
+expect_state 'design=claude-glm/glm-5.3/high
 research=claude/opus/high
-review=claude-glm/glm-5.4/high
-diagnosis=claude-glm/glm-5.4/high' 'bad preset usage leaves the table alone'
+review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'bad preset usage leaves the table alone'
 rm -f "$STATE_FILE" "$OLD_JUDGMENT" "$OLD_WORKER"
 
 # The user-facing command is the grill-router skill.

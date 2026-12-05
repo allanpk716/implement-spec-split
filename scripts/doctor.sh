@@ -376,35 +376,52 @@ if [ -f "$GLOBAL_CLAUDE_MD" ]; then
 fi
 # The No-subscription preset (规格 #104 票 #106; stage-route.sh preset
 # no-claude-subscription). The table is read here, raw: stage-route.sh --print
-# would migrate and write, and doctor is read-only. The preset is on when
-# design, review and diagnosis all resolve to claude-glm / glm-5.4; an expired
-# line does not count, exactly as the router reads it, and a table that does
-# not parse counts as no preset. Then no route runs the official claude
-# profile, so a global CLAUDE.md without the official division marker (or with
-# a GLM one such as train3060's `glm-agent-division: v2`) is not
-# half-configured.
+# would migrate and write, and doctor is read-only. The two preset-target
+# literals below (`claude-glm/glm-5.3` and the old `claude-glm/glm-5.4`) are
+# the second place a model bump must change, after `stage-route.sh`'s
+# `preset_routes` (MAINTAINING 第 27 条). The preset is on when
+# design, review and diagnosis all resolve to claude-glm / glm-5.3; the preset
+# never writes an expiry, so a timed line is a manual setting and does not
+# count, and a table that does not parse counts as no preset. A table the
+# preset wrote before 规格 #167 (the same three untimed lines on claude-glm /
+# glm-5.4) is the old form: it no longer counts as the preset, the
+# half-configured check below stands as it would without one, and one warning
+# names it and gives the command that switches it. Then no route runs the
+# official claude profile, so a global CLAUDE.md without the official division
+# marker (or with a GLM one such as train3060's `glm-agent-division: v2`) is
+# not half-configured.
+# The preset target routes, shared by the detection and its warning below.
+PRESET_CURRENT_ROUTE="claude-glm/glm-5.3"
+PRESET_OLD_ROUTE="claude-glm/glm-5.4"
 STAGE_ROUTE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}
 NO_SUBSCRIPTION_PRESET=0
+PRESET_TABLE=absent
 if [ -f "$STAGE_ROUTE_FILE" ] && [ -r "$STAGE_ROUTE_FILE" ]; then
-  if ROUTE_FILE=$STAGE_ROUTE_FILE node -e '
+  PRESET_TABLE=$(ROUTE_FILE=$STAGE_ROUTE_FILE PRESET_CURRENT_ROUTE=$PRESET_CURRENT_ROUTE PRESET_OLD_ROUTE=$PRESET_OLD_ROUTE node -e '
     const fs = require("fs");
-    const now = Math.floor(Date.now() / 1000);
     const stages = ["design", "review", "diagnosis"];
     const routes = {};
     for (const raw of fs.readFileSync(process.env.ROUTE_FILE, "utf8").split(/\r?\n/)) {
       const line = raw.replace(/\s+/g, "");
       if (!line) continue;
       const match = line.match(/^([a-z]+)=([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/([a-z]+)(?:@(\d+))?$/);
-      if (!match) process.exit(1);
+      if (!match) { console.log("broken"); process.exit(0); }
       const [, stage, profile, model, , until] = match;
       if (!stages.includes(stage)) continue;
-      if (until && Number(until) <= now) delete routes[stage];
-      else routes[stage] = `${profile}/${model}`;
+      // The preset never writes an expiry: a timed line is a manual setting, so
+      // it counts as neither the preset on nor the old preset form.
+      if (until) continue;
+      routes[stage] = `${profile}/${model}`;
     }
-    process.exit(stages.every(stage => routes[stage] === "claude-glm/glm-5.4") ? 0 : 1);
-  '; then
-    NO_SUBSCRIPTION_PRESET=1
-  fi
+    const every = want => stages.every(stage => routes[stage] === want);
+    console.log(every(process.env.PRESET_CURRENT_ROUTE) ? "current" : every(process.env.PRESET_OLD_ROUTE) ? "old" : "none");
+  ' 2>/dev/null) || PRESET_TABLE=broken
+fi
+if [ "$PRESET_TABLE" = current ]; then
+  NO_SUBSCRIPTION_PRESET=1
+fi
+if [ "$PRESET_TABLE" = old ]; then
+  add stage3 WARN "无订阅预设是旧版：design、review、diagnosis 三行都是 ${PRESET_OLD_ROUTE}，不算预设已开；手工设置的 ${PRESET_OLD_ROUTE##*/} 三行（任意 effort、未写到期字段）也会触发本告警" "The No-subscription preset is the old form: design, review and diagnosis all resolve to ${PRESET_OLD_ROUTE}, so it no longer counts as the preset; three manually set ${PRESET_OLD_ROUTE##*/} lines (any effort, no expiry field) trigger this warning too" "运行 stage-route.sh preset no-claude-subscription 切到 ${PRESET_CURRENT_ROUTE##*/}" "Run stage-route.sh preset no-claude-subscription to move it to ${PRESET_CURRENT_ROUTE##*/}"
 fi
 if [ "$HOOK_REGISTERED" -eq 1 ] || [ "$RULE_INSTALLED" -eq 1 ]; then STAGE3_CONFIGURED=1; else STAGE3_CONFIGURED=0; fi
 

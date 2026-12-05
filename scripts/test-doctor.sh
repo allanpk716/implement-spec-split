@@ -114,10 +114,27 @@ EOF
 }
 
 # Writes the stage route table the way `stage-route.sh preset
-# no-claude-subscription` leaves it (票 #106): design, review and diagnosis on
-# claude-glm/glm-5.4/high, no expiry, every other stage on its default.
+# no-claude-subscription` leaves it (票 #106; glm-5.3 since 规格 #167 票 #172):
+# design, review and diagnosis on claude-glm/glm-5.3/high, no expiry, every
+# other stage on its default.
 write_no_subscription_preset() {
+  printf 'design=claude-glm/glm-5.3/high\nreview=claude-glm/glm-5.3/high\ndiagnosis=claude-glm/glm-5.3/high\n' \
+    > "$CASE_CLAUDE/state/stage-route"
+}
+
+# The table the preset wrote before 规格 #167 (票 #172): the same three lines
+# on glm-5.4. It no longer counts as the preset on, and doctor names it.
+write_old_no_subscription_preset() {
   printf 'design=claude-glm/glm-5.4/high\nreview=claude-glm/glm-5.4/high\ndiagnosis=claude-glm/glm-5.4/high\n' \
+    > "$CASE_CLAUDE/state/stage-route"
+}
+
+# Three manually set glm-5.4 lines, each with an expiry. The preset never
+# writes an expiry, so this is neither the preset on nor the old preset form.
+write_timed_old_no_subscription_preset() {
+  local until
+  until=$(node -e 'console.log(Math.floor((Date.now() + 60 * 60000) / 1000))')
+  printf 'design=claude-glm/glm-5.4/high@%s\nreview=claude-glm/glm-5.4/high@%s\ndiagnosis=claude-glm/glm-5.4/high@%s\n' "$until" "$until" "$until" \
     > "$CASE_CLAUDE/state/stage-route"
 }
 
@@ -705,6 +722,41 @@ write_no_subscription_preset
 run_doctor --json
 expect_exit 0 "preset on with a current official marker exits 0"
 expect_has PASS "全局分工规则版本为 v3" "preset on with a current official marker still passes the version check"
+expect_without WARN "旧版" "the current preset table is not reported as the old form"
+
+# 27a. The old preset table (three glm-5.4 lines) no longer counts as the
+# preset on: doctor names it and gives the switch command, and the
+# half-configured check stands as it would without the preset.
+new_case
+rm -f "$CASE_CLAUDE/CLAUDE.md"
+write_old_no_subscription_preset
+run_doctor --json
+expect_exit 1 "an old preset table without CLAUDE.md still exits 1"
+expect_has WARN "旧版" "an old preset table is reported as the old form"
+expect_has WARN "手工设置的 glm-5.4 三行（任意 effort、未写到期字段）也会触发本告警" "the old-form warning notes a manually set untimed glm-5.4 table triggers it too"
+expect_hint WARN "stage-route.sh preset no-claude-subscription" "the old preset warning gives the switch command"
+expect_has FAIL "只配置了一半" "an old preset table still triggers the half-configured check"
+
+# 27b. The old preset table with the official current marker: no FAIL, the
+# old-form warning still stands.
+new_case
+write_old_no_subscription_preset
+run_doctor --json
+expect_exit 0 "an old preset table with a current official marker exits 0"
+expect_has WARN "旧版" "an old preset table with the official marker is still reported as the old form"
+expect_hint WARN "stage-route.sh preset no-claude-subscription" "the old-form warning still gives the switch command"
+
+# 27c. Three manually set glm-5.4 lines, each with an expiry: the preset never
+# writes an expiry, so a timed table is a manual setting. It is neither the
+# preset on nor the old form: no old-form WARN, and the half-configured check
+# stands as without the preset.
+new_case
+rm -f "$CASE_CLAUDE/CLAUDE.md"
+write_timed_old_no_subscription_preset
+run_doctor --json
+expect_exit 1 "a timed glm-5.4 table without CLAUDE.md still exits 1"
+expect_without WARN "旧版" "a timed glm-5.4 table is not reported as the old form"
+expect_has FAIL "只配置了一半" "a timed glm-5.4 table still triggers the half-configured check"
 
 
 # --- 28. The launchers and the key (规格 #104 票 #109) ------------------------

@@ -555,10 +555,10 @@ $S migrate                                                              # 迁移
 - 哪个脚本读哪一行：`design-session.sh` 读「讨论」；`opus-review.sh --kind code|draft` 读「审查」、`--kind diagnose` 读「诊断」；`codex-worker.sh` 带 `--read-only` 读「调研起草」，否则读「实现」。都是每次派发时读一次，所以**已经在跑的 flash 规格会话和 find-next 会话不用重开**：路由改了以后，正在进行的这一次不受影响，下一次派发才生效。
 - 路由表是 `~/.claude/state/stage-route`，对本机所有仓库、所有会话生效。只接受冒烟测试过的（档案、模型）组合，目录外的写法退出码 64、不改表；思考强度可选 low、medium、high、xhigh、max（codex 没有 max）。到期、目录外的组合、文件损坏都自动回到默认并在 stderr 提示。审查和实现被设成同一个模型时警告一次（等于没换模型审查），不拦。
 - 审查仍走 `opus-review.sh`，在哪跑由路由决定（`--where`，票 #84）：官方路由出会话，不会变成会话内子代理；切到 glm-5.3 后，子代理被强制跑 glm-5.3 的 flash 规格会话在会话内用只读 Explore 子代理审查，其他会话仍经 `claude-glm` 出会话执行。两种情况的 stderr 和 findings 文件首行都写明本次路由（阶段、档案、模型、思考强度），会话内的另标「（会话内子代理）」「（强度未生效）」。glm-5.3 审 glm-5.3 写的代码不如 Opus，看落地报告时留意这一行。
-- Design session 只在**新开**时读「讨论」路由：切过去后 `/grill-feature`、`/grill-map` 开出的是 glm-5.4 会话（Orca 终端里跑对应的启动器，界面 mock 由它自己做，不派 worker），交接和等待流程不变。
+- Design session 只在**新开**时读「讨论」路由：切过去后 `/grill-feature`、`/grill-map` 开出的是 glm-5.3 会话（Orca 终端里跑对应的启动器，例如 `claude-glm --model 'glm-5.3[1m]' --effort high`——模型参数要带引号，zsh 下裸 `glm-5.3[1m]` 会被当 glob 报 `no matches found`；界面 mock 由它自己做，不派 worker），交接和等待流程不变。
 - 已经开着的 Opus Design session 换不了模型。要在原对话上接着谈：在那个仓库的终端里运行 `claude-glm --resume`，从列表里选它；交接约定还在原对话里，运行目录和等待也不变。等待超时了，用 stderr 里打印的 `design-session.sh --attach <运行目录>` 续等。
 - 不会自动切换：Opus review 报额度错误（退出码 3）照旧按 `quota` 停车，已经停车的规格仍由 keeper 在可恢复时间之后恢复。切不切由你决定。
-- **从旧版升级**：旧版装过 `judgment-model`、`worker-model` 两个开关的，删掉 `~/.claude/skills/` 下这两个软链，按上文软链 `grill-router`。第一次运行 `/grill-router`（任何派发脚本第一次读表也一样）会把旧设置里未到期的迁进路由表：思考强度取 high，到期时间照搬；迁不进的（模型不在已验证目录，例如旧 worker 开关的 glm-5.3-flash）保留旧文件并提示。之后只有 `/grill-router migrate` 会再迁一次。
+- **从旧版升级**：旧版装过 `judgment-model`、`worker-model` 两个开关的，删掉 `~/.claude/skills/` 下这两个软链，按上文软链 `grill-router`。第一次运行 `/grill-router`（任何派发脚本第一次读表也一样）会把旧设置里未到期的迁进路由表：思考强度取 high，到期时间照搬；迁不进的（模型不在已验证目录，例如旧 worker 开关的 glm-5.3-flash）保留旧文件并提示。之后只有 `/grill-router migrate` 会再迁一次。旧的无订阅预设表（`design`、`review`、`diagnosis` 三行都是 `claude-glm/glm-5.4/high`）不再算预设已开，分工标记检查照常判定；`doctor` 会点名并给出切换命令 `stage-route.sh preset no-claude-subscription`。
 
 **flash 的边界**
 

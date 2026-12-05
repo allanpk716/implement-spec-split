@@ -2,7 +2,7 @@
 
 > 日期：2026-12-05 · 主机：mini6（local）· 分支 `spec-167-t170`（基于集成分支 `spec-167`）· Orca 1.4.290
 > 取证方式：临时路由表（`ISS_STAGE_ROUTE_FILE`）+ 测试会话 / 场地仓库。全局路由表 `~/.claude/state/stage-route`、机器配置、worker home 均未改动（全局表 mtime 仍是 2026-12-04 21:34，早于本次取证）。
-> 覆盖：审查 code、诊断 diagnose、实现派发三类证据 + `[1m]` 实际读数 + `zai-mcp-server` 调查。Design session 与真实 flash 会话的 in-session 读数见第 7、8 节（待 #172 / mini6 补记）。
+> 覆盖：审查 code、诊断 diagnose、实现派发三类证据 + `[1m]` 实际读数 + `zai-mcp-server` 调查。Design session 与真实 flash 会话的 in-session 读数见第 7、8 节（均已补）。
 
 ## 0. 结论
 
@@ -12,7 +12,7 @@
 4. **`[1m]` 是实际生效的**：`--launch` 输出、`launch.sh`、worker 终端状态行三处都出现 `glm-5.3[1m]`（第 2 节）。`launch.effective.model` 对收编终端是 `null`，**不作证据**。
 5. **默认精简启动 worker 不带 `zai-mcp-server`**：`--mcp-config` 只有调用方显式传才加（`scripts/stage-dispatch.sh:668`）；仓库 tracked 文件里没有 `zai-mcp-server` / `analyze_image`。`analyze_image` 的可用性本票**未验证**，取法见第 6 节。
 6. **目录外 `use` 退出 64**：`design=claude-glm/glm-5.3/high` 被拒，退出 64（第 1 节负例）。
-7. **真实 flash 会话的 in-session 读数本票未取到**：写明「待 mini6 补记」与取法（第 8 节）。
+7. **真实 flash 会话的 in-session 读数本票未取到**，已由 mini6 在 2026-12-05 补记（第 8 节，跟进票 #173）。
 
 ## 1. 证据取法：临时路由表，不动全局表
 
@@ -272,9 +272,29 @@ worker 完成的探针：场地 worktree 根目录生成 `smoke-impl-probe.md`�
 3. 真调一次 `mcp__zai-mcp-server__analyze_image`（`-p` 会话内模型自调，对象是一张 128×128 红左蓝右双色块测试图）：返回正确识别「左侧正红色、右侧纯正蓝色两个并排垂直矩形，无文字、边缘锐利」，与图片实际内容一致（返回里对分辨率的估计「约 144×104」与实测 128×128 有出入，属模型估计偏差，如实记录）。
    - 会话模型读数：`glm-5.3-flash[1m]`（stderr `[claude-code:unrecognized_model]` 行）。取法注记：调用经 `-p` 会话驱动、`/mcp` 屏幕经 tmux 截取，非 `orca terminal send` 交互形态；工具在列证据以 `/mcp` 屏幕为准。
 
-## 7. Design session（待 #172 与 mini6 补记）
+## 7. Design session（2026-12-05 补，票 #172）
 
-Design session 的冒烟证据归 #172；本票不写。真实 flash 会话在 Design session 里的读数，等落地并跑过安装脚本后 **待 mini6 补记**。
+**执行方式（如实说明）**：总控会话经 ssh-manager + tmux 在 mini6 代跑，**非主人手敲**。驱动严格遵守票 #171 的约束：未经 `stage-route.sh` 路由表、未改路由表状态文件、未改代码、未改机器配置（冒烟期间路由表为 `review=claude-glm/glm-5.3/high`，系总控为 #173 第 1 项按规格 Further Notes 的还原命令所切，非本票动作）。
+
+**启动命令**（带引号；票面命令裸写 `glm-5.3[1m]` 时 zsh 把它当 glob 报 `no matches found`，会话起不来）：
+
+```bash
+claude-glm --dangerously-skip-permissions --model 'glm-5.3[1m]' --effort high
+```
+
+**TUI 读数**：
+
+- 标题行：`Claude Code v2.1.332 · glm-5.3[1m] with high effort · API Usage Billing`
+- `/status`：`Model: glm-5.3[1m]`，`Anthropic base URL: https://open.bigmodel.cn/api/anthropic`
+- 状态行：`[glm-5.3[1m]]`、`bypass permissions on`
+
+**grill 技能与 Design session 跳转链**：以极小话题 `/grill-feature 给 CLI 待办工具加导出 CSV 的极小功能` 触发；技能正常加载（Thought for 20s），按跳转流程写出话题文件 `/tmp/grill-topic-csv-export-20261205.txt` 并挂后台等待 handoff——Design session 跳转链真实发生（话题极小，走到跳转点即收，后续交互归 design 段的实现冒烟）。
+
+**结论**：`claude-glm/glm-5.3` 的设计阶段证据成立——启动器、`glm-5.3[1m]`、`--effort high`、上游 grill 技能加载与 Design session 跳转全部正常。票 #171 的唯一前置已满足，本票（#172）接起。
+
+**插曲（如实记录）**：本次触发的 Design session 跳转会话（PID 82193）疑似在 17:42:14 改写了 mini6 的 `~/.claude/state/stage-route`（删去 review/diagnosis 两行、回退官方默认）。写入者未实证：监视器挂上后 40 分钟内（20+ 采样点）无再次写入，与该会话的生存窗吻合、为最强嫌疑但非直接证据；总控已恢复路由表并清理该会话。
+
+> 2026-12-05 19:36 复核（总控经 ssh-manager 只读）：mini6 `~/.claude/state/stage-route` 五行完整：`design=claude/opus/medium`、`research=codex-glm/glm-5.3/high`、`implementation=claude-deepseek/deepseek-flash/high`、`review=claude-glm/glm-5.3/high`、`diagnosis=claude-glm/glm-5.3/high`——插曲中被改写的两行确已恢复。
 
 ## 8. mini6 补记：真实 flash 会话的 in-session 读数（2026-12-05 已补）
 
