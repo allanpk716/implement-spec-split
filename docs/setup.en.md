@@ -534,8 +534,8 @@ Which Launcher profile, model and reasoning effort the design, research, impleme
 
 ```text
 /grill-router                                      # show the six routes
-/grill-router review on glm 5.4, grill on glm 5.4    # one command sets both
-/grill-router review on glm-5.4 until 7:00 tomorrow   # only review, back to the default by itself then
+/grill-router review on glm-5.3, grill on glm 5.4    # one command sets both
+/grill-router review on glm-5.3 until 7:00 tomorrow   # only review, back to the default by itself then
 /grill-router grill on glm, effort medium, for 5 hours  # only design, effort included
 /grill-router review back to default                  # put review back on its default route
 ```
@@ -544,9 +544,9 @@ Outside a session the script does the same. `use` takes one or more `stage=profi
 
 ```bash
 S=~/.claude/skills/implement-spec-split/scripts/stage-route.sh
-$S use review=claude-glm/glm-5.4/high design=claude-glm/glm-5.4/medium   # both in one command
-$S use review=claude-glm/glm-5.4/medium --until 2026-11-28T07:00:00+08:00  # back to the default at that time
-$S use review=claude-glm/glm-5.4/medium --for 5h                          # or: for the next 5 hours (30m, 2d12h also work)
+$S use review=claude-glm/glm-5.3/high design=claude-glm/glm-5.4/medium   # both in one command
+$S use review=claude-glm/glm-5.3/medium --until 2026-11-28T07:00:00+08:00  # back to the default at that time
+$S use review=claude-glm/glm-5.3/medium --for 5h                          # or: for the next 5 hours (30m, 2d12h also work)
 $S use review=claude/opus/high                                           # back on the default route
 $S                                                                      # show the current routes
 $S migrate                                                              # carry the old switches' unexpired settings over
@@ -555,7 +555,7 @@ $S migrate                                                              # carry 
 - The six Stages and their defaults: orchestration `claude-flash` / glm-5.3-flash (locked); design `claude` / opus / high; research `codex-glm` / glm-5.3 / high; implementation `claude-glm` / glm-5.3 / high; review and diagnosis `claude` / opus / high. The `claude` profile is the official subscription's bare `claude`, `claude-glm` and `claude-flash` are the two GLM launchers, and `codex-glm` is codex run through `codex-worker.sh`. A status line that is off its default names the way back after 切回用.
 - Which script reads which line: `design-session.sh` reads design; `opus-review.sh --kind code|draft` reads review and `--kind diagnose` reads diagnosis; `codex-worker.sh` reads research with `--read-only` and implementation otherwise. Each reads the table once per dispatch, so **flash spec sessions and find-next sessions that are already running need no restart**: a change does not touch the dispatch in progress; the next one runs on the new route.
 - The table is `~/.claude/state/stage-route` and applies to every repository and session on this machine. Only (profile, model) pairs that passed a smoke test are accepted; anything else is exit code 64 and leaves the table unchanged. Efforts are low, medium, high, xhigh and max (codex has no max). An expired line, a combination outside the catalog or a damaged file falls back to the default and says so on stderr. When review and implementation are set to the same model there is one warning (no change of model for review), never a block.
-- A review still goes through `opus-review.sh`; where it runs is the route's decision (`--where`, 票 #84): the official route runs outside the session, never as an in-session subagent; on glm-5.3, a flash spec session whose subagents are forced onto glm-5.3 reviews in session with read-only Explore subagents, while any other session still runs it outside the session through `claude-glm`. In both cases stderr and the findings file's first line name the route (stage, profile, model, effort); an in-session one is also marked `（会话内子代理）` and `（强度未生效）`. glm-5.4 reviewing code written by glm-5.4 is weaker than Opus: watch for that line when you read a landing report.
+- A review still goes through `opus-review.sh`; where it runs is the route's decision (`--where`, 票 #84): the official route runs outside the session, never as an in-session subagent; on glm-5.3, a flash spec session whose subagents are forced onto glm-5.3 reviews in session with read-only Explore subagents, while any other session still runs it outside the session through `claude-glm`. In both cases stderr and the findings file's first line name the route (stage, profile, model, effort); an in-session one is also marked `（会话内子代理）` and `（强度未生效）`. glm-5.3 reviewing code written by glm-5.3 is weaker than Opus: watch for that line when you read a landing report.
 - Design sessions read the design route only when they are **opened**: after the switch, `/grill-feature` and `/grill-map` open a glm-5.4 session (an Orca terminal running that launcher, which makes the mock pages itself instead of handing them to a worker); the handoff and the wait are unchanged.
 - A Design session that is already open on Opus cannot change model. To carry on in the same conversation, run `claude-glm --resume` in a terminal of that repository and pick it from the list; the handoff contract is still in that conversation, and the run directory and the wait are unchanged. If the wait timed out, continue it with the `design-session.sh --attach <run dir>` command printed on stderr.
 - Nothing switches by itself: an Opus review that fails on quota (exit code 3) still parks as `quota`, and a parked spec is still resumed by keeper after its 可恢复时间. Switching is your decision.
