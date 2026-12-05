@@ -14,6 +14,8 @@ unset FLASH_ORCHESTRATOR
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RELEASE=$ROOT/scripts/release.sh
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/release-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd)
 BIN=$WORK/bin
@@ -159,6 +161,22 @@ install_stubs() { # clone
       node\ *)
         printf '%s\n' "console.log('stub ${path}'); if (process.env.RELEASE_STUB_LOG) require('fs').appendFileSync(process.env.RELEASE_STUB_LOG, '${path}\n'); if (process.env.RELEASE_STUB_FAIL === '${path}') { console.log('stub: simulated failure in ${path}'); process.exit(1); }" > "$clone/$path"
         ;;
+      python*\ *)
+        cat > "$clone/$path" <<PYSTUB
+import os
+import sys
+print("stub: $path")
+log = os.environ.get("RELEASE_STUB_LOG")
+if log:
+    with open(log, "a") as handle:
+        handle.write("$path\n")
+if os.environ.get("RELEASE_STUB_FAIL") == "$path":
+    print("stub: simulated failure in $path")
+    print("stub: second context line")
+    sys.exit(1)
+sys.exit(0)
+PYSTUB
+        ;;
       *)
         cat > "$clone/$path" <<STUB
 #!/usr/bin/env bash
@@ -242,24 +260,32 @@ make_repo_without_tests() {
 # (exec bits kept), the stubs installed on top, and — deliberately — no
 # .release-tests, so a missing pwd -P would send it into the managed branch and
 # the missing-list block (scenario 22 catches exactly that).
-# This list is hand-copied. release.sh names six of the eleven directly — itself
-# (the script under test), completion-report.sh, pipeline-status.sh, claim.sh,
+# This list is hand-copied. release.sh names six of them directly — itself (the
+# script under test), completion-report.sh, pipeline-status.sh, claim.sh,
 # lib-git.sh and lib-labels.sh — and the other five arrive through them:
 # completion-report.sh → grill-status.sh and claim.sh; pipeline-status.sh →
 # pid-start.sh and lib-orca.sh (it sources lib-labels.sh too); claim.sh →
 # lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. test-all.sh is executed by
-# release.sh for the self-test list (票 #112), so the clone needs its copy too.
-# Add every new source of any of these scripts here too, or scenarios 19–21 and
-# 22 go red without saying why.
-HERE_CLOSURE='release.sh test-all.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh'
+# release.sh for the self-test list and lib-platform.sh is sourced by both (the
+# one place the Python interpreter name and the platform rules live, 票 #112),
+# so the clone needs those copies too. Add every new source of any of these
+# scripts here too, or scenarios 19–22 go red without saying why.
+HERE_CLOSURE='release.sh test-all.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh lib-platform.sh'
 
-make_skill_repo() { # name → sets ORIGIN and CLONE
+make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
   local name=$1 path
   make_bare_clone "$name"
   mkdir -p "$CLONE/scripts"
   for path in $HERE_CLOSURE; do
     cp -p "$ROOT/scripts/$path" "$CLONE/scripts/$path"
   done
+  # The release gate reads its list from test-all.sh. These two rewrites are for
+  # the S1 scenarios: a list that errors, and one that exits clean with nothing
+  # in it; neither may release (票 #112).
+  case "${2:-}" in
+    broken-list) printf '#!/usr/bin/env bash\nexit 1\n' > "$CLONE/scripts/test-all.sh" ;;
+    empty-list) printf '#!/usr/bin/env bash\nexit 0\n' > "$CLONE/scripts/test-all.sh" ;;
+  esac
   install_stubs "$CLONE"
   commit_base 'base: release.sh closure and test stubs'
 }
@@ -758,12 +784,11 @@ expect_exit 1 '--print-tests for an effectively empty list exits 1'
 expect_count 0 '--print-tests prints nothing on stdout for an effectively empty list' "$WORK/s18p.out"
 expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' '--print-tests says why on stderr for an effectively empty list' "$WORK/s18p.err"
 
-# The skill's own repository, recognized by real path. These run only where a
-# symlink is a symlink (macOS/Linux); on Git Bash `ln -s` deep-copies, so the
-# program cannot be reached through a linked path there and they SKIP.
-mkdir -p "$WORK/probe-src"
-ln -s "$WORK/probe-src" "$WORK/probe-link" 2>/dev/null
-if [ -L "$WORK/probe-link" ]; then
+# The skill's own repository, recognized by real path. Scenarios 19–21 use the
+# clone directly, so they run on every platform, Windows included — they are the
+# two release exceptions and must really be covered there (票 #112). Only
+# scenario 22 needs a directory link, made with platform_link_dir; only it SKIPs,
+# and only when that cannot make one.
   # Scenario 19: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
   # the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
   # to start a worker there, V1 would fail wholesale — and the other entries run
@@ -830,16 +855,18 @@ if [ -L "$WORK/probe-link" ]; then
   expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
   expect_has "自测 18/${TEST_COUNT} 重跑：bash scripts/test-design-session.sh" 'the rerun is announced on stderr' "$WORK/s21.err"
 
-  # Scenario 22 (⑤): this skill's repository reached through a symlinked path,
+  # Scenario 22 (⑤): this skill's repository reached through a directory link,
   # with no .release-tests — the real-path comparison must still recognize it.
-  # --print-tests lists 32 and exits 0; --dry-run releases and never names the
-  # missing-list reason (a literal comparison would send it into the managed
-  # branch and block).
+  # --print-tests lists every self-test and exits 0; --dry-run releases and never
+  # names the missing-list reason (a literal comparison would send it into the
+  # managed branch and block). The link is platform_link_dir's (a junction on
+  # Windows); when it cannot be made here this one scenario SKIPs with the
+  # reason, and nothing else does (票 #112).
   make_skill_repo r
   post_commits "$CLONE" 'post one'
   GH_DATA=$GH_A
   SKILL_LINK=$WORK/skill-link-r
-  ln -s "$CLONE" "$SKILL_LINK"
+  if platform_link_dir "$CLONE" "$SKILL_LINK"; then
   run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22p.out" "$WORK/s22p.err" --print-tests "$CLONE"
   expect_exit 0 '--print-tests through a symlinked path exits zero'
   expect_count "$TEST_COUNT" '--print-tests through a symlinked path lists every self-test' "$WORK/s22p.out"
@@ -847,9 +874,49 @@ if [ -L "$WORK/probe-link" ]; then
   expect_exit 0 'a symlinked dry-run of the skill repository is not blocked'
   expect_has '👉 会发布 v0.4.1' 'a symlinked dry-run names the version it would release' "$WORK/s22.out"
   expect_not_has '没有 .release-tests' 'a symlinked run is not sent to the managed branch' "$WORK/s22.out"
-else
-  printf 'SKIP skill-repository branch (ln -s is not a link here; Windows Git Bash deep-copies)\n'
-fi
+  else
+    printf 'SKIP scenario 22 (platform_link_dir could not make a directory link here)\n'
+  fi
+
+# Scenario 24 (S1, 票 #112): the release gate is never empty. A test-all.sh whose
+# --print-tests fails blocks the release and is named; one that exits 0 with no
+# output is an empty list and blocks too. Neither runs a stub or tags anything.
+make_skill_repo s broken-list
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=$WORK/stub-s.log
+: > "$STUB_LOG"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s24a.out" "$WORK/s24a.err" "$CLONE"
+expect_exit 1 'a failing test-all --print-tests blocks the release'
+expect_has '自测清单取不到' 'the failed list is named as the blocking reason' "$WORK/s24a.out"
+expect_count 0 'no stub ran for a failed self-test list' "$STUB_LOG"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the list cannot be read'
+
+make_skill_repo u empty-list
+post_commits "$CLONE" 'post one'
+STUB_LOG=$WORK/stub-u.log
+: > "$STUB_LOG"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s24b.out" "$WORK/s24b.err" "$CLONE"
+expect_exit 1 'an empty test-all list blocks the release'
+expect_has '自测清单为空' 'the empty list is named as the blocking reason' "$WORK/s24b.out"
+expect_count 0 'no stub ran for an empty self-test list' "$STUB_LOG"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an empty list'
+
+# Scenario 24c: TEST_ALL_LIST_FILE is test-test-all.sh's seam, not the release
+# gate's: a leftover value must not swap the list. With it pointing at a
+# comments-only file the release runs the real list and goes through.
+printf '# nothing here\n\n' > "$WORK/comment-only.list"
+make_skill_repo v
+post_commits "$CLONE" 'post one'
+STUB_LOG=$WORK/stub-v.log
+: > "$STUB_LOG"
+export TEST_ALL_LIST_FILE=$WORK/comment-only.list
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s24c.out" "$WORK/s24c.err" "$CLONE"
+unset TEST_ALL_LIST_FILE
+expect_exit 0 'a leftover TEST_ALL_LIST_FILE does not block or shrink the release gate'
+expect_has "自测 ${TEST_COUNT} 项全部通过" 'the release ran the real list despite the leftover seam' "$WORK/s24c.out"
+expect_count "$TEST_COUNT" 'every listed self-test ran despite the leftover seam' "$STUB_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through with the leftover seam'
 
 # Scenario 23 (⑥): --print-tests resolves the repository first, so in a
 # non-git directory it is the usual usage error (exit 64) and prints no list.
@@ -872,7 +939,7 @@ RUN_EXIT=$?
 expect_exit 0 '--print-tests exits zero'
 expect_count "$TEST_COUNT" '--print-tests lists every self-test' "$WORK/print.out"
 expect_has 'bash scripts/selftest-codex.sh --only V1' 'the codex self-test runs at V1 only' "$WORK/print.out"
-expect_not_has 'test-run-state.sh' '--print-tests mirrors the 自测 list, nothing more' "$WORK/print.out"
+expect_has 'bash find-next/scripts/test-run-state.sh' '--print-tests carries the run-state test now in the 自测 list' "$WORK/print.out"
 awk '/^## 自测$/ { inside = 1; next } /^## / { inside = 0 } inside && /^- \*\*/ { print }' "$ROOT/MAINTAINING.md" |
   sed -nE 's/^- \*\*[^*]*\*\*：`([^`]*)`.*/\1/p' |
   sed -e 's|^scripts/selftest-codex.sh.*|bash scripts/selftest-codex.sh --only V1|' > "$WORK/maintaining-order.txt"
