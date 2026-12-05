@@ -96,13 +96,16 @@ start_identifier() {
 }
 kill_tree_test() {
   local pid="$1" winpid
+  # A pid file the worker never wrote makes a case fall through to 0, and kill(1)
+  # reads pid 0 as "the calling process group": kill -TERM 0 there would take the
+  # caller's shell down with it. Only a positive integer names a tree to kill.
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
   if [ -r "/proc/$$/winpid" ] && command -v taskkill >/dev/null 2>&1; then
     winpid="$pid"
     taskkill //T //F //PID "$winpid" >/dev/null 2>&1 || true
     return
   fi
   local pid_output child i alive=""
-  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
   pid_output=$(PID_ROOT="$pid" node -e '
     const {spawnSync} = require("child_process");
     const table = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], {encoding: "utf8"});
