@@ -25,6 +25,19 @@
 #      runners), so one test list runs on every platform (票 #112).
 #   7. platform_ppid: pid -> ppid, the single step platform_ps_table makes
 #      possible.
+#   8. platform_win_path: the backslash form a native Windows tool (cmd,
+#      PowerShell) reads, `cygpath -w`; unchanged elsewhere.
+#   9. platform_link_dir: make a directory link -- a junction on Windows,
+#      `ln -s` elsewhere -- so the installer and its tests agree on what a
+#      junction is.
+#  10. platform_link_target: where a directory link points, read with readlink
+#      or PowerShell's Target, in this shell's spelling.
+#  11. platform_is_dir_link: whether a path is a directory link (a junction on
+#      Windows, which `[ -L ]` does not see).
+#  12. platform_unlink_dir: remove a directory link without touching its
+#      target (cmd's rmdir on Windows, never `rm -r`).
+#  13. platform_powershell_quote: text as a PowerShell single-quoted string
+#      body, a single quote doubled.
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -115,13 +128,15 @@ platform_win_path() { # <path>
 # makes and reads and the only one Git Bash's `ln -s` cannot stand in for
 # (it deep-copies); elsewhere: `ln -s`. Returns nonzero when the link could not
 # be made, e.g. a Windows junction to a target that does not exist. A caller
-# that needs a dangling link keeps its own platform SKIP.
+# that needs a dangling link keeps its own platform SKIP. Only stdout is
+# discarded: the tool's error stays on stderr for a caller that redirects it
+# (`2>"$FILE"`) to report why (票 #112).
 platform_link_dir() { # <target> <link>
   local target=${1:-} link=${2:-}
   [ -n "$target" ] && [ -n "$link" ] || return 1
   if platform_is_windows; then
     command -v cmd >/dev/null 2>&1 || return 1
-    cmd //c mklink /J "$(platform_win_path "$link")" "$(platform_win_path "$target")" >/dev/null 2>&1
+    cmd //c mklink /J "$(platform_win_path "$link")" "$(platform_win_path "$target")" >/dev/null
   else
     ln -s "$target" "$link"
   fi
@@ -176,13 +191,15 @@ platform_is_dir_link() { # <path>
 # platform_unlink_dir <path>: remove the directory link at <path> without
 # touching what it points at. Windows uses cmd's rmdir — never `rm -r`: a
 # recursive remove of a junction can delete the contents of its target, the one
-# thing this must never do. Elsewhere a plain `rm` of the symlink.
+# thing this must never do. Elsewhere a plain `rm` of the symlink. Only stdout
+# is discarded: a Windows rmdir error stays on stderr for a caller that
+# redirects it to report why (票 #112).
 platform_unlink_dir() { # <path>
   local path=${1:-}
   [ -n "$path" ] || return 1
   if platform_is_windows && platform_is_dir_link "$path"; then
     command -v cmd >/dev/null 2>&1 || return 1
-    cmd //c rmdir "$(platform_win_path "$path")" >/dev/null 2>&1
+    cmd //c rmdir "$(platform_win_path "$path")" >/dev/null
   else
     rm -f "$path"
   fi

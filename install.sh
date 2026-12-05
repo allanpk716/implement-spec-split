@@ -378,7 +378,7 @@ windows_skill() {
       fi
       return
     fi
-    if rm -f "$link" && platform_link_dir "$target" "$link"; then
+    if rm -f "$link" && platform_link_dir "$target" "$link" 2>"$ERR"; then
       add PASS relinked 1 "$name" "$dir" "$link" "$target" "${name} 已改指（原为软链 ${old}）" "$target"
     else
       add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 软链改指失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
@@ -402,14 +402,14 @@ windows_skill() {
       fi
       return
     fi
-    if platform_unlink_dir "$link"; then
-      if platform_link_dir "$target" "$link"; then
+    if platform_unlink_dir "$link" 2>"$ERR"; then
+      if platform_link_dir "$target" "$link" 2>"$ERR"; then
         add PASS relinked 1 "$name" "$dir" "$link" "$target" "${name} 已改指（原 junction ${what}）" "$target"
       else
-        add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} junction 已删除，建新 junction 失败" "$(manual_hint "$link" "$target")"
+        add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} junction 已删除，建新 junction 失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
       fi
     else
-      add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 旧 junction 删不掉（${what}）" "$(manual_hint "$link" "$target" remove)"
+      add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 旧 junction 删不掉（${what}）：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target" remove)"
     fi
     return
   fi
@@ -427,10 +427,10 @@ windows_skill() {
     add FAIL missing 0 "$name" "$dir" "$link" "$target" "${name} 缺 junction：${link}" "运行 ${REPO_ROOT}/install.sh 建 junction"
     return
   fi
-  if platform_link_dir "$target" "$link"; then
+  if platform_link_dir "$target" "$link" 2>"$ERR"; then
     add PASS created 1 "$name" "$dir" "$link" "$target" "${name} 已建 junction" "$target"
   else
-    add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 建 junction 失败" "$(manual_hint "$link" "$target")"
+    add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 建 junction 失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
   fi
 }
 
@@ -521,10 +521,10 @@ stale_links() {
     inside_repo "$target" || continue
     if [ "$CHECK_MODE" -eq 1 ]; then
       add FAIL dangling 0 "$name" "" "$entry" "" "${name} 悬空 junction：仓库里已没有这个技能，${target} 不存在" "运行 ${REPO_ROOT}/install.sh 删除"
-    elif platform_unlink_dir "$entry"; then
+    elif platform_unlink_dir "$entry" 2>"$ERR"; then
       add PASS removed 1 "$name" "" "$entry" "" "${name} 已删除悬空 junction（原指向 ${target}）" ""
     else
-      add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空 junction 失败：${entry}" "$(manual_hint "$entry" "$target" remove)"
+      add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空 junction 失败：${entry}（$(tr '\n' ' ' < "$ERR")）" "$(manual_hint "$entry" "$target" remove)"
     fi
   done
 }
