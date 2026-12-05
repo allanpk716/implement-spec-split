@@ -16,12 +16,20 @@
 # `--print-tests` prints the commands, one per line, in order — the list
 # release.sh follows. TEST_ALL_LIST_FILE names a file of commands to use
 # instead of the built-in list (scripts/test-test-all.sh's seam); each line is
-# one command split on whitespace, blank and `#` lines skipped.
+# one command split on whitespace, blank and `#` lines skipped. An empty list is
+# an error in both modes, never a run of nothing that reports success.
+#
+# A list entry that starts with `python3` runs under `python` where this shell
+# has no `python3` but has `python` (Git Bash on Windows runners spells it that
+# way): platform_python_command in scripts/lib-platform.sh makes the call, so
+# the list keeps one spelling on every platform (票 #112).
 
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=$(cd "$HERE/.." && pwd -P)
+# shellcheck source=lib-platform.sh
+source "$HERE/lib-platform.sh"
 
 # MAINTAINING「自测」, in that section's order, as run from the repository root
 # (the two forms that section lists: `bash …`, `node …`; the codex self-test at
@@ -61,6 +69,11 @@ TESTS=(
   'bash scripts/test-merge-ticket.sh'
   'bash scripts/test-stage-dispatch.sh'
   'bash scripts/test-test-all.sh'
+  'bash find-next/scripts/test-run-state.sh'
+  'bash find-next/scripts/test-watch-specs.sh'
+  'python3 find-next/scripts/test_scan.py'
+  'node hooks/test-ask-sanitize.js'
+  'bash scripts/test-launchers.sh'
 )
 
 usage() {
@@ -98,8 +111,16 @@ else
   ACTIVE_TESTS=("${TESTS[@]}")
 fi
 
+# An empty list is an error, never a silent pass: release.sh reads this list as
+# its gate, and 「自测 0 项全部通过」 would open it. Both modes say why and exit
+# nonzero (票 #112).
+if [ "${#ACTIVE_TESTS[@]}" -eq 0 ]; then
+  printf 'test-all.sh: 自测清单为空，没有可跑的测试（检查 TEST_ALL_LIST_FILE 或内置 TESTS）\n' >&2
+  exit 1
+fi
+
 if [ "$PRINT_TESTS" = true ]; then
-  printf '%s\n' "${ACTIVE_TESTS[@]}"
+  printf '%s\n' ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}
   exit 0
 fi
 
@@ -110,12 +131,13 @@ index=0
 passed=0
 failed=0
 failed_names=()
-for cmd in "${ACTIVE_TESTS[@]}"; do
+for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   index=$((index + 1))
   log=$LOG_DIR/$(printf '%02d' "$index").log
   rc=0
   printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
-  ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd ) > "$log" 2>&1 || rc=$?
+  cmd_to_run=$(platform_python_command "$cmd")
+  ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 || rc=$?
   if [ "$rc" -eq 0 ]; then
     passed=$((passed + 1))
     printf '[%d/%d] PASS  %s\n' "$index" "$total" "$cmd"

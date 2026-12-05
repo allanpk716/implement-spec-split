@@ -2,12 +2,17 @@
 # Tests the unified entry point scripts/test-all.sh (票 #112): --print-tests
 # prints the commands in order, a run prints PASS / FAIL per entry (every SKIP
 # line with its reason), a failure makes the exit code nonzero, an all-pass run
-# exits zero, DELEGATE_GUARD_DISABLE is dropped, and TEST_ALL_LIST_FILE swaps in
-# a small list so this test never runs the real suite (which would run it too).
+# exits zero, DELEGATE_GUARD_DISABLE is dropped, an empty list is an error, and
+# TEST_ALL_LIST_FILE swaps in a small list so this test never runs the real
+# suite (which would run it too). The list carries the five tests that used to
+# sit outside it, and a `python3` entry runs as `python` where that is the only
+# name.
 
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 ALL=$ROOT/scripts/test-all.sh
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/test-all-test.XXXXXX")
 PASSED=0
@@ -124,12 +129,48 @@ expect_has 'bash scripts/selftest-codex.sh --only V1' 'the codex self-test runs 
 expect_has 'bash find-next/scripts/test-launch-wave.sh' 'the list carries the launch-wave test' "$WORK/print.out"
 expect_has 'bash scripts/test-release.sh' 'the list carries the release test' "$WORK/print.out"
 expect_has 'bash scripts/test-test-all.sh' 'the list carries this test itself' "$WORK/print.out"
-expect_not_has 'test-run-state.sh' 'the list mirrors the 自测 list, nothing more' "$WORK/print.out"
+# The five tests that used to sit outside the 自测 list are in it now (票 #112).
+expect_has 'bash find-next/scripts/test-run-state.sh' 'the list carries the run-state test' "$WORK/print.out"
+expect_has 'bash find-next/scripts/test-watch-specs.sh' 'the list carries the watch-specs test' "$WORK/print.out"
+expect_has 'python3 find-next/scripts/test_scan.py' 'the list carries the scan test' "$WORK/print.out"
+expect_has 'node hooks/test-ask-sanitize.js' 'the list carries the ask-sanitize test' "$WORK/print.out"
+expect_has 'bash scripts/test-launchers.sh' 'the list carries the launchers test' "$WORK/print.out"
 # The first entry is the section's first, the last is this test's.
 if [ "$(head -n 1 "$WORK/print.out")" = 'bash find-next/scripts/test-publish-batch.sh' ]; then
   record PASS 'the built-in list starts with the section'"'"'s first command'
 else
   record FAIL 'the built-in list starts with the section'"'"'s first command' "$(head -n 1 "$WORK/print.out")"
+fi
+
+# An empty list is an error in both modes, never a silent pass (票 #112): the
+# release gate reads this list.
+: > "$WORK/empty.list"
+TEST_ALL_LIST_FILE=$WORK/empty.list run_all "$WORK/empty.out" "$WORK/empty.err"
+expect_exit 1 'an empty list makes a run exit nonzero'
+expect_has '自测清单为空' 'an empty run names the empty list' "$WORK/empty.err"
+expect_not_has '全部通过' 'an empty list never reports an all-pass run' "$WORK/empty.out"
+TEST_ALL_LIST_FILE=$WORK/empty.list bash "$ALL" --print-tests > "$WORK/empty-print.out" 2> "$WORK/empty-print.err"
+RUN_EXIT=$?
+expect_exit 1 'an empty list makes --print-tests exit nonzero'
+expect_has '自测清单为空' '--print-tests names the empty list' "$WORK/empty-print.err"
+
+# A `python3` entry runs as `python` where that is the only name (Git Bash on
+# Windows runners); the list keeps one spelling. Tested on the helper, so the
+# case needs no machine without python3.
+mkdir -p "$WORK/pybin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$WORK/pybin/python"
+chmod +x "$WORK/pybin/python"
+got=$(PATH="$WORK/pybin" platform_python_command 'python3 find-next/scripts/test_scan.py')
+if [ "$got" = 'python find-next/scripts/test_scan.py' ]; then
+  record PASS 'a python3 entry falls back to python where python3 is absent'
+else
+  record FAIL 'a python3 entry falls back to python where python3 is absent' "got [$got]"
+fi
+got=$(PATH="$WORK/pybin:$PATH" platform_python_command 'bash scripts/test-launchers.sh')
+if [ "$got" = 'bash scripts/test-launchers.sh' ]; then
+  record PASS 'other commands are left unchanged'
+else
+  record FAIL 'other commands are left unchanged' "got [$got]"
 fi
 
 # --help prints usage and exits zero.
