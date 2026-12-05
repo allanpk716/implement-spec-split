@@ -186,6 +186,7 @@ run_close() { # OUT [arguments]
       ORCA_RELEASE_REFUSE="${ORCA_RELEASE_REFUSE:-}" \
       ORCA_RELEASE_RETAIN="${ORCA_RELEASE_RETAIN:-}" \
       ORCA_RM_FAIL="${ORCA_RM_FAIL:-0}" ORCA_RM_KILL="${ORCA_RM_KILL:-}" \
+      ORCA_RM_BREAK_LOG="${ORCA_RM_BREAK_LOG:-}" \
       ORCA_CLOSE_LOG="${ORCA_CLOSE_LOG:-}" ORCA_ORDER_LOG="${ORCA_ORDER_LOG:-}" \
       CLOSE_SELF_STAGE_DISPATCH="${CLOSE_SELF_STAGE_DISPATCH:-}" \
       ISS_ORCA="$ORCA_EXE" \
@@ -278,6 +279,9 @@ case "$*" in
     ;;
   'worktree rm --worktree path:'*)
     path=${4#path:}
+    if [ "${ORCA_RM_BREAK_LOG:-0}" = 1 ] && [ -n "${ORCA_CLOSE_LOG:-}" ]; then
+      chmod 444 "$ORCA_CLOSE_LOG" 2>/dev/null || true
+    fi
     if [ "${ORCA_RM_FAIL:-0}" = 1 ]; then
       printf 'fake orca: worktree rm failed for %s\n' "$path" >&2
       exit 1
@@ -1058,6 +1062,23 @@ expect_has 'rc=1' "logging: the failed rm records its exit code" "$RUN_LOG/close
 expect_has 'stderr: fake orca: worktree rm failed' "logging: the failed rm's stderr is recorded with a prefix" "$RUN_LOG/close-self.log"
 expect_has 'terminal close --terminal term_self --tab' "logging: a failed rm still closes the terminal" "$ORCA_LOG"
 expect_dir "$WT_LOG_RMFAIL" "logging: a failed rm leaves the worktree"
+
+# A log that stops being writable while orca worktree rm runs: the stream
+# sub-shells write without warning, so the failure is reported exactly once,
+# the exit code is unchanged, and the terminal still closes.
+new_spec_worktree 134 WT_LOG_BREAK
+write_orca_fixture "$WORK/orca-log-break.json" "$WT_LOG_BREAK"
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-log-break.json
+ORCA_CLOSE_LOG=$RUN_LOG/close-self.log ORCA_RM_BREAK_LOG=1
+run_close "$WORK/log-break.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_BREAK"
+ORCA_CLOSE_LOG= ORCA_RM_BREAK_LOG=0
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "logging: an unwritable log does not change the exit code"
+expect_has 'terminal close --terminal term_self --tab' "logging: an unwritable log still closes the terminal" "$ORCA_LOG"
+warn_count=$(grep -cF 'could not write the close-self log' "$WORK/log-break.out.err" 2>/dev/null || true)
+[ "$warn_count" = 1 ] && ok "logging: an unwritable log warns exactly once" ||
+  bad "logging: an unwritable log warns exactly once" "count=${warn_count:-none}"
 
 # A HUP during the removal: ignored, so the script survives and writes rc; a
 # SIGKILL cannot be caught, but the about-to-rm record is already on disk.

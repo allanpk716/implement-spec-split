@@ -175,9 +175,13 @@ MODE=park
 [ -n "$REMOVE" ] && MODE=landing
 CLOSE_LOG=
 
-close_log() { # <text>: one timestamped line, appended to the close-self log
+close_log_write() { # <text>: one timestamped line, appended; no check, no warn
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$CLOSE_LOG" 2>/dev/null
+}
+
+close_log() { # <text>: one timestamped line; warn once if it cannot be written
   [ -n "$CLOSE_LOG" ] || return 0
-  if ! printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$CLOSE_LOG" 2>/dev/null; then
+  if ! close_log_write "$1"; then
     CLOSE_LOG=
     warn "could not write the close-self log; continuing without it"
   fi
@@ -190,7 +194,10 @@ log_exit() { # exit_key reason path orca_wt path_norm rc
 close_log_stream() { # prefix: every line of `orca worktree rm` output, prefixed
   local line
   while IFS= read -r line || [ -n "$line" ]; do
-    close_log "mode=$MODE exit=rm $1$line"
+    # This runs in a process-substitution sub-shell: write only, never warn. A
+    # warn here cannot clear the parent's CLOSE_LOG, so each stream would warn
+    # again; the main process warns once if the log cannot be written.
+    [ -n "$CLOSE_LOG" ] && close_log_write "mode=$MODE exit=rm $1$line"
   done
 }
 
