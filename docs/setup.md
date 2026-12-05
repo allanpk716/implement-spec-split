@@ -200,7 +200,7 @@ ln -s ~/.claude/skills/implement-spec-split/grill-router ~/.claude/skills/grill-
 
    ```toml
    model_provider = "custom"
-   model = "glm-5.4"
+   model = "glm-5.3"
 
    [model_providers.custom]
    name = "zhipu_glm"

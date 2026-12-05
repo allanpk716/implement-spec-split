@@ -201,7 +201,7 @@ This makes `codex exec` do work with GLM. Both Stage 1's headless exploration an
 
    ```toml
    model_provider = "custom"
-   model = "glm-5.4"
+   model = "glm-5.3"
 
    [model_providers.custom]
    name = "zhipu_glm"
