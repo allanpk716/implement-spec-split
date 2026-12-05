@@ -390,11 +390,14 @@ fi
 # official claude profile, so a global CLAUDE.md without the official division
 # marker (or with a GLM one such as train3060's `glm-agent-division: v2`) is
 # not half-configured.
+# The preset target routes, shared by the detection and its warning below.
+PRESET_CURRENT_ROUTE="claude-glm/glm-5.3"
+PRESET_OLD_ROUTE="claude-glm/glm-5.4"
 STAGE_ROUTE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}
 NO_SUBSCRIPTION_PRESET=0
 PRESET_TABLE=absent
 if [ -f "$STAGE_ROUTE_FILE" ] && [ -r "$STAGE_ROUTE_FILE" ]; then
-  PRESET_TABLE=$(ROUTE_FILE=$STAGE_ROUTE_FILE node -e '
+  PRESET_TABLE=$(ROUTE_FILE=$STAGE_ROUTE_FILE PRESET_CURRENT_ROUTE=$PRESET_CURRENT_ROUTE PRESET_OLD_ROUTE=$PRESET_OLD_ROUTE node -e '
     const fs = require("fs");
     const stages = ["design", "review", "diagnosis"];
     const routes = {};
@@ -411,14 +414,14 @@ if [ -f "$STAGE_ROUTE_FILE" ] && [ -r "$STAGE_ROUTE_FILE" ]; then
       routes[stage] = `${profile}/${model}`;
     }
     const every = want => stages.every(stage => routes[stage] === want);
-    console.log(every("claude-glm/glm-5.3") ? "current" : every("claude-glm/glm-5.4") ? "old" : "none");
+    console.log(every(process.env.PRESET_CURRENT_ROUTE) ? "current" : every(process.env.PRESET_OLD_ROUTE) ? "old" : "none");
   ' 2>/dev/null) || PRESET_TABLE=broken
 fi
 if [ "$PRESET_TABLE" = current ]; then
   NO_SUBSCRIPTION_PRESET=1
 fi
 if [ "$PRESET_TABLE" = old ]; then
-  add stage3 WARN "无订阅预设是旧版：design、review、diagnosis 三行都是 claude-glm/glm-5.4/high，不算预设已开；手工设置的 glm-5.4 三行也会触发本告警" "The No-subscription preset is the old form: design, review and diagnosis all resolve to claude-glm/glm-5.4/high, so it no longer counts as the preset; three manually set glm-5.4 lines trigger this warning too" "运行 stage-route.sh preset no-claude-subscription 切到 glm-5.3" "Run stage-route.sh preset no-claude-subscription to move it to glm-5.3"
+  add stage3 WARN "无订阅预设是旧版：design、review、diagnosis 三行都是 ${PRESET_OLD_ROUTE}/high，不算预设已开；手工设置的 ${PRESET_OLD_ROUTE##*/} 三行也会触发本告警" "The No-subscription preset is the old form: design, review and diagnosis all resolve to ${PRESET_OLD_ROUTE}/high, so it no longer counts as the preset; three manually set ${PRESET_OLD_ROUTE##*/} lines trigger this warning too" "运行 stage-route.sh preset no-claude-subscription 切到 ${PRESET_CURRENT_ROUTE##*/}" "Run stage-route.sh preset no-claude-subscription to move it to ${PRESET_CURRENT_ROUTE##*/}"
 fi
 if [ "$HOOK_REGISTERED" -eq 1 ] || [ "$RULE_INSTALLED" -eq 1 ]; then STAGE3_CONFIGURED=1; else STAGE3_CONFIGURED=0; fi
 
