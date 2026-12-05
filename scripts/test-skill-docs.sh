@@ -226,6 +226,11 @@
 # SKILL.md's step 9.3 says the close-self step checks whether it is gone and
 # records the cleanup result in its log, pinned on the sentence this ticket
 # added, so deleting it turns the check red.
+# Ticket #192 (规格 #189) pins find-next/SKILL.md's supervisor section: it says
+# the two trigger points (--next-wave and the read-only --list-leftovers switch
+# run before the ALL_DONE summary) name landing leftovers and relay those lines
+# verbatim into the progress line and summary, pinned on the line this ticket
+# added, so deleting it turns the check red.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -2143,6 +2148,14 @@ has 'the `close-self.log` the closing session appends its last decisions to' \
 # is on the sentence this ticket added, so deleting it turns the check red.
 has 'The close-self step checks whether it is gone and records the cleanup result in its log.' \
   'SKILL.md: close-self checks and records the land worktree cleanup' "$SKILL"
+
+# --- landing leftovers are named at both trigger points (票 #192; 规格 #189) ---
+# The supervisor section tells the session that --next-wave and the read-only
+# --list-leftovers switch print the landing leftovers, and that those lines are
+# relayed verbatim into the progress line and summary. The pin is on the line
+# this ticket added, so deleting it turns the check red.
+has '残留点名：`--next-wave` 补开下一波时、以及 `ALL_DONE` 总结前先运行 `launch-wave.sh --repo <owner/name> --list-leftovers`，把 landing 收尾遗留的 `spec-<n>` / `land-<n>` 工作区逐行输出为 ` #<n>（残留工作区：…；close-self：<exit>/<reason>）`；这些行原样转述进给用户读的进度行/总结，不改写、不省略。' \
+  'find-next: the two trigger points relay the landing leftover naming to the user' "$FIND_NEXT"
 
 summary
 exit "$FAILED"
