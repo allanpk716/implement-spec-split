@@ -94,7 +94,7 @@
 3. **启动方式：子 shell 里 `exec node <codex.js> exec ...`**，或者 `exec codex`。wrapper 和 codex 之间**绝不能插入 MSYS 程序**（`timeout`、不带 exec 的 sh），否则杀进程树会失效（F9）。杀进程用 `kill_tree`。
 4. **stdin 必须是会结束的输入。** Brief 用 `< brief.md` 喂给 stdin，prompt 参数写 `-`；或者 stdin 用 `</dev/null`、Brief 走参数。绝不能继承一个开着的管道（F8）。
 5. **固定参数：**
-   - `-m <model> -c model_provider=custom`：防止 CC Switch 改了 config 后悄悄换模型；（2026-11-27 注记，ADR 0004：`<model>` 是阶段路由表 `scripts/stage-route.sh` 里「调研起草」（带 `--read-only`）或「实现」阶段的生效值，默认 glm-5.4，由用户经 `/grill-router` 设置；wrapper 每次新起 worker 时读表，仍每次显式传、不读 config。路由非默认时它压过调用方显式传的 `--model` / `--thinking`，思考强度同样按表经 `-c model_reasoning_effort=<强度>` 传，并在 stderr 说明。）
+   - `-m <model> -c model_provider=custom`：防止 CC Switch 改了 config 后悄悄换模型；（2026-11-27 注记，ADR 0004：`<model>` 是阶段路由表 `scripts/stage-route.sh` 里「调研起草」（带 `--read-only`）或「实现」阶段的生效值，默认 glm-5.4，由用户经 `/grill-router` 设置；wrapper 每次新起 worker 时读表，仍每次显式传、不读 config。路由非默认时它压过调用方显式传的 `--model` / `--thinking`，思考强度同样按表经 `-c model_reasoning_effort=<强度>` 传，并在 stderr 说明。）（2026-12-05 注：`glm-5.4` 已不是默认——规格 #167 第一段起「调研起草」和「实现」默认 glm-5.3，见 `scripts/stage-route.sh`；正文保留当日记录。）
    - `-c 'project_doc_fallback_filenames=["CLAUDE.md"]'`；
    - `--disable hooks`；
    - `-c model_providers.custom.stream_idle_timeout_ms=120000 -c model_providers.custom.stream_max_retries=2`：把 F6 压到约 6 分钟以内；

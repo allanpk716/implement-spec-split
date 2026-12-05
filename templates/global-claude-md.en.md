@@ -12,7 +12,7 @@ See docs/setup.md, stage 3.
 
 ---
 
-<!-- opus-codex-division: v2 -->
+<!-- opus-codex-division: v3 -->
 ## Opus / codex division of labour (cost control)
 
 The native Claude Code subscription quota is not enough. Spend Opus quota only on judgment; delegate high-volume, low-judgment execution to codex workers: `codex exec` runs over <GLM endpoint description>, which has plentiful quota, through the `codex-worker.sh` wrapper script. The wrapper can show progress and automatically detect a stalled worker.
@@ -45,7 +45,7 @@ Invocation (all scripts are in `~/.claude/skills/implement-spec-split/scripts/`)
 
    MCP is off by default: add `--mcp all` for research that needs web search, `--mcp ssh-manager` for remote-server work (several names may be comma-separated); omit it for coding tasks.
 
-   The codex worker's model and reasoning effort come from the Stage route table's matching Stage (research with `--read-only`, implementation otherwise; both default to glm-5.4 / high) and are set by the user with `/grill-router`. Do not pass `--model` (`--thinking` likewise) to the wrapper: it is overridden while the route is off its default.
+   The codex worker's model and reasoning effort come from the Stage route table's matching Stage (research with `--read-only`, implementation otherwise; both default to glm-5.3 / high) and are set by the user with `/grill-router`. Do not pass `--model` (`--thinking` likewise) to the wrapper: it is overridden while the route is off its default.
 3. When it finishes, read `<run-directory>/status.json` and `result.md`.
 
 **Briefs must be self-contained**: state the goal, relevant file paths and line numbers, root-cause analysis, the desired approach to changes, acceptance criteria (which tests/commands to run), and out-of-scope areas. The worker cannot read our conversation. The Brief must also include two rules:

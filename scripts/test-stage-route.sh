@@ -151,8 +151,8 @@ run_router() {
 # The default table, as the spec fixes it (issue #25, Implementation Decisions).
 ORCH_LOCKED='编排（orchestration）：claude-flash / glm-5.3-flash / 启动器默认（锁定，不可改）'
 DESIGN_DEFAULT='讨论（design）：claude / opus / high（默认）'
-RESEARCH_DEFAULT='调研起草（research）：codex-glm / glm-5.4 / high（默认）'
-IMPLEMENTATION_DEFAULT='实现（implementation）：claude-glm / glm-5.4 / high（默认）'
+RESEARCH_DEFAULT='调研起草（research）：codex-glm / glm-5.3 / high（默认）'
+IMPLEMENTATION_DEFAULT='实现（implementation）：claude-glm / glm-5.3 / high（默认）'
 REVIEW_DEFAULT='审查（review）：claude / opus / high（默认）'
 DIAGNOSIS_DEFAULT='诊断（diagnosis）：claude / opus / high（默认）'
 DEFAULT_TABLE="$ORCH_LOCKED
@@ -180,9 +180,11 @@ expect_stdout high 'design defaults to effort high'
 run_router --print research profile
 expect_stdout codex-glm 'research defaults to the codex-glm profile'
 run_router --print research model
-expect_stdout glm-5.4 'research defaults to glm-5.4'
+expect_stdout glm-5.3 'research defaults to glm-5.3'
 run_router --print implementation profile
 expect_stdout claude-glm 'implementation defaults to the claude-glm profile'
+run_router --print implementation model
+expect_stdout glm-5.3 'implementation defaults to glm-5.3'
 run_router --print implementation effort
 expect_stdout high 'implementation defaults to effort high'
 run_router --print review model
@@ -229,7 +231,7 @@ research=codex-glm/glm-5.3/xhigh
 diagnosis=claude-glm/glm-5.4/low' 'one command records every stage it sets'
 expect_stdout "$ORCH_LOCKED
 讨论（design）：claude-glm / glm-5.4 / high，不会自动切回；切回用 /grill-router use design=claude/opus/high
-调研起草（research）：codex-glm / glm-5.3 / xhigh，不会自动切回；切回用 /grill-router use research=codex-glm/glm-5.4/high
+调研起草（research）：codex-glm / glm-5.3 / xhigh，不会自动切回；切回用 /grill-router use research=codex-glm/glm-5.3/high
 $IMPLEMENTATION_DEFAULT
 $REVIEW_DEFAULT
 诊断（diagnosis）：claude-glm / glm-5.4 / low，不会自动切回；切回用 /grill-router use diagnosis=claude/opus/high" 'a multi-stage command prints all six status lines'
@@ -245,7 +247,7 @@ expect_state 'research=codex-glm/glm-5.3/xhigh
 diagnosis=claude-glm/glm-5.4/low' 'a stage back on its default leaves the table'
 
 # The file is written even when nothing is left in it.
-run_router use research=codex-glm/glm-5.4/high diagnosis=claude/opus/high
+run_router use research=codex-glm/glm-5.3/high diagnosis=claude/opus/high
 expect_exit 0 'the last two stages go back to their defaults'
 if [ -f "$STATE_FILE" ]; then
   record PASS 'the table file exists when every stage is on its default'
@@ -349,7 +351,7 @@ review=claude/opus/medium@1795831200
 diagnosis=claude-glm/glm-5.4/low@1000000045' 'bad usage leaves the table alone'
 
 # In a command with an expiry, a stage set to its default gets no expiry.
-run_router use research=codex-glm/glm-5.4/high review=claude-glm/glm-5.4/medium --for 1h
+run_router use research=codex-glm/glm-5.3/high review=claude-glm/glm-5.4/medium --for 1h
 expect_exit 0 'a command can mix a default route and a timed one'
 expect_state 'design=claude-glm/glm-5.4/high@1000000000
 review=claude-glm/glm-5.4/medium@1000003600
@@ -363,11 +365,39 @@ run_router use design=claude-glm/glm-5.4/high
 expect_exit 0 'a baseline route is set before the refusals'
 BEFORE_STATE=$(cat "$STATE_FILE")
 
+# 规格 #167's first step: claude-glm / glm-5.3 is verified for review, diagnosis
+# and implementation, and still not for design. glm-5.4 stays in the catalog.
+run_router use review=claude-glm/glm-5.3/high
+expect_exit 0 'claude-glm/glm-5.3 is accepted for review'
+expect_state 'design=claude-glm/glm-5.4/high
+review=claude-glm/glm-5.3/high' 'a glm-5.3 review route is recorded'
+run_router use diagnosis=claude-glm/glm-5.3/high
+expect_exit 0 'claude-glm/glm-5.3 is accepted for diagnosis'
+run_router use implementation=claude-glm/glm-5.3/medium
+expect_exit 0 'claude-glm/glm-5.3 is accepted for implementation'
+expect_state 'design=claude-glm/glm-5.4/high
+implementation=claude-glm/glm-5.3/medium
+review=claude-glm/glm-5.3/high
+diagnosis=claude-glm/glm-5.3/high' 'every stage that lists glm-5.3 can be set to it'
+run_router use design=claude-glm/glm-5.3/high
+expect_exit 64 'claude-glm/glm-5.3 is not accepted for design'
+expect_stderr_has 'verified for design: claude/opus, claude-glm/glm-5.4, claude-flash/glm-5.4' \
+  'the design refusal still lists only glm-5.4 on claude-glm'
+run_router use review=claude-glm/glm-5.4/high
+expect_exit 0 'glm-5.4 stays in the catalog: a glm-5.4 review route is accepted'
+expect_state 'design=claude-glm/glm-5.4/high
+implementation=claude-glm/glm-5.3/medium
+review=claude-glm/glm-5.4/high
+diagnosis=claude-glm/glm-5.3/high' 'a glm-5.4 review route can be set back'
+run_router use review=claude/opus/high diagnosis=claude/opus/high implementation=claude-glm/glm-5.3/high
+expect_exit 0 'the baseline route is restored before the refusals'
+expect_state "$BEFORE_STATE" 'the table is back to the baseline before the refusals'
+
 # A combination outside the verified catalog is refused and the catalog named.
 run_router use implementation=claude/opus/high
 expect_exit 64 'claude/opus is not accepted for implementation'
 expect_stderr_has 'not in the verified catalog for implementation' 'the refusal names the stage'
-expect_stderr_has 'verified for implementation: claude-glm/glm-5.4, claude-deepseek/deepseek-flash, codex-glm/glm-5.4, codex-glm/glm-5.3, codex-deepseek/deepseek-flash' \
+expect_stderr_has 'verified for implementation: claude-glm/glm-5.3, claude-glm/glm-5.4, claude-deepseek/deepseek-flash, codex-glm/glm-5.3, codex-glm/glm-5.4, codex-deepseek/deepseek-flash' \
   'the refusal lists what is verified for the stage, its default first'
 run_router use design=codex-glm/glm-5.4/high
 expect_exit 64 'codex-glm is not accepted for design'
@@ -375,7 +405,7 @@ expect_stderr_has 'verified for design: claude/opus, claude-glm/glm-5.4, claude-
   'the refusal lists what is verified for design'
 run_router use research=claude-glm/glm-5.4/high
 expect_exit 64 'claude-glm is not accepted for research'
-expect_stderr_has 'verified for research: codex-glm/glm-5.4, codex-glm/glm-5.3, codex-deepseek/deepseek-flash' \
+expect_stderr_has 'verified for research: codex-glm/glm-5.3, codex-glm/glm-5.4, codex-deepseek/deepseek-flash' \
   'the refusal lists what is verified for research'
 run_router use review=claude-flash/glm-5.4/high
 expect_exit 64 'claude-flash is not accepted for review'
@@ -401,7 +431,7 @@ run_router use implementation=claude-glm/glm-5.4/max
 expect_exit 0 'claude-glm takes max'
 expect_state 'design=claude-glm/glm-5.4/high
 implementation=claude-glm/glm-5.4/max' 'a claude-glm route with effort max is recorded'
-run_router use implementation=claude-glm/glm-5.4/high
+run_router use implementation=claude-glm/glm-5.3/high
 expect_exit 0 'the baseline route is restored'
 expect_state "$BEFORE_STATE" 'the table is back to the baseline'
 
@@ -418,7 +448,7 @@ expect_stdout deepseek-flash 'the codex-deepseek route prints its model'
 run_router --print research effort
 expect_stdout low 'the codex-deepseek route prints its effort'
 run_router
-expect_stdout_has '调研起草（research）：codex-deepseek / deepseek-flash / low，不会自动切回；切回用 /grill-router use research=codex-glm/glm-5.4/high' 'status shows the codex-deepseek route'
+expect_stdout_has '调研起草（research）：codex-deepseek / deepseek-flash / low，不会自动切回；切回用 /grill-router use research=codex-glm/glm-5.3/high' 'status shows the codex-deepseek route'
 run_router use implementation=codex-deepseek/deepseek-flash/xhigh
 expect_exit 0 'codex-deepseek is accepted for implementation'
 expect_state 'design=claude-glm/glm-5.4/high
@@ -438,7 +468,7 @@ run_router use review=codex-deepseek/deepseek-flash/high
 expect_exit 64 'codex-deepseek is not accepted for review'
 run_router use research=codex-deepseek/deepseek-v4-pro/high
 expect_exit 64 'a model outside the catalog is refused on codex-deepseek'
-expect_stderr_has 'verified for research: codex-glm/glm-5.4, codex-glm/glm-5.3, codex-deepseek/deepseek-flash' 'the refusal lists the catalog for research'
+expect_stderr_has 'verified for research: codex-glm/glm-5.3, codex-glm/glm-5.4, codex-deepseek/deepseek-flash' 'the refusal lists the catalog for research'
 run_router use research=codex-glm/deepseek-flash/high
 expect_exit 64 'deepseek-flash is not accepted on codex-glm'
 expect_stderr_has 'codex-glm/deepseek-flash' 'the refusal repeats the pair asked for'
@@ -467,12 +497,12 @@ deepseek-flash
 model_provider=deepseek
 -c
 model_reasoning_effort=low' 'codex-deepseek has an interactive form on the deepseek provider'
-run_router use research=codex-glm/glm-5.4/high
+run_router use research=codex-glm/glm-5.3/high
 run_router --launch research headless
 expect_stdout 'codex
 exec
 -m
-glm-5.4
+glm-5.3
 -c
 model_reasoning_effort=high' 'codex-glm still launches without a provider argument'
 
@@ -512,7 +542,7 @@ run_router use implementation=claude-deepseek/deepseek-flash/max
 expect_exit 0 'claude-deepseek takes max'
 expect_state 'design=claude-glm/glm-5.4/high
 implementation=claude-deepseek/deepseek-flash/max' 'a claude-deepseek route with effort max is recorded'
-run_router use research=codex-glm/glm-5.4/high implementation=claude-glm/glm-5.4/high
+run_router use research=codex-glm/glm-5.3/high implementation=claude-glm/glm-5.3/high
 expect_state "$BEFORE_STATE" 'the DeepSeek cases leave the table as they found it'
 
 # One bad setting in a command refuses the whole command.
@@ -564,12 +594,12 @@ expect_stdout glm-5.4 '--print still answers after the refusals'
 
 # A review on the same model as implementation warns once and is not refused.
 rm -f "$STATE_FILE"
-run_router use review=claude-glm/glm-5.4/medium
-expect_exit 0 'review on glm-5.4 is accepted although implementation is on glm-5.4'
+run_router use review=claude-glm/glm-5.3/medium
+expect_exit 0 'review on glm-5.3 is accepted although implementation is on glm-5.3'
 expect_stderr_lines 1 'the same-model warning is one line'
 expect_stderr_has '警告' 'the same-model warning says it is a warning'
-expect_stderr_has 'glm-5.4' 'the same-model warning names the model'
-expect_state 'review=claude-glm/glm-5.4/medium' 'the warning does not refuse the route'
+expect_stderr_has 'glm-5.3' 'the same-model warning names the model'
+expect_state 'review=claude-glm/glm-5.3/medium' 'the warning does not refuse the route'
 run_router
 expect_exit 0 'status works while review and implementation share a model'
 expect_stderr_empty 'status does not repeat the warning'
@@ -597,13 +627,13 @@ rm -f "$STATE_FILE"
 printf 'design=claude-glm/glm-5.4/high\nresearch=claude-glm/glm-5.4/high\n' > "$STATE_FILE"
 run_router --print research model
 expect_exit 0 '--print exits 0 on a combination outside the catalog'
-expect_stdout glm-5.4 'the stage outside the catalog reads its default model, which happens to be the same'
+expect_stdout glm-5.3 'the stage outside the catalog reads its default model'
 run_router --print research profile
 expect_stdout codex-glm 'the stage outside the catalog reads its default profile'
 run_router --print design model
 expect_stdout glm-5.4 'a valid line next to an unknown one still reads'
 run_router
-expect_stdout_has '调研起草（research）：codex-glm / glm-5.4 / high（默认；表里的 claude-glm / glm-5.4 / high 不在已验证目录）' 'status names the combination outside the catalog'
+expect_stdout_has '调研起草（research）：codex-glm / glm-5.3 / high（默认；表里的 claude-glm / glm-5.4 / high 不在已验证目录）' 'status names the combination outside the catalog'
 expect_stderr_has 'research=claude-glm/glm-5.4/high' 'the hint names the line outside the catalog'
 expect_stderr_has '不在已验证目录' 'the hint says why'
 expect_stderr_lines 1 'one line outside the catalog gives one hint'
@@ -633,7 +663,7 @@ for content in garbage 'design=claude-glm' 'design=claude-glm/glm-5.4' 'design=c
   expect_exit 0 "--print exits 0 on a table that does not parse ($content)"
   expect_stdout opus "a table that does not parse reads as the default ($content)"
   run_router --print implementation model
-  expect_stdout glm-5.4 "every stage reads as its default ($content)"
+  expect_stdout glm-5.3 "every stage reads as its default ($content)"
   expect_stderr_has '无法解析' "a table that does not parse is reported ($content)"
 done
 printf 'design=claude-glm/glm-5.4/high\nreview=claude-glm/glm-5.4/low\nnonsense\n' > "$STATE_FILE"
@@ -683,6 +713,12 @@ expect_stderr_has 'orchestration' 'a missing value says which stage'
 
 # --launch prints the launcher and its arguments, one per line.
 rm -f "$STATE_FILE"
+run_router --launch implementation interactive
+expect_stdout 'claude-glm
+--model
+glm-5.3[1m]
+--effort
+high' 'the default implementation route passes glm-5.3 in the launchers 1M form'
 run_router --launch design interactive
 expect_exit 0 '--launch works without a state file'
 expect_stdout 'claude
@@ -729,13 +765,13 @@ run_router --launch research headless
 expect_stdout 'codex
 exec
 -m
-glm-5.4
+glm-5.3
 -c
 model_reasoning_effort=high' 'codex-glm starts codex exec with -m and model_reasoning_effort'
 run_router --launch research interactive
 expect_stdout 'codex
 -m
-glm-5.4
+glm-5.3
 -c
 model_reasoning_effort=high' 'codex-glm has an interactive form'
 run_router use implementation=codex-glm/glm-5.3/xhigh
@@ -889,12 +925,11 @@ FAKE_DATE_NOW=1000000000
 run_router
 expect_exit 0 'the first run migrates the old switches and shows the table'
 expect_state 'design=claude-glm/glm-5.4/high@1795831200
-research=codex-glm/glm-5.3/high@1000003600
 implementation=codex-glm/glm-5.3/high@1000003600
 review=claude-glm/glm-5.4/high
-diagnosis=claude-glm/glm-5.4/high' 'the first run carries the five stages over with their expiry'
+diagnosis=claude-glm/glm-5.4/high' 'the first run carries the settings that stay off the default, with their expiry'
 expect_stdout_line_matches '讨论（design）：claude-glm / glm-5.4 / high，到 .* 自动切回默认' 'the first run shows the migrated design route with its expiry'
-expect_stdout_line_matches '调研起草（research）：codex-glm / glm-5.3 / high，到 .* 自动切回默认' 'the first run shows the migrated research route with its expiry'
+expect_stdout_line_matches '调研起草（research）：codex-glm / glm-5.3 / high（默认）' 'the migrated research route is the new default, so it reads as the default'
 expect_stdout_line_matches '实现（implementation）：codex-glm / glm-5.3 / high，到 .* 自动切回默认' 'the first run shows the migrated implementation route with its expiry'
 expect_stdout_line_matches '审查（review）：claude-glm / glm-5.4 / high，不会自动切回；切回用 /grill-router use review=claude/opus/high' 'the first run shows the migrated review route without an expiry'
 expect_stdout_line_matches '诊断（diagnosis）：claude-glm / glm-5.4 / high，不会自动切回；切回用 /grill-router use diagnosis=claude/opus/high' 'the first run shows the migrated diagnosis route without an expiry'
@@ -904,7 +939,7 @@ expect_stderr_has 'grill=glm-5.4' 'the migration note names the old setting'
 expect_stderr_has 'worker=glm-5.3' 'the migration note names the worker setting'
 expect_stderr_has '已删除' 'the notes say the old files were deleted'
 expect_route design claude-glm glm-5.4 high 1795831200
-expect_route research codex-glm glm-5.3 high 1000003600
+expect_route research codex-glm glm-5.3 high ''
 expect_route implementation codex-glm glm-5.3 high 1000003600
 expect_route review claude-glm glm-5.4 high ''
 expect_route diagnosis claude-glm glm-5.4 high ''
@@ -932,7 +967,7 @@ rm -f "$STATE_FILE"
 printf 'worker=glm-5.3\nworker.until=999\n' > "$OLD_WORKER"
 run_router --print research model
 expect_exit 0 'a first --print with only an expired old setting exits 0'
-expect_stdout glm-5.4 'an expired worker setting leaves research on its default'
+expect_stdout glm-5.3 'an expired worker setting leaves research on its default'
 expect_state '' 'nothing is written into the table for an expired old setting'
 expect_stderr_has 'worker=glm-5.3 已到期' 'the expired worker setting is named on stderr'
 expect_stderr_has '已删除' 'the old file with only an expired setting is deleted'
@@ -954,8 +989,8 @@ expect_stderr_has 'codex-glm/glm-5.3-flash 不在已验证目录' 'the note says
 expect_stderr_has "$OLD_WORKER" 'the note names the file that stays'
 expect_stderr_matching 'glm-5.3-flash' 1 'one line on stderr says what could not be carried'
 expect_stderr_has 'grill=glm-5.4' 'the setting that could be carried is still reported'
-expect_route research codex-glm glm-5.4 high ''
-expect_route implementation claude-glm glm-5.4 high ''
+expect_route research codex-glm glm-5.3 high ''
+expect_route implementation claude-glm glm-5.3 high ''
 
 # A model the old switch never wrote cannot be carried either.
 rm -f "$STATE_FILE"
@@ -1018,10 +1053,9 @@ printf 'worker=glm-5.3\nworker.until=\n' > "$OLD_WORKER"
 run_router migrate
 expect_exit 0 'migrate carries the old switches over'
 expect_state 'design=claude-glm/glm-5.4/high
-research=codex-glm/glm-5.3/high
 implementation=codex-glm/glm-5.3/high
 review=claude-glm/glm-5.4/high@1795831200
-diagnosis=claude-glm/glm-5.4/high@1795831200' 'migrate writes the five stages as the first run does'
+diagnosis=claude-glm/glm-5.4/high@1795831200' 'migrate writes the settings that stay off the default as the first run does'
 expect_stdout_line_matches '审查（review）：claude-glm / glm-5.4 / high，到 .* 自动切回默认' 'migrate shows the table it wrote'
 expect_stderr_has '已迁移' 'migrate reports what it carried'
 expect_file_missing "$OLD_JUDGMENT" 'migrate deletes the old judgment-model file once migrated'
@@ -1068,6 +1102,10 @@ expect_file_content 'grill=glm-5.4
 grill.until=
 review=glm-5.4
 review.until=' 'the old file that turned up later is left alone until migrate' "$OLD_JUDGMENT"
+# The migrated review (glm-5.4) needs an implementation on the same model for
+# the same-model warning; the implementation default is now glm-5.3.
+run_router use implementation=claude-glm/glm-5.4/high
+expect_exit 0 'a glm-5.4 implementation route is set before the migrating command'
 run_router migrate
 expect_stdout_has '讨论（design）：claude-glm / glm-5.4 / high，不会自动切回' 'migrate carries the old file that turned up later'
 expect_file_missing "$OLD_JUDGMENT" 'migrate then deletes it'
@@ -1079,7 +1117,7 @@ expect_stderr_matching '警告' 1 'the same-model warning is one line after migr
 rm -f "$STATE_FILE" "$OLD_JUDGMENT" "$OLD_WORKER"
 printf 'worker=glm-5.3-flash\nworker.until=\n' > "$OLD_WORKER"
 run_router --print research model
-expect_stdout glm-5.4 'a first run answers the default for a stage whose old setting cannot be carried'
+expect_stdout glm-5.3 'a first run answers the default for a stage whose old setting cannot be carried'
 expect_stderr_matching 'glm-5.3-flash' 1 'the first run says once what it cannot carry'
 run_router --print research model
 expect_stderr_empty 'a later run does not repeat what cannot be carried'
@@ -1265,8 +1303,7 @@ expect_exit 0 'preset no-claude-subscription is accepted'
 expect_state 'design=claude-glm/glm-5.4/high
 review=claude-glm/glm-5.4/high
 diagnosis=claude-glm/glm-5.4/high' 'the preset moves the three claude defaults to claude-glm'
-expect_stderr_has '警告' 'the preset says review and implementation share a model'
-expect_stderr_lines 1 'the preset warns once, as use does'
+expect_stderr_empty 'the preset review on glm-5.4 and the implementation default on glm-5.3 differ, so no same-model warning'
 run_router --print design profile
 expect_stdout claude-glm '--print shows the preset design profile'
 run_router --print design model

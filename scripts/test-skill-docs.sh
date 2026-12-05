@@ -204,6 +204,18 @@
 # round that opened it, step 4 and the loose-triage brief route it to
 # 直接起草规格 next round (the Spec's first line is 实现票：#<n>), and step 11
 # reports 本轮承接实现票 as decision ticket → carry-over ticket.
+# The second review fix of 规格 #167 (r2) pins the default-value sentences the
+# first fix turned to glm-5.3 but left unpinned (Standards 3): SKILL.md's
+# codex-worker bullet and Stage route paragraph, find-next's Stage route bullet,
+# both global-claude-md templates, the six-stage default table of both setup
+# guides, GLOSSARY's Worker model entry and the README's Opus-quota fallback
+# command — each pinned on the sentence the fix left, so a later edit back to
+# glm-5.4 turns a check red.
+# The third review fix (r3) adds the setup verification-table model row in both
+# languages and the four review examples r3 turned to glm-5.3: SKILL.md's
+# findings first line, find-next's in-session and findings first lines, and
+# grill-router's two-setting example (design stays on glm-5.4, review moves to
+# glm-5.3) — each pinned the same way.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -1888,6 +1900,12 @@ without '--only L1`）失败时' 'find-next no longer lists an L1 preflight fail
 # subcommand; the step 2 command line names the preset command next to use and
 # migrate. Pinned whole, so a later edit cannot quietly drop the reset.
 GRILL_ROUTER=$ROOT/grill-router/SKILL.md
+# The bare-model and profile-only rules read the stage's verified catalog (票
+# #169): glm-5.3 where the stage lists it, glm-5.4 where it does not.
+has '用户只说模型没说档案：按该阶段当前档案的已验证目录（`stage-route.sh --help` 的 Verified catalog 一节，只读）配' \
+  'grill-router: the bare-model rule reads the stage'"'"'s verified catalog' "$GRILL_ROUTER"
+has '用户只说了档案没说模型：按该阶段当前档案的已验证目录选模型（目录以 `stage-route.sh --help` 的 Verified catalog 一节为准，只读）——`claude` 配 `opus`，`codex-deepseek` 和 `claude-deepseek` 配 `deepseek-flash`，`codex-glm` 配 `glm-5.3`，`claude-glm` 配 `glm-5.3`，该阶段目录里没有 `claude-glm/glm-5.3`（例如讨论阶段）时配 `glm-5.4`' \
+  'grill-router: the profile-only rule picks glm-5.3, and glm-5.4 where the stage has no glm-5.3' "$GRILL_ROUTER"
 has '「没有 Claude 订阅」「无订阅预设」「no-claude-subscription」：运行 `stage-route.sh preset no-claude-subscription`。它把档案为 `claude` 的路由（讨论、审查、诊断的默认，以及表里其它的 `claude` 行）一律改成 `claude-glm/glm-5.4/high`，其他路由不动，仍受已验证目录约束；没有 Claude 订阅的机器用它，讨论、审查、诊断不会去调 Opus。' \
   'grill-router: the skill says what the No-subscription preset does' "$GRILL_ROUTER"
 has '还原就是对讨论、审查、诊断逐个设回各阶段默认：`use design=claude/opus/high`、`use review=claude/opus/high`、`use diagnosis=claude/opus/high`，其它自定义路由不动。' \
@@ -1998,6 +2016,43 @@ has '承接实现票（票面已有「要做的」「验收标准」两节' \
   'find-next step 4 routes a carry-over ticket to 直接起草规格' "$FIND_NEXT"
 has '承接实现票（票面已有「要做的」「验收标准」两节' \
   'find-next brief-loose routes a carry-over ticket to 直接起草规格' "$BRIEF_LOOSE"
+
+# --- the default-value sentences follow glm-5.3 across the documents (规格 #167 审查修复 r2; Standards 3) ---
+
+# The second review of 规格 #167 found the default-value sentences changed by
+# 337a0c9 had no `has` pin, so a later edit could quietly put a 5.4 back and
+# nothing would go red. Each is pinned whole on the sentence the fix left (not
+# on a line number), grouped here so switching a default back to 5.4 fails.
+has 'default `glm-5.3`, effort `high`' \
+  'SKILL.md: the codex-worker bullet defaults to glm-5.3 at high effort' "$SKILL"
+has 'Both default to `glm-5.3` with effort `high`' \
+  'SKILL.md: the Stage route paragraph defaults both stages to glm-5.3 at high effort' "$SKILL"
+has '两者默认都是 glm-5.3 / high' \
+  'find-next: the Stage route bullet defaults both stages to glm-5.3 / high' "$FIND_NEXT"
+has '默认都是 glm-5.3 / high' \
+  'global-claude-md template: the codex worker defaults to glm-5.3 / high' "$ROOT/templates/global-claude-md.md"
+has 'both default to glm-5.3 / high' \
+  'global-claude-md.en template: the codex worker defaults to glm-5.3 / high' "$ROOT/templates/global-claude-md.en.md"
+has '调研起草 `codex-glm` / glm-5.3 / high；实现 `claude-glm` / glm-5.3 / high' \
+  'docs/setup.md: the six-stage default table lists glm-5.3 for research and implementation' "$ROOT/docs/setup.md"
+has 'research `codex-glm` / glm-5.3 / high; implementation `claude-glm` / glm-5.3 / high' \
+  'docs/setup.en.md: the six-stage default table lists glm-5.3 for research and implementation' "$ROOT/docs/setup.en.md"
+has 'glm-5.3 today' \
+  'GLOSSARY: the Worker model entry names glm-5.3 as today'"'"'s model' "$GLOSSARY"
+has '/grill-router use review=claude-glm/glm-5.3/high design=claude-glm/glm-5.4/high' \
+  'README: the Opus-quota fallback sets review to glm-5.3 and design to glm-5.4' "$ROOT/README.md"
+has '| 模型 | GLM-5.3，经本地代理 |' \
+  'docs/setup.md: the verification table lists glm-5.3 as the model' "$ROOT/docs/setup.md"
+has '| Model | GLM-5.3, through a local proxy |' \
+  'docs/setup.en.md: the verification table lists glm-5.3 as the model' "$ROOT/docs/setup.en.md"
+has '路由：审查（review）claude-glm / glm-5.3 / medium · <time>' \
+  'SKILL.md: the findings first-line example names a glm-5.3 review' "$SKILL"
+has '路由：审查（review）claude-glm / glm-5.3 / high（强度未生效）· <时间>（会话内子代理）' \
+  'find-next: the in-session first-line example names a glm-5.3 review' "$FIND_NEXT"
+has '路由：审查（review）claude-glm / glm-5.3 / medium · <时间>' \
+  'find-next: the findings first-line example names a glm-5.3 review' "$FIND_NEXT"
+has 'use design=claude-glm/glm-5.4/high review=claude-glm/glm-5.3/medium' \
+  'grill-router: the two-setting example keeps design on glm-5.4 and review on glm-5.3' "$ROOT/grill-router/SKILL.md"
 
 summary
 exit "$FAILED"

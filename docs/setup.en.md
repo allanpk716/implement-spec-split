@@ -45,7 +45,7 @@ This division of labour is optimized for one specific situation: **Claude quota 
 |---|---|
 | Platform | Windows 11 + Git Bash: fully verified, including real GLM end to end. Ubuntu 24.04: all model-free self-tests pass (`selftest-codex.sh --only V1`, hook tests, doctor tests), but it has not been run with a real codex and GLM. macOS 27 (stock bash 3.2): fully verified with codex-cli 0.164.0, including real GLM end to end (V3, 2026-10-24) |
 | codex-cli | 0.163.0, 0.164.0. Other versions are unverified; after changing versions, first run `scripts/selftest-codex.sh --only V1` |
-| Model | GLM-5.4, through a local proxy |
+| Model | GLM-5.3, through a local proxy |
 | Stage 1 | The former `codex` wrapper backend was verified end-to-end in a scratch repo; since 规格 #26 Ticket workers are dispatched as Orca workers, and that path awaits the real-machine smoke ticket |
 | find-next | Local markdown tracker: script unit tests pass, `--worker codex` run once on a real repo (2026-11-01). The GitHub path not yet run |
 | Stage 3 | Hook unit tests and a local smoke test pass; rule adherence in real sessions is still being validated |
@@ -201,7 +201,7 @@ This makes `codex exec` do work with GLM. Both Stage 1's headless exploration an
 
    ```toml
    model_provider = "custom"
-   model = "glm-5.4"
+   model = "glm-5.3"
 
    [model_providers.custom]
    name = "zhipu_glm"
@@ -210,7 +210,7 @@ This makes `codex exec` do work with GLM. Both Stage 1's headless exploration an
    requires_openai_auth = true
    ```
 
-   The provider name must be `custom` (the `codex-glm` profile runs on it; the `codex-deepseek` profile runs on the `deepseek` provider in the DeepSeek section below): the wrappers pin the provider with `-c model_provider=<the profile's provider>` and pass the model with `-m`; the model and reasoning effort come from the Stage route table (`scripts/stage-route.sh`, default `glm-5.4` / `high`). If the model is not `glm-5.4`, set the `implementation` and `research` stages to a combination in the verified catalog with `/grill-router` (for example `/grill-router use implementation=codex-glm/glm-5.3/high research=codex-glm/glm-5.3/high`) instead of passing `--model` to `codex-worker.sh`. Do not put the key in this repository.
+   The provider name must be `custom` (the `codex-glm` profile runs on it; the `codex-deepseek` profile runs on the `deepseek` provider in the DeepSeek section below): the wrappers pin the provider with `-c model_provider=<the profile's provider>` and pass the model with `-m`; the model and reasoning effort come from the Stage route table (`scripts/stage-route.sh`, default `glm-5.3` / `high`). If the model is not `glm-5.3`, set the `implementation` and `research` stages to a combination in the verified catalog with `/grill-router` (for example `/grill-router use implementation=codex-glm/glm-5.4/high research=codex-glm/glm-5.4/high`) instead of passing `--model` to `codex-worker.sh`. Do not put the key in this repository.
 
    If you follow Zhipu's official Codex recipe (direct to `open.bigmodel.cn`), its provider is named `ZAI`: rename both `model_provider = "ZAI"` and `[model_providers.ZAI]` to `custom`; `name = "ZAI"` can stay (codex 0.164+ requires a non-empty `name`). Otherwise the worker fails with `model_providers.custom: provider name must not be empty`. Support for other provider names is tracked in issue #6.
 
@@ -497,7 +497,7 @@ Run records are stored in `~/.cache/codex-runs/<repository>-<time>-<task>/`, con
 
 ## Stage 4: flash mode (cheap Orchestrator)
 
-Everyday scheduling spends no subscription quota: the main session (Orchestrator) runs on Zhipu `glm-5.3-flash` and only executes and relays within a whitelist; source changes and bulk reading are dispatched by the Spec session through `scripts/stage-dispatch.sh` on the Stage route table (实现 / 调研起草) to glm-5.4 workers that work in their own worktrees (since 规格 #26 there are no in-session subagents for this: the hook denies them); every judgment call (review, root cause, trade-offs, landability, stop-or-go) goes to the model on the review or diagnosis Stage route: out of session to the official-subscription Opus by default, in session as read-only subagents when the route is switched to GLM (`scripts/opus-review.sh --where` decides where, 票 #84; [ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)). The launchers are provided by the repository and `./install.sh` puts them on PATH (ADR 0005): macOS, Linux and Windows (Git Bash) run the same launchers.
+Everyday scheduling spends no subscription quota: the main session (Orchestrator) runs on Zhipu `glm-5.3-flash` and only executes and relays within a whitelist; source changes and bulk reading are dispatched by the Spec session through `scripts/stage-dispatch.sh` on the Stage route table (实现 / 调研起草) to glm-5.3 workers that work in their own worktrees (since 规格 #26 there are no in-session subagents for this: the hook denies them); every judgment call (review, root cause, trade-offs, landability, stop-or-go) goes to the model on the review or diagnosis Stage route: out of session to the official-subscription Opus by default, in session as read-only subagents when the route is switched to GLM (`scripts/opus-review.sh --where` decides where, 票 #84; [ADR 0001](adr/0001-cheap-orchestrator-default-deny.md)). The launchers are provided by the repository and `./install.sh` puts them on PATH (ADR 0005): macOS, Linux and Windows (Git Bash) run the same launchers.
 
 **Prerequisites**
 
@@ -525,17 +525,17 @@ Everyday scheduling spends no subscription quota: the main session (Orchestrator
 
 **Spec sessions and review**
 
-- In a flash main session, `/find-next` has launch-wave open spec sessions through the OpenClaude slot (i.e. flash); the Spec session dispatches each Ticket's implementation as an Orca worker through `scripts/stage-dispatch.sh` on the 实现 route (claude-glm / glm-5.4 by default), so a spec runs start to finish without subscription quota.
+- In a flash main session, `/find-next` has launch-wave open spec sessions through the OpenClaude slot (i.e. flash); the Spec session dispatches each Ticket's implementation as an Orca worker through `scripts/stage-dispatch.sh` on the 实现 route (claude-glm / glm-5.3 by default), so a spec runs start to finish without subscription quota.
 - Code review, draft review and consecutive-failure diagnosis inside a flash spec session always call `scripts/opus-review.sh`, which runs on the review or diagnosis Stage route (official Opus by default); where it runs is the route's decision too (`--where`, 票 #84): the official route runs outside the session, and a GLM session never passes an "opus" subagent off as it (in a GLM session that subagent is actually GLM — a fake review); on a GLM route whose model the session's subagents are forced to run (the flash spec session's settings) it runs in session as read-only Explore subagents, the findings file's first line is marked `（会话内子代理）`, and the session writes no finding of its own. `--kind code` (a branch/fixed point), `--kind draft` (a spec/ticket draft), `--kind diagnose` (a failure; recommends continue / re-brief / stop). Any non-zero exit parks the run with an explanation (meanings in the script's header comment); no automatic retry, no quiet change of model.
 
 **The Stage route table: which launcher, model and effort each Stage runs on (`/grill-router`)**
 
-Which Launcher profile, model and reasoning effort the design, research, implementation, review and diagnosis Stages run on is one global table (the thin `grill-router/` skill, symlinked as above; ADR 0004). The orchestration Stage is locked to flash and cannot be changed. When Opus quota runs out, one slash command in any Claude Code session sends review and design to glm-5.4, and one command can set several Stages:
+Which Launcher profile, model and reasoning effort the design, research, implementation, review and diagnosis Stages run on is one global table (the thin `grill-router/` skill, symlinked as above; ADR 0004). The orchestration Stage is locked to flash and cannot be changed. When Opus quota runs out, one slash command in any Claude Code session sends review to glm-5.3 and design to glm-5.4, and one command can set several Stages:
 
 ```text
 /grill-router                                      # show the six routes
-/grill-router review on glm 5.4, grill on glm 5.4    # one command sets both
-/grill-router review on glm-5.4 until 7:00 tomorrow   # only review, back to the default by itself then
+/grill-router review on glm-5.3, grill on glm 5.4    # one command sets both
+/grill-router review on glm-5.3 until 7:00 tomorrow   # only review, back to the default by itself then
 /grill-router grill on glm, effort medium, for 5 hours  # only design, effort included
 /grill-router review back to default                  # put review back on its default route
 ```
@@ -544,18 +544,18 @@ Outside a session the script does the same. `use` takes one or more `stage=profi
 
 ```bash
 S=~/.claude/skills/implement-spec-split/scripts/stage-route.sh
-$S use review=claude-glm/glm-5.4/high design=claude-glm/glm-5.4/medium   # both in one command
-$S use review=claude-glm/glm-5.4/medium --until 2026-11-28T07:00:00+08:00  # back to the default at that time
-$S use review=claude-glm/glm-5.4/medium --for 5h                          # or: for the next 5 hours (30m, 2d12h also work)
+$S use review=claude-glm/glm-5.3/high design=claude-glm/glm-5.4/medium   # both in one command
+$S use review=claude-glm/glm-5.3/medium --until 2026-11-28T07:00:00+08:00  # back to the default at that time
+$S use review=claude-glm/glm-5.3/medium --for 5h                          # or: for the next 5 hours (30m, 2d12h also work)
 $S use review=claude/opus/high                                           # back on the default route
 $S                                                                      # show the current routes
 $S migrate                                                              # carry the old switches' unexpired settings over
 ```
 
-- The six Stages and their defaults: orchestration `claude-flash` / glm-5.3-flash (locked); design `claude` / opus / high; research `codex-glm` / glm-5.4 / high; implementation `claude-glm` / glm-5.4 / high; review and diagnosis `claude` / opus / high. The `claude` profile is the official subscription's bare `claude`, `claude-glm` and `claude-flash` are the two GLM launchers, and `codex-glm` is codex run through `codex-worker.sh`. A status line that is off its default names the way back after 切回用.
+- The six Stages and their defaults: orchestration `claude-flash` / glm-5.3-flash (locked); design `claude` / opus / high; research `codex-glm` / glm-5.3 / high; implementation `claude-glm` / glm-5.3 / high; review and diagnosis `claude` / opus / high. The `claude` profile is the official subscription's bare `claude`, `claude-glm` and `claude-flash` are the two GLM launchers, and `codex-glm` is codex run through `codex-worker.sh`. A status line that is off its default names the way back after 切回用.
 - Which script reads which line: `design-session.sh` reads design; `opus-review.sh --kind code|draft` reads review and `--kind diagnose` reads diagnosis; `codex-worker.sh` reads research with `--read-only` and implementation otherwise. Each reads the table once per dispatch, so **flash spec sessions and find-next sessions that are already running need no restart**: a change does not touch the dispatch in progress; the next one runs on the new route.
 - The table is `~/.claude/state/stage-route` and applies to every repository and session on this machine. Only (profile, model) pairs that passed a smoke test are accepted; anything else is exit code 64 and leaves the table unchanged. Efforts are low, medium, high, xhigh and max (codex has no max). An expired line, a combination outside the catalog or a damaged file falls back to the default and says so on stderr. When review and implementation are set to the same model there is one warning (no change of model for review), never a block.
-- A review still goes through `opus-review.sh`; where it runs is the route's decision (`--where`, 票 #84): the official route runs outside the session, never as an in-session subagent; on glm-5.4, a flash spec session whose subagents are forced onto glm-5.4 reviews in session with read-only Explore subagents, while any other session still runs it outside the session through `claude-glm`. In both cases stderr and the findings file's first line name the route (stage, profile, model, effort); an in-session one is also marked `（会话内子代理）` and `（强度未生效）`. glm-5.4 reviewing code written by glm-5.4 is weaker than Opus: watch for that line when you read a landing report.
+- A review still goes through `opus-review.sh`; where it runs is the route's decision (`--where`, 票 #84): the official route runs outside the session, never as an in-session subagent; on glm-5.3, a flash spec session whose subagents are forced onto glm-5.3 reviews in session with read-only Explore subagents, while any other session still runs it outside the session through `claude-glm`. In both cases stderr and the findings file's first line name the route (stage, profile, model, effort); an in-session one is also marked `（会话内子代理）` and `（强度未生效）`. glm-5.3 reviewing code written by glm-5.3 is weaker than Opus: watch for that line when you read a landing report.
 - Design sessions read the design route only when they are **opened**: after the switch, `/grill-feature` and `/grill-map` open a glm-5.4 session (an Orca terminal running that launcher, which makes the mock pages itself instead of handing them to a worker); the handoff and the wait are unchanged.
 - A Design session that is already open on Opus cannot change model. To carry on in the same conversation, run `claude-glm --resume` in a terminal of that repository and pick it from the list; the handoff contract is still in that conversation, and the run directory and the wait are unchanged. If the wait timed out, continue it with the `design-session.sh --attach <run dir>` command printed on stderr.
 - Nothing switches by itself: an Opus review that fails on quota (exit code 3) still parks as `quota`, and a parked spec is still resumed by keeper after its 可恢复时间. Switching is your decision.

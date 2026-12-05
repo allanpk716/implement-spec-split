@@ -1,7 +1,7 @@
 {
   "model": "haiku",
   "env": {
-    "CLAUDE_CODE_SUBAGENT_MODEL": "glm-5.4[1m]",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "glm-5.3[1m]",
     "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1"
   },
   "enabledPlugins": {

@@ -65,13 +65,23 @@
 #
 # Default routes: orchestration claude-flash / glm-5.3-flash (locked, effort
 # left to the launcher's own config); design claude / opus / high; research
-# codex-glm / glm-5.4 / high; implementation claude-glm / glm-5.4 / high;
+# codex-glm / glm-5.3 / high; implementation claude-glm / glm-5.3 / high;
 # review claude / opus / high; diagnosis the same as review.
 #
 # Verified catalog. `use` only accepts a (profile, model) pair for a stage it is
 # listed under here, and each listing rests on a smoke test recorded in this
 # repository:
 #   claude / opus               design, review, diagnosis   the long-standing default
+#   claude-glm / glm-5.3        review, diagnosis,          the same claude-glm launcher
+#                               implementation               as glm-5.4 on the 5.3 model
+#                                                            codex-glm already ran; added by
+#                                                            规格 #167 on 2026-12-05; review
+#                                                            in section 3, diagnosis in
+#                                                            section 4, implementation in
+#                                                            section 5 of
+#                                                            docs/orca-smoke-2026-12-05.md;
+#                                                            design is not listed in this
+#                                                            step
 #   claude-glm / glm-5.4        design, review, diagnosis   the headless smoke and two
 #                                                            findings of 2026-11-27; review
 #                                                            and diagnosis at medium on
@@ -92,9 +102,12 @@
 #                                                            2026-11-29; design, review and
 #                                                            diagnosis are not smoke-tested
 #                                                            on it yet, so they are not listed)
-#   codex-glm / glm-5.4         research, implementation     codex worker's current default
 #   codex-glm / glm-5.3         research, implementation     codex worker's default before
-#                                                            2026-11-23
+#                                                            2026-11-23, and the research
+#                                                            and implementation default
+#                                                            since 规格 #167 (2026-12-05)
+#   codex-glm / glm-5.4         research, implementation     codex worker's default
+#                                                            from 2026-11-23 to #167
 #   codex-deepseek / deepseek-flash
 #                                research, implementation    docs/orca-smoke-2026-11-29.md
 #                                                            section 2 (a hello.sh written
@@ -123,11 +136,12 @@
 # claude, claude-glm, claude-deepseek and claude-flash accept low, medium, high,
 # xhigh and max; codex-glm and codex-deepseek accept low, medium, high and xhigh
 # (codex has no max). The [1m] suffix is the GLM launchers' own convention for
-# their 1M-context models (glm-5.4, glm-5.3-flash): Claude Code assumes 200k for a
-# model it does not recognise, so the suffix keeps the 1M window these launchers
-# already give their opus and sonnet tiers. codex-glm has no launcher of its own:
-# it is codex on the GLM provider, run headless through scripts/codex-worker.sh,
-# which adds the provider and worker-home settings around the two arguments above.
+# their 1M-context models (glm-5.4, glm-5.3, glm-5.3-flash): Claude Code
+# assumes 200k for a model it does not recognise, so the suffix keeps the 1M
+# window these launchers already give their opus and sonnet tiers. codex-glm
+# has no launcher of its own: it is codex on the GLM provider, run headless
+# through scripts/codex-worker.sh, which adds the provider and worker-home
+# settings around the two arguments above.
 # codex-deepseek is the same codex on the DeepSeek provider: scripts/codex-worker.sh
 # selects the provider from the route's profile and takes the key from
 # DEEPSEEK_API_KEY in the environment; the provider block itself lives in the
@@ -207,8 +221,8 @@ LOCKED=orchestration
 # The default routes, one per line, in the syntax of `use`.
 DEFAULTS='orchestration=claude-flash/glm-5.3-flash/
 design=claude/opus/high
-research=codex-glm/glm-5.4/high
-implementation=claude-glm/glm-5.4/high
+research=codex-glm/glm-5.3/high
+implementation=claude-glm/glm-5.3/high
 review=claude/opus/high
 diagnosis=claude/opus/high'
 
@@ -216,11 +230,12 @@ diagnosis=claude/opus/high'
 # for. The header says what evidence stands behind each line. The lines are
 # ordered so that a stage's default pair comes first in what a refusal lists.
 CATALOG='claude/opus design review diagnosis
+claude-glm/glm-5.3 review diagnosis implementation
 claude-glm/glm-5.4 design review diagnosis implementation
 claude-flash/glm-5.4 design
 claude-deepseek/deepseek-flash implementation
-codex-glm/glm-5.4 research implementation
 codex-glm/glm-5.3 research implementation
+codex-glm/glm-5.4 research implementation
 codex-deepseek/deepseek-flash research implementation
 claude-flash/glm-5.3-flash orchestration'
 
@@ -484,7 +499,7 @@ model_arg() {
   case "$1" in
     claude-glm|claude-flash)
       case "$2" in
-        glm-5.4|glm-5.3-flash) printf '%s[1m]' "$2" ;;
+        glm-5.4|glm-5.3|glm-5.3-flash) printf '%s[1m]' "$2" ;;
         *) printf '%s' "$2" ;;
       esac
       ;;

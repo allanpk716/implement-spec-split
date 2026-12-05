@@ -499,7 +499,7 @@ EOF
   check "bad resume keeps finished progress state" bash -c "'$PROGRESS' '$ROOT/ok-run' | grep -q '^state: finished: ok'"
 
   GRAND_PID_FILE="$ROOT/grandchild.pid"
-  FAKE_CODEX_GRANDCHILD_MARKER="$GRAND_PID_FILE" FAKE_CODEX_SCENARIO=grandchild "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/grand-run" --retries 0 --time-limit 60 --idle-timeout 6 >/dev/null
+  FAKE_CODEX_GRANDCHILD_MARKER="$GRAND_PID_FILE" FAKE_CODEX_SCENARIO=grandchild "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/grand-run" --model "$MODEL" --retries 0 --time-limit 60 --idle-timeout 6 >/dev/null
   GR=$?; check "grandchild case exit code (got $GR)" test "$GR" -eq 7
   GP=$(cat "$GRAND_PID_FILE" 2>/dev/null); sleep 2
   if alive "$GP"; then fail "grandchild survived tree kill"; else pass "grandchild killed with tree"; fi
@@ -516,7 +516,7 @@ EOF
   check "commentary has no salvage error" bash -c "! grep -q 'final reply' '$ROOT/commentary-run/status.json'"
   check "commentary result_file is null" test "$(json "$ROOT/commentary-run/status.json" result_file)" = null
 
-  FAKE_CODEX_SCENARIO=busy-forever "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/dead-run" --retries 0 --time-limit 120 --idle-timeout 20 >/dev/null &
+  FAKE_CODEX_SCENARIO=busy-forever "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/dead-run" --model "$MODEL" --retries 0 --time-limit 120 --idle-timeout 20 >/dev/null &
   WPID=$!
   for _ in 1 2 3 4 5; do [ -s "$ROOT/dead-run/pid" ] && break; sleep 1; done
   WWIN=$(awk '{print $1}' "$ROOT/dead-run/pid" 2>/dev/null || echo 0)
@@ -593,7 +593,7 @@ EOF
   check "route off the default overrides --model (exit $RO)" test "$RO" -eq 0 -a "$(ran_model override)" = glm-5.3
   check "route effort reaches codex" test "$(ran_effort override)" = medium
   check "route line appears exactly once on stderr" test "$(notice_lines '阶段路由生效' "$ROUTE_DIR/override.err")" = 1
-  check "route line names the stage, the route and the overridden --model" bash -c "grep -Fq '阶段路由生效：实现（implementation）：codex-glm / glm-5.3 / medium' '$ROUTE_DIR/override.err' && grep -Fq '覆盖 --model glm-5.4' '$ROUTE_DIR/override.err' && grep -Fq '复位 /grill-router use implementation=claude-glm/glm-5.4/high' '$ROUTE_DIR/override.err'"
+  check "route line names the stage, the route and the overridden --model" bash -c "grep -Fq '阶段路由生效：实现（implementation）：codex-glm / glm-5.3 / medium' '$ROUTE_DIR/override.err' && grep -Fq '覆盖 --model glm-5.4' '$ROUTE_DIR/override.err' && grep -Fq '复位 /grill-router use implementation=claude-glm/glm-5.3/high' '$ROUTE_DIR/override.err'"
   check "route line is in the run dir's stderr.log exactly once" test "$(notice_lines '阶段路由生效' "$ROUTE_DIR/override/stderr.log")" = 1
   check "status.json records the routed model, effort and profile" test "$(json "$ROUTE_DIR/override/status.json" model)" = glm-5.3 -a "$(json "$ROUTE_DIR/override/status.json" thinking)" = medium -a "$(json "$ROUTE_DIR/override/status.json" profile)" = codex-glm
   check "resume.json records the routed model, effort and profile" test "$(json "$ROUTE_DIR/override/resume.json" model)" = glm-5.3 -a "$(json "$ROUTE_DIR/override/resume.json" thinking)" = medium -a "$(json "$ROUTE_DIR/override/resume.json" profile)" = codex-glm
@@ -605,38 +605,38 @@ EOF
   RO=$ROUTE_EXIT
   check "route off the default overrides --thinking (exit $RO)" test "$RO" -eq 0 -a "$(ran_effort override-thinking)" = medium
   check "route line names the overridden --thinking" grep -Fq '覆盖 --thinking low' "$ROUTE_DIR/override-thinking.err"
-  route_run override-until "$ROUTE_FILE" 'implementation=codex-glm/glm-5.3/high@4102444800' --model glm-5.4
+  route_run override-until "$ROUTE_FILE" 'implementation=codex-glm/glm-5.4/high@4102444800' --model glm-5.3
   RO=$ROUTE_EXIT
-  check "route with an expiry runs the routed model (exit $RO)" test "$RO" -eq 0 -a "$(ran_model override-until)" = glm-5.3
-  check "route line shows the expiry and the reset command" bash -c "grep -Eq '到期 [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} [+-][0-9]{2}:[0-9]{2}；复位 /grill-router use implementation=claude-glm/glm-5.4/high' '$ROUTE_DIR/override-until.err'"
+  check "route with an expiry runs the routed model (exit $RO)" test "$RO" -eq 0 -a "$(ran_model override-until)" = glm-5.4
+  check "route line shows the expiry and the reset command" bash -c "grep -Eq '到期 [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} [+-][0-9]{2}:[0-9]{2}；复位 /grill-router use implementation=claude-glm/glm-5.3/high' '$ROUTE_DIR/override-until.err'"
 
   # --read-only dispatches read the research stage, every other dispatch implementation.
   ROUTE_CWD="$ROOT/ro-clean-repo"
-  route_run stage-research "$ROUTE_FILE" research=codex-glm/glm-5.3/high --read-only
+  route_run stage-research "$ROUTE_FILE" research=codex-glm/glm-5.4/high --read-only
   RO=$ROUTE_EXIT
-  check "a --read-only dispatch runs on the research route (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-research)" = glm-5.3 -a "$(ran_effort stage-research)" = high
-  check "the research route line names the research stage and its reset command" bash -c "grep -Fq '阶段路由生效：调研起草（research）：codex-glm / glm-5.3 / high' '$ROUTE_DIR/stage-research.err' && grep -Fq '复位 /grill-router use research=codex-glm/glm-5.4/high' '$ROUTE_DIR/stage-research.err'"
+  check "a --read-only dispatch runs on the research route (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-research)" = glm-5.4 -a "$(ran_effort stage-research)" = high
+  check "the research route line names the research stage and its reset command" bash -c "grep -Fq '阶段路由生效：调研起草（research）：codex-glm / glm-5.4 / high' '$ROUTE_DIR/stage-research.err' && grep -Fq '复位 /grill-router use research=codex-glm/glm-5.3/high' '$ROUTE_DIR/stage-research.err'"
   check "the research route's profile is recorded" test "$(json "$ROUTE_DIR/stage-research/status.json" profile)" = codex-glm
   route_run stage-implementation-2 "$ROUTE_FILE" implementation=codex-glm/glm-5.3/medium --read-only
   RO=$ROUTE_EXIT
-  check "an implementation route does not reach a --read-only dispatch (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-implementation-2)" = glm-5.4 -a "$(ran_effort stage-implementation-2)" = high -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/stage-implementation-2.err")" = 0
+  check "an implementation route does not reach a --read-only dispatch (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-implementation-2)" = glm-5.3 -a "$(ran_effort stage-implementation-2)" = high -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/stage-implementation-2.err")" = 0
   ROUTE_CWD=
-  route_run stage-implementation "$ROUTE_FILE" research=codex-glm/glm-5.3/high
+  route_run stage-implementation "$ROUTE_FILE" research=codex-glm/glm-5.4/high
   RO=$ROUTE_EXIT
-  check "a dispatch without --read-only stays on the implementation route (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-implementation)" = glm-5.4 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/stage-implementation.err")" = 0
+  check "a dispatch without --read-only stays on the implementation route (exit $RO)" test "$RO" -eq 0 -a "$(ran_model stage-implementation)" = glm-5.3 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/stage-implementation.err")" = 0
 
   # The default route: nothing is overridden, one line says it is the default, and an
   # explicit --model / --thinking is what codex runs on.
-  route_run default-model "$ROUTE_FILE" '' --model glm-5.3
+  route_run default-model "$ROUTE_FILE" '' --model glm-5.4
   RO=$ROUTE_EXIT
-  check "without a table an explicit --model is honoured (exit $RO)" test "$RO" -eq 0 -a "$(ran_model default-model)" = glm-5.3 -a "$(ran_effort default-model)" = high
+  check "without a table an explicit --model is honoured (exit $RO)" test "$RO" -eq 0 -a "$(ran_model default-model)" = glm-5.4 -a "$(ran_effort default-model)" = high
   check "no line says a route is in effect" test "$(notice_lines '阶段路由生效' "$ROUTE_DIR/default-model.err")" = 0
-  check "the default route line names the default and the --model in effect" grep -Fq '阶段路由：实现（implementation）：claude-glm / glm-5.4 / high（默认）；--model glm-5.3 生效' "$ROUTE_DIR/default-model.err"
-  check "the default route line is in stderr.log too" grep -Fq '阶段路由：实现（implementation）：claude-glm / glm-5.4 / high（默认）' "$ROUTE_DIR/default-model/stderr.log"
-  check "status.json records the explicit model on the default route" test "$(json "$ROUTE_DIR/default-model/status.json" model)" = glm-5.3 -a "$(json "$ROUTE_DIR/default-model/status.json" thinking)" = high -a "$(json "$ROUTE_DIR/default-model/status.json" profile)" = claude-glm
+  check "the default route line names the default and the --model in effect" grep -Fq '阶段路由：实现（implementation）：claude-glm / glm-5.3 / high（默认）；--model glm-5.4 生效' "$ROUTE_DIR/default-model.err"
+  check "the default route line is in stderr.log too" grep -Fq '阶段路由：实现（implementation）：claude-glm / glm-5.3 / high（默认）' "$ROUTE_DIR/default-model/stderr.log"
+  check "status.json records the explicit model on the default route" test "$(json "$ROUTE_DIR/default-model/status.json" model)" = glm-5.4 -a "$(json "$ROUTE_DIR/default-model/status.json" thinking)" = high -a "$(json "$ROUTE_DIR/default-model/status.json" profile)" = claude-glm
   route_run default "$ROUTE_FILE" ''
   RO=$ROUTE_EXIT
-  check "without a table the default route runs (exit $RO)" test "$RO" -eq 0 -a "$(ran_model default)" = glm-5.4 -a "$(ran_effort default)" = high
+  check "without a table the default route runs (exit $RO)" test "$RO" -eq 0 -a "$(ran_model default)" = glm-5.3 -a "$(ran_effort default)" = high
   check "the default route line is the only route line" bash -c "test \"\$(grep -c 'codex-worker: 阶段路由' '$ROUTE_DIR/default.err')\" -eq 1"
   route_run default-thinking "$ROUTE_FILE" '' --thinking low
   RO=$ROUTE_EXIT
@@ -660,43 +660,43 @@ EOF
   RO=$ROUTE_EXIT
   check "a routed model outside the worker catalog still runs (exit $RO)" test "$RO" -eq 0 -a "$(ran_model catalog-missing)" = glm-5.3
   check "the route line names a model outside the worker catalog" bash -c "test \"\$(grep -Fc '阶段路由生效' '$ROUTE_DIR/catalog-missing.err')\" -eq 1 && grep -Fq '不在 worker 目录，L1 未验' '$ROUTE_DIR/catalog-missing.err'"
-  check "the route line puts the catalog note before the reset command" grep -Fq '不在 worker 目录，L1 未验；复位 /grill-router use implementation=claude-glm/glm-5.4/high' "$ROUTE_DIR/catalog-missing.err"
-  printf '{"models":[{"slug":"glm-5.3"}]}\n' > "$CATALOG_HOME/models.json"
+  check "the route line puts the catalog note before the reset command" grep -Fq '不在 worker 目录，L1 未验；复位 /grill-router use implementation=claude-glm/glm-5.3/high' "$ROUTE_DIR/catalog-missing.err"
+  printf '{"models":[{"slug":"glm-5.4"}]}\n' > "$CATALOG_HOME/models.json"
   route_run catalog-default "$ROUTE_FILE" ''
   RO=$ROUTE_EXIT
-  check "the default route line carries the catalog note too (exit $RO)" bash -c "test $RO -eq 0 && grep -Fq 'claude-glm / glm-5.4 / high（默认）；不在 worker 目录，L1 未验' '$ROUTE_DIR/catalog-default.err'"
+  check "the default route line carries the catalog note too (exit $RO)" bash -c "test $RO -eq 0 && grep -Fq 'claude-glm / glm-5.3 / high（默认）；不在 worker 目录，L1 未验' '$ROUTE_DIR/catalog-default.err'"
   ROUTE_HOME=
 
   # An expired route, an unknown line and an unreadable table all mean the default
   # again; the table's own hint about the last two reaches stderr and stderr.log.
   route_run expired "$ROUTE_FILE" 'implementation=codex-glm/glm-5.3/high@1000000000'
   RO=$ROUTE_EXIT
-  check "an expired route runs on the default (exit $RO)" test "$RO" -eq 0 -a "$(ran_model expired)" = glm-5.4 -a "$(ran_effort expired)" = high
+  check "an expired route runs on the default (exit $RO)" test "$RO" -eq 0 -a "$(ran_model expired)" = glm-5.3 -a "$(ran_effort expired)" = high
   check "an expired route has no line in effect" test "$(notice_lines '阶段路由生效' "$ROUTE_DIR/expired.err")" = 0 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/expired/stderr.log")" = 0
-  check "an expired route records the default route" test "$(json "$ROUTE_DIR/expired/status.json" model)" = glm-5.4 -a "$(json "$ROUTE_DIR/expired/status.json" thinking)" = high -a "$(json "$ROUTE_DIR/expired/status.json" profile)" = claude-glm
+  check "an expired route records the default route" test "$(json "$ROUTE_DIR/expired/status.json" model)" = glm-5.3 -a "$(json "$ROUTE_DIR/expired/status.json" thinking)" = high -a "$(json "$ROUTE_DIR/expired/status.json" profile)" = claude-glm
   route_run unknown "$ROUTE_FILE" implementation=codex-glm/gpt-x/high
   RO=$ROUTE_EXIT
-  check "an unknown line runs on the default (exit $RO)" test "$RO" -eq 0 -a "$(ran_model unknown)" = glm-5.4 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/unknown.err")" = 0
+  check "an unknown line runs on the default (exit $RO)" test "$RO" -eq 0 -a "$(ran_model unknown)" = glm-5.3 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/unknown.err")" = 0
   check "the table's hint about an unknown line reaches stderr and stderr.log" bash -c "grep -Fq '不在已验证目录' '$ROUTE_DIR/unknown.err' && grep -Fq '不在已验证目录' '$ROUTE_DIR/unknown/stderr.log'"
   route_run broken "$ROUTE_FILE" $'garbage\nnot key value\n'
   RO=$ROUTE_EXIT
-  check "an unreadable table runs on the default (exit $RO)" test "$RO" -eq 0 -a "$(ran_model broken)" = glm-5.4 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/broken.err")" = 0
+  check "an unreadable table runs on the default (exit $RO)" test "$RO" -eq 0 -a "$(ran_model broken)" = glm-5.3 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/broken.err")" = 0
   check "the table's hint about an unreadable table reaches stderr and stderr.log" bash -c "grep -Fq '无法解析' '$ROUTE_DIR/broken.err' && grep -Fq '无法解析' '$ROUTE_DIR/broken/stderr.log'"
   # A line in effect that names the default model and effort counts as the default.
-  route_run same-as-default "$ROUTE_FILE" implementation=codex-glm/glm-5.4/high --model glm-5.3
+  route_run same-as-default "$ROUTE_FILE" implementation=codex-glm/glm-5.3/high --model glm-5.4
   RO=$ROUTE_EXIT
-  check "a route on the default model and effort honours --model (exit $RO)" test "$RO" -eq 0 -a "$(ran_model same-as-default)" = glm-5.3 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/same-as-default.err")" = 0
+  check "a route on the default model and effort honours --model (exit $RO)" test "$RO" -eq 0 -a "$(ran_model same-as-default)" = glm-5.4 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/same-as-default.err")" = 0
   # Once the implementation stage is back on its default, --model is honoured again.
-  route_run reset "$ROUTE_FILE" $'research=codex-glm/glm-5.3/high\n' --model glm-5.3
+  route_run reset "$ROUTE_FILE" $'research=codex-glm/glm-5.3/high\n' --model glm-5.4
   RO=$ROUTE_EXIT
-  check "after the implementation route is reset --model is honoured again (exit $RO)" test "$RO" -eq 0 -a "$(ran_model reset)" = glm-5.3 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/reset.err")" = 0
+  check "after the implementation route is reset --model is honoured again (exit $RO)" test "$RO" -eq 0 -a "$(ran_model reset)" = glm-5.4 -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/reset.err")" = 0
 
   # A route codex cannot run is a usage error that names the route and the reset
   # command: codex is not started.
   route_run refusal-effort "$ROUTE_FILE" implementation=claude-glm/glm-5.4/max
   RO=$ROUTE_EXIT
   check "a route effort codex-glm does not take exits 64 without starting codex (got $RO)" bash -c "test $RO -eq 64 && ! test -e '$ROUTE_DIR/refusal-effort/fake-codex-args.jsonl'"
-  check "the refusal names the route, the effort and the reset command" bash -c "grep -Fq '实现（implementation）阶段是 claude-glm / glm-5.4 / max' '$ROUTE_DIR/refusal-effort.err' && grep -Fq '思考强度 max' '$ROUTE_DIR/refusal-effort.err' && grep -Fq '复位：/grill-router use implementation=claude-glm/glm-5.4/high' '$ROUTE_DIR/refusal-effort.err'"
+  check "the refusal names the route, the effort and the reset command" bash -c "grep -Fq '实现（implementation）阶段是 claude-glm / glm-5.4 / max' '$ROUTE_DIR/refusal-effort.err' && grep -Fq '思考强度 max' '$ROUTE_DIR/refusal-effort.err' && grep -Fq '复位：/grill-router use implementation=claude-glm/glm-5.3/high' '$ROUTE_DIR/refusal-effort.err'"
   # A model outside codex-glm's combinations cannot be put in the table while the
   # catalog stands, so a stand-in table script answers one.
   FAKE_ROUTE="$ROUTE_DIR/fake-stage-route.sh"
@@ -720,7 +720,7 @@ EOF
   route_run refusal-model "$ROUTE_FILE" implementation=claude/opus/high
   RO=$ROUTE_EXIT
   check "a route model outside codex-glm's combinations exits 64 without starting codex (got $RO)" bash -c "test $RO -eq 64 && ! test -e '$ROUTE_DIR/refusal-model/fake-codex-args.jsonl'"
-  check "the refusal names the route, the model and the reset command" bash -c "grep -Fq '实现（implementation）阶段是 claude / opus / high' '$ROUTE_DIR/refusal-model.err' && grep -Fq '模型 opus' '$ROUTE_DIR/refusal-model.err' && grep -Fq '复位：/grill-router use implementation=claude-glm/glm-5.4/high' '$ROUTE_DIR/refusal-model.err'"
+  check "the refusal names the route, the model and the reset command" bash -c "grep -Fq '实现（implementation）阶段是 claude / opus / high' '$ROUTE_DIR/refusal-model.err' && grep -Fq '模型 opus' '$ROUTE_DIR/refusal-model.err' && grep -Fq '复位：/grill-router use implementation=claude-glm/glm-5.3/high' '$ROUTE_DIR/refusal-model.err'"
   # When the table cannot answer, the run is a usage error too: codex is never
   # started without a route.
   FAKE_ROUTE_MODE=empty
@@ -749,9 +749,9 @@ EOF
   # model is what codex gets even on a machine whose route is off the default; without
   # --model the wrapper takes the route from the table file the caller named.
   printf 'implementation=codex-glm/glm-5.3/medium\n' > "$ROUTE_DIR/outer.table"
-  route_run rule1 /dev/null - --model glm-5.3
+  route_run rule1 /dev/null - --model glm-5.4
   RO=$ROUTE_EXIT
-  check "rule 1: an explicit --model is isolated from a routed machine (exit $RO)" test "$RO" -eq 0 -a "$(ran_model rule1)" = glm-5.3 -a "$(ran_effort rule1)" = high -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/rule1.err")" = 0
+  check "rule 1: an explicit --model is isolated from a routed machine (exit $RO)" test "$RO" -eq 0 -a "$(ran_model rule1)" = glm-5.4 -a "$(ran_effort rule1)" = high -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/rule1.err")" = 0
   route_run rule2 "$ROUTE_DIR/outer.table" -
   RO=$ROUTE_EXIT
   check "rule 2: without --model the wrapper runs on the table's route (exit $RO, -m $(ran_model rule2))" test "$RO" -eq 0 -a "$(ran_model rule2)" = glm-5.3 -a "$(ran_effort rule2)" = medium -a "$(notice_lines '阶段路由生效' "$ROUTE_DIR/rule2.err")" = 1
@@ -790,7 +790,7 @@ EOF
   env ISS_STAGE_ROUTE_FILE="$ROUTE_FILE" FAKE_CODEX_SCENARIO=ok "$WORKER" --resume --run-dir "$ROUTE_DIR/default" --retries 0 --time-limit 30 --idle-timeout 20 >/dev/null 2>"$ROUTE_DIR/legacy-resume.err"
   LR=$?
   LR_LINES=$(grep -c 'codex-worker: 阶段路由' "$ROUTE_DIR/legacy-resume.err")
-  check "legacy resume state without a profile resumes without reading the table (got $LR)" test "$LR" -eq 0 -a "$(json "$ROUTE_DIR/default/status.json" profile)" = "" -a "$(json "$ROUTE_DIR/default/status.json" model)" = glm-5.4 -a "$(json "$ROUTE_DIR/default/status.json" thinking)" = "" -a "$LR_LINES" -eq 0
+  check "legacy resume state without a profile resumes without reading the table (got $LR)" test "$LR" -eq 0 -a "$(json "$ROUTE_DIR/default/status.json" profile)" = "" -a "$(json "$ROUTE_DIR/default/status.json" model)" = glm-5.3 -a "$(json "$ROUTE_DIR/default/status.json" thinking)" = "" -a "$LR_LINES" -eq 0
 
   # The codex-deepseek profile (issue #102): codex runs on the deepseek provider, the key
   # comes from DEEPSEEK_API_KEY, and the codex-glm cases above still run on custom.
