@@ -1121,6 +1121,75 @@ else
   bad "nothing but this session's own close follows the worktree removal" "rm at $rm of $last lines: $(tail -n 2 "$ORCA_LOG")"
 fi
 
+# --- the temporary landing worktree is checked, never deleted (票 #191; 规格 #189)
+# A close with --remove-worktree (mode=landing) is a Run that went through steps
+# 9.2/9.3, which land in <repo parent>/<repo>-wt/land-<n> and remove it in 9.3.
+# close-self looks once whether that worktree is still there and records the
+# result in the same log: land=leftover|removed|unknown, land_path=<path>,
+# land_n=<n>. It only looks: the leftover worktree stays. A parked close (no
+# --remove-worktree) never went through 9.3 and records no land line.
+
+RUN_LAND=$WORK/run-log-land
+RUN_PARK=$WORK/run-log-park
+mkdir -p "$RUN_LAND" "$RUN_PARK"
+LAND_PARENT=$WORK/main-wt
+
+# A leftover land worktree: the detached worktree 9.2 creates is still there
+# when the close runs. It is recorded with its path and left exactly as it is.
+new_spec_worktree 130 WT_LOG_LAND
+git -C "$MAIN" worktree add --quiet --detach "$LAND_PARENT/land-130" origin/main
+write_orca_fixture "$WORK/orca-land-left.json" "$WT_LOG_LAND"
+rm -f "$RUN_LAND/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-land-left.json
+run_close "$WORK/log-land-left.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "land: a landing close with land-130 left exits 0"
+expect_has "mode=landing land=leftover land_path=$LAND_PARENT/land-130 land_n=130" \
+  "land: a leftover land-<n> is recorded with its path" "$RUN_LAND/close-self.log"
+expect_dir "$LAND_PARENT/land-130" "land: the leftover land-<n> worktree is left untouched"
+expect_without "worktree rm --worktree path:$LAND_PARENT/land-130" \
+  "land: the leftover land-<n> worktree is never removed" "$ORCA_LOG"
+expect_no_dir "$WT_LOG_LAND" "land: the Spec worktree itself is still removed"
+
+# A land worktree 9.3 already removed: recorded as removed, still naming where
+# it would have been.
+new_spec_worktree 131 WT_LOG_LAND_GONE
+write_orca_fixture "$WORK/orca-land-gone.json" "$WT_LOG_LAND_GONE"
+rm -f "$RUN_LAND/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-land-gone.json
+run_close "$WORK/log-land-gone.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND_GONE"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "land: a landing close after 9.3 removed land-131 exits 0"
+expect_has "land=removed land_path=$LAND_PARENT/land-131 land_n=131" \
+  "land: a land-<n> already gone is recorded as removed" "$RUN_LAND/close-self.log"
+
+# <n> cannot be had: the --remove-worktree path is a detached worktree, so no
+# spec-<n> branch names it. The close records land=unknown instead of skipping.
+git -C "$MAIN" worktree add --quiet --detach "$WORK/wt-land-detached" origin/main
+write_orca_fixture "$WORK/orca-land-detached.json" "$WORK/wt-land-detached"
+rm -f "$RUN_LAND/close-self.log"
+ORCA_FIXTURE=$WORK/orca-land-detached.json
+run_close "$WORK/log-land-nobranch.out" --run-dir "$RUN_LAND" --remove-worktree "$WORK/wt-land-detached"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "land: a detached --remove-worktree path exits 0"
+expect_has 'land=unknown' "land: a path with no spec-<n> branch records land=unknown" "$RUN_LAND/close-self.log"
+expect_has 'is not spec-<n>' "land: the unknown record says why <n> could not be had" "$RUN_LAND/close-self.log"
+
+# The main worktree path cannot be had either: the --remove-worktree path is
+# not a git worktree at all. Still a record, still land=unknown.
+mkdir -p "$WORK/plain-land-dir"
+rm -f "$RUN_LAND/close-self.log"
+run_close "$WORK/log-land-nomain.out" --run-dir "$RUN_LAND" --remove-worktree "$WORK/plain-land-dir"
+expect_exit 0 "land: a non-git --remove-worktree path exits 0"
+expect_has 'land=unknown' "land: a path without a main worktree records land=unknown" "$RUN_LAND/close-self.log"
+expect_has 'could not read the main worktree' "land: the unknown record says the main worktree could not be read" "$RUN_LAND/close-self.log"
+
+# A parked close (no --remove-worktree) never went through 9.3: no land line.
+rm -f "$RUN_PARK/close-self.log"
+run_close "$WORK/log-land-park.out" --run-dir "$RUN_PARK"
+expect_exit 0 "land: a parked close exits 0"
+expect_without 'land=' "land: a parked close records no land-<n> line" "$RUN_PARK/close-self.log"
+
 # --- the orca on PATH was never used ------------------------------------------
 if [ -s "$GUARD_LOG" ]; then
   bad "orca on PATH is never called" "$(cat "$GUARD_LOG")"
