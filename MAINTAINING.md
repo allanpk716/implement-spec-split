@@ -401,6 +401,8 @@
 
 71. **2026-12-05：阶段路由第一段把默认模型换成 glm-5.3（规格 #167）。** 已验证目录新增 `claude-glm/glm-5.3`，只给 review、diagnosis、implementation 三个阶段（design 仍只有 `claude-glm/glm-5.4`，留到第二段）；`codex-glm/glm-5.3` 行挪到 `codex-glm/glm-5.4` 前面。默认「调研起草」`codex-glm` / glm-5.3 / high、「实现」`claude-glm` / glm-5.3 / high；glm-5.4 仍在目录里，一条 `use` 可以切回。`--launch` 的模型参数把 glm-5.3 和 glm-5.4 一样转成带 `[1m]` 的启动器入参（claude-glm / claude-flash 档），`codex-glm` 不加后缀。grill-router 的裸型号与只说档案的规则改成按该阶段当前档案的已验证目录（`stage-route.sh --help` 的 Verified catalog 一节，只读）判断。全局规则模板版本标记升 v3。预设相关的文档与钉句（grill-router 第 21 行、GLOSSARY、doctor 的预设识别）不在本条范围，归 #172。起因：12-02 至 12-04 mini6 上 glm-5.4 主会话 495 次请求，思考时间中位 5.1 秒、P90 31.8 秒、P99 75.5 秒，约占总耗时八成；主人 2026-12-04 拍板旗舰档换回 5.3，mini6 侧已切，仓库侧跟上以免同一安装两套口径。与 ADR 0004 的关系：改的是它记的调研起草、实现两行默认路由（预设目标归第二段），重开理由即上述实测。代价：glm-5.3 只收文本，实现 worker 与会话内审查子代理失去原生看图；精简启动默认不带 MCP，`analyze_image` 未验证（证据文档第 6 节，#173 跟进）。测试：`test-launchers.sh`、`test-stage-route.sh`、`test-opus-review.sh`（glm-5.3 会话内/出会话两用例）、`test-skill-docs.sh`（#167 两组钉句）、`selftest-codex.sh` V1（路由用例的默认值对调）。
 
+72. **2026-12-05：阶段路由第二段落地（票 #172，规格 #167）。** design 也进入已验证目录（`claude-glm/glm-5.3`）、无订阅预设目标从 glm-5.4 改为 glm-5.3、doctor 点名旧预设表（design/review/diagnosis 三行 glm-5.4）并给出切换命令。
+
 ## flash 模式设计要点（2026-11-20 规格定稿，ADR 0001）
 
 三档分工：flash 主会话/规格会话（`claude-flash` = glm-5.3-flash，只执行与转述）、glm-5.4 子代理（全部源码修改与大量阅读）、官方 Opus（一切结论性判断）。（2026-11-28 注：glm-5.4 这一档自规格 #26 票 #45/#46 起不再是会话内子代理——实现、fix、冲突解算是经派发模块 `scripts/stage-dispatch.sh` 派出的 Orca worker，探索与 find-next 的起草 worker 是经 `scripts/codex-worker.sh` 的 headless 执行器；下文的「子代理」按此读，口径同第 47 条与下文「子代理放行」条的 11-28 注。）（2026-12-05 注：默认实现/调研起草路由已随规格 #167 第一段改用 glm-5.3；glm-5.4 仍在已验证目录里，一条 `use` 可以切回。）要点：
