@@ -146,7 +146,122 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# The main worktree of the repository a path belongs to, and the n of a
+# worktree whose branch is spec-<n>. Both are pure reads, shared by the Ticket
+# release below and the land worktree check of ticket #191.
+main_worktree_path() {
+  git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | head -n 1
+}
+
+spec_number() { # worktree -> n when its branch is spec-<n>, else nothing
+  local branch
+  branch=$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 0
+  printf '%s\n' "$branch" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p'
+}
+
+# --- the close-self log (规格 #189, ticket #190) --------------------------------
+# One record per exit branch, appended to <Spec Run root>/close-self.log before
+# the terminal is closed, so what a closing session decided stays readable
+# after the terminal (and, with a worktree removal, the session) is gone. An
+# exit record's format is fixed: a timestamp, mode=landing|park, exit=<key>,
+# reason=..., path=..., orca_wt=<the worktreePath Orca returned, verbatim>,
+# path_norm=<the normalised --remove-worktree path> and rc=..., one record per
+# line. The output of `orca worktree rm` goes into the same file, every line
+# prefixed.
+#
+# The file holds three line shapes, and only the first is an exit record:
+#   - exit records:        `mode=<landing|park> exit=<key> reason=... path=...`
+#   - the close-method:    `close method=<worker-release|terminal-close> ...`
+#   - the land check:      `mode=landing land=<leftover|removed|unknown> ...`
+# The reader (find-next/scripts/launch-wave.sh) anchors on `mode=` for the last
+# mode line and on ` exit=<key> reason=` for the last exit, which keeps the
+# close-method and land lines -- they carry neither that exit/reason pair -- out
+# of the reader's way. This is a fixed internal contract: the exit-key closed
+# set is not widened for these helper lines, they gain no `exit=`/`reason=`
+# fields, and the reader's anchoring stays as it is.
+#
+# Nothing is written with --dry-run or without --run-dir; a log that cannot be
+# written only warns once and never changes the exit code or the close. The log
+# is diagnosis only: no decision below reads it.
+
+MODE=park
+[ -n "$REMOVE" ] && MODE=landing
+CLOSE_LOG=
+
+close_log_write() { # <text>: one timestamped line, appended; no check, no warn
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$CLOSE_LOG" 2>/dev/null
+}
+
+close_log() { # <text>: one timestamped line; warn once if it cannot be written
+  [ -n "$CLOSE_LOG" ] || return 0
+  if ! close_log_write "$1"; then
+    CLOSE_LOG=
+    warn "could not write the close-self log; continuing without it"
+  fi
+}
+
+log_exit() { # exit_key reason path orca_wt path_norm rc
+  close_log "mode=$MODE exit=$1 reason=$2 path=$3 orca_wt=$4 path_norm=$5 rc=$6"
+}
+
+close_log_stream() { # prefix: every line of `orca worktree rm` output, prefixed
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    # This runs in a process-substitution sub-shell: write only, never warn. A
+    # warn here cannot clear the parent's CLOSE_LOG, so each stream would warn
+    # again; the main process warns once if the log cannot be written.
+    [ -n "$CLOSE_LOG" ] && close_log_write "mode=$MODE exit=rm $1$line"
+  done
+}
+
+close_log_init() {
+  [ -n "$RUN_DIR" ] || return 0
+  [ "$DRY" -eq 1 ] && return 0
+  CLOSE_LOG=$RUN_DIR/close-self.log
+  if ! { : >> "$CLOSE_LOG"; } 2>/dev/null; then
+    CLOSE_LOG=
+    warn "could not write the close-self log at $RUN_DIR/close-self.log; continuing without it"
+  fi
+}
+
+close_log_init
+
+# --- the temporary landing worktree (规格 #189, ticket #191) --------------------
+# A Run that landed went through step 9.2/9.3: 9.2 creates the temporary
+# worktree <repo parent>/<repo>-wt/land-<n> and 9.3 removes it. A close with
+# --remove-worktree (mode=landing) is such a Run, so it checks once whether that
+# worktree is still there and appends the result to the same log:
+# land=leftover|removed|unknown, land_path=<where it is>, land_n=<n>, and a
+# reason when it cannot be told. It only looks (-d on the path, `git worktree
+# list` to find the main worktree): nothing is ever deleted. A parked close (no
+# --remove-worktree) never went through 9.3 and writes no land line. <n> comes
+# from the branch of the --remove-worktree path (spec-<n>); <repo parent>/<repo>
+# from its main worktree. When either cannot be had the record says
+# land=unknown rather than being skipped.
+land_record() {
+  local n main land
+  main=$(main_worktree_path "$REMOVE")
+  n=$(spec_number "$REMOVE")
+  if [ -z "$main" ]; then
+    close_log "mode=landing land=unknown land_path= land_n= reason=could not read the main worktree of $REMOVE"
+    return 0
+  fi
+  if [ -z "$n" ]; then
+    close_log "mode=landing land=unknown land_path= land_n= reason=branch of $REMOVE is not spec-<n>"
+    return 0
+  fi
+  land=$(printf '%s/%s-wt/land-%s\n' "$(dirname -- "$main")" "$(basename -- "$main")" "$n")
+  if [ -d "$land" ]; then
+    close_log "mode=landing land=leftover land_path=$land land_n=$n"
+  else
+    close_log "mode=landing land=removed land_path=$land land_n=$n"
+  fi
+}
+
+[ "$MODE" = landing ] && land_record
+
 if ! command -v "$(orca_exe)" >/dev/null 2>&1; then
+  log_exit no_terminal "Orca is not installed (skip: not in Orca)" "$REMOVE" "" "" 0
   printf 'skip: not in Orca\n'
   exit 0
 fi
@@ -157,10 +272,6 @@ norm_path() {
   else
     printf '%s\n' "$1"
   fi
-}
-
-main_worktree_path() {
-  git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | head -n 1
 }
 
 worktree_clean() {
@@ -230,7 +341,11 @@ if [ -z "$FOUND" ] && [ -n "${ORCA_TERMINAL_HANDLE:-}" ]; then
 fi
 
 if [ -z "$FOUND" ]; then
-  [ "$NAMED" -eq 1 ] && exit 1
+  if [ "$NAMED" -eq 1 ]; then
+    log_exit no_terminal "no Orca terminal matches this session" "$REMOVE" "" "" 1
+    exit 1
+  fi
+  log_exit no_terminal "not in Orca (skip: not in Orca)" "$REMOVE" "" "" 0
   printf 'skip: not in Orca\n'
   exit 0
 fi
@@ -245,6 +360,7 @@ REMOVE_NORM=
 if [ -n "$REMOVE" ]; then
   REMOVE_NORM=$(norm_path "$REMOVE") || {
     warn "could not resolve the worktree path: $REMOVE"
+    log_exit bad_path_arg "could not resolve the worktree path" "$REMOVE" "$WT_PATH" "" 1
     exit 1
   }
 fi
@@ -264,12 +380,6 @@ fi
 STAGE_DISPATCH=${CLOSE_SELF_STAGE_DISPATCH:-$SCRIPT_DIR/stage-dispatch.sh}
 SEEN=' '
 WOULD_RELEASE=' '
-
-spec_number() { # worktree -> n when its branch is spec-<n>, else nothing
-  local branch
-  branch=$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 0
-  printf '%s\n' "$branch" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p'
-}
 
 # The Ticket worktrees git still registers under a Spec worktree: the ones on
 # a branch spec-<n>-t<m>, one path per line.
@@ -313,7 +423,7 @@ ticket_sidecars() {
 }
 
 release_tickets() {
-  local sidecar worktree branch base reason
+  local sidecar worktree branch base reason status
   while IFS=$'\x1f' read -r sidecar worktree branch base; do
     [ -n "$sidecar" ] || continue
     case "$SEEN" in *" $worktree "*) continue ;; esac
@@ -331,6 +441,7 @@ release_tickets() {
     fi
     if [ -n "$reason" ]; then
       warn "keeping Ticket worktree $worktree: $reason"
+      log_exit ticket_warn "$reason" "$worktree" "$WT_PATH" "$REMOVE_NORM" 0
       continue
     fi
     if [ "$DRY" -eq 1 ]; then
@@ -339,8 +450,11 @@ release_tickets() {
         "$sidecar" "$worktree"
       continue
     fi
-    "$STAGE_DISPATCH" release --sidecar "$sidecar" ||
-      warn "keeping Ticket worktree $worktree: stage-dispatch.sh release exited $?"
+    "$STAGE_DISPATCH" release --sidecar "$sidecar" || {
+      status=$?
+      warn "keeping Ticket worktree $worktree: stage-dispatch.sh release exited $status"
+      log_exit ticket_warn "stage-dispatch.sh release exited $status" "$worktree" "$WT_PATH" "$REMOVE_NORM" "$status"
+    }
   done < <(ticket_sidecars)
 }
 
@@ -436,6 +550,7 @@ close_self() {
         printf 'dry-run: orca orchestration worker-release --dispatch %s --json\n' "$SELF_DISPATCH"
         return 0
       fi
+      close_log "close method=worker-release dispatch=$SELF_DISPATCH settled=$settled"
       receipt=$(orca_orchestration_worker_release "$SELF_DISPATCH" 2>"$ERR_FILE") &&
         state=$(printf '%s' "$receipt" | node -e '
           const fs = require("fs");
@@ -446,9 +561,13 @@ close_self() {
           released|already_released) return 0 ;;
         esac
       warn "orca orchestration worker-release did not release $SELF_DISPATCH (state=${state:-none}: $(head -n 1 "$ERR_FILE" 2>/dev/null)); closing the terminal instead"
+      close_log "close method=terminal-close dispatch=$SELF_DISPATCH settled=$settled reason=worker-release did not release (state=${state:-none})"
     else
       warn "dispatch $SELF_DISPATCH is not settled; closing the terminal, and Orca releases the dispatch once its terminal is gone"
+      close_log "close method=terminal-close dispatch=$SELF_DISPATCH settled=$settled reason=dispatch not settled"
     fi
+  else
+    close_log "close method=terminal-close dispatch=none settled=na"
   fi
   if [ "$DRY" -eq 1 ]; then
     printf 'dry-run: orca terminal close --terminal %s --tab\n' "$HANDLE"
@@ -458,6 +577,7 @@ close_self() {
 }
 
 if [ -z "$REMOVE" ]; then
+  log_exit park "no --remove-worktree (parked)" "" "$WT_PATH" "" 0
   close_self || { warn "orca terminal close failed"; exit 1; }
   exit 0
 fi
@@ -474,6 +594,7 @@ if [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" = "$WT_NORM" ]; then
     MAIN_NORM=$(norm_path "$MAIN_WT") || MAIN_NORM=$MAIN_WT
     if [ "$REMOVE_NORM" = "$MAIN_NORM" ]; then
       warn "$REMOVE_NORM is the main worktree; keeping it and only closing this terminal"
+      log_exit main_checkout_guard "path is the main worktree" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0
       close_self || { warn "orca terminal close failed"; exit 1; }
       exit 0
     fi
@@ -486,10 +607,15 @@ if [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" = "$WT_NORM" ]; then
   fi
   if [ -n "$reason" ]; then
     warn "$reason; keeping the worktree and only closing this terminal"
+    case "$reason" in
+      *uncommitted*) log_exit dirty "$reason" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0 ;;
+      *) log_exit not_merged "$reason" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0 ;;
+    esac
     close_self || { warn "orca terminal close failed"; exit 1; }
     exit 0
   fi
   if keep_for_tickets "$REMOVE_NORM"; then
+    log_exit ticket_worktree_left "Ticket worktree(s) left under it" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0
     close_self || { warn "orca terminal close failed"; exit 1; }
     exit 0
   fi
@@ -498,10 +624,29 @@ if [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" = "$WT_NORM" ]; then
     printf 'dry-run: orca worktree rm --worktree path:%s --force --delete-branch\n' "$REMOVE_NORM"
     exit 0
   fi
+  close_log "mode=$MODE exit=rm reason=about to run orca worktree rm (dispatch ${SELF_DISPATCH:-none}) path=$REMOVE_NORM orca_wt=$WT_PATH path_norm=$REMOVE_NORM rc=pending"
   # This ends the session; should the terminal survive it, only this
-  # session's own close follows.
-  orca_worktree_rm "$REMOVE_NORM"
+  # session's own close follows. A HUP while the removal runs is ignored so the
+  # script can still write the exit code afterwards; a SIGKILL cannot be caught.
+  #
+  # The rm output goes through a process substitution rather than a plain
+  # `>>"$CLOSE_LOG" 2>&1`: decision 4 wants every line to carry a fixed prefix,
+  # which only a reader can add. The reader sub-shell inherits `trap '' HUP`, so
+  # a hang-up does not kill it; and `orca` runs in this same process group, so a
+  # SIGTERM/SIGKILL that recycles the terminal generally takes both down, and the
+  # output lost then is the same either way.
+  trap '' HUP
+  if [ -n "$CLOSE_LOG" ]; then
+    orca_worktree_rm "$REMOVE_NORM" \
+      > >(close_log_stream 'stdout: ') \
+      2> >(close_log_stream 'stderr: ')
+  else
+    orca_worktree_rm "$REMOVE_NORM"
+  fi
   status=$?
+  wait 2>/dev/null
+  trap - HUP
+  close_log "mode=$MODE exit=rm reason=orca worktree rm finished path=$REMOVE_NORM orca_wt=$WT_PATH path_norm=$REMOVE_NORM rc=$status"
   close_self
   exit "$status"
 fi
@@ -515,12 +660,14 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
     MAIN_NORM=$(norm_path "$MAIN_WT") || MAIN_NORM=$MAIN_WT
     if [ "$REMOVE_NORM" = "$MAIN_NORM" ]; then
       warn "$REMOVE_NORM is the main worktree; keeping it and only closing this terminal"
+      log_exit main_checkout_guard "path is the main worktree" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0
       close_self || { warn "orca terminal close failed"; exit 1; }
       exit 0
     fi
   fi
   BRANCH=$(git -C "$REMOVE_NORM" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
   if keep_for_tickets "$REMOVE_NORM"; then
+    log_exit ticket_worktree_left "Ticket worktree(s) left under it" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0
     close_self || { warn "orca terminal close failed"; exit 1; }
     exit 0
   fi
@@ -533,16 +680,30 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
     close_self
     exit 0
   fi
-  git -C "$REMOVE_NORM" worktree remove "$REMOVE_NORM" ||
+  # Each git command records its own real exit code: a failing `git worktree
+  # remove` (a dirty worktree, 128) is not flattened to 1, and the rc= field
+  # keeps the first failure while a failing `git branch -d` adds its own real
+  # code to the reason. Both codes stay readable in the one exit record.
+  rc=0
+  branch_note=
+  git -C "$REMOVE_NORM" worktree remove "$REMOVE_NORM" || {
+    rc=$?
     warn "git worktree remove $REMOVE_NORM failed; it may still exist"
+  }
   if [ -n "$BRANCH" ]; then
-    git -C "${MAIN_WT:-$REMOVE_NORM}" branch -d "$BRANCH" ||
+    git -C "${MAIN_WT:-$REMOVE_NORM}" branch -d "$BRANCH" || {
+      branch_rc=$?
+      branch_note="; branch -d rc=$branch_rc"
+      [ "$rc" -ne 0 ] || rc=$branch_rc
       warn "git branch -d $BRANCH failed; the branch is kept"
+    }
   fi
+  log_exit plain_git_remove "removed with plain git (branch ${BRANCH:-none}${branch_note})" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" "$rc"
   close_self || { warn "orca terminal close failed"; exit 1; }
   exit 0
 fi
 
 warn "could not compare $REMOVE_NORM with this terminal's worktree ($WT_NORM); only closing this terminal"
+log_exit cannot_compare "could not compare with this terminal's worktree" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0
 close_self || { warn "orca terminal close failed"; exit 1; }
 exit 0
