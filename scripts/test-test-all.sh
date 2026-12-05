@@ -6,7 +6,13 @@
 # TEST_ALL_LIST_FILE swaps in a small list so this test never runs the real
 # suite (which would run it too). The list carries the five tests that used to
 # sit outside it, and a `python3` entry runs as `python` where that is the only
-# name.
+# name. The one entry test-all.sh reruns on failure is exercised against a
+# scratch copy with a flaky stub, never the real suite.
+#
+# Its own self-report line is TEST_ALL_TEST_COUNT, not the name MAINTAINING 第
+# 550 行 derives from the script name (TEST_ALL_COUNT): that line is already
+# scripts/test-all.sh's own count, so this test's count takes the longer name to
+# stay distinct from the script it tests (票 #112).
 
 set -u
 
@@ -204,6 +210,52 @@ expect_has 'Usage: test-all.sh' '--help prints usage' "$WORK/help.out"
 bash "$ALL" --bogus > "$WORK/bogus.out" 2> "$WORK/bogus.err"
 RUN_EXIT=$?
 expect_exit 64 'an unknown option exits 64'
+
+# A non-flaky failing entry is not rerun: only test-design-session.sh is. The
+# mixed list's failing stand-in is an ordinary command (票 #112).
+expect_not_has '原样重跑' 'only the recorded flaky suite is rerun' "$WORK/mixed.out"
+
+# The rerun exception itself, exercised against a scratch copy of the entry
+# point with a flaky stub at the one path it reruns (so the real design-session
+# suite never runs here). First run fails, rerun passes → the entry passes and
+# both results are shown (票 #112).
+MINI=$WORK/mini
+mkdir -p "$MINI/scripts"
+cp "$ALL" "$MINI/scripts/test-all.sh"
+cp "$ROOT/scripts/lib-platform.sh" "$MINI/scripts/lib-platform.sh"
+cat > "$MINI/scripts/test-design-session.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ "${STUB_FAIL:-}" = 1 ]; then echo "stub: always failing"; exit 1; fi
+if [ ! -e "${STUB_ONCE_MARKER:?}" ]; then
+  : > "$STUB_ONCE_MARKER"
+  echo "stub: first-run failure"
+  exit 1
+fi
+echo "stub: rerun pass"
+exit 0
+EOF
+chmod +x "$MINI/scripts/test-design-session.sh"
+printf 'bash scripts/test-design-session.sh\n' > "$WORK/flaky.list"
+STUB_ONCE_MARKER=$WORK/flaky.marker TEST_ALL_LIST_FILE=$WORK/flaky.list \
+  bash "$MINI/scripts/test-all.sh" > "$WORK/flaky.out" 2> "$WORK/flaky.err"
+RUN_EXIT=$?
+expect_exit 0 'a flaky suite that passes on its rerun exits zero'
+expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/flaky.out"
+expect_has 'stub: first-run failure' "the first run's output tail is shown" "$WORK/flaky.out"
+expect_has '重跑通过  bash scripts/test-design-session.sh' 'the rerun result is shown' "$WORK/flaky.out"
+expect_has 'stub: rerun pass' "the rerun's output tail is shown" "$WORK/flaky.out"
+expect_has 'TEST_ALL_COUNT=1' 'the rerun-passing entry counts as one pass' "$WORK/flaky.out"
+
+# The same suite fails twice → the entry fails like any other, both results are
+# shown and the exit code is nonzero (票 #112).
+STUB_FAIL=1 TEST_ALL_LIST_FILE=$WORK/flaky.list \
+  bash "$MINI/scripts/test-all.sh" > "$WORK/flaky2.out" 2> "$WORK/flaky2.err"
+RUN_EXIT=$?
+expect_exit 1 'a flaky suite that fails twice exits nonzero'
+expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown on a second failure too' "$WORK/flaky2.out"
+expect_has '重跑仍失败  bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/flaky2.out"
+expect_has 'FAIL  bash scripts/test-design-session.sh（退出码 1）' 'the entry is reported as FAIL after the second failure' "$WORK/flaky2.out"
+expect_has 'TEST_ALL_FAILED=1' 'the twice-failing entry counts as one failure' "$WORK/flaky2.out"
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'TEST_ALL_TEST_COUNT=%d\n' "$PASSED"

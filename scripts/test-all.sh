@@ -12,9 +12,12 @@
 # shown, and the exit code is nonzero when any entry failed. A flash session
 # (`FLASH_ORCHESTRATOR=1`, the Supervisor's own) skips the codex V1 entry with a
 # line saying why: codex-worker.sh refuses to start a worker there (exit 64), so
-# V1 cannot run; CI and the non-flash full run cover it (票 #112). release.sh
-# runs the same commands itself, keeping its own two exceptions (the flash V1
-# skip and the one rerun of test-design-session.sh), so those do not live here.
+# V1 cannot run; CI and the non-flash full run cover it (票 #112). The one suite
+# the release gate reruns (test-design-session.sh, MAINTAINING 第 62 条's
+# attach-case flap) is rerun here once on failure too, both results printed, so a
+# CI run through this entry point is not reddened by that flap (票 #112,
+# MAINTAINING 第 66 条). release.sh runs the same commands itself and keeps its
+# own two exceptions, so its gate does not depend on this script's copy.
 #
 # `--print-tests` prints the commands, one per line, in order — the list
 # release.sh follows. TEST_ALL_LIST_FILE names a file of commands to use
@@ -39,6 +42,11 @@ source "$HERE/lib-platform.sh"
 # verbatim in --print-tests (票 #112).
 V1_TEST='bash scripts/selftest-codex.sh --only V1'
 FLASH_SKIP_REASON='flash 会话：codex-worker.sh 在 FLASH_ORCHESTRATOR=1 下拒跑 worker（退出 64），V1 无法运行；由 CI 与非 flash 全量覆盖，与 release.sh 的做法一致'
+# The one entry rerun once when it fails: MAINTAINING 第 62 条 records this
+# suite's attach case flapping under load and passing on a rerun. release.sh
+# keeps the same exception for its own gate; CI runs through this entry point,
+# so the rerun lives here too and MAINTAINING 第 66 条 records both (票 #112).
+FLAKY_TEST='bash scripts/test-design-session.sh'
 
 # MAINTAINING「自测」, in that section's order, as run from the repository root
 # (the forms that section lists: `bash …`, `node …`, `python3 …`; the codex
@@ -151,6 +159,7 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   index=$((index + 1))
   log=$LOG_DIR/$(printf '%02d' "$index").log
   rc=0
+  tail_shown=false
   # A flash session skips V1, the one entry codex-worker.sh's guard makes
   # unrunnable there; the skip has its reason and does not count as a pass (票
   # #112, MAINTAINING 第 66 条 (e)).
@@ -162,6 +171,26 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
   cmd_to_run=$(platform_python_command "$cmd")
   ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 || rc=$?
+  # MAINTAINING 第 62 条: under load the design-session suite's attach case
+  # flaps on four assertions and passes on a rerun. It alone is rerun once, as
+  # it stands; both results are printed and a second failure still counts (票
+  # #112, the same exception release.sh keeps in its own gate).
+  if [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
+    printf '[%d/%d] 第一次失败（退出码 %d）：%s，输出末尾：\n' "$index" "$total" "$rc" "$cmd"
+    tail -n 15 "$log" | sed 's/^/        /'
+    printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' "$index" "$total" "$cmd" >&2
+    retry_log=$LOG_DIR/$(printf '%02d' "$index").retry.log
+    rc=0
+    ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$retry_log" 2>&1 || rc=$?
+    log=$retry_log
+    if [ "$rc" -eq 0 ]; then
+      printf '[%d/%d] 重跑通过  %s\n' "$index" "$total" "$cmd"
+    else
+      printf '[%d/%d] 重跑仍失败  %s（退出码 %d）\n' "$index" "$total" "$cmd" "$rc"
+    fi
+    tail -n 15 "$retry_log" | sed 's/^/        /'
+    tail_shown=true
+  fi
   if [ "$rc" -eq 0 ]; then
     passed=$((passed + 1))
     printf '[%d/%d] PASS  %s\n' "$index" "$total" "$cmd"
@@ -174,7 +203,7 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   grep -aE '^SKIP' "$log" 2>/dev/null | while IFS= read -r skip_line; do
     printf '        %s\n' "$skip_line"
   done
-  if [ "$rc" -ne 0 ]; then
+  if [ "$rc" -ne 0 ] && [ "$tail_shown" = false ]; then
     tail -n 15 "$log" | sed 's/^/        /'
   fi
 done
