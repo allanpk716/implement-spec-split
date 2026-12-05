@@ -75,8 +75,12 @@
 #   claude-glm / glm-5.3        review, diagnosis,          the same claude-glm launcher
 #                               implementation               as glm-5.4 on the 5.3 model
 #                                                            codex-glm already ran; added by
-#                                                            规格 #167 on 2026-12-05; design
-#                                                            is not listed in this step
+#                                                            规格 #167 on 2026-12-05; review
+#                                                            and diagnosis in
+#                                                            docs/orca-smoke-2026-12-05.md
+#                                                            section 3, implementation in
+#                                                            section 4; design is not listed
+#                                                            in this step
 #   claude-glm / glm-5.4        design, review, diagnosis   the headless smoke and two
 #                                                            findings of 2026-11-27; review
 #                                                            and diagnosis at medium on
