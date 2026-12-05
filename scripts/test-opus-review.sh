@@ -893,6 +893,21 @@ check "the mismatch line names the subagent model and the route's" bash -c \
   "grep -Fq '被强制跑 glm-5.3-flash（CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3-flash[1m]）' '$WORK/where.err' && grep -Fq '与路由模型不一致' '$WORK/where.err'"
 check "the mismatch line says the route is never switched quietly" grep -Fq '路由不能被悄悄换掉' "$WORK/where.err"
 
+# glm-5.3 is a route like any other (票 #169): the forced subagent model must
+# match it exactly, with the [1m] marker aside.
+"$ROUTE" use review=claude-glm/glm-5.3/medium >/dev/null 2>&1
+export CLAUDE_CODE_SUBAGENT_MODEL='glm-5.3[1m]' CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
+where_review code
+expect_where "a glm-5.3 route with the subagents forced onto glm-5.3" in-session
+check "the glm-5.3 in-session line names the route and says in-session" \
+  grep -Fq '审查中（claude-glm / glm-5.3，会话内）：审查路由 claude-glm / glm-5.3 / medium 是 GLM' "$WORK/where.err"
+"$ROUTE" use review=claude-glm/glm-5.4/medium >/dev/null 2>&1
+export CLAUDE_CODE_SUBAGENT_MODEL='glm-5.3[1m]' CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1
+where_review code
+expect_where "a glm-5.4 route with the subagents forced onto glm-5.3" out-of-session
+check "the glm-5.3 mismatch line names the subagent model and the route's" bash -c \
+  "grep -Fq '被强制跑 glm-5.3（CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3[1m]）' '$WORK/where.err' && grep -Fq '与路由模型不一致' '$WORK/where.err'"
+
 unset CLAUDE_CODE_SUBAGENT_MODEL
 where_review code
 expect_where "a GLM route with no CLAUDE_CODE_SUBAGENT_MODEL at all" out-of-session

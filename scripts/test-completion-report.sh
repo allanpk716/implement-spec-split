@@ -683,8 +683,8 @@ expect_exit 0 'report with a run directory exits zero'
    路由表（当前值）：
    编排（orchestration）：claude-flash / glm-5.3-flash / 启动器默认（锁定，不可改）
    讨论（design）：claude / opus / high（默认）
-   调研起草（research）：codex-glm / glm-5.4 / high（默认）
-   实现（implementation）：claude-glm / glm-5.4 / high（默认）
+   调研起草（research）：codex-glm / glm-5.3 / high（默认）
+   实现（implementation）：claude-glm / glm-5.3 / high（默认）
    审查（review）：claude / opus / high（默认）
    诊断（diagnosis）：claude / opus / high（默认）
    核对（派发 → 路由模型 / 实际模型 / 结论）：
