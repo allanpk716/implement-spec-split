@@ -32,12 +32,22 @@
 #   back to its default route (the route its status line shows as 默认, or
 #   names after 切回用) drops it from the table. One command sets several:
 #   `use design=claude-glm/glm-5.4/high review=claude-glm/glm-5.4/medium`.
+#   A stage that cannot be set -- the locked stage, a pair outside the verified
+#   catalog, an unknown profile, an effort the profile does not take -- is
+#   refused on its own: the other stages of the command still apply, stderr
+#   lists the applied and the refused stages with the reason and an alternative
+#   (the same model on a verified profile for the stage, else the stage's whole
+#   catalog), and the exit code is 64. A mistake in the command itself -- a
+#   route that does not parse, an unknown stage, a stage named twice, both
+#   --until and --for, a time or duration that does not parse -- refuses the
+#   whole command and writes nothing. Without any refusal the exit code is 0.
 #   --until   an ISO 8601 time with its UTC offset, e.g. 2026-11-28T10:00:00+08:00
 #   --for     a duration, e.g. 5h, 30m, 2d12h; same as --until now + duration
-#   Either applies to every stage the command sets; once reached, each of them
-#   is back on its default. Without one they stay as set until changed again.
-#   When a command leaves review and implementation on the same model, one
-#   warning says so on stderr; the routes are set all the same.
+#   Either applies to every stage the command actually writes (a refused stage
+#   gets none); once reached, each of them is back on its default. Without one
+#   they stay as set until changed again. When the stages written leave review
+#   and implementation on the same model, one warning says so on stderr; the
+#   routes are set all the same.
 #
 #   preset no-claude-subscription is the No-subscription preset (GLOSSARY.md):
 #   for a machine without a Claude subscription it moves every route on the
@@ -203,9 +213,12 @@
 #
 # Exit codes:
 #   0  done
-#   64 bad usage: an unknown stage, field, profile, form or preset; a
-#      combination outside the catalog; an effort the profile does not take;
-#      the locked stage
+#   64 bad usage: an unknown stage, field, form or preset; a malformed route; a
+#      stage named twice; a time or duration that does not parse; both --until
+#      and --for. use also exits 64 when it wrote the stages it could and
+#      refused the rest (a combination outside the catalog, an effort the
+#      profile does not take, the locked stage, an unknown profile): the table
+#      is changed, and stderr lists what was applied and what was refused.
 #   65 the table could not be written
 #   66 --print or --launch has no value to print (the orchestration stage has no
 #      effort in the table); nothing is printed
@@ -593,10 +606,36 @@ epoch_of() {
   ' "$1" 2>/dev/null
 }
 
+# Prints the alternative for a (profile, model) pair refused for a stage: the
+# same model on another verified profile for that stage when there is one, and
+# the stage's whole catalog otherwise.
+alternative_for() {
+  local stage=$1 model=$2 pair stages found=
+  while read -r pair stages; do
+    case " $stages " in
+      *" $stage "*) ;;
+      *) continue ;;
+    esac
+    [ "${pair#*/}" = "$model" ] || continue
+    found="${found:+$found, }$pair"
+  done <<< "$CATALOG"
+  if [ -n "$found" ]; then
+    printf 'use %s for %s' "$found" "$stage"
+  else
+    printf 'verified for %s: %s' "$stage" "$(catalog_for_stage "$stage")"
+  fi
+}
+
 # use: every stage the command names takes the route given, the others keep
-# their line as it is.
+# their line as it is. Command-level mistakes (the route's shape, the stage
+# name, a stage named twice, the expiry's own syntax) refuse the whole command
+# and write nothing. A stage refused on its own -- the locked stage, a pair
+# outside the catalog, an unknown profile, an effort the profile does not take
+# -- is dropped from this write and the other stages still apply; the exit
+# code is 64 whenever anything was refused.
 use_routes() {
   local stage profile model effort value route named= until= expiry= limit= given=0 seconds now off_default=0
+  local write= reason= applied= refused=
   while [ $# -gt 0 ]; do
     case "$1" in
       --until|--for)
@@ -610,10 +649,6 @@ use_routes() {
         stage=${1%%=*}
         value=${1#*=}
         is_known_stage "$stage" || die "unknown stage '$stage' (stages: ${STAGES// /, })"
-        if [ "$stage" = "$LOCKED" ]; then
-          route=$(default_route "$stage")
-          die "$stage is locked on ${route%\/} in v1: it is the main session you are already in, and no script starts it"
-        fi
         case " $named " in
           *" $stage "*) die "use names $stage twice" ;;
         esac
@@ -621,12 +656,6 @@ use_routes() {
           die "a route is <profile>/<model>/<effort>, e.g. claude-glm/glm-5.4/high (got '$1')"
         fi
         profile=${BASH_REMATCH[1]} model=${BASH_REMATCH[2]} effort=${BASH_REMATCH[3]}
-        is_known_profile "$profile" ||
-          die "unknown profile '$profile' for $stage (profiles: ${PROFILES// /, })"
-        is_verified "$profile" "$model" "$stage" ||
-          die "$profile/$model is not in the verified catalog for $stage; verified for $stage: $(catalog_for_stage "$stage")"
-        takes_effort "$profile" "$effort" ||
-          die "$profile does not accept effort '$effort' (accepts: $(list_efforts "$profile"))"
         eval "N_${stage}_PROFILE=\$profile; N_${stage}_MODEL=\$model; N_${stage}_EFFORT=\$effort"
         named="$named $stage"
         shift
@@ -635,15 +664,7 @@ use_routes() {
     esac
   done
   [ -n "$named" ] || die "use needs a route such as design=claude-glm/glm-5.4/high (stages: ${STAGES// /, })"
-  if [ "$given" -ne 0 ]; then
-    # An expiry only means something for a route that differs from the default.
-    for stage in $named; do
-      eval "profile=\$N_${stage}_PROFILE; model=\$N_${stage}_MODEL; effort=\$N_${stage}_EFFORT"
-      [ "$profile/$model/$effort" != "$(default_route "$stage")" ] && off_default=1
-    done
-    [ "$off_default" -eq 1 ] ||
-      die "--until and --for only apply to a route that differs from the default; every stage in this command is set to its default, so there is nothing to switch back from"
-  fi
+  # The expiry's own syntax is still a command-level error.
   case "$given" in
     0) expiry= ;;
     1)
@@ -658,8 +679,46 @@ use_routes() {
       expiry=$((now + seconds))
       ;;
   esac
-  load_table
+  # Stage by stage: a stage refused here is dropped from this write; the rest
+  # of the command still applies.
   for stage in $named; do
+    eval "profile=\$N_${stage}_PROFILE; model=\$N_${stage}_MODEL; effort=\$N_${stage}_EFFORT"
+    reason=
+    if [ "$stage" = "$LOCKED" ]; then
+      route=$(default_route "$stage")
+      reason="$stage is locked on ${route%\/} in v1: it is the main session you are already in, and no script starts it"
+    elif ! is_known_profile "$profile"; then
+      reason="unknown profile '$profile' for $stage (profiles: ${PROFILES// /, })"
+      reason="$reason; $(alternative_for "$stage" "$model")"
+    elif ! is_verified "$profile" "$model" "$stage"; then
+      reason="$profile/$model is not in the verified catalog for $stage; $(alternative_for "$stage" "$model")"
+    elif ! takes_effort "$profile" "$effort"; then
+      reason="$profile does not accept effort '$effort' (accepts: $(list_efforts "$profile"))"
+    fi
+    if [ -n "$reason" ]; then
+      refused="${refused}stage-route: refused $stage: $reason"$'\n'
+    else
+      write="$write $stage"
+      applied="${applied:+$applied, }$stage=$profile/$model/$effort"
+    fi
+  done
+  # Every stage refused: nothing is written, and the table stays as it is.
+  if [ -z "$write" ]; then
+    printf '%s' "$refused" >&2
+    exit 64
+  fi
+  if [ "$given" -ne 0 ]; then
+    # An expiry only means something for a route that differs from the default;
+    # only the stages actually written count.
+    for stage in $write; do
+      eval "profile=\$N_${stage}_PROFILE; model=\$N_${stage}_MODEL; effort=\$N_${stage}_EFFORT"
+      [ "$profile/$model/$effort" != "$(default_route "$stage")" ] && off_default=1
+    done
+    [ "$off_default" -eq 1 ] ||
+      die "--until and --for only apply to a route that differs from the default; every stage in this command is set to its default, so there is nothing to switch back from"
+  fi
+  load_table
+  for stage in $write; do
     eval "profile=\$N_${stage}_PROFILE; model=\$N_${stage}_MODEL; effort=\$N_${stage}_EFFORT"
     until=$expiry
     # A stage set to its default leaves the table, expiry and all.
@@ -673,6 +732,12 @@ use_routes() {
   READ_QUIET=1
   load_table
   show_status
+  if [ -n "$refused" ]; then
+    printf 'stage-route: applied: %s\n' "$applied" >&2
+    printf '%s' "$refused" >&2
+    warn_same_model
+    exit 64
+  fi
   warn_same_model
 }
 
