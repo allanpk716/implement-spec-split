@@ -615,6 +615,13 @@ if [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" = "$WT_NORM" ]; then
   # This ends the session; should the terminal survive it, only this
   # session's own close follows. A HUP while the removal runs is ignored so the
   # script can still write the exit code afterwards; a SIGKILL cannot be caught.
+  #
+  # The rm output goes through a process substitution rather than a plain
+  # `>>"$CLOSE_LOG" 2>&1`: decision 4 wants every line to carry a fixed prefix,
+  # which only a reader can add. The reader sub-shell inherits `trap '' HUP`, so
+  # a hang-up does not kill it; and `orca` runs in this same process group, so a
+  # SIGTERM/SIGKILL that recycles the terminal generally takes both down, and the
+  # output lost then is the same either way.
   trap '' HUP
   if [ -n "$CLOSE_LOG" ]; then
     orca_worktree_rm "$REMOVE_NORM" \
