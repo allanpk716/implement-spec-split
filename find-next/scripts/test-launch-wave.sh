@@ -1934,7 +1934,7 @@ LAND_ROOT=$WORK/git-repo-wt
 # `git worktree list` reports real paths (/private/var on macOS); the spec
 # worktree names a leftover, so expect the canonical path there.
 WORK_REAL=$(cd "$WORK" && pwd -P)
-mkdir -p "$LEFTOVER_RUNS" "$LEFTOVER_LAUNCH_STATE" "$LAND_ROOT/land-905"
+mkdir -p "$LEFTOVER_RUNS" "$LEFTOVER_LAUNCH_STATE" "$LAND_ROOT/land-905" "$LAND_ROOT/land-908"
 
 write_leftover_log() { # <n> <stamp>; the close-self.log lines on stdin
   local dir="$LEFTOVER_RUNS/git-repo-$1-$2"
@@ -1944,12 +1944,14 @@ write_leftover_log() { # <n> <stamp>; the close-self.log lines on stdin
 
 # The worktrees: #900 leaves a spec worktree behind after a dirty landing;
 # #902 parked; #903 parked, then landed; #904 has no Run log; #907 has an older
-# parked Run and a newer landing Run; #905 leaves only its land-<n> worktree.
+# parked Run and a newer landing Run; #905 leaves only its land-<n> worktree;
+# #908 leaves both its spec worktree and a land-<n> behind (spec-175's shape).
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-900" -b spec-900
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-902" -b spec-902
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-903" -b spec-903
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-904" -b spec-904
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-907" -b spec-907
+git -C "$REPO" worktree add --quiet "$WORK/wt-spec-908" -b spec-908
 
 write_leftover_log 900 20261201-1000 <<EOF
 2026-12-01T10:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-900 land_n=900
@@ -1994,6 +1996,14 @@ write_leftover_log 907 20261205-0900 <<EOF
 2026-12-05T09:00:02Z close method=terminal-close dispatch=none settled=na
 EOF
 
+# #908 left its spec worktree and a land-<n> behind, the one shape whose two
+# paths the naming joins with a full-width separator.
+write_leftover_log 908 20261202-1300 <<EOF
+2026-12-02T13:00:00Z mode=landing land=leftover land_path=$LAND_ROOT/land-908 land_n=908
+2026-12-02T13:00:01Z mode=landing exit=dirty reason=worktree $WORK/wt-spec-908 has uncommitted or untracked changes path=$WORK/wt-spec-908 orca_wt= path_norm=$WORK/wt-spec-908 rc=0
+2026-12-02T13:00:02Z close method=terminal-close dispatch=none settled=na
+EOF
+
 # The read-only switch: the same lines --next-wave prints, without a lock, a
 # claim, a launch, or a launch-state write, and without needing --workers.
 : > "$CLAIM_LOG"; : > "$ORCA_LOG"; : > "$SEQUENCE_LOG"
@@ -2016,6 +2026,8 @@ expect_has " #903（残留工作区：$WORK_REAL/wt-spec-903；close-self：not_
   'a park-then-land spec is named by its last landing record' "$WORK/leftover-readonly.out"
 expect_has " #907（残留工作区：$WORK_REAL/wt-spec-907；close-self：dirty/" \
   'the newest Run root decides, not an older parked one' "$WORK/leftover-readonly.out"
+expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
+  'a spec that left both a spec and a land worktree names both' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
 expect_without ' #904（残留工作区' 'a Run with no close-self log is not named' "$WORK/leftover-readonly.out"
 expect_without ' #906（残留工作区' 'a spec with nothing left behind is not named' "$WORK/leftover-readonly.out"
@@ -2056,6 +2068,8 @@ expect_has " #900（残留工作区：$WORK_REAL/wt-spec-900；close-self：dirt
   'next wave names a leftover spec worktree' "$WORK/leftover-next-wave.out"
 expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
   'next wave names a leftover land worktree' "$WORK/leftover-next-wave.out"
+expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
+  'next wave names both worktrees a spec left behind' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"
 

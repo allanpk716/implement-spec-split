@@ -560,7 +560,7 @@ list_leftovers() {
     fi
     land_path=$(last_land_leftover_path "$logfile")
     if [ -n "$land_path" ] && [ -d "$land_path" ]; then
-      if [ -n "$joined" ]; then joined="$joined、$land_path"; else joined=$land_path; fi
+      if [ -n "$joined" ]; then joined="${joined}、${land_path}"; else joined=$land_path; fi
     fi
     [ -n "$joined" ] || continue
 
