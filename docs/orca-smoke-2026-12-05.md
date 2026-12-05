@@ -265,19 +265,40 @@ worker 完成的探针：场地 worktree 根目录生成 `smoke-impl-probe.md`�
 
 `analyze_image` 是 zai 系的看图工具。本票没有真正加载一个含 zai 的 MCP 配置，也没有发生一次 `analyze_image` 调用，所以**不能断言它可用**。要验证，按下面取法（本机有前端支持、但需真实调用）：传一个只含 zai server 的 `--mcp-config` 起一次会话 → `orca terminal send --text "/mcp"` 读屏幕确认该 server 与其工具在列 → 让 worker 真调一次 `analyze_image` 并取回结果。三样都在，才能写「可用」。
 
+**mini6 补记（2026-12-05，#173 第 2 项）：三样齐全，`analyze_image` 可用。** 主机 mini6，日期 2026-12-05：
+
+1. 只含 zai server 的 `--mcp-config`（配 `--strict-mcp-config`）起会话：`claude-flash --strict-mcp-config --mcp-config <仅 zai>`。
+2. `/mcp` 屏幕（tmux capture-pane）：`MCP servers · 1 server · ✔ zai-mcp-server 8 tools`——strict 隔离生效，仅此一个 server，工具全部在列。
+3. 真调一次 `mcp__zai-mcp-server__analyze_image`（`-p` 会话内模型自调，对象是一张 128×128 红左蓝右双色块测试图）：返回正确识别「左侧正红色、右侧纯正蓝色两个并排垂直矩形，无文字、边缘锐利」，与图片实际内容一致（返回里对分辨率的估计「约 144×104」与实测 128×128 有出入，属模型估计偏差，如实记录）。
+   - 会话模型读数：`glm-5.3-flash[1m]`（stderr `[claude-code:unrecognized_model]` 行）。取法注记：调用经 `-p` 会话驱动、`/mcp` 屏幕经 tmux 截取，非 `orca terminal send` 交互形态；工具在列证据以 `/mcp` 屏幕为准。
+
 ## 7. Design session（待 #172 与 mini6 补记）
 
 Design session 的冒烟证据归 #172；本票不写。真实 flash 会话在 Design session 里的读数，等落地并跑过安装脚本后 **待 mini6 补记**。
 
-## 8. 待 mini6 补记：真实 flash 会话的 in-session 读数
+## 8. mini6 补记：真实 flash 会话的 in-session 读数（2026-12-05 已补）
 
-本票取不到真实 flash 会话的 in-session 读数（精简启动 worker 的会话不强制子代理到路由模型，`opus-review.sh --where` 判出会话；in-session 形态只在 flash 会话里 `CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3[1m]`、`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` 时成立）。**待 mini6 补记**，取法：
+本票取不到真实 flash 会话的 in-session 读数（精简启动 worker 的会话不强制子代理到路由模型，`opus-review.sh --where` 判出会话；in-session 形态只在 flash 会话里 `CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3[1m]`、`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` 时成立）。以下为 2026-12-05 的 mini6 补记（#173 第 1 项；主机 mini6、日期 2026-12-05；仓库 14d9396，`install.sh` PASS 10 / FAIL 0，flash.env 已是 glm-5.3[1m] 口径且 `subagent_model_force=1`）：
 
-1. 在 mini6 落地并跑过 `install.sh` 后，起一个真实 flash 会话（`claude-flash`，编排阶段）。
-2. 会话内跑 `opus-review.sh --where --kind code`，确认 stdout 为 `in-session`、stderr 是 `审查中（claude-glm / glm-5.3，会话内）…`。
-3. 按 `--prompt` / `--stamp` 流程跑一次真实审查，把 findings 首行的 `路由：审查（review）claude-glm / glm-5.3 / high（强度未生效）· …（会话内子代理）` 原样记进来；同时记 `/status`（或状态行）的模型读数。
-4. 补记时写明日期与主机。
+1. 真实 flash 会话（`claude-flash -p`，编排阶段）内跑 `opus-review.sh --where --kind code`：stdout `in-session`，stderr `审查中（claude-glm / glm-5.3，会话内）：审查路由 claude-glm / glm-5.3 / high 是 GLM，本会话子代理被强制跑同一模型（CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3[1m]，CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1）`。
+2. 会话内 env 读数：`CLAUDE_CODE_SUBAGENT_MODEL=glm-5.3[1m]`、`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`。
+3. 按 `--prompt` → Explore 子代理 → `--stamp` 跑了一次真实审查（fixed point `cd92e71`，即 spec-167 合入；子代理发现该 merge 树与 `cd92e71` 逐字节相同、三点 diff 为空，按实际落地改动改审 `2595dda..HEAD` 的 27 文件 diff 并在 findings 内注明）。落盘 findings 首行（10127 字节）：
+
+   `路由：审查（review）claude-glm / glm-5.3 / high（强度未生效）· 2026-12-05 17:52:45 +0800（会话内子代理）`
+
+   子代理模型读数（主会话 stderr）：`[claude-code:unrecognized_model] {"model":"glm-5.3[1m]","query_source":"agent:builtin:Explore"}`；flash 主会话模型读数：`glm-5.3-flash[1m]`（同一 stderr 形态）。
+4. `/status` 模型读数：TUI 实测见 #171（claude-glm 会话）——`Model: glm-5.3[1m]`、`Anthropic base URL: https://open.bigmodel.cn/api/anthropic`、标题行 `glm-5.3[1m] with high effort · API Usage Billing`。
 5. 另取一次**带 Skill 工具**的出会话审查读数：在 mini6 上用 `mattpocock-skills:code-review` 的双轴子代理形态（Standards / Spec 两个子代理）跑一次 5.3 出会话审查，而不是像第 3 节那样在沙箱里手工完成双轴，确认这次确实经 Skill 工具加载；可并入跟进票 #173 第 1 项。
+
+   **补记（同日）**：已在 mini6 按此取法跑成（fixed point 同为 `cd92e71`，`opus-review.sh --kind code` 直接跑、wrapper 自己起路由的 headless 会话）。stderr 路由行：`the review route is claude-glm / glm-5.3 / high (set by the user with /grill-router, scripts/stage-route.sh): this review runs on glm-5.3 through 'claude-glm'; official Opus is not called`。headless 会话模型读数：`{"model":"glm-5.3[1m]","query_source":"sdk"}`（stderr）。落盘 findings（10693 字节）首行与标题：
+
+   `路由：审查（review）claude-glm / glm-5.3 / high · 2026-12-05 18:08:50 +0800`
+
+   `# 出会话双轴审查报告（mattpocock-skills:code-review，固定点 cd92e71）`
+
+   首行无「（强度未生效）」与「（会话内子代理）」标记，与第 3 步的 in-session 戛恰成对照；双轴（Standards / Spec）确实经 Skill 工具加载完成。首轮在 LANG 未设环境跑也被 #174 误拒（exit 7、findings 被清理），带 `LC_ALL=zh_CN.UTF-8` 重跑成功——该轮的 stderr 已留有上述路由确认行，与本轮一致。
+
+**补记过程中的新缺陷（#174）**：`--stamp` 的标记检查在 LANG 未设（C locale，SSH/headless 默认）下对 `推荐：`/`可自动采纳：` 中文标记恒误判、exit 7 恒拒（BSD awk 多字节正则失败；实测 `LANG=C` 4/4 条误判、`zh_CN.UTF-8` 0/4）。本次落盘的 findings 是带 `LC_ALL=zh_CN.UTF-8` 重跑 `--stamp` 所得，findings 内容本身不受影响（拒收稿与最终稿的条目内容一致，仅戳与格式检查不同）。
 
 ## 9. 范围与未改项
 
