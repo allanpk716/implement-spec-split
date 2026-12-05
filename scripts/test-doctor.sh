@@ -733,7 +733,7 @@ write_old_no_subscription_preset
 run_doctor --json
 expect_exit 1 "an old preset table without CLAUDE.md still exits 1"
 expect_has WARN "旧版" "an old preset table is reported as the old form"
-expect_has WARN "手工设置的 glm-5.4 三行也会触发本告警" "the old-form warning notes a manually set glm-5.4 table triggers it too"
+expect_has WARN "手工设置的 glm-5.4 三行（任意 effort、未写到期字段）也会触发本告警" "the old-form warning notes a manually set untimed glm-5.4 table triggers it too"
 expect_hint WARN "stage-route.sh preset no-claude-subscription" "the old preset warning gives the switch command"
 expect_has FAIL "只配置了一半" "an old preset table still triggers the half-configured check"
 

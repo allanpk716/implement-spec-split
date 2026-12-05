@@ -421,7 +421,7 @@ if [ "$PRESET_TABLE" = current ]; then
   NO_SUBSCRIPTION_PRESET=1
 fi
 if [ "$PRESET_TABLE" = old ]; then
-  add stage3 WARN "无订阅预设是旧版：design、review、diagnosis 三行都是 ${PRESET_OLD_ROUTE}/high，不算预设已开；手工设置的 ${PRESET_OLD_ROUTE##*/} 三行也会触发本告警" "The No-subscription preset is the old form: design, review and diagnosis all resolve to ${PRESET_OLD_ROUTE}/high, so it no longer counts as the preset; three manually set ${PRESET_OLD_ROUTE##*/} lines trigger this warning too" "运行 stage-route.sh preset no-claude-subscription 切到 ${PRESET_CURRENT_ROUTE##*/}" "Run stage-route.sh preset no-claude-subscription to move it to ${PRESET_CURRENT_ROUTE##*/}"
+  add stage3 WARN "无订阅预设是旧版：design、review、diagnosis 三行都是 ${PRESET_OLD_ROUTE}/high，不算预设已开；手工设置的 ${PRESET_OLD_ROUTE##*/} 三行（任意 effort、未写到期字段）也会触发本告警" "The No-subscription preset is the old form: design, review and diagnosis all resolve to ${PRESET_OLD_ROUTE}/high, so it no longer counts as the preset; three manually set ${PRESET_OLD_ROUTE##*/} lines (any effort, no expiry field) trigger this warning too" "运行 stage-route.sh preset no-claude-subscription 切到 ${PRESET_CURRENT_ROUTE##*/}" "Run stage-route.sh preset no-claude-subscription to move it to ${PRESET_CURRENT_ROUTE##*/}"
 fi
 if [ "$HOOK_REGISTERED" -eq 1 ] || [ "$RULE_INSTALLED" -eq 1 ]; then STAGE3_CONFIGURED=1; else STAGE3_CONFIGURED=0; fi
 
