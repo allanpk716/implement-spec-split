@@ -955,6 +955,13 @@ stamp_review() { # kind stdin-file out. A redirection, never a pipe: a function
   "$REVIEW" --stamp --kind "$1" --out "$3" <"$2" >"$WORK/stamp.out" 2>"$WORK/stamp.err"
   RUN_RC=$?
 }
+stamp_review_without_locale() { # kind stdin-file out (票 #178). The same stamp
+  # with LANG and LC_ALL unset, so the mark check runs in the caller's C locale
+  # rather than an inherited UTF-8 one: a resident guard against a mark match
+  # that quietly depends on the environment.
+  env -u LANG -u LC_ALL "$REVIEW" --stamp --kind "$1" --out "$3" <"$2" >"$WORK/stamp.out" 2>"$WORK/stamp.err"
+  RUN_RC=$?
+}
 # The last argument the fake claude got: the prompt of an out-of-session pass.
 last_prompt() {
   awk '/^ARG\t/ { start = NR } { line[NR] = $0 } END { for (i = start; i <= NR; i++) print line[i] }' "$1" |
@@ -1073,6 +1080,59 @@ check "a 7 from --stamp writes no findings" test ! -e "$WORK/in-missing.md"
 check "a 7 from --stamp leaves only the refused findings behind" only_rejected_left "$WORK/in-missing.md"
 check "the refused findings are kept verbatim as <out>.rejected" cmp -s "$WORK/in-missing.md.rejected" "$WORK/in-body-missing.md"
 check "the 7 names where the refused findings are kept" grep -Fq "kept as $WORK/in-missing.md.rejected" "$WORK/stamp.err"
+
+# Resident locale guard (票 #178): the same two bodies with LANG and LC_ALL
+# unset, the caller's C locale. A complete mark must pass and land verbatim; a
+# truly missing mark must still exit 7 and keep the refused findings. Reusing
+# the existing bodies keeps this to the mark check, not a new test layer.
+rm -f "$WORK/in-locale-full.md" "$WORK/in-locale-full.md.rejected"
+stamp_review_without_locale draft "$WORK/in-body-full.md" "$WORK/in-locale-full.md"
+expect_rc "complete marks pass --stamp with LANG and LC_ALL unset" 0 "$RUN_RC"
+check "locale-guard findings are kept verbatim after the route line" \
+  cmp -s <(tail -n +3 "$WORK/in-locale-full.md") "$WORK/expected-fullmarks.md"
+check "locale guard leaves no rejected file" test ! -e "$WORK/in-locale-full.md.rejected"
+rm -f "$WORK/in-locale-missing.md" "$WORK/in-locale-missing.md.rejected"
+stamp_review_without_locale draft "$WORK/in-body-missing.md" "$WORK/in-locale-missing.md"
+expect_rc "missing marks still exit 7 with LANG and LC_ALL unset" 7 "$RUN_RC"
+check "locale guard names the missing item" grep -Fq '1. 是否删除旧表' "$WORK/stamp.err"
+check "locale guard keeps only the refused findings" only_rejected_left "$WORK/in-locale-missing.md"
+
+# The locale-independent mark reader's edges (票 #178). The mark value may be
+# bold — `可自动采纳：**是**` is still 是 — and an indented or a flat line is the
+# same mark. A `是` or `否` that only appears in a reason, or a 可自动采纳 line
+# whose value does not begin with 是/否, is not a mark: it must still be
+# refused, never read as complete because the words appear somewhere on the
+# line.
+printf '%s\n' '## 需要人取舍' '1. 是否删除旧表' '   A. 删除' '   B. 保留' \
+  '   推荐：A — 旧表已无引用' '   可自动采纳：**是**' > "$WORK/in-body-bold.md"
+rm -f "$WORK/in-bold.md" "$WORK/in-bold.md.rejected"
+stamp_review draft "$WORK/in-body-bold.md" "$WORK/in-bold.md"
+expect_rc "a bold auto-apply value still counts as a mark" 0 "$RUN_RC"
+check "a bold auto-apply value is written verbatim after the route line" \
+  cmp -s <(tail -n +3 "$WORK/in-bold.md") "$WORK/in-body-bold.md"
+
+printf '%s\n' '## 需要人取舍' '1. 是否删除旧表' '   A. 删除' '   B. 保留' \
+  '   推荐：A — 交付前是否还有引用需确认' > "$WORK/in-body-reason.md"
+rm -f "$WORK/in-reason.md" "$WORK/in-reason.md.rejected"
+stamp_review draft "$WORK/in-body-reason.md" "$WORK/in-reason.md"
+expect_rc "是 and 否 in a reason are not a mark" 7 "$RUN_RC"
+check "the reason-only item is still listed as missing" grep -Fq '1. 是否删除旧表' "$WORK/stamp.err"
+check "the reason-only item keeps only the refused findings" only_rejected_left "$WORK/in-reason.md"
+
+printf '%s\n' '## 需要人取舍' '1. 是否删除旧表' '   A. 删除' '   B. 保留' \
+  '   推荐：A — 旧表已无引用' '   可自动采纳：需先确认这是否是人的动作' > "$WORK/in-body-notfirst.md"
+rm -f "$WORK/in-notfirst.md" "$WORK/in-notfirst.md.rejected"
+stamp_review draft "$WORK/in-body-notfirst.md" "$WORK/in-notfirst.md"
+expect_rc "an auto-apply value that does not begin with 是/否 is not a mark" 7 "$RUN_RC"
+check "the not-first-value item is listed as missing" grep -Fq '1. 是否删除旧表' "$WORK/stamp.err"
+
+printf '%s\n' '## 需要人取舍' '**1. 是否删除旧表**' '- A. 删除' '- 推荐：A — 旧表已无引用' \
+  '- 可自动采纳：**否** — 人的动作' > "$WORK/in-body-flat-bold.md"
+rm -f "$WORK/in-flat-bold.md" "$WORK/in-flat-bold.md.rejected"
+stamp_review draft "$WORK/in-body-flat-bold.md" "$WORK/in-flat-bold.md"
+expect_rc "a flat list with a bold auto-apply value passes" 0 "$RUN_RC"
+check "a flat list with a bold auto-apply value is written verbatim" \
+  cmp -s <(tail -n +3 "$WORK/in-flat-bold.md") "$WORK/in-body-flat-bold.md"
 
 # --repair-prompt: the out-of-session repair prompt under the in-session
 # first line, built from the findings --stamp refused.
