@@ -1901,12 +1901,15 @@ without '--only L1`）失败时' 'find-next no longer lists an L1 preflight fail
 # migrate. Pinned whole, so a later edit cannot quietly drop the reset.
 GRILL_ROUTER=$ROOT/grill-router/SKILL.md
 # The bare-model and profile-only rules read the stage's verified catalog (票
-# #169): glm-5.3 where the stage lists it, glm-5.4 where it does not.
+# #169): glm-5.3 where the stage lists it. Since 票 #172 claude-glm lists
+# glm-5.3 for design too, so the four work stages all name claude-glm.
 has '用户只说模型没说档案：按该阶段当前档案的已验证目录（`stage-route.sh --help` 的 Verified catalog 一节，只读）配' \
   'grill-router: the bare-model rule reads the stage'"'"'s verified catalog' "$GRILL_ROUTER"
-has '用户只说了档案没说模型：按该阶段当前档案的已验证目录选模型（目录以 `stage-route.sh --help` 的 Verified catalog 一节为准，只读）——`claude` 配 `opus`，`codex-deepseek` 和 `claude-deepseek` 配 `deepseek-flash`，`codex-glm` 配 `glm-5.3`，`claude-glm` 配 `glm-5.3`，该阶段目录里没有 `claude-glm/glm-5.3`（例如讨论阶段）时配 `glm-5.4`' \
-  'grill-router: the profile-only rule picks glm-5.3, and glm-5.4 where the stage has no glm-5.3' "$GRILL_ROUTER"
-has '「没有 Claude 订阅」「无订阅预设」「no-claude-subscription」：运行 `stage-route.sh preset no-claude-subscription`。它把档案为 `claude` 的路由（讨论、审查、诊断的默认，以及表里其它的 `claude` 行）一律改成 `claude-glm/glm-5.4/high`，其他路由不动，仍受已验证目录约束；没有 Claude 订阅的机器用它，讨论、审查、诊断不会去调 Opus。' \
+has '调研起草是 `codex-glm`，讨论、审查、诊断、实现是 `claude-glm`' \
+  'grill-router: the bare-model rule names claude-glm for design along with the other three' "$GRILL_ROUTER"
+has '用户只说了档案没说模型：按该阶段当前档案的已验证目录选模型（目录以 `stage-route.sh --help` 的 Verified catalog 一节为准，只读）——`claude` 配 `opus`，`codex-deepseek` 和 `claude-deepseek` 配 `deepseek-flash`，`codex-glm` 配 `glm-5.3`，`claude-glm` 配 `glm-5.3`；目录里没有能配的组合就不改并告诉用户。' \
+  'grill-router: the profile-only rule picks glm-5.3' "$GRILL_ROUTER"
+has '「没有 Claude 订阅」「无订阅预设」「no-claude-subscription」：运行 `stage-route.sh preset no-claude-subscription`。它把档案为 `claude` 的路由（讨论、审查、诊断的默认，以及表里其它的 `claude` 行）一律改成 `claude-glm/glm-5.3/high`，其他路由不动，仍受已验证目录约束；没有 Claude 订阅的机器用它，讨论、审查、诊断不会去调 Opus。' \
   'grill-router: the skill says what the No-subscription preset does' "$GRILL_ROUTER"
 has '还原就是对讨论、审查、诊断逐个设回各阶段默认：`use design=claude/opus/high`、`use review=claude/opus/high`、`use diagnosis=claude/opus/high`，其它自定义路由不动。' \
   'grill-router: the skill gives the reset as use to each default' "$GRILL_ROUTER"
@@ -2039,6 +2042,20 @@ has 'research `codex-glm` / glm-5.3 / high; implementation `claude-glm` / glm-5.
   'docs/setup.en.md: the six-stage default table lists glm-5.3 for research and implementation' "$ROOT/docs/setup.en.md"
 has 'glm-5.3 today' \
   'GLOSSARY: the Worker model entry names glm-5.3 as today'"'"'s model' "$GLOSSARY"
+has 'the review, diagnosis and design Stages to with `/grill-router` (today glm-5.3)' \
+  'GLOSSARY: the Judgment model entry names glm-5.3 as today'"'"'s model' "$GLOSSARY"
+has 'moved to `claude-glm` on glm-5.3, the other routes are left alone, and resetting the routes undoes it' \
+  'GLOSSARY: the No-subscription preset entry targets glm-5.3 and stays single-valued' "$GLOSSARY"
+has '（2026-12-05 注：此前预设目标是 glm-5.4；旧预设写出的三行 glm-5.4 表不再算预设已开，doctor 点名并给出切换命令）' \
+  'GLOSSARY: the No-subscription preset entry carries the 2026-12-05 date note' "$GLOSSARY"
+has '开出的是 glm-5.3 会话（Orca 终端里跑对应的启动器，例如 `claude-glm --model '"'"'glm-5.3[1m]'"'"' --effort high`——模型参数要带引号，zsh 下裸 `glm-5.3[1m]` 会被当 glob 报 `no matches found`；界面 mock 由它自己做，不派 worker）' \
+  'docs/setup.md: the Design-session example runs glm-5.3 with a quoted model' "$ROOT/docs/setup.md"
+has 'open a glm-5.3 session (an Orca terminal running that launcher, e.g. `claude-glm --model '"'"'glm-5.3[1m]'"'"' --effort high`' \
+  'docs/setup.en.md: the Design-session example runs glm-5.3 with a quoted model' "$ROOT/docs/setup.en.md"
+has '旧的无订阅预设表（`design`、`review`、`diagnosis` 三行都是 `claude-glm/glm-5.4/high`）不再算预设已开，分工标记检查照常判定；`doctor` 会点名并给出切换命令 `stage-route.sh preset no-claude-subscription`。' \
+  'docs/setup.md: the upgrade note names the old preset table and the switch command' "$ROOT/docs/setup.md"
+has 'An old No-subscription preset table (design, review and diagnosis all on `claude-glm/glm-5.4/high`) no longer counts as the preset on, and the division-marker check stands as usual; `doctor` names it and gives the switch command `stage-route.sh preset no-claude-subscription`.' \
+  'docs/setup.en.md: the upgrade note names the old preset table and the switch command' "$ROOT/docs/setup.en.md"
 has '/grill-router use review=claude-glm/glm-5.3/high design=claude-glm/glm-5.4/high' \
   'README: the Opus-quota fallback sets review to glm-5.3 and design to glm-5.4' "$ROOT/README.md"
 has '| 模型 | GLM-5.3，经本地代理 |' \
