@@ -437,6 +437,33 @@ snapshot() {
   done | sort
 }
 
+# make_dangling_link <target> <link>: a directory link at <link> whose target
+# does not exist — the dangling-link fixtures (6, 7, 8, 12). A Windows junction
+# usually accepts a missing target directly; where mklink refuses, the target is
+# made, the junction created and the target removed again. When neither works the
+# fixture SKIPs with the line this prints, so a platform that truly cannot make
+# one says why instead of skipping a whole scenario on a guess (票 #112).
+make_dangling_link() { # <target> <link>
+  local target=$1 link=$2
+  platform_link_dir "$target" "$link" && return 0
+  if platform_is_windows && mkdir -p "$target" 2>/dev/null &&
+     platform_link_dir "$target" "$link" && rmdir "$target" 2>/dev/null; then
+    return 0
+  fi
+  printf 'SKIP dangling-link fixtures (this platform cannot make a directory link to a missing target)\n'
+  return 1
+}
+
+# skip_on_windows <reason>: on Windows print the SKIP line and return 0; on every
+# other platform return 1 so the caller runs its fixture. For the one fixture
+# that needs a symlink `pwd -P` resolves (16): a Windows junction is not one (票
+# #112).
+skip_on_windows() { # <reason>
+  platform_is_windows || return 1
+  printf 'SKIP %s\n' "$1"
+  return 0
+}
+
 expect_exit() {
   local expected=$1 name=$2
   if [ "$RUN_EXIT" -eq "$expected" ]; then
@@ -809,17 +836,14 @@ run_install "$REPO" --json
 expect_json "after the install the state is clean" 'out.checks.every(c => c.status === "ok") && out.summary.drift === 0'
 
 # 6. A dangling link at a current skill's name (the checkout moved):
-# --check reports it as FAIL and leaves it; the install re-points it.
-# A Windows junction cannot point at a missing target, so on Windows these
-# dangling-link scenarios SKIP: the fake-junction cases (14) still cover the
-# dangling branch there, and a real link cannot reproduce it (票 #112).
-if platform_is_windows; then
-  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
-else
+# --check reports it as FAIL and leaves it; the install re-points it. The link is
+# made with make_dangling_link: on Windows a junction is tried against the
+# missing target directly, then with make-link-remove. Only a platform that can
+# do neither SKIPs, and says so (票 #112).
 new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_SKILLS"
-ln -s "$CASE_DIR/old-place/find-next" "$CASE_SKILLS/find-next"
+if make_dangling_link "$CASE_DIR/old-place/find-next" "$CASE_SKILLS/find-next"; then
 run_install "$REPO" --check --json
 expect_exit 1 "--check on a dangling link exits 1"
 expect_json "--check reports the dangling link as FAIL" 'out.checks.some(c => c.status === "dangling" && c.level === "FAIL" && c.name === "find-next") && out.checks.some(c => c.status === "missing" && c.name === "implement-spec-split")'
@@ -833,17 +857,14 @@ fi
 
 # 7. Dangling links left behind by skills the checkout no longer has (the two
 # old switches, linked the two ways README showed): --check reports them, the
-# install deletes them, and nothing replaces them. Dangling links again, so
-# Windows SKIPs (see 6).
-if platform_is_windows; then
-  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
-else
+# install deletes them, and nothing replaces them. Dangling links again, made the
+# same way (see 6).
 new_case
 make_repo "$CASE_DIR/repo" find-next
 run_install "$REPO" --json
 expect_exit 0 "fixture install exits 0 before the stale links are added"
-ln -s "$REPO/judgment-model" "$CASE_SKILLS/judgment-model"
-ln -s "$CASE_SKILLS/implement-spec-split/worker-model" "$CASE_SKILLS/worker-model"
+if make_dangling_link "$REPO/judgment-model" "$CASE_SKILLS/judgment-model" &&
+   make_dangling_link "$CASE_SKILLS/implement-spec-split/worker-model" "$CASE_SKILLS/worker-model"; then
 run_install "$REPO" --check --json
 expect_exit 1 "--check on stale dangling links exits 1"
 expect_json "--check reports both stale links as dangling, the skills as ok" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["ok:implement-spec-split","ok:find-next","dangling:judgment-model","dangling:worker-model"]) && out.summary.drift === 2'
@@ -857,14 +878,11 @@ expect_entries 2 "after removing the stale links only the two skill links remain
 fi
 
 # 8. A dangling link that does not point into this checkout is somebody else's:
-# neither reported nor touched. Windows SKIPs (see 6).
-if platform_is_windows; then
-  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
-else
+# neither reported nor touched (see 6).
 new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_SKILLS"
-ln -s "$CASE_DIR/elsewhere/some-skill" "$CASE_SKILLS/some-skill"
+if make_dangling_link "$CASE_DIR/elsewhere/some-skill" "$CASE_SKILLS/some-skill"; then
 run_install "$REPO" --json
 expect_exit 0 "a foreign dangling link is not drift"
 expect_json "a foreign dangling link is not reported" 'out.checks.length === 2 && out.checks.every(c => c.name !== "some-skill") && out.summary.drift === 0'
@@ -958,20 +976,38 @@ else
   record PASS "--check --json does not create the skills directory"
 fi
 
-# 12. --check over a mixed state (real directory, dangling, wrong, stale)
-# reports every kind and changes nothing, in both output modes. The dangling
-# links cannot be made on Windows, so Windows SKIPs (see 6).
-if platform_is_windows; then
-  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
+# 12a. A link pointing at a live directory that is not the checkout is a wrong
+# link: --check reports it and changes nothing. This needs no missing target, so
+# it runs on every platform — it is the wrong-link assertion split out of the
+# mixed state below, which used to SKIP on Windows along with the dangling ones
+# (票 #112).
+new_case
+make_repo "$CASE_DIR/repo" find-next
+mkdir -p "$CASE_DIR/other/grill-router"
+printf 'keep\n' > "$CASE_DIR/other/grill-router/SKILL.md"
+if platform_link_dir "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router"; then
+BEFORE=$(snapshot)
+run_install "$REPO" --check --json
+expect_exit 1 "--check on a wrong link exits 1"
+expect_json "a wrong link is reported as wrong, unchanged" 'out.checks.some(c => c.name === "grill-router" && c.status === "wrong" && c.level === "FAIL" && c.changed === false) && out.summary.changed === 0'
+if [ "$(snapshot)" = "$BEFORE" ]; then
+  record PASS "--check leaves a wrong link as it was"
 else
+  record FAIL "--check leaves a wrong link as it was" "$(snapshot)"
+fi
+fi
+
+# 12b. --check over a mixed state (real directory, dangling, wrong, stale)
+# reports every kind and changes nothing, in both output modes. The dangling
+# links are made with make_dangling_link (see 6).
 new_case
 make_repo "$CASE_DIR/repo" find-next grill-router
 mkdir -p "$CASE_SKILLS/implement-spec-split" "$CASE_DIR/other/grill-router"
 printf 'keep\n' > "$CASE_SKILLS/implement-spec-split/keep"
 printf 'keep\n' > "$CASE_DIR/other/grill-router/SKILL.md"
-ln -s "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router"
-ln -s "$CASE_DIR/old/find-next" "$CASE_SKILLS/find-next"
-ln -s "$REPO/judgment-model" "$CASE_SKILLS/judgment-model"
+if platform_link_dir "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router" &&
+   make_dangling_link "$CASE_DIR/old/find-next" "$CASE_SKILLS/find-next" &&
+   make_dangling_link "$REPO/judgment-model" "$CASE_SKILLS/judgment-model"; then
 BEFORE=$(snapshot)
 run_install "$REPO" --check
 expect_exit 1 "--check on a mixed state exits 1"
@@ -1197,9 +1233,7 @@ fi
 # Windows the link is a junction and `pwd -P` need not resolve it, so the
 # physical-path comparison SKIPs there (the other cases still install through a
 # real directory and read junctions back; 票 #112).
-if platform_is_windows; then
-  printf 'SKIP install through a directory link (a Windows junction is not a symlink to pwd -P)\n'
-else
+if ! skip_on_windows 'install through a directory link (a Windows junction is not a symlink to pwd -P)'; then
 new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_DIR/linked"
