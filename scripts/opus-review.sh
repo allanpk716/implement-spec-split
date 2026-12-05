@@ -447,6 +447,30 @@ $MARK_RULES
 # read as one item.
 missing_tradeoff_marks() {
   awk '
+    # True when the text carries a `可自动采纳：是` or `可自动采纳：否 — <why>`
+    # mark: the 可自动采纳 prefix, then stars, a full-width or ASCII colon,
+    # then stars or blanks, then a value that *begins* with 是 or 否. Built
+    # from fixed strings, so the answer does not depend on the calling
+    # locale: a character-class pattern over these multi-byte words silently
+    # fails to match under the C locale a headless or SSH shell falls into,
+    # which once rejected already-marked findings (票 #178). The value must
+    # start with 是/否 — words later in a reason are not a mark.
+    function has_auto_mark(text,   off, p, s) {
+      off = 1
+      while (off <= length(text)) {
+        p = index(substr(text, off), "可自动采纳")
+        if (p == 0) return 0
+        s = substr(text, off + p + length("可自动采纳") - 1)
+        sub(/^[*]+/, "", s)
+        if (index(s, "：") == 1) s = substr(s, length("：") + 1)
+        else if (index(s, ":") == 1) s = substr(s, length(":") + 1)
+        else { off = off + p + length("可自动采纳") - 1; continue }
+        sub(/^[*[:space:]]+/, "", s)
+        if (index(s, "是") == 1 || index(s, "否") == 1) return 1
+        off = off + p + length("可自动采纳") - 1
+      }
+      return 0
+    }
     # Prints the open item when it lacks a mark (unless told not to), then
     # forgets it.
     function close_item(report) {
@@ -460,7 +484,7 @@ missing_tradeoff_marks() {
     function open_item(text) {
       item = text
       has_rec = (text ~ /推荐[*]*[：:]/)
-      has_auto = (text ~ /可自动采纳[*]*[：:][*[:space:]]*(是|否)/)
+      has_auto = has_auto_mark(text)
       saw_item = 1; from_text = 0; seen_body = 0
     }
     BEGIN { insec = 0; item = ""; has_rec = 0; has_auto = 0; meaningful = 0; saw_item = 0; from_text = 0; seen_body = 0 }
@@ -474,7 +498,7 @@ missing_tradeoff_marks() {
       if (line ~ /^[[:space:]]*(无|（无）|\(无\)|none|NONE|None|n\/a|N\/A|-|—|没有)[[:space:]]*$/) next
       meaningful = 1
       is_rec = (line ~ /推荐[*]*[：:]/)
-      is_auto = (line ~ /可自动采纳[*]*[：:][*[:space:]]*(是|否)/)
+      is_auto = has_auto_mark(line)
       numbered = (line ~ /^[0-9]+[.、)]([^0-9A-Za-z]|$)/)
       bullet = (line ~ /^[-*+][[:space:]]+/)
       # A title: a line that is all bold, with or without a bullet, and
