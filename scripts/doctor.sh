@@ -376,7 +376,10 @@ if [ -f "$GLOBAL_CLAUDE_MD" ]; then
 fi
 # The No-subscription preset (规格 #104 票 #106; stage-route.sh preset
 # no-claude-subscription). The table is read here, raw: stage-route.sh --print
-# would migrate and write, and doctor is read-only. The preset is on when
+# would migrate and write, and doctor is read-only. The two preset-target
+# literals below (`claude-glm/glm-5.3` and the old `claude-glm/glm-5.4`) are
+# the second place a model bump must change, after `stage-route.sh`'s
+# `preset_routes` (MAINTAINING 第 27 条). The preset is on when
 # design, review and diagnosis all resolve to claude-glm / glm-5.3; the preset
 # never writes an expiry, so a timed line is a manual setting and does not
 # count, and a table that does not parse counts as no preset. A table the
