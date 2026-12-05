@@ -456,9 +456,9 @@ snapshot() {
 # one says why instead of skipping a whole scenario on a guess (票 #112).
 make_dangling_link() { # <target> <link>
   local target=$1 link=$2
-  platform_link_dir "$target" "$link" && return 0
+  platform_link_dir "$target" "$link" 2>/dev/null && return 0
   if platform_is_windows && mkdir -p "$target" 2>/dev/null &&
-     platform_link_dir "$target" "$link" && rmdir "$target" 2>/dev/null; then
+     platform_link_dir "$target" "$link" 2>/dev/null && rmdir "$target" 2>/dev/null; then
     return 0
   fi
   printf 'SKIP dangling-link fixtures (this platform cannot make a directory link to a missing target)\n'
@@ -473,6 +473,21 @@ skip_on_windows() { # <reason>
   platform_is_windows || return 1
   printf 'SKIP %s\n' "$1"
   return 0
+}
+
+# fixture_link <target> <link> <what>: make the directory link a scenario's
+# fixture needs. When it cannot be made, say so instead of dropping the
+# scenario's assertions in silence (MAINTAINING 第 66 条 2026-12-06 注): on
+# Windows SKIP with a reason (a junction may be impossible, e.g. cmd missing);
+# elsewhere record FAIL, because ln -s must work there (票 #112).
+fixture_link() { # <target> <link> <what>
+  platform_link_dir "$1" "$2" 2>/dev/null && return 0
+  if platform_is_windows; then
+    printf 'SKIP %s fixture (platform_link_dir could not make a directory link here)\n' "$3"
+  else
+    record FAIL "$3 fixture could make its directory link" 'platform_link_dir failed off Windows'
+  fi
+  return 1
 }
 
 expect_exit() {
@@ -993,10 +1008,10 @@ fi
 # mixed state below, which used to SKIP on Windows along with the dangling ones
 # (票 #112).
 new_case
-make_repo "$CASE_DIR/repo" find-next
-mkdir -p "$CASE_DIR/other/grill-router"
+make_repo "$CASE_DIR/repo" find-next grill-router
+mkdir -p "$CASE_DIR/other/grill-router" "$CASE_SKILLS"
 printf 'keep\n' > "$CASE_DIR/other/grill-router/SKILL.md"
-if platform_link_dir "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router"; then
+if fixture_link "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router" wrong-link; then
   BEFORE=$(snapshot)
   run_install "$REPO" --check --json
   expect_exit 1 "--check on a wrong link exits 1"
@@ -1008,6 +1023,29 @@ if platform_link_dir "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router";
   fi
 fi
 
+# Prove fixture_link's failure branch is reachable, since 12a and 12b depend on
+# it: a link under a parent that does not exist cannot be made on any platform,
+# so the reporter must SKIP on Windows and record FAIL elsewhere (票 #112). The
+# call runs in a command substitution so its deliberate FAIL does not count as
+# this suite's own failure.
+FORCED_OUT=$(fixture_link "$CASE_DIR/no-such/target" "$CASE_DIR/no-parent/link" forced-link 2>&1; printf '\nforced_rc=%d' "$?")
+case "$FORCED_OUT" in
+  *forced_rc=0*)
+    record FAIL 'fixture_link reports a directory link it could not make' "$FORCED_OUT" ;;
+  *)
+    if platform_is_windows; then
+      case "$FORCED_OUT" in
+        *'SKIP forced-link fixture'*) record PASS 'fixture_link SKIPs with a reason on Windows when it cannot link' ;;
+        *) record FAIL 'fixture_link SKIPs with a reason on Windows when it cannot link' "$FORCED_OUT" ;;
+      esac
+    else
+      case "$FORCED_OUT" in
+        *'FAIL forced-link fixture'*) record PASS 'fixture_link records FAIL off Windows when it cannot link' ;;
+        *) record FAIL 'fixture_link records FAIL off Windows when it cannot link' "$FORCED_OUT" ;;
+      esac
+    fi ;;
+esac
+
 # 12b. --check over a mixed state (real directory, dangling, wrong, stale)
 # reports every kind and changes nothing, in both output modes. The dangling
 # links are made with make_dangling_link (see 6).
@@ -1016,7 +1054,7 @@ make_repo "$CASE_DIR/repo" find-next grill-router
 mkdir -p "$CASE_SKILLS/implement-spec-split" "$CASE_DIR/other/grill-router"
 printf 'keep\n' > "$CASE_SKILLS/implement-spec-split/keep"
 printf 'keep\n' > "$CASE_DIR/other/grill-router/SKILL.md"
-if platform_link_dir "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router" &&
+if fixture_link "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router" wrong-link &&
    make_dangling_link "$CASE_DIR/old/find-next" "$CASE_SKILLS/find-next" &&
    make_dangling_link "$REPO/judgment-model" "$CASE_SKILLS/judgment-model"; then
   BEFORE=$(snapshot)
