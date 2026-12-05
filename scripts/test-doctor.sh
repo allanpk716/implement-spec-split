@@ -129,6 +129,15 @@ write_old_no_subscription_preset() {
     > "$CASE_CLAUDE/state/stage-route"
 }
 
+# Three manually set glm-5.4 lines, each with an expiry. The preset never
+# writes an expiry, so this is neither the preset on nor the old preset form.
+write_timed_old_no_subscription_preset() {
+  local until
+  until=$(node -e 'console.log(Math.floor((Date.now() + 60 * 60000) / 1000))')
+  printf 'design=claude-glm/glm-5.4/high@%s\nreview=claude-glm/glm-5.4/high@%s\ndiagnosis=claude-glm/glm-5.4/high@%s\n' "$until" "$until" "$until" \
+    > "$CASE_CLAUDE/state/stage-route"
+}
+
 hook_settings() {
   HOOK_PATH=$1 MATCHER=$2 NODE_CMD=${3:-node} node - <<'NODE'
 const path = require('path');
@@ -735,6 +744,18 @@ run_doctor --json
 expect_exit 0 "an old preset table with a current official marker exits 0"
 expect_has WARN "旧版" "an old preset table with the official marker is still reported as the old form"
 expect_hint WARN "stage-route.sh preset no-claude-subscription" "the old-form warning still gives the switch command"
+
+# 27c. Three manually set glm-5.4 lines, each with an expiry: the preset never
+# writes an expiry, so a timed table is a manual setting. It is neither the
+# preset on nor the old form: no old-form WARN, and the half-configured check
+# stands as without the preset.
+new_case
+rm -f "$CASE_CLAUDE/CLAUDE.md"
+write_timed_old_no_subscription_preset
+run_doctor --json
+expect_exit 1 "a timed glm-5.4 table without CLAUDE.md still exits 1"
+expect_without WARN "旧版" "a timed glm-5.4 table is not reported as the old form"
+expect_has FAIL "只配置了一半" "a timed glm-5.4 table still triggers the half-configured check"
 
 
 # --- 28. The launchers and the key (规格 #104 票 #109) ------------------------
