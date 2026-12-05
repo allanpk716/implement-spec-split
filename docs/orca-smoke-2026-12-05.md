@@ -126,7 +126,9 @@ findings-code.md 首行:
 退出码: 0
 ```
 
-**判据**：路由行模型为 `glm-5.3`（✓），findings 首行 `路由：审查（review）claude-glm / glm-5.3 / high`（✓），退出码 0（✓）。通过。
+**实际模型读数**（票 #170 那次运行留下的无头 transcript，`entrypoint` 为 `sdk-cli`）：`88c42ad1-b090-4f2e-ac9b-a2cad8060692.jsonl`（`~/.claude/projects/-Users-allan716--cache-implement-spec-split-runs-implement-spec-split-167-20261205-1315-implement-170-evidence-smoke-review-repo/`，mtime 2026-12-05 14:45）里 `"model":"glm-5.3"` 出现 36 次，收尾 `cost-state` 的 `modelUsage` 键是 `"glm-5.3[1m]"`，prompt 首行写 `executed by glm-5.3`；启动器实际参数见 `evidence/launch-review-headless.txt`（`--model glm-5.3[1m] --effort high`）。
+
+**判据**：路由行模型为 `glm-5.3`（✓），findings 首行 `路由：审查（review）claude-glm / glm-5.3 / high`（✓），实际模型读数 `"model":"glm-5.3"`（✓），退出码 0（✓）。通过。
 
 **注意（如实记录）**：这份审查自己的 findings 里写了，本次运行环境没有暴露 Skill 工具（沙箱禁止执行脚本、也读不到 `~/.claude/` 外的 skill 文件），于是它按 `mattpocock-skills:code-review` 的双轴结构手工完成了同等审查。也就是说「审查在 glm-5.3 上跑通并产出 findings」成立，但这次没有真正经 Skill 工具加载该 skill。这是运行环境限制，不是路由失败；判据（路由行 / 退出码）不受影响。
 
@@ -155,7 +157,9 @@ findings-diagnose.md 首行:
 退出码: 0
 ```
 
-**判据**：路由行模型为 `glm-5.3`（✓），findings 首行 `路由：诊断（diagnosis）claude-glm / glm-5.3 / high`（✓），退出码 0（✓）。通过。
+**实际模型读数**（同次取证留下的无头 transcript，`entrypoint` 为 `sdk-cli`）：`395e414b-32b5-4847-876c-b94b3f9262ca.jsonl`（`~/.claude/projects/-Users-allan716-orca-workspaces-implement-spec-split-spec-167-t170/`，mtime 2026-12-05 14:52）里 `"model":"glm-5.3"` 出现 94 次，收尾 `cost-state` 的 `modelUsage` 键是 `"glm-5.3[1m]"`，prompt 首行写 `executed by glm-5.3`；启动器实际参数见 `evidence/launch-diagnosis-headless.txt`（`--model glm-5.3[1m] --effort high`）。
+
+**判据**：路由行模型为 `glm-5.3`（✓），findings 首行 `路由：诊断（diagnosis）claude-glm / glm-5.3 / high`（✓），实际模型读数 `"model":"glm-5.3"`（✓），退出码 0（✓）。通过。
 
 ## 5. 实现派发（`stage-dispatch.sh dispatch --stage implementation`）
 
@@ -214,6 +218,8 @@ orca terminal send --terminal <worker-term> --text $'\r'       # Enter
 
 作答后 worker 立刻进入会话、Orca 把 Task 打进终端。期间 Run 信箱会收到一条 `escalation`（「Worker needs a person before it can start」），`stage-dispatch.sh wait` 会把它当非 worker_done 的邮件打印到 stdout 并以 8 退出；但同一批 `check --take` 里已经含有随后到达的 `worker_done`，sidecar 已被 `record_worker_done` 记好。再跑一次 `wait` 即拿到报告路径（退出 0）。
 
+**边界**：代答信任屏只对本次取证自己 `git init` 出来的空场地成立；场地含任何外来内容时代答就是放宽安全边界，停下交人。
+
 ### 5.5 关键输出
 
 ```text
@@ -251,7 +257,7 @@ worker 完成的探针：场地 worktree 根目录生成 `smoke-impl-probe.md`�
 
    本次实现派发生成的 `launch.sh` 里 `--mcp-config` 出现次数为 0（`grep -c -- --mcp-config launch.sh` → `0`），即默认精简启动没有 MCP 配置。
 
-2. **仓库 tracked 文件里没有任何 `zai-mcp-server` / `analyze_image`。** `git grep -nE "zai-mcp-server|analyze_image" -- .` 无匹配（退出 1）。
+2. **仓库 tracked 文件里没有任何 `zai-mcp-server` / `analyze_image`（本文件提交前）。** `git grep -nE "zai-mcp-server|analyze_image" -- .` 无匹配（退出 1）。
 
 3. **唯一被冒烟过的非空 `--mcp-config` 是 `smoke39-codegraph`，不是 zai。** `docs/orca-smoke-2026-11-27.md:1212`、`:1392-1440`：那轮用 `--mcp-config` 只带一个 codegraph server，`/mcp` 显示 `smoke39-codegraph 1 tool`，worker 调 `mcp__smoke39-codegraph__codegraph_explore` 成功。`--bare` 本身不加载用户级 MCP（该文档记到空配置那轮是 `No MCP servers loaded`），`--mcp-config` 是精简 worker 取得 MCP 工具的唯一来源。
 
@@ -277,3 +283,12 @@ Design session 的冒烟证据归 #172；本票不写。真实 flash 会话在 D
 - 未写全局路由表 `~/.claude/state/stage-route`（mtime 取证前后不变），未改机器配置、`~/ops`、`~/.codex*`、worker home、`launchers/`。
 - 仓库侧只新增本文件，外加 `scripts/stage-route.sh` 头注释 Verified catalog 里 `claude-glm / glm-5.3` 行对本文名目的引用。
 - 证据原文（各轮 stderr、sidecar、launch.sh、findings）存放在本次运行目录的 `evidence/` 下。
+
+## 10. 清理
+
+- **临时路由表**：`evidence/smoke-route-170/stage-route` 已用字面路径 `rm` 删除（目录 `evidence/smoke-route-170/` 还在，里面已空）。全局表 `~/.claude/state/stage-route` 取证前后均未写入；临时表内容留在 `evidence/use.out`。
+- **场地仓库目录** `evidence/smoke-field-repo`：仍留在本次运行目录里，随运行目录整体删除即可（不单独清理）。
+- **派生工作区与分支** `spec-900-t1`：`stage-dispatch.sh release` 已删除工作区 `/Users/allan716/orca/workspaces/smoke-field-repo/spec-900-t1`（`released ctx_6205d72bc5a3 …`）；复查该目录不存在，场地仓库里只剩 `master` 与 `spec-900` 两个本地分支。
+- **Run `run_b98d041859a3`**：保留在 `run-list` 里（Run 是 namespace / 信箱，CLI 无删除命令，沿用 11-27 冒烟先例）；本次的 `worker_done` 已被 `wait` 消费。
+- **Orca 里的 `smoke-field-repo` 登记**：`orca repo add` 登记后 `orca repo hide` 隐藏；`orca repo` 没有 remove 命令，复查 `repo list` 里仍有该条目（`hiddenAt` 已设），属残留的 app 状态，需要在 Orca 侧栏 / 设置里手动移除。终端与 worker 已由 `release` 关闭（`terminal close`），未发现遗留后台进程。
+- **未核实**：Orca 内部是否还保存着该 Run 的其它产物（信箱外的数据库记录）无法从 CLI 查到。
