@@ -101,36 +101,48 @@ expect_exit() {
 }
 
 # A path-sensitive expected text names a path in this test's own spelling. On
-# Windows a value that crossed Orca's native boundary carries the C:/... form
-# instead, so the expectation is tried as written and then with $WORK in its
-# native spelling. Every path this test compares ($REPO, CREATED_237, WT222,
-# WT224, MAIN_WORKTREE_PATH) is under $WORK, so one substitution covers them.
-# Off Windows NATIVE_WORK equals WORK and the second try is skipped.
+# Windows a value that crossed Orca's native boundary carries the
+# platform_native_path form (C:/...) instead. Every path this test compares
+# ($REPO, CREATED_237, WT222, WT224, MAIN_WORKTREE_PATH) is under $WORK, so one
+# substitution covers them. Off Windows NATIVE_WORK equals WORK and the text is
+# used as written.
 native_text() { # text
   printf '%s' "${1//"$WORK"/"$NATIVE_WORK"}"
 }
 
-# try_both <text> <check...>: run <check> with <text>; when it fails and this is
-# Windows (NATIVE_WORK differs), once more with $WORK in its native spelling.
-# The three expectations below share this fallback instead of each carrying its
-# own copy (票 #112).
-try_both() { # <text> <check...>
-  local text=$1
-  shift
-  "$@" "$text" && return 0
-  [ "$NATIVE_WORK" != "$WORK" ] || return 1
-  "$@" "$(native_text "$text")"
+# try_both <file> <text> <check> [extra...]: run <check> against <file> with the
+# text in the form this platform's Orca boundary takes -- the native spelling on
+# Windows, the text as written elsewhere. Only one form is accepted: a
+# launch-wave that handed Orca an MSYS path must fail here, not pass on a
+# fallback (票 #112). The three expectations below share this instead of each
+# carrying its own copy.
+try_both() { # <file> <text> <check> [extra...]
+  local file=$1 text=$2 check=$3
+  shift 3
+  if [ "$NATIVE_WORK" != "$WORK" ]; then
+    text=$(native_text "$text")
+  fi
+  "$check" "$file" "$text" "$@"
 }
 
-grep_has() { grep -Fq -- "$1" "$file" 2>/dev/null; }
-grep_arg_after() { grep -A1 -F -- "$marker" "$file" 2>/dev/null | grep -Fqx -- "$1"; }
-same_text() { [ "$(cat "$file" 2>/dev/null)" = "$1" ]; }
+grep_has() { # <file> <text>
+  local file=$1 text=$2
+  grep -Fq -- "$text" "$file" 2>/dev/null
+}
+grep_arg_after() { # <file> <text> <marker>
+  local file=$1 text=$2 marker=$3
+  grep -A1 -F -- "$marker" "$file" 2>/dev/null | grep -Fqx -- "$text"
+}
+same_text() { # <file> <text>
+  local file=$1 text=$2
+  [ "$(cat "$file" 2>/dev/null)" = "$text" ]
+}
 
 expect_has() {
   text=$1
   name=$2
   file=$3
-  if try_both "$text" grep_has; then
+  if try_both "$file" "$text" grep_has; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$text]; $(tail -n 5 "$file" 2>/dev/null)"
@@ -189,7 +201,7 @@ expect_arg_after() {
   value=$2
   name=$3
   file=$4
-  if try_both "$value" grep_arg_after; then
+  if try_both "$file" "$value" grep_arg_after "$marker"; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$marker $value]"
@@ -216,7 +228,7 @@ expect_log() {
   expected=$1
   name=$2
   file=$3
-  if try_both "$expected" same_text; then
+  if try_both "$file" "$expected" same_text; then
     record PASS "$name"
   else
     record FAIL "$name" "$(diff <(printf '%s\n' "$expected") "$file" 2>/dev/null | tail -n 6 | tr '\n' ' ')"
