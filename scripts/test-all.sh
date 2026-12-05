@@ -9,9 +9,12 @@
 # it delegate-guard allows every write, so its own test would fail for the
 # environment alone). Each entry's result is printed (PASS / FAIL), every SKIP
 # line an entry prints is shown with its reason, a failure's output tail is
-# shown, and the exit code is nonzero when any entry failed. release.sh runs the
-# same commands itself, keeping its own two exceptions (the flash V1 skip and
-# the one rerun of test-design-session.sh), so those do not live here.
+# shown, and the exit code is nonzero when any entry failed. A flash session
+# (`FLASH_ORCHESTRATOR=1`, the Supervisor's own) skips the codex V1 entry with a
+# line saying why: codex-worker.sh refuses to start a worker there (exit 64), so
+# V1 cannot run; CI and the non-flash full run cover it (票 #112). release.sh
+# runs the same commands itself, keeping its own two exceptions (the flash V1
+# skip and the one rerun of test-design-session.sh), so those do not live here.
 #
 # `--print-tests` prints the commands, one per line, in order — the list
 # release.sh follows. TEST_ALL_LIST_FILE names a file of commands to use
@@ -31,10 +34,16 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 # shellcheck source=lib-platform.sh
 source "$HERE/lib-platform.sh"
 
+# The one entry a flash session skips (see the header). release.sh uses the same
+# literal to keep its own skip, and scripts/test-release.sh requires it to appear
+# verbatim in --print-tests (票 #112).
+V1_TEST='bash scripts/selftest-codex.sh --only V1'
+FLASH_SKIP_REASON='flash 会话：codex-worker.sh 在 FLASH_ORCHESTRATOR=1 下拒跑 worker（退出 64），V1 无法运行；由 CI 与非 flash 全量覆盖，与 release.sh 的做法一致'
+
 # MAINTAINING「自测」, in that section's order, as run from the repository root
-# (the two forms that section lists: `bash …`, `node …`; the codex self-test at
-# its token-free V1 level). Keep it in step with that section — scripts/
-# test-release.sh compares the two entry by entry.
+# (the forms that section lists: `bash …`, `node …`, `python3 …`; the codex
+# self-test at its token-free V1 level). Keep it in step with that section —
+# scripts/test-release.sh compares the two entry by entry.
 TESTS=(
   'bash find-next/scripts/test-publish-batch.sh'
   'bash find-next/scripts/test-make-batch-briefs.sh'
@@ -101,6 +110,12 @@ done
 # indexed array so both --print-tests and the run below see the same list.
 ACTIVE_TESTS=()
 if [ -n "${TEST_ALL_LIST_FILE:-}" ]; then
+  # A path that cannot be read is not an empty list: say which file, so the
+  # caller does not chase the wrong cause (票 #112).
+  if [ ! -r "$TEST_ALL_LIST_FILE" ]; then
+    printf 'test-all.sh: 清单文件读不到：%s\n' "$TEST_ALL_LIST_FILE" >&2
+    exit 1
+  fi
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     trimmed=${line#"${line%%[![:space:]]*}"}
@@ -130,11 +145,20 @@ printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要�
 index=0
 passed=0
 failed=0
+skipped=0
 failed_names=()
 for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   index=$((index + 1))
   log=$LOG_DIR/$(printf '%02d' "$index").log
   rc=0
+  # A flash session skips V1, the one entry codex-worker.sh's guard makes
+  # unrunnable there; the skip has its reason and does not count as a pass (票
+  # #112, MAINTAINING 第 66 条 (e)).
+  if [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && [ "$cmd" = "$V1_TEST" ]; then
+    skipped=$((skipped + 1))
+    printf '[%d/%d] SKIP  %s（%s）\n' "$index" "$total" "$cmd" "$FLASH_SKIP_REASON"
+    continue
+  fi
   printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
   cmd_to_run=$(platform_python_command "$cmd")
   ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 || rc=$?
@@ -156,12 +180,20 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
 done
 
 if [ "$failed" -eq 0 ]; then
-  printf 'test-all.sh: 自测 %d 项全部通过\n' "$total"
-else
+  if [ "$skipped" -eq 0 ]; then
+    printf 'test-all.sh: 自测 %d 项全部通过\n' "$total"
+  else
+    printf 'test-all.sh: 自测 %d 项：%d 项通过，%d 项跳过\n' "$total" "$passed" "$skipped"
+  fi
+elif [ "$skipped" -eq 0 ]; then
   printf 'test-all.sh: 自测 %d 项：%d 项通过，%d 项失败（%s）\n' \
     "$total" "$passed" "$failed" "$(printf '%s；' "${failed_names[@]}" | sed 's/；$//')"
+else
+  printf 'test-all.sh: 自测 %d 项：%d 项通过，%d 项跳过，%d 项失败（%s）\n' \
+    "$total" "$passed" "$skipped" "$failed" "$(printf '%s；' "${failed_names[@]}" | sed 's/；$//')"
 fi
 printf 'TEST_ALL_COUNT=%d\n' "$passed"
+[ "$skipped" -eq 0 ] || printf 'TEST_ALL_SKIPPED=%d\n' "$skipped"
 [ "$failed" -eq 0 ] || printf 'TEST_ALL_FAILED=%d\n' "$failed"
 printf 'Scratch retained: %s\n' "$LOG_DIR"
 [ "$failed" -eq 0 ]

@@ -855,15 +855,15 @@ new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_SKILLS"
 if make_dangling_link "$CASE_DIR/old-place/find-next" "$CASE_SKILLS/find-next"; then
-run_install "$REPO" --check --json
-expect_exit 1 "--check on a dangling link exits 1"
-expect_json "--check reports the dangling link as FAIL" 'out.checks.some(c => c.status === "dangling" && c.level === "FAIL" && c.name === "find-next") && out.checks.some(c => c.status === "missing" && c.name === "implement-spec-split")'
-expect_link "$CASE_SKILLS/find-next" "$CASE_DIR/old-place/find-next" "--check leaves the dangling link alone"
-run_install "$REPO"
-expect_exit 0 "install re-points a dangling link"
-expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "dangling link is re-pointed into the checkout"
-expect_out_count 1 '已改指' "install prints one 已改指 line for the dangling link"
-expect_out_count 1 '已建链' "install prints one 已建链 line for the missing root link"
+  run_install "$REPO" --check --json
+  expect_exit 1 "--check on a dangling link exits 1"
+  expect_json "--check reports the dangling link as FAIL" 'out.checks.some(c => c.status === "dangling" && c.level === "FAIL" && c.name === "find-next") && out.checks.some(c => c.status === "missing" && c.name === "implement-spec-split")'
+  expect_link "$CASE_SKILLS/find-next" "$CASE_DIR/old-place/find-next" "--check leaves the dangling link alone"
+  run_install "$REPO"
+  expect_exit 0 "install re-points a dangling link"
+  expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "dangling link is re-pointed into the checkout"
+  expect_out_count 1 '已改指' "install prints one 已改指 line for the dangling link"
+  expect_out_count 1 '已建链' "install prints one 已建链 line for the missing root link"
 fi
 
 # 7. Dangling links left behind by skills the checkout no longer has (the two
@@ -876,16 +876,16 @@ run_install "$REPO" --json
 expect_exit 0 "fixture install exits 0 before the stale links are added"
 if make_dangling_link "$REPO/judgment-model" "$CASE_SKILLS/judgment-model" &&
    make_dangling_link "$CASE_SKILLS/implement-spec-split/worker-model" "$CASE_SKILLS/worker-model"; then
-run_install "$REPO" --check --json
-expect_exit 1 "--check on stale dangling links exits 1"
-expect_json "--check reports both stale links as dangling, the skills as ok" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["ok:implement-spec-split","ok:find-next","dangling:judgment-model","dangling:worker-model"]) && out.summary.drift === 2'
-expect_link "$CASE_SKILLS/judgment-model" "$REPO/judgment-model" "--check leaves the stale link alone"
-run_install "$REPO" --json
-expect_exit 0 "install removing stale links exits 0"
-expect_json "install reports both stale links as removed" 'out.checks.filter(c => c.status === "removed" && c.changed === true && c.level === "PASS").map(c => c.name).join(",") === "judgment-model,worker-model" && out.summary.changed === 2 && out.summary.drift === 0'
-expect_missing "$CASE_SKILLS/judgment-model" "install deletes the stale judgment-model link"
-expect_missing "$CASE_SKILLS/worker-model" "install deletes the stale worker-model link"
-expect_entries 2 "after removing the stale links only the two skill links remain"
+  run_install "$REPO" --check --json
+  expect_exit 1 "--check on stale dangling links exits 1"
+  expect_json "--check reports both stale links as dangling, the skills as ok" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["ok:implement-spec-split","ok:find-next","dangling:judgment-model","dangling:worker-model"]) && out.summary.drift === 2'
+  expect_link "$CASE_SKILLS/judgment-model" "$REPO/judgment-model" "--check leaves the stale link alone"
+  run_install "$REPO" --json
+  expect_exit 0 "install removing stale links exits 0"
+  expect_json "install reports both stale links as removed" 'out.checks.filter(c => c.status === "removed" && c.changed === true && c.level === "PASS").map(c => c.name).join(",") === "judgment-model,worker-model" && out.summary.changed === 2 && out.summary.drift === 0'
+  expect_missing "$CASE_SKILLS/judgment-model" "install deletes the stale judgment-model link"
+  expect_missing "$CASE_SKILLS/worker-model" "install deletes the stale worker-model link"
+  expect_entries 2 "after removing the stale links only the two skill links remain"
 fi
 
 # 8. A dangling link that does not point into this checkout is somebody else's:
@@ -894,10 +894,10 @@ new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_SKILLS"
 if make_dangling_link "$CASE_DIR/elsewhere/some-skill" "$CASE_SKILLS/some-skill"; then
-run_install "$REPO" --json
-expect_exit 0 "a foreign dangling link is not drift"
-expect_json "a foreign dangling link is not reported" 'out.checks.length === 2 && out.checks.every(c => c.name !== "some-skill") && out.summary.drift === 0'
-expect_link "$CASE_SKILLS/some-skill" "$CASE_DIR/elsewhere/some-skill" "a foreign dangling link is left alone"
+  run_install "$REPO" --json
+  expect_exit 0 "a foreign dangling link is not drift"
+  expect_json "a foreign dangling link is not reported" 'out.checks.length === 2 && out.checks.every(c => c.name !== "some-skill") && out.summary.drift === 0'
+  expect_link "$CASE_SKILLS/some-skill" "$CASE_DIR/elsewhere/some-skill" "a foreign dangling link is left alone"
 fi
 
 # 9. A real directory of the root skill's name (another clone): never touched,
@@ -997,15 +997,15 @@ make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_DIR/other/grill-router"
 printf 'keep\n' > "$CASE_DIR/other/grill-router/SKILL.md"
 if platform_link_dir "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router"; then
-BEFORE=$(snapshot)
-run_install "$REPO" --check --json
-expect_exit 1 "--check on a wrong link exits 1"
-expect_json "a wrong link is reported as wrong, unchanged" 'out.checks.some(c => c.name === "grill-router" && c.status === "wrong" && c.level === "FAIL" && c.changed === false) && out.summary.changed === 0'
-if [ "$(snapshot)" = "$BEFORE" ]; then
-  record PASS "--check leaves a wrong link as it was"
-else
-  record FAIL "--check leaves a wrong link as it was" "$(snapshot)"
-fi
+  BEFORE=$(snapshot)
+  run_install "$REPO" --check --json
+  expect_exit 1 "--check on a wrong link exits 1"
+  expect_json "a wrong link is reported as wrong, unchanged" 'out.checks.some(c => c.name === "grill-router" && c.status === "wrong" && c.level === "FAIL" && c.changed === false) && out.summary.changed === 0'
+  if [ "$(snapshot)" = "$BEFORE" ]; then
+    record PASS "--check leaves a wrong link as it was"
+  else
+    record FAIL "--check leaves a wrong link as it was" "$(snapshot)"
+  fi
 fi
 
 # 12b. --check over a mixed state (real directory, dangling, wrong, stale)
@@ -1019,28 +1019,28 @@ printf 'keep\n' > "$CASE_DIR/other/grill-router/SKILL.md"
 if platform_link_dir "$CASE_DIR/other/grill-router" "$CASE_SKILLS/grill-router" &&
    make_dangling_link "$CASE_DIR/old/find-next" "$CASE_SKILLS/find-next" &&
    make_dangling_link "$REPO/judgment-model" "$CASE_SKILLS/judgment-model"; then
-BEFORE=$(snapshot)
-run_install "$REPO" --check
-expect_exit 1 "--check on a mixed state exits 1"
-if [ "$(snapshot)" = "$BEFORE" ]; then
-  record PASS "--check (human mode) changes nothing in a mixed state"
-else
-  record FAIL "--check (human mode) changes nothing in a mixed state" "$(snapshot)"
-fi
-expect_out_count 3 '[FAIL]' "--check prints one FAIL line per missing, wrong or dangling link"
-expect_out_count 1 '[WARN]' "--check prints one WARN line for the real directory"
-run_install "$REPO" --check --json
-if [ "$(snapshot)" = "$BEFORE" ]; then
-  record PASS "--check (--json) changes nothing in a mixed state"
-else
-  record FAIL "--check (--json) changes nothing in a mixed state" "$(snapshot)"
-fi
-expect_json "every kind of drift is reported in its own status" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["real-dir:implement-spec-split","dangling:find-next","wrong:grill-router","dangling:judgment-model"])'
-expect_json "the drift count matches the rows" 'out.summary.drift === 4 && out.summary.warn === 1 && out.summary.fail === 3 && out.summary.changed === 0'
-run_install "$REPO" --json
-expect_exit 1 "the install still exits 1 while the real directory remains"
-expect_json "the install reports what it did with each" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name + ":" + c.changed)) === JSON.stringify(["real-dir:implement-spec-split:false","relinked:find-next:true","relinked:grill-router:true","removed:judgment-model:true"])'
-expect_json "the install's summary counts three changes and the remaining drift" 'out.summary.changed === 3 && out.summary.drift === 1 && out.summary.warn === 1 && out.summary.fail === 0'
+  BEFORE=$(snapshot)
+  run_install "$REPO" --check
+  expect_exit 1 "--check on a mixed state exits 1"
+  if [ "$(snapshot)" = "$BEFORE" ]; then
+    record PASS "--check (human mode) changes nothing in a mixed state"
+  else
+    record FAIL "--check (human mode) changes nothing in a mixed state" "$(snapshot)"
+  fi
+  expect_out_count 3 '[FAIL]' "--check prints one FAIL line per missing, wrong or dangling link"
+  expect_out_count 1 '[WARN]' "--check prints one WARN line for the real directory"
+  run_install "$REPO" --check --json
+  if [ "$(snapshot)" = "$BEFORE" ]; then
+    record PASS "--check (--json) changes nothing in a mixed state"
+  else
+    record FAIL "--check (--json) changes nothing in a mixed state" "$(snapshot)"
+  fi
+  expect_json "every kind of drift is reported in its own status" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["real-dir:implement-spec-split","dangling:find-next","wrong:grill-router","dangling:judgment-model"])'
+  expect_json "the drift count matches the rows" 'out.summary.drift === 4 && out.summary.warn === 1 && out.summary.fail === 3 && out.summary.changed === 0'
+  run_install "$REPO" --json
+  expect_exit 1 "the install still exits 1 while the real directory remains"
+  expect_json "the install reports what it did with each" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name + ":" + c.changed)) === JSON.stringify(["real-dir:implement-spec-split:false","relinked:find-next:true","relinked:grill-router:true","removed:judgment-model:true"])'
+  expect_json "the install's summary counts three changes and the remaining drift" 'out.summary.changed === 3 && out.summary.drift === 1 && out.summary.warn === 1 && out.summary.fail === 0'
 fi
 
 # 13. --json parses with node -e and is stable between two runs on the same

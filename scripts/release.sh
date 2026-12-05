@@ -576,7 +576,6 @@ fi
 
 # ---------------------------------------------------------------- tests
 
-TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
 # The list this run follows and where it comes from, said in the header line:
 # the skill's MAINTAINING「自测」 entries (read from scripts/test-all.sh, which
 # owns them), or a managed repository's .release-tests.
@@ -611,15 +610,17 @@ if [ "${#REASONS[@]}" -gt 0 ]; then
   print_notes
   exit 1
 fi
+# Created only now that the list is known: a run that stops because the list
+# could not be taken leaves no empty log directory behind (票 #112).
+TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
 say "   自测 ${#ACTIVE_TESTS[@]} 项（${TEST_SOURCE}；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
 # In a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own) codex-worker.sh
-# refuses to start a worker without WORKER_ALLOW_FLASH=1 (scripts/codex-worker.sh):
-# that one entry is skipped with a line saying so, and only that one (MAINTAINING
-# 第 66 条 (e)). The skip is kept as a regression guard — the guard's semantics
-# stay the wrapper's flash refusal, and selftest-codex.sh's V1 now drops the
-# variable inside its own block (票 #112) — not because the level would fail
-# wholesale. Letting V1 run here with WORKER_ALLOW_FLASH=1 would loosen that
-# guardrail — recorded there as 未执行的放宽项, not taken.
+# refuses to start a worker without WORKER_ALLOW_FLASH=1 (scripts/codex-worker.sh),
+# so V1 -- which drives the wrapper directly -- cannot run there. That one entry
+# is skipped with a line saying so, and only that one (MAINTAINING 第 66 条 (e));
+# CI and the non-flash full run cover V1. Selftest's V1 obeys the same guard and
+# does not drop the variable. Letting V1 run here with WORKER_ALLOW_FLASH=1 would
+# loosen that guardrail — recorded there as 未执行的放宽项, not taken.
 FLASH_SESSION=false
 [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && FLASH_SESSION=true
 # The claude-glm launcher exports DELEGATE_GUARD_DISABLE=1, with which
@@ -647,7 +648,7 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   # neither the flash skip nor the rerun.
   if [ "$APPLY_EXCEPTIONS" = true ] && [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
     SKIPPED_TESTS+=("$cmd")
-    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在 flash 下不起 worker，守卫语义以它的拒跑为准，这条跳过保留为回归防护（selftest 的 V1 已在块内自己剥离该变量）；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
+    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在 flash 下不起 worker，守卫语义以它的拒跑为准，这条跳过保留为回归防护；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
     continue
   fi
   # `python3 …` runs as `python …` where that is the only name (Windows Git

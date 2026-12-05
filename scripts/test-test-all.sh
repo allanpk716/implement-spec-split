@@ -10,6 +10,11 @@
 
 set -u
 
+# A TEST_ALL_LIST_FILE exported by the caller would swap the built-in list these
+# assertions read; drop it here (a run that wants one passes it explicitly) (票
+# #112).
+unset TEST_ALL_LIST_FILE
+
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=lib-platform.sh
 source "$ROOT/scripts/lib-platform.sh"
@@ -153,6 +158,22 @@ TEST_ALL_LIST_FILE=$WORK/empty.list bash "$ALL" --print-tests > "$WORK/empty-pri
 RUN_EXIT=$?
 expect_exit 1 'an empty list makes --print-tests exit nonzero'
 expect_has '自测清单为空' '--print-tests names the empty list' "$WORK/empty-print.err"
+
+# A list file that cannot be read is named as unreadable, not reported as an
+# empty list with the wrong cause (票 #112).
+TEST_ALL_LIST_FILE=$WORK/no-such.list run_all "$WORK/missing.out" "$WORK/missing.err"
+expect_exit 1 'a missing list file makes a run exit nonzero'
+expect_has '清单文件读不到' 'a missing list file is named as unreadable' "$WORK/missing.err"
+expect_not_has '自测清单为空' 'a missing list file is not reported as an empty list' "$WORK/missing.err"
+
+# A flash session skips the V1 entry with its reason: codex-worker.sh refuses
+# there, so running it would fail every check (票 #112).
+printf 'bash scripts/selftest-codex.sh --only V1\n' > "$WORK/v1.list"
+FLASH_ORCHESTRATOR=1 TEST_ALL_LIST_FILE=$WORK/v1.list run_all "$WORK/flash.out" "$WORK/flash.err"
+expect_exit 0 'a flash session skips the V1 entry and exits zero'
+expect_has 'SKIP  bash scripts/selftest-codex.sh --only V1' 'the flash skip names the V1 entry' "$WORK/flash.out"
+expect_has 'TEST_ALL_SKIPPED=1' 'the flash skip is counted as skipped, not passed' "$WORK/flash.out"
+expect_not_has 'PASS  bash scripts/selftest-codex.sh --only V1' 'the skipped V1 entry is not reported as a pass' "$WORK/flash.out"
 
 # A `python3` entry runs as `python` where that is the only name (Git Bash on
 # Windows runners); the list keeps one spelling. Tested on the helper, so the
