@@ -20,7 +20,10 @@
 #      it (`cygpath -u`); unchanged when cygpath cannot translate it.
 #   5. platform_ps_table: the process table with PID then PPID in its first two
 #      columns, the one form both process-tree walkers read.
-#   6. platform_ppid: pid -> ppid, the single step platform_ps_table makes
+#   6. platform_python_command: the test command with a leading `python3`
+#      spelled the way this shell has it (`python` on Git Bash for Windows
+#      runners), so one test list runs on every platform (票 #112).
+#   7. platform_ppid: pid -> ppid, the single step platform_ps_table makes
 #      possible.
 #
 # The node side (hooks/) cannot source bash. It implements the same two
@@ -78,6 +81,23 @@ platform_msys_path() { # <path>
   fi
 }
 
+# platform_python_command <command>: the test command to run on this machine.
+# A list entry written `python3 …` runs as `python …` where this shell has no
+# `python3` but has `python` (Git Bash on GitHub's Windows runners spells it
+# that way), so the one list keeps one spelling and every platform can run it
+# (票 #112). Anything else is returned unchanged.
+platform_python_command() { # <command>
+  case "${1-}" in
+    'python3 '*)
+      if ! command -v python3 >/dev/null 2>&1 && command -v python >/dev/null 2>&1; then
+        printf 'python %s' "${1#python3 }"
+        return 0
+      fi
+      ;;
+  esac
+  printf '%s' "${1-}"
+}
+
 # platform_win_path <path>: the backslash form a native Windows tool (cmd,
 # PowerShell) reads, `cygpath -w`. On Windows only; elsewhere, and when cygpath
 # is missing or fails, the path as given, so a caller never loses it.
@@ -107,17 +127,28 @@ platform_link_dir() { # <target> <link>
   fi
 }
 
+# platform_powershell_quote <text>: <text> as a PowerShell single-quoted string body.
+# A single quote inside is doubled, PowerShell's own escape, so a path with a
+# `'` in it cannot end the string early (票 #112).
+platform_powershell_quote() { # <text>
+  local text=${1-}
+  printf '%s' "${text//\'/\'\'}"
+}
+
 # platform_link_target <path>: the stored target of the directory link at
 # <path>, as this shell spells it, or nothing when it is not a link. A symlink
 # is read with readlink; a Windows junction with PowerShell's
-# `(Get-Item).Target` (Git Bash's `[ -L ]` and readlink do not see it), turned
-# back into this shell's spelling with `cygpath -u`.
+# `(Get-Item -LiteralPath …).Target` (Git Bash's `[ -L ]` and readlink do not
+# see it), turned back into this shell's spelling with `cygpath -u`. The path
+# goes in as a PowerShell single-quoted literal with its quotes doubled, so a
+# `'` in it cannot end the string early (票 #112).
 platform_link_target() { # <path>
-  local path=${1:-} target=
+  local path=${1:-} target= winpath=
   [ -n "$path" ] || return 0
   if platform_is_windows; then
     command -v powershell.exe >/dev/null 2>&1 || return 0
-    target=$(powershell.exe -NoProfile -Command "(Get-Item '$(platform_win_path "$path")').Target" 2>/dev/null) || return 0
+    winpath=$(platform_powershell_quote "$(platform_win_path "$path")")
+    target=$(powershell.exe -NoProfile -Command "(Get-Item -LiteralPath '$winpath').Target" 2>/dev/null) || target=
     [ -n "$target" ] || return 0
     platform_msys_path "$target"
   else
