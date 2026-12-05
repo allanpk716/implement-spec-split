@@ -185,6 +185,10 @@ run_close() { # OUT [arguments]
       ORCA_LIST_FAIL="${ORCA_LIST_FAIL:-0}" ORCA_FAIL="${ORCA_FAIL:-0}" \
       ORCA_RELEASE_REFUSE="${ORCA_RELEASE_REFUSE:-}" \
       ORCA_RELEASE_RETAIN="${ORCA_RELEASE_RETAIN:-}" \
+      ORCA_RM_FAIL="${ORCA_RM_FAIL:-0}" ORCA_RM_KILL="${ORCA_RM_KILL:-}" \
+      ORCA_RM_BREAK_LOG="${ORCA_RM_BREAK_LOG:-}" \
+      ORCA_CLOSE_LOG="${ORCA_CLOSE_LOG:-}" ORCA_ORDER_LOG="${ORCA_ORDER_LOG:-}" \
+      CLOSE_SELF_STAGE_DISPATCH="${CLOSE_SELF_STAGE_DISPATCH:-}" \
       ISS_ORCA="$ORCA_EXE" \
       PATH="$BIN:$PATH" \
       bash "$SCRIPT" "$@" > "$out" 2> "$out.err"
@@ -201,11 +205,26 @@ mkdir -p "$BIN" "$ORCA_BIN" "$SHOW_DIR" "$MAIN" || exit 1
 # a worker that is not settled) and answers "retained" when
 # $ORCA_RELEASE_RETAIN exists (a terminal the caller opened itself). worktree rm
 # really removes the git worktree of $REPO_PATH and its branch, as Orca does,
-# so that what is left on disk can be asserted.
+# so that what is left on disk can be asserted. ticket #190 adds: when
+# ORCA_ORDER_LOG is set, every close-ish call checks that close-self.log already
+# holds the entry that call should follow (check_close_log); ORCA_RM_FAIL=1
+# makes worktree rm fail before it removes anything; ORCA_RM_KILL signals the
+# calling close-self.sh (its $PPID) instead of removing anything.
 cat > "$ORCA_BIN/orca" <<'EOF'
 #!/usr/bin/env bash
 set -u
 printf '%s\n' "$*" >> "$ORCA_LOG"
+# ticket #190: a call that close-self.sh makes only after logging must find
+# its entry already in the log.
+check_close_log() { # label required-text
+  [ -n "${ORCA_ORDER_LOG:-}" ] || return 0
+  if [ -n "${ORCA_CLOSE_LOG:-}" ] && [ -f "$ORCA_CLOSE_LOG" ] &&
+     grep -Fq -- "$2" "$ORCA_CLOSE_LOG"; then
+    printf '%s log=has\n' "$1" >> "$ORCA_ORDER_LOG"
+  else
+    printf '%s log=missing\n' "$1" >> "$ORCA_ORDER_LOG"
+  fi
+}
 case "$*" in
   'terminal list --json')
     if [ "${ORCA_FAIL:-0}" = 1 ]; then
@@ -242,6 +261,8 @@ case "$*" in
     fi
     ;;
   'orchestration worker-release --dispatch '*)
+    dispatch=$4
+    check_close_log worker-release "close method=worker-release dispatch=$dispatch"
     if [ -f "${ORCA_RELEASE_REFUSE:-}" ]; then
       printf '%s\n' 'fake orca: dispatch is not settled' >&2
       exit 1
@@ -253,10 +274,23 @@ case "$*" in
     fi
     ;;
   'terminal close --terminal '*)
+    check_close_log terminal-close "close method=terminal-close"
     exit 0
     ;;
   'worktree rm --worktree path:'*)
     path=${4#path:}
+    if [ "${ORCA_RM_BREAK_LOG:-0}" = 1 ] && [ -n "${ORCA_CLOSE_LOG:-}" ]; then
+      chmod 444 "$ORCA_CLOSE_LOG" 2>/dev/null || true
+    fi
+    if [ "${ORCA_RM_FAIL:-0}" = 1 ]; then
+      printf 'fake orca: worktree rm failed for %s\n' "$path" >&2
+      exit 1
+    fi
+    if [ -n "${ORCA_RM_KILL:-}" ]; then
+      kill -s "$ORCA_RM_KILL" "$PPID" 2>/dev/null || true
+      exit 0
+    fi
+    check_close_log worktree-rm "reason=about to run orca worktree rm"
     branch=
     if [ -d "$path" ]; then branch=$(git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null || true); fi
     git -C "$REPO_PATH" worktree remove --force "$path" 2>/dev/null || true
@@ -826,6 +860,279 @@ expect_has 'run directory' "a missing run directory is reported" "$WORK/run-dir-
 expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
   "a missing run directory does not stop the Spec worktree removal" "$WORK/run-dir-missing.out"
 
+# --- what close-self leaves in its log (票 #190; 规格 #189) --------------------
+# close-self.sh appends one record per exit branch to
+# <Spec Run root>/close-self.log before it closes the terminal: mode, exit key,
+# reason, path, the orca_wt it got from Orca (the worktreePath, verbatim) and
+# the normalised path_norm, plus rc when a command ran. Nothing is logged with
+# --dry-run or without --run-dir; a log it cannot write only warns. The records
+# are diagnosis: no delete decision reads them.
+
+RUN_LOG=$WORK/run-log
+mkdir -p "$RUN_LOG"
+RUN_LOG2=$WORK/run-log-2
+mkdir -p "$RUN_LOG2"
+
+# A parked close: mode=park, exit=park, with the close method logged before the
+# terminal is closed.
+rm -f "$RUN_LOG/close-self.log"
+ORCA_FIXTURE=$WORK/orca-clean.json
+run_close "$WORK/log-park.out" --run-dir "$RUN_LOG"
+expect_exit 0 "logging: a parked close exits 0"
+expect_has 'mode=park exit=park' "logging: a parked close records mode=park exit=park" "$RUN_LOG/close-self.log"
+expect_has 'close method=terminal-close dispatch=none' "logging: a parked close records the close method" "$RUN_LOG/close-self.log"
+
+# Append, never truncate: a second close adds a second record.
+run_close "$WORK/log-park2.out" --run-dir "$RUN_LOG"
+count=$(grep -cF -- 'exit=park' "$RUN_LOG/close-self.log" 2>/dev/null || true)
+[ "$count" -eq 2 ] && ok "logging: a second close appends instead of clearing the first" ||
+  bad "logging: a second close appends instead of clearing the first" "exit=park count=$count"
+
+# --dry-run writes no log, and a close without --run-dir neither writes nor warns.
+rm -f "$RUN_LOG2/close-self.log"
+run_close "$WORK/log-dry.out" --run-dir "$RUN_LOG2" --dry-run
+expect_exit 0 "logging: --dry-run exits 0"
+if [ -e "$RUN_LOG2/close-self.log" ]; then
+  bad "logging: --dry-run writes no log" "log file exists"
+else
+  ok "logging: --dry-run writes no log"
+fi
+run_close "$WORK/log-none.out"
+expect_exit 0 "logging: a close without --run-dir exits 0"
+expect_without 'close-self log' "logging: a close without --run-dir writes no log and does not warn" "$WORK/log-none.out.err"
+
+# A Spec Run root that is missing: one warn on stderr, the same exit code, and
+# the terminal still closed.
+rm -f "$ORCA_LOG"
+run_close "$WORK/log-missing-root.out" --run-dir "$WORK/no-such-root"
+expect_exit 0 "logging: a missing run root keeps the exit code"
+expect_has 'could not write the close-self log' "logging: a missing run root warns on stderr" "$WORK/log-missing-root.out.err"
+expect_has 'terminal close --terminal term_self --tab' "logging: a missing run root still closes the terminal" "$ORCA_LOG"
+
+# The exit-key closed set, one record each ------------------------------------
+
+# cannot_compare: Orca's worktreePath is empty, so orca_wt is empty while
+# path_norm still names the normalised --remove-worktree path (assumption (i)).
+new_spec_worktree 120 WT_LOG_CC
+write_orca_fixture "$WORK/orca-empty-wt.json" ""
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-empty-wt.json
+run_close "$WORK/log-cannot.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_CC"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "logging: an empty worktreePath exits 0"
+expect_has 'mode=landing exit=cannot_compare' "logging: cannot_compare records its branch" "$RUN_LOG/close-self.log"
+expect_has "orca_wt= path_norm=$WT_LOG_CC" "logging: cannot_compare keeps an empty orca_wt and the normalised path" "$RUN_LOG/close-self.log"
+expect_dir "$WT_LOG_CC" "logging: cannot_compare removes nothing"
+
+# main_checkout_guard: the path is the main worktree.
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-main.json
+run_close "$WORK/log-main.out" --run-dir "$RUN_LOG" --remove-worktree "$MAIN"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "logging: the main worktree exits 0"
+expect_has 'mode=landing exit=main_checkout_guard' "logging: the main worktree guard is recorded" "$RUN_LOG/close-self.log"
+
+# dirty and not_merged: the worktree is kept, only the terminal closes.
+rm -f "$RUN_LOG/close-self.log"
+ORCA_FIXTURE=$WORK/orca-dirty.json
+run_close "$WORK/log-dirty.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_DIRTY"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_has 'mode=landing exit=dirty' "logging: a dirty worktree is recorded as dirty" "$RUN_LOG/close-self.log"
+expect_has 'uncommitted or untracked changes' "logging: the dirty reason is recorded" "$RUN_LOG/close-self.log"
+
+rm -f "$RUN_LOG/close-self.log"
+ORCA_FIXTURE=$WORK/orca-unmerged.json
+run_close "$WORK/log-unmerged.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_UNMERGED"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_has 'mode=landing exit=not_merged' "logging: an unmerged worktree is recorded as not_merged" "$RUN_LOG/close-self.log"
+
+# ticket_warn and ticket_worktree_left from the earlier Ticket runs: a kept
+# dirty/unmerged Ticket is a ticket_warn record, and the kept Spec worktree a
+# ticket_worktree_left one.
+expect_has 'exit=ticket_warn' "logging: a dirty Ticket is recorded as ticket_warn" "$WORK/run-f/close-self.log"
+expect_has 'exit=ticket_warn' "logging: an unmerged Ticket is recorded as ticket_warn" "$WORK/run-d/close-self.log"
+expect_has 'exit=ticket_worktree_left' "logging: the Spec worktree kept for it is recorded" "$WORK/run-f/close-self.log"
+
+# A stage-dispatch.sh release that fails: ticket_warn with rc, then the Spec
+# worktree kept as ticket_worktree_left.
+new_spec_worktree 127 WT_LOG_TW
+new_ticket_worktree 127 20 WT_LOG_TW_T
+write_orca_fixture "$WORK/orca-log-tw.json" "$WT_LOG_TW"
+write_show_fixture "$SHOW_DIR" "$WT_LOG_TW"
+write_sidecar "$WORK/run-tw" implement-20 20 127 "$WT_LOG_TW_T" ctx_t20
+write_dispatch_show ctx_t20 succeeded settled
+cat > "$WORK/stage-release-fail.sh" <<'EOS'
+#!/usr/bin/env bash
+exit 1
+EOS
+chmod +x "$WORK/stage-release-fail.sh"
+rm -f "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-log-tw.json
+CLOSE_SELF_STAGE_DISPATCH=$WORK/stage-release-fail.sh
+run_close "$WORK/log-ticket-release-fail.out" --run-dir "$WORK/run-tw" --remove-worktree "$WT_LOG_TW"
+CLOSE_SELF_STAGE_DISPATCH=
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "logging: a failed Ticket release exits 0"
+expect_has 'exit=ticket_warn reason=stage-dispatch.sh release exited 1' \
+  "logging: a failed Ticket release is a ticket_warn record with rc" "$WORK/run-tw/close-self.log"
+expect_has 'exit=ticket_worktree_left' "logging: the Spec worktree kept for it is recorded" "$WORK/run-tw/close-self.log"
+expect_dir "$WT_LOG_TW_T" "logging: a failed Ticket release keeps the Ticket worktree"
+
+# plain_git_remove: a path that is not this terminal's worktree.
+new_spec_worktree 128 WT_LOG_PG
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-clean.json
+run_close "$WORK/log-plain.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_PG"
+expect_exit 0 "logging: a plain git removal exits 0"
+expect_has 'mode=landing exit=plain_git_remove' "logging: a plain git removal is recorded" "$RUN_LOG/close-self.log"
+expect_no_dir "$WT_LOG_PG" "logging: the plain git removal removed the worktree"
+
+# plain_git_remove records the real exit codes of both git commands, not 0/1: a
+# dirty worktree makes `git worktree remove` fail with 128, and the branch it
+# still holds makes `git branch -d` fail with 1; each real code reaches the log.
+new_spec_worktree 140 WT_LOG_PGFAIL
+printf '%s\n' 'untracked' > "$WT_LOG_PGFAIL/untracked.txt"
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-clean.json
+run_close "$WORK/log-plainfail.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_PGFAIL"
+expect_exit 0 "logging: a failed plain git removal exits 0"
+expect_has 'mode=landing exit=plain_git_remove' "logging: a failed plain git removal is recorded" "$RUN_LOG/close-self.log"
+expect_has 'rc=128' "logging: the failed git worktree remove records its real exit code" "$RUN_LOG/close-self.log"
+expect_has 'branch -d rc=1' "logging: the failed git branch -d records its real exit code" "$RUN_LOG/close-self.log"
+expect_dir "$WT_LOG_PGFAIL" "logging: a failed plain git removal leaves the worktree"
+
+# no_terminal: a session that names a terminal Orca does not list, and one run
+# where Orca itself is not installed.
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-other-tab.json
+run_close "$WORK/log-noterm.out" --run-dir "$RUN_LOG"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 1 "logging: a named but missing terminal exits 1"
+expect_has 'mode=park exit=no_terminal' "logging: a missing terminal is recorded as no_terminal" "$RUN_LOG/close-self.log"
+
+rm -f "$RUN_LOG/close-self.log"
+ORCA_EXE=$WORK/no-such-orca
+run_close "$WORK/log-no-orca.out" --run-dir "$RUN_LOG"
+ORCA_EXE=$ORCA_BIN/orca
+expect_exit 0 "logging: a missing Orca exits 0"
+expect_has 'exit=no_terminal' "logging: a missing Orca is recorded as no_terminal" "$RUN_LOG/close-self.log"
+
+# A session outside Orca (no inherited handle, no terminal found) that names
+# --remove-worktree is still an exit: it writes no_terminal after the land check,
+# so that landing record is never read as the last exit and misnamed.
+new_spec_worktree 133 WT_LOG_OUTSIDE
+TAB_ID= PANE= HANDLE=
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+run_close "$WORK/log-outside.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_OUTSIDE"
+TAB_ID=tab-1 PANE=tab-1:leaf-1
+expect_exit 0 "logging: the outside-Orca early exit keeps exit 0"
+expect_has 'mode=landing land=' "logging: the outside-Orca early exit still writes the land check first" "$RUN_LOG/close-self.log"
+expect_has 'mode=landing exit=no_terminal' "logging: the outside-Orca early exit is recorded as no_terminal" "$RUN_LOG/close-self.log"
+last_exit=$(grep ' exit=' "$RUN_LOG/close-self.log" 2>/dev/null | tail -n 1)
+case "$last_exit" in
+  *'exit=no_terminal'*) ok "logging: the land line is not mistaken for the last exit" ;;
+  *) bad "logging: the land line is not mistaken for the last exit" "$last_exit" ;;
+esac
+
+# bad_path_arg: a --remove-worktree path that cannot be resolved.
+mkdir -p "$WORK/noread-dir"
+chmod 000 "$WORK/noread-dir"
+rm -f "$RUN_LOG/close-self.log"
+run_close "$WORK/log-badpath.out" --run-dir "$RUN_LOG" --remove-worktree "$WORK/noread-dir"
+chmod u+rwx "$WORK/noread-dir"
+expect_exit 1 "logging: an unresolvable --remove-worktree path exits 1"
+expect_has 'mode=landing exit=bad_path_arg' "logging: an unresolvable path is recorded as bad_path_arg" "$RUN_LOG/close-self.log"
+
+# The rm branch: the about-to-rm record (path and dispatch id) is written before
+# orca worktree rm runs, its output and exit code follow.
+new_spec_worktree 121 WT_LOG_RM
+write_orca_fixture "$WORK/orca-log-rm.json" "$WT_LOG_RM"
+rm -f "$RUN_LOG/close-self.log" "$WORK/order-rm.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-log-rm.json
+ORCA_ORDER_LOG=$WORK/order-rm.log ORCA_CLOSE_LOG=$RUN_LOG/close-self.log
+run_close "$WORK/log-rm.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_RM"
+ORCA_ORDER_LOG= ORCA_CLOSE_LOG=
+expect_exit 0 "logging: a clean merged rm exits 0"
+expect_has 'mode=landing exit=rm' "logging: the rm branch is recorded" "$RUN_LOG/close-self.log"
+expect_has 'reason=about to run orca worktree rm (dispatch none)' \
+  "logging: the about-to-rm record names the dispatch (none here)" "$RUN_LOG/close-self.log"
+expect_has "path=$WT_LOG_RM" "logging: the about-to-rm record names the path" "$RUN_LOG/close-self.log"
+expect_has 'rc=0' "logging: the rm branch records the exit code" "$RUN_LOG/close-self.log"
+expect_has 'worktree-rm log=has' "logging: the log already holds the about-to-rm record when orca worktree rm is called" "$WORK/order-rm.log"
+expect_has 'terminal-close log=has' "logging: the log already holds the close method when terminal close is called" "$WORK/order-rm.log"
+expect_no_dir "$WT_LOG_RM" "logging: the rm branch removes the worktree"
+
+# A failing orca worktree rm: its exit code and stderr (prefixed) reach the log,
+# and the exit code is passed through unchanged.
+new_spec_worktree 122 WT_LOG_RMFAIL
+write_orca_fixture "$WORK/orca-log-rmfail.json" "$WT_LOG_RMFAIL"
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-log-rmfail.json
+ORCA_RM_FAIL=1
+run_close "$WORK/log-rmfail.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_RMFAIL"
+ORCA_RM_FAIL=0
+expect_exit 1 "logging: a failed rm passes its exit code through"
+expect_has 'rc=1' "logging: the failed rm records its exit code" "$RUN_LOG/close-self.log"
+expect_has 'stderr: fake orca: worktree rm failed' "logging: the failed rm's stderr is recorded with a prefix" "$RUN_LOG/close-self.log"
+expect_has 'terminal close --terminal term_self --tab' "logging: a failed rm still closes the terminal" "$ORCA_LOG"
+expect_dir "$WT_LOG_RMFAIL" "logging: a failed rm leaves the worktree"
+
+# A log that stops being writable while orca worktree rm runs: the stream
+# sub-shells write without warning, so the failure is reported exactly once,
+# the exit code is unchanged, and the terminal still closes.
+new_spec_worktree 134 WT_LOG_BREAK
+write_orca_fixture "$WORK/orca-log-break.json" "$WT_LOG_BREAK"
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-log-break.json
+ORCA_CLOSE_LOG=$RUN_LOG/close-self.log ORCA_RM_BREAK_LOG=1
+run_close "$WORK/log-break.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_BREAK"
+ORCA_CLOSE_LOG= ORCA_RM_BREAK_LOG=0
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "logging: an unwritable log does not change the exit code"
+expect_has 'terminal close --terminal term_self --tab' "logging: an unwritable log still closes the terminal" "$ORCA_LOG"
+warn_count=$(grep -cF 'could not write the close-self log' "$WORK/log-break.out.err" 2>/dev/null || true)
+[ "$warn_count" = 1 ] && ok "logging: an unwritable log warns exactly once" ||
+  bad "logging: an unwritable log warns exactly once" "count=${warn_count:-none}"
+
+# A HUP during the removal: ignored, so the script survives and writes rc; a
+# SIGKILL cannot be caught, but the about-to-rm record is already on disk.
+new_spec_worktree 123 WT_LOG_HUP
+write_orca_fixture "$WORK/orca-log-hup.json" "$WT_LOG_HUP"
+rm -f "$RUN_LOG/close-self.log"
+ORCA_FIXTURE=$WORK/orca-log-hup.json
+ORCA_RM_KILL=HUP
+run_close "$WORK/log-rm-hup.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_HUP"
+ORCA_RM_KILL=
+expect_exit 0 "logging: a HUP during the removal is survived"
+expect_has 'reason=about to run orca worktree rm (dispatch none)' "logging: the about-to-rm record survives a HUP" "$RUN_LOG/close-self.log"
+expect_has 'rc=0' "logging: after a HUP the rm exit code is written" "$RUN_LOG/close-self.log"
+
+new_spec_worktree 124 WT_LOG_KILL
+write_orca_fixture "$WORK/orca-log-kill.json" "$WT_LOG_KILL"
+rm -f "$RUN_LOG/close-self.log"
+ORCA_FIXTURE=$WORK/orca-log-kill.json
+ORCA_RM_KILL=KILL
+run_close "$WORK/log-rm-kill.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_KILL"
+ORCA_RM_KILL=
+expect_has 'reason=about to run orca worktree rm (dispatch none)' \
+  "logging: the about-to-rm record is on disk after a SIGKILL" "$RUN_LOG/close-self.log"
+
+# The close method (worker-release, with the dispatch and whether it is
+# settled) is recorded before Orca is asked to release it.
+RUN_REL=$WORK/run-log-release
+mkdir -p "$RUN_REL"
+rm -f "$WORK/order-release.log"
+ORCA_WORKERS=$WORK/workers-self.json
+write_dispatch_show ctx_self succeeded settled
+ORCA_ORDER_LOG=$WORK/order-release.log ORCA_CLOSE_LOG=$RUN_REL/close-self.log
+run_close "$WORK/log-release.out" --run-dir "$RUN_REL"
+ORCA_ORDER_LOG= ORCA_CLOSE_LOG= ORCA_WORKERS=
+expect_exit 0 "logging: a settled dispatch close exits 0"
+expect_has 'close method=worker-release dispatch=ctx_self settled=1' \
+  "logging: the worker-release close method is recorded" "$RUN_REL/close-self.log"
+expect_has 'worker-release log=has' \
+  "logging: the close method is already in the log when Orca is asked to release" "$WORK/order-release.log"
+
 # --- --remove-worktree does not match this terminal ---------------------------
 rm -f "$ORCA_LOG"
 ORCA_FIXTURE=$WORK/orca-main.json
@@ -865,6 +1172,75 @@ if [ "$last" -eq "$((rm + 1))" ] && tail -n 1 "$ORCA_LOG" | grep -Fq -- 'termina
 else
   bad "nothing but this session's own close follows the worktree removal" "rm at $rm of $last lines: $(tail -n 2 "$ORCA_LOG")"
 fi
+
+# --- the temporary landing worktree is checked, never deleted (票 #191; 规格 #189)
+# A close with --remove-worktree (mode=landing) is a Run that went through steps
+# 9.2/9.3, which land in <repo parent>/<repo>-wt/land-<n> and remove it in 9.3.
+# close-self looks once whether that worktree is still there and records the
+# result in the same log: land=leftover|removed|unknown, land_path=<path>,
+# land_n=<n>. It only looks: the leftover worktree stays. A parked close (no
+# --remove-worktree) never went through 9.3 and records no land line.
+
+RUN_LAND=$WORK/run-log-land
+RUN_PARK=$WORK/run-log-park
+mkdir -p "$RUN_LAND" "$RUN_PARK"
+LAND_PARENT=$WORK/main-wt
+
+# A leftover land worktree: the detached worktree 9.2 creates is still there
+# when the close runs. It is recorded with its path and left exactly as it is.
+new_spec_worktree 130 WT_LOG_LAND
+git -C "$MAIN" worktree add --quiet --detach "$LAND_PARENT/land-130" origin/main
+write_orca_fixture "$WORK/orca-land-left.json" "$WT_LOG_LAND"
+rm -f "$RUN_LAND/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-land-left.json
+run_close "$WORK/log-land-left.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "land: a landing close with land-130 left exits 0"
+expect_has "mode=landing land=leftover land_path=$LAND_PARENT/land-130 land_n=130" \
+  "land: a leftover land-<n> is recorded with its path" "$RUN_LAND/close-self.log"
+expect_dir "$LAND_PARENT/land-130" "land: the leftover land-<n> worktree is left untouched"
+expect_without "worktree rm --worktree path:$LAND_PARENT/land-130" \
+  "land: the leftover land-<n> worktree is never removed" "$ORCA_LOG"
+expect_no_dir "$WT_LOG_LAND" "land: the Spec worktree itself is still removed"
+
+# A land worktree 9.3 already removed: recorded as removed, still naming where
+# it would have been.
+new_spec_worktree 131 WT_LOG_LAND_GONE
+write_orca_fixture "$WORK/orca-land-gone.json" "$WT_LOG_LAND_GONE"
+rm -f "$RUN_LAND/close-self.log" "$ORCA_LOG"
+ORCA_FIXTURE=$WORK/orca-land-gone.json
+run_close "$WORK/log-land-gone.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND_GONE"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "land: a landing close after 9.3 removed land-131 exits 0"
+expect_has "land=removed land_path=$LAND_PARENT/land-131 land_n=131" \
+  "land: a land-<n> already gone is recorded as removed" "$RUN_LAND/close-self.log"
+
+# <n> cannot be had: the --remove-worktree path is a detached worktree, so no
+# spec-<n> branch names it. The close records land=unknown instead of skipping.
+git -C "$MAIN" worktree add --quiet --detach "$WORK/wt-land-detached" origin/main
+write_orca_fixture "$WORK/orca-land-detached.json" "$WORK/wt-land-detached"
+rm -f "$RUN_LAND/close-self.log"
+ORCA_FIXTURE=$WORK/orca-land-detached.json
+run_close "$WORK/log-land-nobranch.out" --run-dir "$RUN_LAND" --remove-worktree "$WORK/wt-land-detached"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "land: a detached --remove-worktree path exits 0"
+expect_has 'land=unknown' "land: a path with no spec-<n> branch records land=unknown" "$RUN_LAND/close-self.log"
+expect_has 'is not spec-<n>' "land: the unknown record says why <n> could not be had" "$RUN_LAND/close-self.log"
+
+# The main worktree path cannot be had either: the --remove-worktree path is
+# not a git worktree at all. Still a record, still land=unknown.
+mkdir -p "$WORK/plain-land-dir"
+rm -f "$RUN_LAND/close-self.log"
+run_close "$WORK/log-land-nomain.out" --run-dir "$RUN_LAND" --remove-worktree "$WORK/plain-land-dir"
+expect_exit 0 "land: a non-git --remove-worktree path exits 0"
+expect_has 'land=unknown' "land: a path without a main worktree records land=unknown" "$RUN_LAND/close-self.log"
+expect_has 'could not read the main worktree' "land: the unknown record says the main worktree could not be read" "$RUN_LAND/close-self.log"
+
+# A parked close (no --remove-worktree) never went through 9.3: no land line.
+rm -f "$RUN_PARK/close-self.log"
+run_close "$WORK/log-land-park.out" --run-dir "$RUN_PARK"
+expect_exit 0 "land: a parked close exits 0"
+expect_without 'land=' "land: a parked close records no land-<n> line" "$RUN_PARK/close-self.log"
 
 # --- the orca on PATH was never used ------------------------------------------
 if [ -s "$GUARD_LOG" ]; then

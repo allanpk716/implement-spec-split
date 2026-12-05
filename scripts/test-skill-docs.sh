@@ -216,6 +216,21 @@
 # findings first line, find-next's in-session and findings first lines, and
 # grill-router's two-setting example (design stays on glm-5.4, review moves to
 # glm-5.3) — each pinned the same way.
+# Ticket #190 (规格 #189) pins what close-self leaves behind: SKILL.md's step 10
+# says the script appends its decisions, and a worktree removal's exit code and
+# output, to <Spec Run root>/close-self.log before it closes the terminal, and
+# GLOSSARY's Spec Run root entry lists close-self.log among the Run's files.
+# Each is one `has` on the sentence this ticket added, so dropping it turns the
+# check red.
+# Ticket #191 (规格 #189) pins the same for the temporary landing worktree:
+# SKILL.md's step 9.3 says the close-self step checks whether it is gone and
+# records the cleanup result in its log, pinned on the sentence this ticket
+# added, so deleting it turns the check red.
+# Ticket #192 (规格 #189) pins find-next/SKILL.md's supervisor section: it says
+# the two trigger points (--next-wave and the read-only --list-leftovers switch
+# run before the ALL_DONE summary) name landing leftovers and relay those lines
+# verbatim into the progress line and summary, pinned on the line this ticket
+# added, so deleting it turns the check red.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -2112,6 +2127,35 @@ has '路由：审查（review）claude-glm / glm-5.3 / medium · <时间>' \
   'find-next: the findings first-line example names a glm-5.3 review' "$FIND_NEXT"
 has 'use design=claude-glm/glm-5.4/high review=claude-glm/glm-5.3/medium' \
   'grill-router: the two-setting example keeps design on glm-5.4 and review on glm-5.3' "$ROOT/grill-router/SKILL.md"
+
+# --- what close-self leaves behind (票 #190; 规格 #189) -----------------------
+
+# Step 10's close-self paragraph says the script appends its decisions, and a
+# worktree removal's exit code and output, to <Spec Run root>/close-self.log
+# before it closes the terminal; the Spec Run root entry lists that log among
+# the Run's files. Each pin is on what this ticket added, so deleting either
+# sentence turns its check red.
+has 'Before it closes the terminal it appends what it decided — the exit it took and why, and, when it removes a worktree, that command'\''s exit code and output — to `<Spec Run root>/close-self.log`, so a Run that dies with the removal can still be read afterwards.' \
+  'SKILL.md: close-self appends its decisions before closing the terminal' "$SKILL"
+has 'to `<Spec Run root>/close-self.log`' \
+  'SKILL.md: close-self writes the log under the Spec Run root' "$SKILL"
+has 'the `close-self.log` the closing session appends its last decisions to' \
+  'GLOSSARY: the Spec Run root entry lists close-self.log' "$GLOSSARY"
+
+# --- the temporary landing worktree's cleanup is checked (票 #191; 规格 #189) --
+# Step 9.3 removes the temporary land-<n> worktree and says the close-self step
+# checks whether it is gone and records the cleanup result in its log. The pin
+# is on the sentence this ticket added, so deleting it turns the check red.
+has 'The close-self step checks whether it is gone and records the cleanup result in its log.' \
+  'SKILL.md: close-self checks and records the land worktree cleanup' "$SKILL"
+
+# --- landing leftovers are named at both trigger points (票 #192; 规格 #189) ---
+# The supervisor section tells the session that a --next-wave run relays the
+# naming lines it prints itself, and that only before the ALL_DONE summary does
+# it run the read-only --list-leftovers switch and relay that output; the pin is
+# on the sentence this ticket added, so deleting it turns the check red.
+has '残留点名：`--next-wave` 补开下一波时，它自己输出的点名行（landing 收尾遗留的 `spec-<n>` / `land-<n>` 工作区逐行输出为 ` #<n>（残留工作区：…；close-self：<exit>/<reason>）`）原样转述进给用户读的进度行；`ALL_DONE` 总结前才运行 `launch-wave.sh --repo <owner/name> --list-leftovers` 只读开关，把它的输出同样原样转述进总结。这些行都不改写、不省略。' \
+  'find-next: the two trigger points relay the landing leftover naming to the user' "$FIND_NEXT"
 
 summary
 exit "$FAILED"
