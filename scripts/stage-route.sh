@@ -24,7 +24,7 @@
 #   stage-route.sh --print <stage> [profile|model|effort|until]
 #   stage-route.sh --launch <stage> <interactive|headless>
 #   stage-route.sh preset no-claude-subscription move every claude route to
-#                                                claude-glm / glm-5.4 / high
+#                                                claude-glm / glm-5.3 / high
 #   stage-route.sh migrate                       carry the two old switches over
 #
 #   use sets every stage it names and leaves the others alone. The value is the
@@ -42,7 +42,7 @@
 #   preset no-claude-subscription is the No-subscription preset (GLOSSARY.md):
 #   for a machine without a Claude subscription it moves every route on the
 #   official claude profile -- the design, review and diagnosis defaults
-#   included -- to claude-glm / glm-5.4 / high, and leaves every other route as
+#   included -- to claude-glm / glm-5.3 / high, and leaves every other route as
 #   it is, its expiry included. The route it writes has no expiry: a timed one
 #   would go back to claude when it ran out, which is the profile this machine
 #   does not have. The moved routes are still checked against the verified
@@ -72,16 +72,14 @@
 # listed under here, and each listing rests on a smoke test recorded in this
 # repository:
 #   claude / opus               design, review, diagnosis   the long-standing default
-#   claude-glm / glm-5.3        review, diagnosis,          the same claude-glm launcher
-#                               implementation               as glm-5.4 on the 5.3 model
+#   claude-glm / glm-5.3        design, review, diagnosis,  the same claude-glm launcher
+#                               implementation               as glm-5.4 on the 5.3 model,
 #                                                            codex-glm already ran; added by
 #                                                            规格 #167 on 2026-12-05; review
 #                                                            in section 3, diagnosis in
 #                                                            section 4, implementation in
-#                                                            section 5 of
-#                                                            docs/orca-smoke-2026-12-05.md;
-#                                                            design is not listed in this
-#                                                            step
+#                                                            section 5, design in section 7
+#                                                            of docs/orca-smoke-2026-12-05.md
 #   claude-glm / glm-5.4        design, review, diagnosis   the headless smoke and two
 #                                                            findings of 2026-11-27; review
 #                                                            and diagnosis at medium on
@@ -230,7 +228,7 @@ diagnosis=claude/opus/high'
 # for. The header says what evidence stands behind each line. The lines are
 # ordered so that a stage's default pair comes first in what a refusal lists.
 CATALOG='claude/opus design review diagnosis
-claude-glm/glm-5.3 review diagnosis implementation
+claude-glm/glm-5.3 design review diagnosis implementation
 claude-glm/glm-5.4 design review diagnosis implementation
 claude-flash/glm-5.4 design
 claude-deepseek/deepseek-flash implementation
@@ -679,12 +677,12 @@ use_routes() {
 
 # preset: the No-subscription preset (see the header). Every stage whose
 # effective route is on the official claude profile takes
-# claude-glm/glm-5.4/high; the other lines stay as they are, expiry included.
+# claude-glm/glm-5.3/high; the other lines stay as they are, expiry included.
 # The stage defaults that name claude are moved too, so the preset does its
 # work on a table that holds no line at all.
 preset_routes() {
   local name=$1 stage profile
-  local target_profile=claude-glm target_model=glm-5.4 target_effort=high
+  local target_profile=claude-glm target_model=glm-5.3 target_effort=high
   case "$name" in
     no-claude-subscription) ;;
     *) die "unknown preset '$name' (presets: no-claude-subscription)" ;;
