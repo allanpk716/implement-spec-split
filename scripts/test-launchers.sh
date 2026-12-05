@@ -259,8 +259,8 @@ expect_log_has "$LOG_FILE" "arg=<opus>" "claude-glm passes the user's model tier
 expect_log_has "$LOG_FILE" "env=BASE_URL=<https://open.bigmodel.cn/api/anthropic>" "claude-glm sets the GLM endpoint"
 expect_log_has "$LOG_FILE" "env=AUTH_TOKEN=<test-env-key>" "claude-glm hands the key to claude through the environment"
 expect_log_has "$LOG_FILE" "env=API_KEY=<>" "claude-glm unsets ANTHROPIC_API_KEY"
-expect_log_has "$LOG_FILE" "env=OPUS=<glm-5.4[1m]>" "claude-glm maps opus to glm-5.4[1m]"
-expect_log_has "$LOG_FILE" "env=SONNET=<glm-5.4[1m]>" "claude-glm maps sonnet to glm-5.4[1m]"
+expect_log_has "$LOG_FILE" "env=OPUS=<glm-5.3[1m]>" "claude-glm maps opus to glm-5.3[1m]"
+expect_log_has "$LOG_FILE" "env=SONNET=<glm-5.3[1m]>" "claude-glm maps sonnet to glm-5.3[1m]"
 expect_log_has "$LOG_FILE" "env=HAIKU=<glm-5.3-flash>" "claude-glm maps haiku to glm-5.3-flash"
 expect_log_has "$LOG_FILE" "env=SUBAGENT=<>" "claude-glm leaves the subagent model to the tier mapping"
 expect_log_has "$LOG_FILE" "env=TIMEOUT=<3000000>" "claude-glm widens the API timeout"
@@ -281,7 +281,7 @@ expect_log_has "$LOG_FILE" "arg=<--dangerously-skip-permissions>" "claude-flash 
 BYPASS_COUNT=$(grep -Fxc 'arg=<--dangerously-skip-permissions>' "$LOG_FILE" || true)
 if [ "$BYPASS_COUNT" -eq 1 ]; then record PASS "claude-flash adds the bypass flag exactly once"; else record FAIL "claude-flash adds the bypass flag exactly once" "count=$BYPASS_COUNT"; fi
 expect_log_has "$LOG_FILE" "env=FLASH_ORCHESTRATOR=<1>" "claude-flash sets FLASH_ORCHESTRATOR=1"
-expect_log_has "$LOG_FILE" "env=SUBAGENT=<glm-5.4[1m]>" "claude-flash forces the subagent model"
+expect_log_has "$LOG_FILE" "env=SUBAGENT=<glm-5.3[1m]>" "claude-flash forces the subagent model"
 expect_log_has "$LOG_FILE" "env=SUBAGENT_FORCE=<1>" "claude-flash forces the subagent model flag"
 expect_log_has "$LOG_FILE" "env=HAIKU=<glm-5.3-flash[1m]>" "claude-flash maps haiku to the 1M flash model"
 run_launcher flash ZHIPU_API_KEY=test-env-key -- --dangerously-skip-permissions explain
