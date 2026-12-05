@@ -59,7 +59,7 @@ Retired (票 #84, 2026-11-28): the judgment pass now called 审查（review）, 
 _Avoid_: using it for a review on a route that is not Opus; say 审查（review）
 
 **Judgment model**:
-The model that stands in for Opus wherever a judgment is made: every 审查（review）, and each Design session. It is Opus, or the substitute the user routes the review, diagnosis and design Stages to with `/grill-router` (today glm-5.4). The Stage routes replaced the two-role switch that used to set it: each dispatch reads its Stage's route, so a session that is already executing changes model at its next review or new Design session.
+The model that stands in for Opus wherever a judgment is made: every 审查（review）, and each Design session. It is Opus, or the substitute the user routes the review, diagnosis and design Stages to with `/grill-router` (today glm-5.3). The Stage routes replaced the two-role switch that used to set it: each dispatch reads its Stage's route, so a session that is already executing changes model at its next review or new Design session.
 _Avoid_: strong model, fallback model (the route is the user's decision, never an automatic downgrade)
 
 **Stage**:
@@ -79,7 +79,7 @@ The manual check that the provider and route configuration reach a model — `sc
 _Avoid_: preflight (that names the TCP probe codex-worker.sh does), step-0 preflight
 
 **No-subscription preset (无订阅预设)**:
-The one-command route setting for a machine without a Claude subscription: every Stage routed to the official `claude` Launcher profile is moved to `claude-glm` on glm-5.4, the other routes are left alone, and resetting the routes undoes it. It is a per-machine choice, like every Stage route.
+The one-command route setting for a machine without a Claude subscription: every Stage routed to the official `claude` Launcher profile is moved to `claude-glm` on glm-5.3, the other routes are left alone, and resetting the routes undoes it. It is a per-machine choice, like every Stage route. （2026-12-05 注：此前预设目标是 glm-5.4；旧预设写出的三行 glm-5.4 表不再算预设已开，doctor 点名并给出切换命令）
 _Avoid_: GLM mode, offline mode, fallback routes
 
 **Supported platform**:
