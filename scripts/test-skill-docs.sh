@@ -216,6 +216,12 @@
 # findings first line, find-next's in-session and findings first lines, and
 # grill-router's two-setting example (design stays on glm-5.4, review moves to
 # glm-5.3) — each pinned the same way.
+# Ticket #190 (规格 #189) pins what close-self leaves behind: SKILL.md's step 10
+# says the script appends its decisions, and a worktree removal's exit code and
+# output, to <Spec Run root>/close-self.log before it closes the terminal, and
+# GLOSSARY's Spec Run root entry lists close-self.log among the Run's files.
+# Each is one `has` on the sentence this ticket added, so dropping it turns the
+# check red.
 #
 # Usage: scripts/test-skill-docs.sh
 # Exit code: the number of failed checks.
@@ -2112,6 +2118,20 @@ has '路由：审查（review）claude-glm / glm-5.3 / medium · <时间>' \
   'find-next: the findings first-line example names a glm-5.3 review' "$FIND_NEXT"
 has 'use design=claude-glm/glm-5.4/high review=claude-glm/glm-5.3/medium' \
   'grill-router: the two-setting example keeps design on glm-5.4 and review on glm-5.3' "$ROOT/grill-router/SKILL.md"
+
+# --- what close-self leaves behind (票 #190; 规格 #189) -----------------------
+
+# Step 10's close-self paragraph says the script appends its decisions, and a
+# worktree removal's exit code and output, to <Spec Run root>/close-self.log
+# before it closes the terminal; the Spec Run root entry lists that log among
+# the Run's files. Each pin is on what this ticket added, so deleting either
+# sentence turns its check red.
+has 'it appends what it decided' \
+  'SKILL.md: close-self appends its decisions before closing the terminal' "$SKILL"
+has 'to `<Spec Run root>/close-self.log`' \
+  'SKILL.md: close-self writes the log under the Spec Run root' "$SKILL"
+has 'the `close-self.log` the closing session appends its last decisions to' \
+  'GLOSSARY: the Spec Run root entry lists close-self.log' "$GLOSSARY"
 
 summary
 exit "$FAILED"
