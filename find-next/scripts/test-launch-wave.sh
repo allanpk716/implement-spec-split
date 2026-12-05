@@ -16,8 +16,17 @@ set -u
 unset FLASH_ORCHESTRATOR
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# The platform library answers whether this is Windows and how a path at
+# Orca's native boundary is spelled (cygpath -m, C:/...). The assertions below
+# use it so a path the script hands to Orca compares in the form Orca's own
+# program reads (票 #112).
+# shellcheck source=../../scripts/lib-platform.sh
+. "$ROOT/scripts/lib-platform.sh"
 SCRIPT=$ROOT/find-next/scripts/launch-wave.sh
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/launch-wave-test.XXXXXX")
+# $WORK in the native form: on Windows the C:/... spelling a path takes when it
+# crosses Orca's native boundary; elsewhere the same as $WORK.
+NATIVE_WORK=$(platform_native_path "$WORK")
 OLD_SCRIPT=$WORK/old-launch-wave.sh
 BIN=$WORK/bin
 ORCA_BIN=$WORK/orca-bin
@@ -91,11 +100,23 @@ expect_exit() {
   fi
 }
 
+# A path-sensitive expected text names a path in this test's own spelling. On
+# Windows a value that crossed Orca's native boundary carries the C:/... form
+# instead, so the expectation is tried as written and then with $WORK in its
+# native spelling. Every path this test compares ($REPO, CREATED_237, WT222,
+# WT224, MAIN_WORKTREE_PATH) is under $WORK, so one substitution covers them.
+# Off Windows NATIVE_WORK equals WORK and the second try is skipped.
+native_text() { # text
+  printf '%s' "${1//"$WORK"/"$NATIVE_WORK"}"
+}
+
 expect_has() {
   text=$1
   name=$2
   file=$3
   if grep -Fq -- "$text" "$file" 2>/dev/null; then
+    record PASS "$name"
+  elif [ "$NATIVE_WORK" != "$WORK" ] && grep -Fq -- "$(native_text "$text")" "$file" 2>/dev/null; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$text]; $(tail -n 5 "$file" 2>/dev/null)"
@@ -156,6 +177,9 @@ expect_arg_after() {
   file=$4
   if grep -A1 -F -- "$marker" "$file" 2>/dev/null | grep -Fqx -- "$value"; then
     record PASS "$name"
+  elif [ "$NATIVE_WORK" != "$WORK" ] &&
+       grep -A1 -F -- "$marker" "$file" 2>/dev/null | grep -Fqx -- "$(native_text "$value")"; then
+    record PASS "$name"
   else
     record FAIL "$name" "missing [$marker $value]"
   fi
@@ -182,6 +206,8 @@ expect_log() {
   name=$2
   file=$3
   if [ "$(cat "$file" 2>/dev/null)" = "$expected" ]; then
+    record PASS "$name"
+  elif [ "$NATIVE_WORK" != "$WORK" ] && [ "$(cat "$file" 2>/dev/null)" = "$(native_text "$expected")" ]; then
     record PASS "$name"
   else
     record FAIL "$name" "$(diff <(printf '%s\n' "$expected") "$file" 2>/dev/null | tail -n 6 | tr '\n' ' ')"
