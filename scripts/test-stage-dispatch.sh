@@ -460,8 +460,8 @@ fresh_case() {
   RUN_DIR=$WORK/runs/case-$CASE_N
   mkdir -p "$RUN_DIR"
   TICKET_WT=$WORK/wt/case-$CASE_N/spec-26-t41
-  set_route implementation=claude-glm/glm-5.4/high
-  set_route research=codex-glm/glm-5.4/high
+  set_route implementation=claude-glm/glm-5.3/high
+  set_route research=codex-glm/glm-5.3/high
   set_route review=claude/opus/high
   set_route diagnosis=claude/opus/high
   ORCA_TEST_CREATE_ROOT=$WORK/wt/case-$CASE_N
@@ -473,7 +473,7 @@ fresh_case() {
   ORCA_TEST_DISPATCH_ID=ctx_impl
   ORCA_TEST_SHOW_JSON=
   ORCA_TEST_CHECK_JSON=
-  write_screen "$WORK/screen-$CASE_N.json" 'glm-5.4[1m]'
+  write_screen "$WORK/screen-$CASE_N.json" 'glm-5.3[1m]'
   ORCA_TEST_READ_JSON=$WORK/screen-$CASE_N.json
   ORCA_TEST_SHOW_FULL_JSON=
   FAKE_TEST_EXIT=0
@@ -692,7 +692,7 @@ fi
 expect_file_has 'ARG spec-26 t41' 'the terminal title is spec-<n> t<m>' "$ORCA_LOG"
 expect_file_without 'ARG --focus' 'the worker terminal opens in the background' "$ORCA_LOG"
 expect_terminal_bash 'the terminal command is one bash invocation of launch.sh'
-expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
+expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high; echo $? > ' \
   'the launch script runs the default route: claude-glm, its model in the [1m] form, and the effort, then records the exit code'
 expect_launch_exit_code 'the launch script records the exit code where the dispatch reads it'
 expect_file_without 'ARG claude-glm' 'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
@@ -726,7 +726,7 @@ expect_json 41 'sidecar names the ticket' "$SIDECAR" ticket
 expect_json run_spec26 'sidecar names the Run' "$SIDECAR" run_id
 expect_json interactive 'sidecar names the form' "$SIDECAR" form
 expect_json claude-glm 'sidecar names the route profile' "$SIDECAR" route.profile
-expect_json glm-5.4 'sidecar names the route model' "$SIDECAR" route.model
+expect_json glm-5.3 'sidecar names the route model' "$SIDECAR" route.model
 expect_json high 'sidecar names the route effort' "$SIDECAR" route.effort
 expect_json claude-glm 'sidecar names the launcher' "$SIDECAR" launcher
 expect_json "$SPEC_WT" 'sidecar names the parent worktree' "$SIDECAR" parent_worktree
@@ -740,7 +740,7 @@ expect_json "$RUN_DIR/implement-41/report.md" 'sidecar names the report path it 
 expect_json false 'sidecar says the start was not a lean one' "$SIDECAR" bare
 expect_file_has 'was not found' 'the sidecar bare_note says why: the rules file is missing' "$SIDECAR"
 expect_json 1 'sidecar names the attempt' "$SIDECAR" attempt
-expect_file_has '本次派发路由：实现（implementation）：claude-glm / glm-5.4 / high' 'the route is reported on stderr' "$RUN_STDERR"
+expect_file_has '本次派发路由：实现（implementation）：claude-glm / glm-5.3 / high' 'the route is reported on stderr' "$RUN_STDERR"
 
 # --- a route change reaches the next dispatch only ---------------------------------
 # The verified catalog lists one claude profile for the implementation stage,
@@ -851,7 +851,7 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
   --mcp-config "$WORK/mcp.json"
 expect_exit 0 'a dispatch with the lean start on by default exits 0'
-expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md --mcp-config $WORK/mcp.json; echo \$? > " \
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md --mcp-config $WORK/mcp.json; echo \$? > " \
   'the lean start adds --bare, the rules file and the MCP config after the route arguments'
 expect_json true 'the sidecar says the start was a lean one' "$RUN_DIR/dispatch-implement-41.json" bare
 expect_file_has "$WORK/lean-rules.md" 'the sidecar bare_note names the rules file' "$RUN_DIR/dispatch-implement-41.json"
@@ -862,7 +862,7 @@ ISS_DISPATCH_LEAN_RULES=$WORK/no-such-rules.md
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 42
 expect_exit 0 'a dispatch with the lean start on but no rules file exits 0'
-expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
+expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high; echo $? > ' \
   'no rules file means a normal start'
 expect_file_without 'ARG --bare' 'no rules file means no --bare' "$ORCA_LOG"
 expect_json false 'the sidecar says the start was not a lean one' "$RUN_DIR/dispatch-implement-42.json" bare
@@ -904,7 +904,7 @@ ISS_DISPATCH_BARE=1
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 45
 expect_exit 0 'a dispatch with ISS_DISPATCH_BARE=1 exits 0'
-expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
   'ISS_DISPATCH_BARE=1 is on, like the default'
 expect_json true 'ISS_DISPATCH_BARE=1 records a lean start' "$RUN_DIR/dispatch-implement-45.json" bare
 
@@ -913,7 +913,7 @@ expect_json true 'ISS_DISPATCH_BARE=1 records a lean start' "$RUN_DIR/dispatch-i
 run_module dispatch --stage implementation --role fix --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26
 expect_exit 0 'a fix dispatch with the lean start on exits 0'
-expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high --bare --append-system-prompt-file $WORK/lean-rules.md; echo \$? > " \
   'a fix role gets the lean arguments as well'
 
 # The merge role never starts lean, whatever the switch and the rules file
@@ -926,7 +926,7 @@ run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 \
   --mcp-config "$WORK/mcp.json"
 expect_exit 0 'a merge dispatch with the lean start on and a rules file exits 0'
-expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high --mcp-config $WORK/mcp.json; echo \$? > " \
+expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high --mcp-config $WORK/mcp.json; echo \$? > " \
   'the merge role starts normally: no --bare and no rules file, the MCP config still passed'
 expect_file_without 'ARG --bare' 'the merge dispatch carries no --bare' "$ORCA_LOG"
 expect_file_without 'ARG --append-system-prompt-file' 'the merge dispatch carries no rules file' "$ORCA_LOG"
@@ -1725,12 +1725,12 @@ expect_exit 0 'verify exits 0 on a match'
 for text in '路由表（当前值）：' \
   '编排（orchestration）：claude-flash / glm-5.3-flash / 启动器默认（锁定，不可改）' \
   '讨论（design）：claude / opus / high（默认）' \
-  '调研起草（research）：codex-glm / glm-5.4 / high（默认）' \
-  '实现（implementation）：claude-glm / glm-5.4 / high（默认）' \
+  '调研起草（research）：codex-glm / glm-5.3 / high（默认）' \
+  '实现（implementation）：claude-glm / glm-5.3 / high（默认）' \
   '审查（review）：claude-glm / glm-5.4 / medium，不会自动切回；切回用 /grill-router use review=claude/opus/high' \
   '诊断（diagnosis）：claude / opus / high（默认）' \
   '核对（派发 → 路由模型 / 实际模型 / 结论）：' \
-  '实现 #41 → glm-5.4 / glm-5.4[1m] / 一致'; do
+  '实现 #41 → glm-5.3 / glm-5.3[1m] / 一致'; do
   expect_file_has "$text" "verify prints [$text]" "$RUN_STDOUT"
 done
 SEQUENCE=$(orca_sequence)
@@ -1741,7 +1741,7 @@ else
 fi
 expect_file_has 'ARG --screen' 'the screen, not the accumulated stream, is what is read' "$ORCA_LOG"
 expect_file_has 'ARG term_impl' 'the screen read is on a terminal Orca was asked about first' "$ORCA_LOG"
-expect_json 'glm-5.4[1m]' 'the reading is recorded in the sidecar as the model the status line showed' \
+expect_json 'glm-5.3[1m]' 'the reading is recorded in the sidecar as the model the status line showed' \
   "$RUN_DIR/dispatch-implement-41.json" actual_model.model
 expect_json status-line 'the sidecar names where the reading came from' "$RUN_DIR/dispatch-implement-41.json" actual_model.source
 if [ -n "$(json_field "$RUN_DIR/dispatch-implement-41.json" actual_model.checked_at)" ]; then
@@ -1760,10 +1760,10 @@ ORCA_TEST_READ_JSON=$WORK/screen-opus.json
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 on a mismatch'
-expect_file_has '实现 #42 → glm-5.4 / opus / 警告：实际模型 opus 与路由 glm-5.4 不符' \
+expect_file_has '实现 #42 → glm-5.3 / opus / 警告：实际模型 opus 与路由 glm-5.3 不符' \
   'a mismatch is a warning naming both models' "$RUN_STDOUT"
-expect_file_has '实现 #41 → glm-5.4 / glm-5.4[1m] / 一致' 'the earlier dispatch keeps its recorded reading' "$RUN_STDOUT"
-expect_file_has '实际模型 opus 与路由 glm-5.4 不符' 'the mismatch is warned on stderr too' "$RUN_STDERR"
+expect_file_has '实现 #41 → glm-5.3 / glm-5.3[1m] / 一致' 'the earlier dispatch keeps its recorded reading' "$RUN_STDOUT"
+expect_file_has '实际模型 opus 与路由 glm-5.3 不符' 'the mismatch is warned on stderr too' "$RUN_STDERR"
 expect_file_has '不拦落地' 'the stderr warning says it blocks nothing' "$RUN_STDERR"
 expect_json opus 'the mismatching model is recorded as read' "$RUN_DIR/dispatch-implement-42.json" actual_model.model
 READ_CALLS=$(grep -c '^read$' "$ORCA_LOG")
@@ -1779,12 +1779,12 @@ ORCA_TEST_DISPATCH_ID=ctx_43
 dispatch_ticket 43
 write_screen "$WORK/screen-none.json" ''
 ORCA_TEST_READ_JSON=$WORK/screen-none.json
-write_provider "$WORK/provider-glm.json" 'glm-5.4'
+write_provider "$WORK/provider-glm.json" 'glm-5.3'
 ORCA_TEST_SHOW_FULL_JSON=$WORK/provider-glm.json
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the reading comes from the provider'
-expect_file_has '实现 #43 → glm-5.4 / glm-5.4 / 一致' 'a provider naming the route model reads as 一致' "$RUN_STDOUT"
+expect_file_has '实现 #43 → glm-5.3 / glm-5.3 / 一致' 'a provider naming the route model reads as 一致' "$RUN_STDOUT"
 SEQUENCE=$(orca_sequence)
 if [ "$SEQUENCE" = 'worker-show read worker-show ' ]; then
   record PASS 'the terminal is asked for first, the screen read second, the full record third'
@@ -1792,7 +1792,7 @@ else
   record FAIL 'the terminal is asked for first, the screen read second, the full record third' "sequence=[$SEQUENCE]"
 fi
 expect_file_has 'ARG --full' 'the second look is the full worker-show record' "$ORCA_LOG"
-expect_json glm-5.4 'the provider model is recorded' "$RUN_DIR/dispatch-implement-43.json" actual_model.model
+expect_json glm-5.3 'the provider model is recorded' "$RUN_DIR/dispatch-implement-43.json" actual_model.model
 expect_json provider 'the sidecar says the reading came from the provider' "$RUN_DIR/dispatch-implement-43.json" actual_model.source
 
 # Neither names a model: 无法核对 with the reason, exit 0, the note recorded.
@@ -1802,9 +1802,9 @@ ORCA_TEST_SHOW_FULL_JSON=
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when no model can be read'
-expect_file_has '实现 #44 → glm-5.4 / ? / 无法核对：没读到终端状态行，worker-show --full 也没有 provider' \
+expect_file_has '实现 #44 → glm-5.3 / ? / 无法核对：没读到终端状态行，worker-show --full 也没有 provider' \
   'a worker whose model cannot be read is 无法核对, with the reason' "$RUN_STDOUT"
-expect_file_without '实现 #44 → glm-5.4 / ? / 无法核对：派发没完成' 'a dispatch that completed is not called incomplete' "$RUN_STDOUT"
+expect_file_without '实现 #44 → glm-5.3 / ? / 无法核对：派发没完成' 'a dispatch that completed is not called incomplete' "$RUN_STDOUT"
 if json_field "$RUN_DIR/dispatch-implement-44.json" actual_model.model >/dev/null; then
   record FAIL 'no model is recorded for a worker whose model could not be read'
 else
@@ -1819,7 +1819,7 @@ ORCA_TEST_FAIL='terminal read'
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the screen read fails'
-expect_file_has '实现 #45 → glm-5.4 / ? / 无法核对' 'a failed screen read is 无法核对' "$RUN_STDOUT"
+expect_file_has '实现 #45 → glm-5.3 / ? / 无法核对' 'a failed screen read is 无法核对' "$RUN_STDOUT"
 expect_file_has 'could not read the screen of terminal term_impl: fake orca: terminal read failed' \
   "Orca's own error is passed through on stderr" "$RUN_STDERR"
 ORCA_TEST_FAIL=
@@ -1841,7 +1841,7 @@ run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the model on the screen has a quote and a backslash in it'
 expect_json 'glm"5\.4' 'a model with a quote and a backslash is recorded as read, the sidecar still JSON' \
   "$RUN_DIR/dispatch-implement-46.json" actual_model.model
-expect_file_has '实现 #46 → glm-5.4 / glm"5\.4 / 警告：实际模型 glm"5\.4 与路由 glm-5.4 不符' \
+expect_file_has '实现 #46 → glm-5.3 / glm"5\.4 / 警告：实际模型 glm"5\.4 与路由 glm-5.3 不符' \
   'the check line names the model as read' "$RUN_STDOUT"
 if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$RUN_DIR/dispatch-implement-46.json" 2>/dev/null; then
   record PASS 'the sidecar with the quoted model parses as JSON'
@@ -1853,7 +1853,7 @@ fi
 # path read as its start time: it sorts first and is checked like the rest.
 ORCA_TEST_DISPATCH_ID=ctx_47
 dispatch_ticket 47
-write_screen "$WORK/screen-glm.json" 'glm-5.4[1m]'
+write_screen "$WORK/screen-glm.json" 'glm-5.3[1m]'
 ORCA_TEST_READ_JSON=$WORK/screen-glm.json
 node -e '
   const fs = require("fs");
@@ -1863,7 +1863,7 @@ node -e '
 ' "$RUN_DIR/dispatch-implement-47.json"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 with a sidecar that has no started_at'
-expect_file_has '实现 #47 → glm-5.4 / glm-5.4[1m] / 一致' 'a sidecar without started_at is still checked' "$RUN_STDOUT"
+expect_file_has '实现 #47 → glm-5.3 / glm-5.3[1m] / 一致' 'a sidecar without started_at is still checked' "$RUN_STDOUT"
 if awk '/^实现 #47 / { a = NR } /^实现 #41 / { b = NR } END { exit (a && b && a < b) ? 0 : 1 }' "$RUN_STDOUT"; then
   record PASS 'a sidecar without started_at is listed first'
 else
@@ -1896,12 +1896,12 @@ if [ "$SEQUENCE" = 'worker-show read worker-release close rm ' ]; then
 else
   record FAIL 'the reading is taken after the settled check and before anything is released' "sequence=[$SEQUENCE]"
 fi
-expect_json 'glm-5.4[1m]' 'release records the model the status line showed' "$SIDECAR_50" actual_model.model
+expect_json 'glm-5.3[1m]' 'release records the model the status line showed' "$SIDECAR_50" actual_model.model
 expect_json status-line 'release records where the reading came from' "$SIDECAR_50" actual_model.source
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify after the release exits 0'
-expect_file_has '实现 #50 → glm-5.4 / glm-5.4[1m] / 一致' 'a released dispatch reads as its record says' "$RUN_STDOUT"
+expect_file_has '实现 #50 → glm-5.3 / glm-5.3[1m] / 一致' 'a released dispatch reads as its record says' "$RUN_STDOUT"
 READ_CALLS=$(grep -c '^read$' "$ORCA_LOG")
 SHOW_FULL_CALLS=$(grep -c '^ARG --full$' "$ORCA_LOG")
 if [ "$READ_CALLS" -eq 0 ] && [ "$SHOW_FULL_CALLS" -eq 0 ]; then
@@ -1916,7 +1916,7 @@ ORCA_TEST_DISPATCH_ID=ctx_51
 finished_ticket 51
 SIDECAR_51=$RUN_DIR/dispatch-implement-51.json
 ORCA_TEST_READ_JSON=$WORK/screen-none.json
-write_provider "$WORK/provider-glm-51.json" 'glm-5.4'
+write_provider "$WORK/provider-glm-51.json" 'glm-5.3'
 ORCA_TEST_SHOW_FULL_JSON=$WORK/provider-glm-51.json
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_51"
@@ -1927,7 +1927,7 @@ if [ "$SEQUENCE" = 'worker-show read worker-show worker-release close rm ' ]; th
 else
   record FAIL 'a screen without a status line is followed by the full record, before the release' "sequence=[$SEQUENCE]"
 fi
-expect_json glm-5.4 'release records the provider model' "$SIDECAR_51" actual_model.model
+expect_json glm-5.3 'release records the provider model' "$SIDECAR_51" actual_model.model
 expect_json provider 'release records that it came from the provider' "$SIDECAR_51" actual_model.source
 expect_stdout "released ctx_51 ($WORK/wt/case-$CASE_N/spec-26-t51 removed)" 'the release itself is unchanged'
 
@@ -1944,7 +1944,7 @@ expect_file_has '没读到终端状态行' 'the sidecar keeps the reason no mode
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 for a released dispatch without a reading'
-expect_file_has '实现 #52 → glm-5.4 / ? / 无法核对：没读到终端状态行，worker-show --full 也没有 provider' \
+expect_file_has '实现 #52 → glm-5.3 / ? / 无法核对：没读到终端状态行，worker-show --full 也没有 provider' \
   'a released dispatch without a reading is 无法核对, with the recorded reason' "$RUN_STDOUT"
 if [ -s "$ORCA_LOG" ]; then
   record FAIL 'a released dispatch without a reading is not read from a terminal that is gone' "log=$(cat "$ORCA_LOG")"
@@ -1965,8 +1965,8 @@ expect_stdout "released ctx_53 ($WORK/wt/case-$CASE_N/spec-26-t53 removed)" 'the
 expect_json opus 'the mismatching model is recorded at release' "$SIDECAR_53" actual_model.model
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 with a released mismatch in the Run'
-expect_file_has '实现 #53 → glm-5.4 / opus / 警告：实际模型 opus 与路由 glm-5.4 不符' 'the released mismatch is a warning' "$RUN_STDOUT"
-expect_file_without '实现 #53 → glm-5.4 / ? / 无法核对' 'a mismatch is not 无法核对' "$RUN_STDOUT"
+expect_file_has '实现 #53 → glm-5.3 / opus / 警告：实际模型 opus 与路由 glm-5.3 不符' 'the released mismatch is a warning' "$RUN_STDOUT"
+expect_file_without '实现 #53 → glm-5.3 / ? / 无法核对' 'a mismatch is not 无法核对' "$RUN_STDOUT"
 ORCA_TEST_READ_JSON=$WORK/screen-$CASE_N.json
 
 # A dispatch that did not complete has no worker to read.
@@ -1976,7 +1976,7 @@ ORCA_TEST_START_NO_DISPATCH=0
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 with an incomplete dispatch in the Run'
-expect_file_has '实现 #54 → glm-5.4 / ? / 无法核对：派发没完成' 'an incomplete dispatch is 无法核对, and says so' "$RUN_STDOUT"
+expect_file_has '实现 #54 → glm-5.3 / ? / 无法核对：派发没完成' 'an incomplete dispatch is 无法核对, and says so' "$RUN_STDOUT"
 if grep -q '^read$' "$ORCA_LOG"; then
   record FAIL 'an incomplete dispatch reads no screen'
 else
@@ -1989,7 +1989,7 @@ dispatch_ticket 41 --attempt 2
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 with a second attempt in the Run'
-expect_file_has '实现 #41（第 2 次） → glm-5.4 / glm-5.4[1m] / 一致' 'a second attempt names its attempt' "$RUN_STDOUT"
+expect_file_has '实现 #41（第 2 次） → glm-5.3 / glm-5.3[1m] / 一致' 'a second attempt names its attempt' "$RUN_STDOUT"
 run_module dispatch --stage research --brief "$WORK/brief-41.md" --run-dir "$RUN_DIR" --ticket 55 --cwd "$SPEC_WT"
 expect_exit 0 'a headless dispatch into the same run dir exits 0'
 run_module verify --run-dir "$RUN_DIR"
@@ -2004,7 +2004,7 @@ run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the route table cannot be read'
 expect_file_has '路由表（当前值）：' 'the route table section is there all the same' "$RUN_STDOUT"
 expect_file_has '（读取失败：fake stage-route: cannot read the route）' 'the unreadable table is one line with its error' "$RUN_STDOUT"
-expect_file_has '实现 #50 → glm-5.4 / glm-5.4[1m] / 一致' 'the check lines follow an unreadable table' "$RUN_STDOUT"
+expect_file_has '实现 #50 → glm-5.3 / glm-5.3[1m] / 一致' 'the check lines follow an unreadable table' "$RUN_STDOUT"
 DISPATCH_TEST_FAKE_ROUTE_EXIT=0
 STAGE_DISPATCH_STAGE_ROUTE=$ROOT/scripts/stage-route.sh
 
@@ -2014,7 +2014,7 @@ mkdir -p "$EMPTY_RUN"
 run_module verify --run-dir "$EMPTY_RUN"
 expect_exit 0 'verify exits 0 on an empty run directory'
 expect_file_has '（本次 Run 没有派发 Orca worker）' 'an empty run directory says so under the check heading' "$RUN_STDOUT"
-expect_file_has '实现（implementation）：claude-glm / glm-5.4 / high（默认）' 'an empty run directory still prints the table' "$RUN_STDOUT"
+expect_file_has '实现（implementation）：claude-glm / glm-5.3 / high（默认）' 'an empty run directory still prints the table' "$RUN_STDOUT"
 
 # --- the terminal handle is the receipt's, never the sidecar's straight ----------------
 # (lib-orca.sh Rule 3; spec #26 final review, hard violation 1.) The sidecar
@@ -2052,7 +2052,7 @@ else
   record FAIL 'the screen read is on the handle of the receipt, not the sidecar' "handle=[$(value_after --terminal 1 "$ORCA_LOG")]"
 fi
 expect_count 'ARG term_impl' 0 'the sidecar handle is not reused while the receipt names one' "$ORCA_LOG"
-expect_json 'glm-5.4[1m]' 'the reading comes off the screen of that terminal' "$SIDECAR_60" actual_model.model
+expect_json 'glm-5.3[1m]' 'the reading comes off the screen of that terminal' "$SIDECAR_60" actual_model.model
 
 # verify: a terminal Orca has already released is not read; the full record's
 # provider is the reading.
@@ -2061,7 +2061,7 @@ dispatch_ticket 61
 SIDECAR_61=$RUN_DIR/dispatch-implement-61.json
 write_show "$WORK/show-released.json" succeeded settled term_impl released
 ORCA_TEST_SHOW_JSON=$WORK/show-released.json
-write_provider "$WORK/provider-glm-61.json" 'glm-5.4'
+write_provider "$WORK/provider-glm-61.json" 'glm-5.3'
 ORCA_TEST_SHOW_FULL_JSON=$WORK/provider-glm-61.json
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
@@ -2072,7 +2072,7 @@ if [ "$SEQUENCE" = 'worker-show worker-show ' ]; then
 else
   record FAIL 'a released terminal is not read: the receipt, then the full record' "sequence=[$SEQUENCE]"
 fi
-expect_json glm-5.4 'the provider of the full record is the reading' "$SIDECAR_61" actual_model.model
+expect_json glm-5.3 'the provider of the full record is the reading' "$SIDECAR_61" actual_model.model
 
 # verify: an Orca that cannot give the receipt names no terminal, so no handle
 # the sidecar kept alone is read; the verdict is 无法核对 and the exit 0.
@@ -2084,7 +2084,7 @@ ORCA_TEST_FAIL='orchestration worker-show'
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when worker-show fails'
-expect_file_has '实现 #62 → glm-5.4 / ? / 无法核对' 'a dispatch Orca cannot name a terminal for is 无法核对' "$RUN_STDOUT"
+expect_file_has '实现 #62 → glm-5.3 / ? / 无法核对' 'a dispatch Orca cannot name a terminal for is 无法核对' "$RUN_STDOUT"
 expect_file_has 'orca orchestration worker-show failed for ctx_62' "Orca's own error is passed through on stderr" "$RUN_STDERR"
 if grep -q '^read$' "$ORCA_LOG"; then
   record FAIL 'no screen is read on a handle only the sidecar knows'
@@ -2118,7 +2118,7 @@ else
     "handles=[$(value_after --terminal 1 "$ORCA_LOG")] [$(value_after --terminal 2 "$ORCA_LOG")]"
 fi
 expect_count 'ARG term_impl' 0 'the sidecar handle, which may have drifted to another terminal, is never addressed' "$ORCA_LOG"
-expect_json 'glm-5.4[1m]' 'the reading was taken off the receipt terminal screen' "$SIDECAR_63" actual_model.model
+expect_json 'glm-5.3[1m]' 'the reading was taken off the receipt terminal screen' "$SIDECAR_63" actual_model.model
 expect_stdout "released ctx_63 ($WORK/wt/case-$CASE_N/spec-26-t63 removed)" 'the release itself is as ever'
 
 # release: a terminal Orca has already released is not closed (its handle may
@@ -2155,8 +2155,8 @@ fi
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify after these releases exits 0'
-expect_file_has '实现 #63 → glm-5.4 / glm-5.4[1m] / 一致' 'the receipt terminal reading reads as its record says' "$RUN_STDOUT"
-expect_file_has '实现 #64 → glm-5.4 / ? / 无法核对：终端没有 Orca 当前给出的句柄，或已由 Orca 释放：未读屏' \
+expect_file_has '实现 #63 → glm-5.3 / glm-5.3[1m] / 一致' 'the receipt terminal reading reads as its record says' "$RUN_STDOUT"
+expect_file_has '实现 #64 → glm-5.3 / ? / 无法核对：终端没有 Orca 当前给出的句柄，或已由 Orca 释放：未读屏' \
   'a released dispatch that was never read says so, from its record' "$RUN_STDOUT"
 if grep -Eq '^(read|close)$' "$ORCA_LOG"; then
   record FAIL 'a released dispatch is neither read nor closed by a later verify' "log=$(cat "$ORCA_LOG")"
@@ -2182,12 +2182,12 @@ RESEARCH=$RUN_DIR/dispatch-research-41.json
 expect_json headless 'the research sidecar names the headless form' "$RESEARCH" form
 expect_json research 'the research sidecar names the stage' "$RESEARCH" stage
 expect_json codex-glm 'the research sidecar names the research route profile' "$RESEARCH" route.profile
-expect_json glm-5.4 'the research sidecar names the research route model' "$RESEARCH" route.model
+expect_json glm-5.3 'the research sidecar names the research route model' "$RESEARCH" route.model
 expect_json high 'the research sidecar names the research route effort' "$RESEARCH" route.effort
 expect_json "$BIN/fake-codex-worker" 'the research sidecar names the executor' "$RESEARCH" script
 expect_json 0 'the research sidecar records the exit code' "$RESEARCH" exit_code
 expect_json "$RUN_DIR/research-41/result.md" 'the research sidecar records the report path' "$RESEARCH" report_path
-expect_file_has '本次派发路由：调研起草（research）：codex-glm / glm-5.4 / high' 'the research route is reported on stderr' "$RUN_STDERR"
+expect_file_has '本次派发路由：调研起草（research）：codex-glm / glm-5.3 / high' 'the research route is reported on stderr' "$RUN_STDERR"
 if [ -s "$ORCA_LOG" ]; then
   record FAIL 'a headless dispatch calls no Orca' "log=$(cat "$ORCA_LOG")"
 else
@@ -2218,7 +2218,7 @@ run_module dispatch --stage research --brief "$WORK/brief-41.md" --run-dir "$RUN
 expect_exit 0 'a research dispatch without a ticket exits 0'
 expect_json glm-5.3 'the research sidecar follows a switched research route model' "$RUN_DIR/dispatch-research.json" route.model
 expect_json xhigh 'the research sidecar follows a switched research route effort' "$RUN_DIR/dispatch-research.json" route.effort
-set_route research=codex-glm/glm-5.4/high
+set_route research=codex-glm/glm-5.3/high
 
 # review: opus-review.sh --kind code on the review route, findings where --out says.
 run_module dispatch --stage review --input HEAD~1 --run-dir "$RUN_DIR" --ticket 41 --cwd "$SPEC_WT" --timeout 900
@@ -2338,7 +2338,7 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
 expect_exit 0 'a claude-deepseek implementation route exits 0'
 expect_launch_script 'claude-deepseek --dangerously-skip-permissions --model deepseek-flash --effort medium; echo $? > ' \
   'the claude-deepseek route runs its launcher with --model and --effort'
-set_route implementation=claude-glm/glm-5.4/high
+set_route implementation=claude-glm/glm-5.3/high
 
 # --- Windows (Git Bash): the launch path and every path: go through cygpath -m ---
 # `uname -s` says MINGW and cygpath -m turns /… into C:/…, the form Orca's own
@@ -2355,7 +2355,7 @@ if [ "$(terminal_command)" = "bash \"C:$RUN_DIR/implement-57/launch.sh\"" ]; the
 else
   record FAIL 'the terminal command names launch.sh in the C:/ form cygpath -m gives' "command=[$(terminal_command)]"
 fi
-expect_file_has 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
+expect_file_has 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high; echo $? > ' \
   'the launch script is written where bash will run it: the MSYS path, with the route line' \
   "$RUN_DIR/implement-57/launch.sh"
 expect_file_has "$RUN_DIR/implement-57/exit-code" \
