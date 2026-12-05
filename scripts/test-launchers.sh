@@ -31,6 +31,11 @@ unset FLASH_ORCHESTRATOR DELEGATE_GUARD_DISABLE \
   CLAUDE_CODE_MAX_CONTEXT_TOKENS DEEPSEEK_MODEL
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+# The "symlinked directory" of case 7 is a directory link, a junction on
+# Windows (Git Bash's `ln -s` deep-copies a directory there). The platform
+# library decides (票 #112).
+# shellcheck source=lib-platform.sh
+. "$ROOT/scripts/lib-platform.sh"
 INSTALL=$ROOT/install.sh
 BASH_BIN=$(command -v bash)
 NODE_BIN=$(command -v node)
@@ -364,7 +369,7 @@ expect_log_none "$LOG_FILE" "arg=<--dangerously-skip-permissions>" "a management
 new_case
 install_launchers
 mkdir -p "$CASE_DIR/linked"
-ln -s "$CASE_BIN" "$CASE_DIR/linked/bin"
+platform_link_dir "$CASE_BIN" "$CASE_DIR/linked/bin"
 LOG_FILE=$CASE_DIR/claude-via-link.log
 DECOY_FILE=$CASE_DIR/decoy-via-link.log
 : > "$LOG_FILE"

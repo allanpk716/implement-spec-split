@@ -884,8 +884,12 @@ EOF
     if (bad.length) console.error(bad.join("\n"));
     process.exit(bad.length ? 1 : 0);
   ' "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")"
-  # The levels below run the real codex: back on the real HOME.
+  # The levels below run the real codex: back on the real HOME, and without the
+  # V1 fake still exported — a leaked CODEX_WORKER_CODEX would make V2/L1/V3 run
+  # the fake codex and never reach their provider, and the leaked scratch worker
+  # home and test hooks would follow them too (票 #112).
   HOME=$V1_CALLER_HOME
+  unset CODEX_WORKER_HOME CODEX_WORKER_CODEX CODEX_WORKER_SKIP_PREFLIGHT CODEX_WORKER_POLL
 fi
 
 if [ -z "$ONLY" ] || [ "$ONLY" = V2 ]; then

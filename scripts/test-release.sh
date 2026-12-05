@@ -247,10 +247,11 @@ make_repo_without_tests() {
 # lib-git.sh and lib-labels.sh — and the other five arrive through them:
 # completion-report.sh → grill-status.sh and claim.sh; pipeline-status.sh →
 # pid-start.sh and lib-orca.sh (it sources lib-labels.sh too); claim.sh →
-# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. Add every new source of any
-# of these scripts here too, or scenarios 19–21 and 22 go red without saying
-# why.
-HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh'
+# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. test-all.sh is executed by
+# release.sh for the self-test list (票 #112), so the clone needs its copy too.
+# Add every new source of any of these scripts here too, or scenarios 19–21 and
+# 22 go red without saying why.
+HERE_CLOSURE='release.sh test-all.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh'
 
 make_skill_repo() { # name → sets ORIGIN and CLONE
   local name=$1 path
@@ -640,7 +641,7 @@ expect_has '检查期间 origin/main 又动了' 'the moved default branch is nam
 expect_tag_absent "$CLONE" v0.4.1 'no tag after origin moved'
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after origin moved'
 STUB_PUSH=
-expect_has '自测 8/32：bash scripts/test-board.sh' 'test progress goes to stderr' "$WORK/s14.err"
+expect_has "自测 8/${TEST_COUNT}：bash scripts/test-board.sh" 'test progress goes to stderr' "$WORK/s14.err"
 
 # Scenario 15 (①): a managed repository with a .release-tests of its own —
 # comments and blank lines skipped — runs those commands in file order, split on
@@ -827,7 +828,7 @@ if [ -L "$WORK/probe-link" ]; then
   expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s21.out"
   expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
   expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
-  expect_has '自测 18/32 重跑：bash scripts/test-design-session.sh' 'the rerun is announced on stderr' "$WORK/s21.err"
+  expect_has "自测 18/${TEST_COUNT} 重跑：bash scripts/test-design-session.sh" 'the rerun is announced on stderr' "$WORK/s21.err"
 
   # Scenario 22 (⑤): this skill's repository reached through a symlinked path,
   # with no .release-tests — the real-path comparison must still recognize it.

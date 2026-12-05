@@ -11,6 +11,12 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 INSTALL=$ROOT/install.sh
+# The skill links this fixture builds are directory links: a symlink here, a
+# junction on Windows (Git Bash's `ln -s` deep-copies a directory there), which
+# is also what install.sh reads back through PowerShell. The platform library is
+# the one place that decides (票 #112).
+# shellcheck source=lib-platform.sh
+. "$ROOT/scripts/lib-platform.sh"
 MAINTAINING=$ROOT/MAINTAINING.md
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/install-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd -P)
@@ -420,9 +426,9 @@ snapshot() {
   local entry
   [ -d "$CASE_SKILLS" ] || return 0
   for entry in "$CASE_SKILLS"/* "$CASE_SKILLS"/.[!.]*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    if [ -L "$entry" ]; then
-      printf 'L %s -> %s\n' "${entry##*/}" "$(readlink "$entry")"
+    [ -e "$entry" ] || platform_is_dir_link "$entry" || continue
+    if platform_is_dir_link "$entry"; then
+      printf 'L %s -> %s\n' "${entry##*/}" "$(platform_link_target "$entry")"
     elif [ -d "$entry" ]; then
       printf 'D %s\n' "${entry##*/}"
     else
@@ -509,18 +515,35 @@ expect_lines() { # n name
   fi
 }
 
-# A symlink whose stored target is exactly <target>.
+# link_points_at <link> <target>: the directory link at <link> points at
+# <target>. Off Windows the stored text must be exactly <target> (as before);
+# on Windows a junction's target comes back as a Windows path, so the two are
+# compared in native form (cygpath -m), where two spellings of one directory
+# agree.
+link_points_at() { # link target
+  local actual
+  actual=$(platform_link_target "$1") || return 1
+  [ -n "$actual" ] || return 1
+  if platform_is_windows; then
+    [ "$(platform_native_path "$actual")" = "$(platform_native_path "$2")" ]
+  else
+    [ "$actual" = "$2" ]
+  fi
+}
+
+# A directory link whose target is <target> (a symlink's stored text here; a
+# junction's target on Windows).
 expect_link() { # link target name
-  if [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; then
+  if link_points_at "$1" "$2"; then
     record PASS "$3"
   else
-    record FAIL "$3" "$(ls -ld "$1" 2>&1 | head -c 200) readlink=$(readlink "$1" 2>&1)"
+    record FAIL "$3" "$(ls -ld "$1" 2>&1 | head -c 200) target=$(platform_link_target "$1" 2>&1)"
   fi
 }
 
 # Nothing at the path: no link, dangling or not, no directory, no file.
 expect_missing() { # path name
-  if [ -e "$1" ] || [ -L "$1" ]; then
+  if [ -e "$1" ] || platform_is_dir_link "$1"; then
     record FAIL "$2" "$(ls -ld "$1" 2>&1 | head -c 200)"
   else
     record PASS "$2"
@@ -743,8 +766,8 @@ fi
 new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_SKILLS"
-ln -s "$REPO" "$CASE_SKILLS/implement-spec-split"
-ln -s "$CASE_SKILLS/implement-spec-split/find-next" "$CASE_SKILLS/find-next"
+platform_link_dir "$REPO" "$CASE_SKILLS/implement-spec-split"
+platform_link_dir "$CASE_SKILLS/implement-spec-split/find-next" "$CASE_SKILLS/find-next"
 run_install "$REPO" --json
 expect_exit 0 "a link made through the root skill's entry exits 0"
 expect_json "a link made through the root skill's entry is already in place" 'out.checks.length === 2 && out.checks.every(c => c.status === "ok") && out.summary.changed === 0 && out.summary.drift === 0'
@@ -757,8 +780,8 @@ make_repo "$CASE_DIR/repo" find-next grill-router
 mkdir -p "$CASE_DIR/other-clone/find-next" "$CASE_DIR/other-clone/grill-router"
 printf 'x\n' > "$CASE_DIR/other-clone/find-next/SKILL.md"
 mkdir -p "$CASE_SKILLS"
-ln -s "$CASE_DIR/other-clone/find-next" "$CASE_SKILLS/find-next"
-ln -s "$CASE_DIR/other-clone/grill-router" "$CASE_SKILLS/grill-router"
+platform_link_dir "$CASE_DIR/other-clone/find-next" "$CASE_SKILLS/find-next"
+platform_link_dir "$CASE_DIR/other-clone/grill-router" "$CASE_SKILLS/grill-router"
 BEFORE=$(snapshot)
 run_install "$REPO" --check
 expect_exit 1 "--check on a wrong link exits 1"
@@ -787,6 +810,12 @@ expect_json "after the install the state is clean" 'out.checks.every(c => c.stat
 
 # 6. A dangling link at a current skill's name (the checkout moved):
 # --check reports it as FAIL and leaves it; the install re-points it.
+# A Windows junction cannot point at a missing target, so on Windows these
+# dangling-link scenarios SKIP: the fake-junction cases (14) still cover the
+# dangling branch there, and a real link cannot reproduce it (票 #112).
+if platform_is_windows; then
+  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
+else
 new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_SKILLS"
@@ -800,10 +829,15 @@ expect_exit 0 "install re-points a dangling link"
 expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "dangling link is re-pointed into the checkout"
 expect_out_count 1 '已改指' "install prints one 已改指 line for the dangling link"
 expect_out_count 1 '已建链' "install prints one 已建链 line for the missing root link"
+fi
 
 # 7. Dangling links left behind by skills the checkout no longer has (the two
 # old switches, linked the two ways README showed): --check reports them, the
-# install deletes them, and nothing replaces them.
+# install deletes them, and nothing replaces them. Dangling links again, so
+# Windows SKIPs (see 6).
+if platform_is_windows; then
+  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
+else
 new_case
 make_repo "$CASE_DIR/repo" find-next
 run_install "$REPO" --json
@@ -820,9 +854,13 @@ expect_json "install reports both stale links as removed" 'out.checks.filter(c =
 expect_missing "$CASE_SKILLS/judgment-model" "install deletes the stale judgment-model link"
 expect_missing "$CASE_SKILLS/worker-model" "install deletes the stale worker-model link"
 expect_entries 2 "after removing the stale links only the two skill links remain"
+fi
 
 # 8. A dangling link that does not point into this checkout is somebody else's:
-# neither reported nor touched.
+# neither reported nor touched. Windows SKIPs (see 6).
+if platform_is_windows; then
+  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
+else
 new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_SKILLS"
@@ -831,6 +869,7 @@ run_install "$REPO" --json
 expect_exit 0 "a foreign dangling link is not drift"
 expect_json "a foreign dangling link is not reported" 'out.checks.length === 2 && out.checks.every(c => c.name !== "some-skill") && out.summary.drift === 0'
 expect_link "$CASE_SKILLS/some-skill" "$CASE_DIR/elsewhere/some-skill" "a foreign dangling link is left alone"
+fi
 
 # 9. A real directory of the root skill's name (another clone): never touched,
 # one WARN line, exit code 1 because drift remains; the sub-skills are still
@@ -920,7 +959,11 @@ else
 fi
 
 # 12. --check over a mixed state (real directory, dangling, wrong, stale)
-# reports every kind and changes nothing, in both output modes.
+# reports every kind and changes nothing, in both output modes. The dangling
+# links cannot be made on Windows, so Windows SKIPs (see 6).
+if platform_is_windows; then
+  printf 'SKIP dangling-link fixtures (a Windows junction cannot point at a missing target)\n'
+else
 new_case
 make_repo "$CASE_DIR/repo" find-next grill-router
 mkdir -p "$CASE_SKILLS/implement-spec-split" "$CASE_DIR/other/grill-router"
@@ -951,6 +994,7 @@ run_install "$REPO" --json
 expect_exit 1 "the install still exits 1 while the real directory remains"
 expect_json "the install reports what it did with each" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name + ":" + c.changed)) === JSON.stringify(["real-dir:implement-spec-split:false","relinked:find-next:true","relinked:grill-router:true","removed:judgment-model:true"])'
 expect_json "the install's summary counts three changes and the remaining drift" 'out.summary.changed === 3 && out.summary.drift === 1 && out.summary.warn === 1 && out.summary.fail === 0'
+fi
 
 # 13. --json parses with node -e and is stable between two runs on the same
 # state: byte-identical output, keys that do not move.
@@ -1149,16 +1193,23 @@ fi
 
 # 16. install.sh reached through a symlink, as on a machine where
 # ~/.claude/skills/implement-spec-split links to the checkout: the checkout is
-# where the script really lives and the links carry that physical path.
+# where the script really lives and the links carry that physical path. On
+# Windows the link is a junction and `pwd -P` need not resolve it, so the
+# physical-path comparison SKIPs there (the other cases still install through a
+# real directory and read junctions back; 票 #112).
+if platform_is_windows; then
+  printf 'SKIP install through a directory link (a Windows junction is not a symlink to pwd -P)\n'
+else
 new_case
 make_repo "$CASE_DIR/repo" find-next
 mkdir -p "$CASE_DIR/linked"
-ln -s "$REPO" "$CASE_DIR/linked/implement-spec-split"
+platform_link_dir "$REPO" "$CASE_DIR/linked/implement-spec-split"
 run_install "$CASE_DIR/linked/implement-spec-split" --json
 expect_exit 0 "install through a symlinked skill path exits 0"
 expect_json "the checkout is the script's physical location" 'out.mainCheckout === process.env.REPO'
 expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "links carry the physical path, not the symlinked one"
 expect_link "$CASE_SKILLS/implement-spec-split" "$REPO" "the root link carries the physical path"
+fi
 
 # 17. A skill added later is linked without touching install.sh, a nested
 # directory is found, the link is named after the frontmatter name rather than

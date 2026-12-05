@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# The one test entry point: every self-test that needs no model, in the order
+# MAINTAINING「自测」 lists them. scripts/release.sh takes this same list through
+# `--print-tests`, so the commands live here only; scripts/test-release.sh
+# compares this list with that section entry by entry (票 #112).
+#
+# `bash scripts/test-all.sh` runs each command from the repository root with
+# DELEGATE_GUARD_DISABLE dropped (the claude-glm launcher exports it, and with
+# it delegate-guard allows every write, so its own test would fail for the
+# environment alone). Each entry's result is printed (PASS / FAIL), every SKIP
+# line an entry prints is shown with its reason, a failure's output tail is
+# shown, and the exit code is nonzero when any entry failed. release.sh runs the
+# same commands itself, keeping its own two exceptions (the flash V1 skip and
+# the one rerun of test-design-session.sh), so those do not live here.
+#
+# `--print-tests` prints the commands, one per line, in order — the list
+# release.sh follows. TEST_ALL_LIST_FILE names a file of commands to use
+# instead of the built-in list (scripts/test-test-all.sh's seam); each line is
+# one command split on whitespace, blank and `#` lines skipped.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+ROOT=$(cd "$HERE/.." && pwd -P)
+
+# MAINTAINING「自测」, in that section's order, as run from the repository root
+# (the two forms that section lists: `bash …`, `node …`; the codex self-test at
+# its token-free V1 level). Keep it in step with that section — scripts/
+# test-release.sh compares the two entry by entry.
+TESTS=(
+  'bash find-next/scripts/test-publish-batch.sh'
+  'bash find-next/scripts/test-make-batch-briefs.sh'
+  'bash scripts/test-pipeline-status.sh'
+  'bash scripts/test-frontier.sh'
+  'bash scripts/test-landing-check.sh'
+  'node hooks/test-unattended-stop-guard.js'
+  'bash scripts/test-keeper.sh'
+  'bash scripts/test-board.sh'
+  'bash scripts/test-run-phase.sh'
+  'bash scripts/test-run-watchdog.sh'
+  'node hooks/test-delegate-guard.js'
+  'node hooks/test-subagent-guard.js'
+  'node hooks/test-unattended-ask-guard.js'
+  'node hooks/test-land-push-guard.js'
+  'bash scripts/test-doctor.sh'
+  'bash scripts/test-install.sh'
+  'bash scripts/test-locks.sh'
+  'bash scripts/test-design-session.sh'
+  'bash scripts/test-lib-orca.sh'
+  'bash scripts/test-close-self.sh'
+  'bash scripts/test-sweep-worktrees.sh'
+  'bash scripts/test-completion-report.sh'
+  'bash scripts/test-release.sh'
+  'bash scripts/test-grill-status.sh'
+  'bash find-next/scripts/test-launch-wave.sh'
+  'bash scripts/selftest-codex.sh --only V1'
+  'bash scripts/test-setup-worker-home.sh'
+  'bash scripts/test-opus-review.sh'
+  'bash scripts/test-stage-route.sh'
+  'bash scripts/test-skill-docs.sh'
+  'bash scripts/test-merge-ticket.sh'
+  'bash scripts/test-stage-dispatch.sh'
+  'bash scripts/test-test-all.sh'
+)
+
+usage() {
+  cat <<'USAGE'
+Usage: test-all.sh [--print-tests]
+
+Run every self-test that needs no model, from the repository root, in the
+order MAINTAINING「自测」 lists them; print each result (PASS / FAIL, every
+SKIP line with its reason, a failure's output tail) and exit nonzero when any
+failed. --print-tests prints the commands, one per line, in order.
+USAGE
+}
+
+PRINT_TESTS=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --print-tests) PRINT_TESTS=true; shift ;;
+    *) printf 'test-all.sh: unknown option: %s\n' "$1" >&2; usage >&2; exit 64 ;;
+  esac
+done
+
+# The list this run follows: the built-in one, or TEST_ALL_LIST_FILE's lines
+# (one command per line, blank and `#` lines skipped). It is read into an
+# indexed array so both --print-tests and the run below see the same list.
+ACTIVE_TESTS=()
+if [ -n "${TEST_ALL_LIST_FILE:-}" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    trimmed=${line#"${line%%[![:space:]]*}"}
+    case "$trimmed" in ''|'#'*) continue ;; esac
+    ACTIVE_TESTS+=("$line")
+  done < "$TEST_ALL_LIST_FILE"
+else
+  ACTIVE_TESTS=("${TESTS[@]}")
+fi
+
+if [ "$PRINT_TESTS" = true ]; then
+  printf '%s\n' "${ACTIVE_TESTS[@]}"
+  exit 0
+fi
+
+LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/test-all.XXXXXX")
+total=${#ACTIVE_TESTS[@]}
+printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
+index=0
+passed=0
+failed=0
+failed_names=()
+for cmd in "${ACTIVE_TESTS[@]}"; do
+  index=$((index + 1))
+  log=$LOG_DIR/$(printf '%02d' "$index").log
+  rc=0
+  printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+  ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd ) > "$log" 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    passed=$((passed + 1))
+    printf '[%d/%d] PASS  %s\n' "$index" "$total" "$cmd"
+  else
+    failed=$((failed + 1))
+    failed_names+=("$cmd")
+    printf '[%d/%d] FAIL  %s（退出码 %d）\n' "$index" "$total" "$cmd" "$rc"
+  fi
+  # Every platform SKIP an entry printed, with its reason, kept in the open.
+  grep -aE '^SKIP' "$log" 2>/dev/null | while IFS= read -r skip_line; do
+    printf '        %s\n' "$skip_line"
+  done
+  if [ "$rc" -ne 0 ]; then
+    tail -n 15 "$log" | sed 's/^/        /'
+  fi
+done
+
+if [ "$failed" -eq 0 ]; then
+  printf 'test-all.sh: 自测 %d 项全部通过\n' "$total"
+else
+  printf 'test-all.sh: 自测 %d 项：%d 项通过，%d 项失败（%s）\n' \
+    "$total" "$passed" "$failed" "$(printf '%s；' "${failed_names[@]}" | sed 's/；$//')"
+fi
+printf 'TEST_ALL_COUNT=%d\n' "$passed"
+[ "$failed" -eq 0 ] || printf 'TEST_ALL_FAILED=%d\n' "$failed"
+printf 'Scratch retained: %s\n' "$LOG_DIR"
+[ "$failed" -eq 0 ]

@@ -5,6 +5,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DOCTOR=$ROOT/scripts/doctor.sh
+# The skill links are directory links: a symlink here, a junction on Windows
+# (Git Bash's `ln -s` deep-copies a directory there). The platform library is
+# the one place that decides (票 #112).
+# shellcheck source=lib-platform.sh
+. "$ROOT/scripts/lib-platform.sh"
 NODE_BIN=$(command -v node)
 # The skills this checkout has, read the way test-install.sh reads them: every
 # git-tracked SKILL.md, named by its frontmatter name. doctor runs install.sh
@@ -98,7 +103,7 @@ EOF
   while IFS=' ' read -r n d; do
     [ -n "$n" ] || continue
     if [ "$d" = . ]; then t=$ROOT; else t=$ROOT/$d; fi
-    ln -s "$t" "$CASE_CLAUDE/skills/$n"
+    platform_link_dir "$t" "$CASE_CLAUDE/skills/$n"
   done <<< "$SKILL_LINKS"
 }
 
@@ -476,7 +481,7 @@ expect_has FAIL "subagent-guard.js 不存在" "missing subagent-guard path repor
 # checkout, which the install check reports as a WARN (install.sh never touches
 # a real directory), not a FAIL.
 new_case
-if [ -L "$CASE_CLAUDE/skills/implement-spec-split" ]; then rm "$CASE_CLAUDE/skills/implement-spec-split"; fi
+if platform_is_dir_link "$CASE_CLAUDE/skills/implement-spec-split"; then platform_unlink_dir "$CASE_CLAUDE/skills/implement-spec-split"; fi
 mkdir -p "$CASE_CLAUDE/skills/implement-spec-split/hooks"
 cp "$ROOT/hooks/delegate-guard.js" "$ROOT/hooks/lib-shell.js" "$ROOT/hooks/lib-transcript.js" \
   "$ROOT/hooks/subagent-guard.js" "$CASE_CLAUDE/skills/implement-spec-split/hooks/"
@@ -616,7 +621,7 @@ expect_exit 64 "unknown argument exits 64"
 
 # 18. One skill link missing.
 new_case
-rm "$CASE_CLAUDE/skills/grill-router"
+platform_unlink_dir "$CASE_CLAUDE/skills/grill-router"
 remember_home
 run_doctor --json
 expect_exit 0 "a missing skill link exits 0"
@@ -631,8 +636,8 @@ expect_no_backups "a missing skill link: doctor creates no backups directory"
 # 19. A skill link pointing at another checkout (another clone).
 new_case
 mkdir -p "$CASE_DIR/other-checkout/grill-router"
-rm "$CASE_CLAUDE/skills/grill-router"
-ln -s "$CASE_DIR/other-checkout/grill-router" "$CASE_CLAUDE/skills/grill-router"
+platform_unlink_dir "$CASE_CLAUDE/skills/grill-router"
+platform_link_dir "$CASE_DIR/other-checkout/grill-router" "$CASE_CLAUDE/skills/grill-router"
 remember_home
 run_doctor --json
 expect_exit 0 "a skill link pointing elsewhere exits 0"
