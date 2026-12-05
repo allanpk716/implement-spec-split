@@ -624,7 +624,7 @@ format_until() {
 # What the codex Launcher profiles run, mirroring their lines of the verified
 # catalog in stage-route.sh: the models listed for each and the efforts they take
 # (codex has no max). Keep the two in step.
-CODEX_PROFILE_MODELS='glm-5.4 glm-5.3'
+CODEX_PROFILE_MODELS='glm-5.3 glm-5.4'
 CODEX_DEEPSEEK_PROFILE_MODELS='deepseek-flash'
 CODEX_PROFILE_EFFORTS='low medium high xhigh'
 
