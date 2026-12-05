@@ -110,13 +110,27 @@ native_text() { # text
   printf '%s' "${1//"$WORK"/"$NATIVE_WORK"}"
 }
 
+# try_both <text> <check...>: run <check> with <text>; when it fails and this is
+# Windows (NATIVE_WORK differs), once more with $WORK in its native spelling.
+# The three expectations below share this fallback instead of each carrying its
+# own copy (票 #112).
+try_both() { # <text> <check...>
+  local text=$1
+  shift
+  "$@" "$text" && return 0
+  [ "$NATIVE_WORK" != "$WORK" ] || return 1
+  "$@" "$(native_text "$text")"
+}
+
+grep_has() { grep -Fq -- "$1" "$file" 2>/dev/null; }
+grep_arg_after() { grep -A1 -F -- "$marker" "$file" 2>/dev/null | grep -Fqx -- "$1"; }
+same_text() { [ "$(cat "$file" 2>/dev/null)" = "$1" ]; }
+
 expect_has() {
   text=$1
   name=$2
   file=$3
-  if grep -Fq -- "$text" "$file" 2>/dev/null; then
-    record PASS "$name"
-  elif [ "$NATIVE_WORK" != "$WORK" ] && grep -Fq -- "$(native_text "$text")" "$file" 2>/dev/null; then
+  if try_both "$text" grep_has; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$text]; $(tail -n 5 "$file" 2>/dev/null)"
@@ -175,10 +189,7 @@ expect_arg_after() {
   value=$2
   name=$3
   file=$4
-  if grep -A1 -F -- "$marker" "$file" 2>/dev/null | grep -Fqx -- "$value"; then
-    record PASS "$name"
-  elif [ "$NATIVE_WORK" != "$WORK" ] &&
-       grep -A1 -F -- "$marker" "$file" 2>/dev/null | grep -Fqx -- "$(native_text "$value")"; then
+  if try_both "$value" grep_arg_after; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$marker $value]"
@@ -205,9 +216,7 @@ expect_log() {
   expected=$1
   name=$2
   file=$3
-  if [ "$(cat "$file" 2>/dev/null)" = "$expected" ]; then
-    record PASS "$name"
-  elif [ "$NATIVE_WORK" != "$WORK" ] && [ "$(cat "$file" 2>/dev/null)" = "$(native_text "$expected")" ]; then
+  if try_both "$expected" same_text; then
     record PASS "$name"
   else
     record FAIL "$name" "$(diff <(printf '%s\n' "$expected") "$file" 2>/dev/null | tail -n 6 | tr '\n' ' ')"
