@@ -999,6 +999,23 @@ ORCA_EXE=$ORCA_BIN/orca
 expect_exit 0 "logging: a missing Orca exits 0"
 expect_has 'exit=no_terminal' "logging: a missing Orca is recorded as no_terminal" "$RUN_LOG/close-self.log"
 
+# A session outside Orca (no inherited handle, no terminal found) that names
+# --remove-worktree is still an exit: it writes no_terminal after the land check,
+# so that landing record is never read as the last exit and misnamed.
+new_spec_worktree 133 WT_LOG_OUTSIDE
+TAB_ID= PANE= HANDLE=
+rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+run_close "$WORK/log-outside.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_OUTSIDE"
+TAB_ID=tab-1 PANE=tab-1:leaf-1
+expect_exit 0 "logging: the outside-Orca early exit keeps exit 0"
+expect_has 'mode=landing land=' "logging: the outside-Orca early exit still writes the land check first" "$RUN_LOG/close-self.log"
+expect_has 'mode=landing exit=no_terminal' "logging: the outside-Orca early exit is recorded as no_terminal" "$RUN_LOG/close-self.log"
+last_exit=$(grep ' exit=' "$RUN_LOG/close-self.log" 2>/dev/null | tail -n 1)
+case "$last_exit" in
+  *'exit=no_terminal'*) ok "logging: the land line is not mistaken for the last exit" ;;
+  *) bad "logging: the land line is not mistaken for the last exit" "$last_exit" ;;
+esac
+
 # bad_path_arg: a --remove-worktree path that cannot be resolved.
 mkdir -p "$WORK/noread-dir"
 chmod 000 "$WORK/noread-dir"

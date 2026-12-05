@@ -325,6 +325,7 @@ if [ -z "$FOUND" ]; then
     log_exit no_terminal "no Orca terminal matches this session" "$REMOVE" "" "" 1
     exit 1
   fi
+  log_exit no_terminal "not in Orca (skip: not in Orca)" "$REMOVE" "" "" 0
   printf 'skip: not in Orca\n'
   exit 0
 fi
