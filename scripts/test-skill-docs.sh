@@ -1951,6 +1951,14 @@ has '没有 Claude 订阅时换成 `preset no-claude-subscription`，它不带�
   'grill-router: step 2 names the preset command next to use and migrate' "$GRILL_ROUTER"
 has 'No-subscription preset 也这样还原：对讨论、审查、诊断各设一次默认。' \
   'grill-router: the 切回 rule covers the preset' "$GRILL_ROUTER"
+# 规格 #179 / 票 #180: a partially applied use tells the user what was refused
+# and the alternative, but never substitutes or reruns on its own. Pinned in
+# both step 2 (next to the exit-code 64 rule) and step 3 (next to the warning
+# transcript rule).
+has '把 stderr 原样告诉用户。stderr 有被拒阶段时，原样转述并把替代写法转告用户，可问用户要不要按替代写法再设；不擅自替换、不自动重跑。其他非 0 退出码' \
+  'grill-router: step 2 relays a refused stage and its alternative without substituting' "$GRILL_ROUTER"
+has '也原样转述。stderr 有被拒阶段时，原样转述并把替代写法转告用户，可问用户要不要按替代写法再设；不擅自替换、不自动重跑。空一行' \
+  'grill-router: step 3 relays a refused stage and its alternative without substituting' "$GRILL_ROUTER"
 
 # --- the launchers come from this repository (规格 #104 票 #109, ADR 0005) ---
 
