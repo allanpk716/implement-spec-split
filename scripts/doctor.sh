@@ -415,7 +415,7 @@ if [ "$PRESET_TABLE" = current ]; then
   NO_SUBSCRIPTION_PRESET=1
 fi
 if [ "$PRESET_TABLE" = old ]; then
-  add stage3 WARN "无订阅预设是旧版：design、review、diagnosis 三行都是 claude-glm/glm-5.4/high，不算预设已开" "The No-subscription preset is the old form: design, review and diagnosis all resolve to claude-glm/glm-5.4/high, so it no longer counts as the preset" "运行 stage-route.sh preset no-claude-subscription 切到 glm-5.3" "Run stage-route.sh preset no-claude-subscription to move it to glm-5.3"
+  add stage3 WARN "无订阅预设是旧版：design、review、diagnosis 三行都是 claude-glm/glm-5.4/high，不算预设已开；手工设置的 glm-5.4 三行也会触发本告警" "The No-subscription preset is the old form: design, review and diagnosis all resolve to claude-glm/glm-5.4/high, so it no longer counts as the preset; three manually set glm-5.4 lines trigger this warning too" "运行 stage-route.sh preset no-claude-subscription 切到 glm-5.3" "Run stage-route.sh preset no-claude-subscription to move it to glm-5.3"
 fi
 if [ "$HOOK_REGISTERED" -eq 1 ] || [ "$RULE_INSTALLED" -eq 1 ]; then STAGE3_CONFIGURED=1; else STAGE3_CONFIGURED=0; fi
 
