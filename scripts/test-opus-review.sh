@@ -214,6 +214,12 @@ run_review() {
   "$REVIEW" "$@" >"$WORK/run.out" 2>"$WORK/run.err"
   RUN_RC=$?
 }
+run_review_without_locale() { # the out-of-session entry with LANG and LC_ALL
+  # unset, the caller's C locale (票 #178): a resident guard against a mark
+  # match on the review's own path that quietly depends on the environment.
+  env -u LANG -u LC_ALL "$REVIEW" "$@" >"$WORK/run.out" 2>"$WORK/run.err"
+  RUN_RC=$?
+}
 
 tool_block() {
   local file="$1" start="$2" end="$3"
@@ -571,6 +577,18 @@ run_review --kind draft --input "$WORK/draft.md" --out "$WORK/marks-ok.md" --cwd
 expect_rc "complete 需要人取舍 marks succeed" 0 "$RUN_RC"
 check "complete marks need no repair retry" test "$(call_count)" = 1
 check "complete marks are kept verbatim after the route line" cmp -s <(tail -n +3 "$WORK/marks-ok.md") "$WORK/expected-fullmarks.md"
+
+# The same complete-mark body through the out-of-session entry with LANG and
+# LC_ALL unset (票 #178): the mark check must be locale-independent on the
+# review's own path too, not only on the in-session --stamp path. Complete marks
+# pass in one call and land verbatim; no refused findings are left behind.
+reset_calls
+export FAKE_CLAUDE_LOG="$WORK/marks-ok-locale.log" FAKE_CLAUDE_SCENARIO=fullmarks FAKE_CLAUDE_SCENARIO_2=
+run_review_without_locale --kind draft --input "$WORK/draft.md" --out "$WORK/marks-ok-locale.md" --cwd "$REPO" --timeout 5
+expect_rc "complete 需要人取舍 marks succeed with LANG and LC_ALL unset" 0 "$RUN_RC"
+check "the unset-locale pass needs no repair retry" test "$(call_count)" = 1
+check "the unset-locale findings are kept verbatim after the route line" cmp -s <(tail -n +3 "$WORK/marks-ok-locale.md") "$WORK/expected-fullmarks.md"
+check "the unset-locale pass leaves no rejected file" test ! -e "$WORK/marks-ok-locale.md.rejected"
 
 reset_calls
 export FAKE_CLAUDE_LOG="$WORK/marks-repair.log" FAKE_CLAUDE_SCENARIO=missingmarks FAKE_CLAUDE_SCENARIO_2=fullmarks
