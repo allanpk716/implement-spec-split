@@ -72,8 +72,9 @@
 # listed under here, and each listing rests on a smoke test recorded in this
 # repository:
 #   claude / opus               design, review, diagnosis   the long-standing default
-#   claude-glm / glm-5.3        design, review, diagnosis,  the same claude-glm launcher
-#                               implementation               as glm-5.4 on the 5.3 model,
+#   claude-glm / glm-5.3        design, review, diagnosis,
+#                               implementation               the same claude-glm launcher
+#                                                            as glm-5.4 on the 5.3 model,
 #                                                            codex-glm already ran; added by
 #                                                            规格 #167 on 2026-12-05; review
 #                                                            in section 3, diagnosis in
