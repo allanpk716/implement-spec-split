@@ -37,11 +37,20 @@ jobs:
         with:
           node-version: '20'
 
+      # Pin the interpreter for find-next/scripts/test_scan.py: the runner
+      # images' own python varies (and Windows Git Bash often spells it
+      # `python`); no other dependency is installed (票 #112).
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Show the tool versions
         shell: bash
         run: |
           bash --version | head -n 1
           node --version
+          python --version
           git --version
           uname -s
 
