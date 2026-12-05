@@ -64,9 +64,14 @@
 #
 # Usage:
 #   launch-wave.sh --repo <owner/name> [--workers N] [--specs K] [--apart A:B]...
-#                  [--only 222,237] [--apply] [--next-wave] [--auto-land|--no-auto-land]
+#                  [--only 222,237] [--apply] [--next-wave] [--list-leftovers]
+#                  [--auto-land|--no-auto-land]
 #
 # Without --apply the development order is printed and nothing is claimed.
+# --list-leftovers prints the landing leftovers (spec-<n> and land-<n>
+# worktrees a landing close left behind, named by its close-self.log) and exits
+# without a lock, a claim, a launch, or a launch-state write; --next-wave prints
+# the same lines before it finishes.
 # --workers falls back to the launch state and then the machine-wide max-workers
 # file; in --next-wave so do --specs and --apart. --next-wave launches only
 # free first-wave Specs, never resumes interrupted ones, and refuses cycles.
@@ -94,11 +99,14 @@ set -u
 usage() {
   cat <<'EOF'
 Usage: launch-wave.sh --repo <owner/name> [--workers N] [--specs K] [--apart A:B]...
-                      [--only 222,237] [--apply] [--next-wave]
+                      [--only 222,237] [--apply] [--next-wave] [--list-leftovers]
                       [--auto-land|--no-auto-land]
 
 Print the development order, then optionally reserve and launch its first wave.
 Without --apply, this script only shows what would run and makes no claims.
+--list-leftovers prints the landing leftovers (spec-<n> and land-<n> worktrees
+a landing close left behind, read from its close-self.log) and exits, read-only;
+--next-wave prints the same lines before it finishes.
 --workers falls back to the launch state and then the machine-wide max-workers
 file. In --next-wave, --specs and --apart also fall back to the launch state.
 --next-wave is for the end of an implement-spec-split Run: it launches only free
@@ -158,6 +166,7 @@ APART=()
 ONLY=
 APPLY=0
 NEXT_WAVE=0
+LIST_LEFTOVERS=0
 WORKERS_GIVEN=0
 SPECS_GIVEN=0
 APART_GIVEN=0
@@ -213,6 +222,10 @@ while [ $# -gt 0 ]; do
       NEXT_WAVE=1
       shift
       ;;
+    --list-leftovers)
+      LIST_LEFTOVERS=1
+      shift
+      ;;
     --impl|--agent-model)
       die "$1 was removed (规格 #26): a Spec's tickets are implemented on the route table's 实现 route, read when they are dispatched; drop the flag"
       ;;
@@ -243,6 +256,10 @@ fi
 
 [ "$AUTO_LAND_GIVEN" -eq 0 ] || [ "$NEXT_WAVE" -eq 0 ] ||
   die "--auto-land and --no-auto-land are not valid with --next-wave; give either with the initial --apply"
+[ "$LIST_LEFTOVERS" -eq 0 ] || [ "$APPLY" -eq 0 ] ||
+  die "--list-leftovers is read-only and cannot take --apply"
+[ "$LIST_LEFTOVERS" -eq 0 ] || [ "$NEXT_WAVE" -eq 0 ] ||
+  die "--list-leftovers is read-only and cannot take --next-wave"
 [ -n "$REPO" ] || die "--repo is required"
 [[ "$REPO" =~ ^[^/[:space:]]+/[^/[:space:]]+$ ]] ||
   die "--repo must be <owner/name>"
@@ -454,7 +471,112 @@ write_launch_state() {
   ' || die "could not write launch state: $LAUNCH_STATE_FILE"
 }
 
-if [ "$NEXT_WAVE" -eq 1 ]; then
+# --- naming landing leftovers (规格 #189, ticket #192) --------------------------
+# A Run that landed (mode=landing) can leave its spec-<n> worktree or its
+# temporary land-<n> worktree behind. The two places a person checks -- the
+# --next-wave run and the read-only --list-leftovers switch -- name them, so a
+# leftover the close did not clean shows up instead of quietly surviving. The
+# spec numbers come from the spec-<n> worktrees in `git worktree list` and from
+# the <repo parent>/<repo>-wt/land-<n> directories; for each, the newest Spec
+# Run root under $WORKER_STATE_DIR/runs is read, and only a last close-self.log
+# record with mode=landing names anything (a parked Run, a Run with no log, and
+# a spec with nothing left are not named). It is read-only: no lock, no claim,
+# no launch, no launch-state write, no worktree created or removed.
+
+newest_run_root() { # <repo dir name> <n>: the newest Run root, by its timestamp
+  local dir
+  for dir in "$WORKER_STATE_DIR/runs/$1-$2-"*; do
+    [ -d "$dir" ] || continue
+    printf '%s\n' "$dir"
+  done | LC_ALL=C sort | tail -n 1
+}
+
+last_mode_record() { # <log file>: the last line carrying a mode (exit or land)
+  grep -- 'mode=' "$1" 2>/dev/null | tail -n 1
+}
+
+last_exit_record() { # <log file>: the last line carrying an exit
+  grep -- ' exit=' "$1" 2>/dev/null | tail -n 1
+}
+
+last_land_leftover_path() { # <log file>: land_path of the last land=leftover line
+  grep -- 'land=leftover' "$1" 2>/dev/null | tail -n 1 |
+    sed -n 's/.* land_path=\(.*\) land_n=.*/\1/p'
+}
+
+record_field() { # <field> <line>: a field's value, an exit key or a bare word
+  printf '%s\n' "$2" | sed -n "s/.* $1=\([a-z_]*\).*/\1/p"
+}
+
+record_reason() { # <line>: the reason, between ` reason=` and ` path=`
+  printf '%s\n' "$1" | sed -n 's/.* reason=\(.*\) path=.*/\1/p'
+}
+
+list_leftovers() {
+  local repo_name parent land_root specs spec wt_path land_path logdir logfile
+  local line modeval exitval reasonval joined candidate
+  repo_name=$(basename -- "$MAIN_WORKTREE")
+  parent=$(dirname -- "$MAIN_WORKTREE")
+  land_root=$parent/$repo_name-wt
+
+  specs=$(
+    {
+      printf '%s\n' "$WORKTREE_OUTPUT" | awk '
+        /^worktree / { sub(/^worktree /, ""); p=$0; next }
+        /^branch refs\/heads\/spec-/ {
+          b=$0; sub(/^branch refs\/heads\/spec-/, "", b);
+          if (b ~ /^[0-9]+$/) print b;
+        }'
+      if [ -d "$land_root" ]; then
+        for candidate in "$land_root"/land-*; do
+          [ -d "$candidate" ] || continue
+          spec=${candidate##*/land-}
+          [ -n "$spec" ] && [ -z "${spec//[0-9]/}" ] || continue
+          printf '%s\n' "$spec"
+        done
+      fi
+    } | LC_ALL=C sort -n -u
+  )
+  [ -n "$specs" ] || return 0
+
+  for spec in $specs; do
+    wt_path=$(printf '%s\n' "$WORKTREE_OUTPUT" | awk -v want="$spec" '
+      /^worktree / { sub(/^worktree /, ""); p=$0; next }
+      /^branch refs\/heads\/spec-/ {
+        b=$0; sub(/^branch refs\/heads\/spec-/, "", b);
+        if (b == want) { print p; exit }
+      }')
+    logdir=$(newest_run_root "$repo_name" "$spec")
+    [ -n "$logdir" ] || continue
+    logfile=$logdir/close-self.log
+    [ -f "$logfile" ] || continue
+    line=$(last_mode_record "$logfile")
+    modeval=$(record_field mode "$line")
+    [ "$modeval" = landing ] || continue
+
+    joined=
+    if [ -n "$wt_path" ] && [ -d "$wt_path" ]; then
+      joined=$wt_path
+    fi
+    land_path=$(last_land_leftover_path "$logfile")
+    if [ -n "$land_path" ] && [ -d "$land_path" ]; then
+      if [ -n "$joined" ]; then joined="$joined、$land_path"; else joined=$land_path; fi
+    fi
+    [ -n "$joined" ] || continue
+
+    line=$(last_exit_record "$logfile")
+    exitval=$(record_field exit "$line")
+    reasonval=$(record_reason "$line")
+    [ -n "$exitval" ] || exitval=unknown
+    printf ' #%s（残留工作区：%s；close-self：%s/%s）\n' \
+      "$spec" "$joined" "$exitval" "$reasonval"
+  done
+}
+
+if [ "$LIST_LEFTOVERS" -eq 1 ]; then
+  list_leftovers
+  exit 0
+elif [ "$NEXT_WAVE" -eq 1 ]; then
   read_next_wave_state
 elif [ "$WORKERS_GIVEN" -eq 0 ]; then
   read_workers_without_flag
@@ -668,6 +790,7 @@ if [ "$NEXT_WAVE" -eq 1 ]; then
   fi
   ENTRIES=$(next_wave_entries)
   next_wave_resume_hints
+  list_leftovers
   if [ -z "$ENTRIES" ]; then
     printf '%s\n' '无可启动'
     exit 0
