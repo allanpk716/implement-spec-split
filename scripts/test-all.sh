@@ -20,14 +20,16 @@
 # the release gate reruns (test-design-session.sh, MAINTAINING 第 62 条's
 # attach-case flap) is rerun here once on failure too, both results printed, so a
 # CI run through this entry point is not reddened by that flap (票 #112,
-# MAINTAINING 第 66 条). release.sh runs the same commands itself and keeps its
-# own two exceptions, so its gate does not depend on this script's copy.
+# MAINTAINING 第 66 条). release.sh reads this same list and delegates its local
+# run to this script (`-j`), so the list, the flash skip and the rerun live in
+# one place (票 #196).
 #
 # Isolation audit (票 #194): each suite was checked for writes to a fixed path
 # in the repository, a fixed path under the global HOME, a fixed port, or a
-# fixed temp name. Thirty-four are isolated — they use mktemp / a scratch HOME /
-# fake gh·orca·codex / a read-only repository. Four are not, and form the serial
-# group (SERIAL_TESTS) that runs one at a time after every parallel entry ends:
+# fixed temp name. Every suite outside the serial group below is isolated — it
+# uses mktemp / a scratch HOME / fake gh·orca·codex / a read-only repository.
+# The rest are not, and form the serial group (SERIAL_TESTS) that runs one at a
+# time after every parallel entry ends:
 #   - `bash scripts/test-design-session.sh`: 规格 #193 requires it here; its
 #     attach case flaps under load (MAINTAINING 第 62 条), and the rerun below
 #     assumes it has the machine.
@@ -62,15 +64,14 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 # shellcheck source=lib-platform.sh
 source "$HERE/lib-platform.sh"
 
-# The one entry a flash session skips (see the header). release.sh uses the same
-# literal to keep its own skip, and scripts/test-release.sh requires it to appear
-# verbatim in --print-tests (票 #112).
+# The one entry a flash session skips (see the header). scripts/test-release.sh
+# requires it to appear verbatim in --print-tests (票 #112).
 V1_TEST='bash scripts/selftest-codex.sh --only V1'
 FLASH_SKIP_REASON='flash 会话：codex-worker.sh 在 FLASH_ORCHESTRATOR=1 下拒跑 worker（退出 64），V1 无法运行；由 CI 与非 flash 全量覆盖，与 release.sh 的做法一致'
 # The one entry rerun once when it fails: MAINTAINING 第 62 条 records this
-# suite's attach case flapping under load and passing on a rerun. release.sh
-# keeps the same exception for its own gate; CI runs through this entry point,
-# so the rerun lives here too and MAINTAINING 第 66 条 records both (票 #112).
+# suite's attach case flapping under load and passing on a rerun. CI and
+# release.sh's local fallback both run through this entry point, so the rerun
+# lives only here and MAINTAINING 第 66 条 records it once (票 #112, #196).
 FLAKY_TEST='bash scripts/test-design-session.sh'
 
 # MAINTAINING「自测」, in that section's order, as run from the repository root
@@ -124,9 +125,9 @@ TESTS=(
 # string against the active list, so a TEST_ALL_LIST_FILE entry with the same
 # command is treated the same way and --print-tests is unchanged (票 #194).
 SERIAL_TESTS=(
-  'bash scripts/test-design-session.sh'
+  "$FLAKY_TEST"
   'bash scripts/test-doctor.sh'
-  'bash scripts/selftest-codex.sh --only V1'
+  "$V1_TEST"
   'python3 find-next/scripts/test_scan.py'
 )
 
@@ -136,6 +137,13 @@ is_serial() { # <command>
     [ "$serial" = "$1" ] && return 0
   done
   return 1
+}
+
+# A flash session skips V1, the one entry codex-worker.sh's guard makes
+# unrunnable there (see the header). One definition keeps the run loops and the
+# printing pass in step (票 #112, MAINTAINING 第 66 条 (e)).
+is_flash_skipped() { # <command>
+  [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && [ "$1" = "$V1_TEST" ]
 }
 
 # CPU count for the default parallelism. Platforms spell it differently: Git
@@ -261,10 +269,13 @@ run_suite() { # <index> <command>
   # MAINTAINING 第 62 条: under load the design-session suite's attach case
   # flaps on four assertions and passes on a rerun. It alone is rerun once, as
   # it stands; both results are kept and a second failure still counts (票
-  # #112, the same exception release.sh keeps in its own gate).
+  # #112; the rerun lives only here, release.sh delegates to this entry point,
+  # 票 #196).
   if [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
     printf '%d' "$rc" > "$base.first.rc"
     cp "$log" "$base.first.log"
+    printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' \
+      "$index" "$total" "$cmd" >&2
     retry_log=$base.retry.log
     rc2=0
     ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$retry_log" 2>&1 || rc2=$?
@@ -277,45 +288,57 @@ run_suite() { # <index> <command>
 
 LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/test-all.XXXXXX")
 total=${#ACTIVE_TESTS[@]}
-printf 'test-all.sh: 自测 %d 项（日志在 %s；并行度 %d，串行项在并行段之后逐个跑）\n' "$total" "$LOG_DIR" "$JOBS"
 
-# Phase one: every parallel entry, launched in list order, at most JOBS at a
-# time. A batch is waited for before the next starts (plain `wait`, not
-# `wait -n`, which macOS Bash 3.2 does not reliably have) (票 #194).
-index=0
-launched=0
-for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-  index=$((index + 1))
-  if [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && [ "$cmd" = "$V1_TEST" ]; then
-    continue
-  fi
-  if is_serial "$cmd"; then
-    continue
-  fi
-  if [ "$launched" -ge "$JOBS" ]; then
-    wait
-    launched=0
-  fi
-  printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
-  run_suite "$index" "$cmd" &
-  launched=$((launched + 1))
-done
-wait
+if [ "$JOBS" -eq 1 ]; then
+  # `-j 1` is the previous one-at-a-time run, byte for byte apart from timing:
+  # no parallel/serial split, every entry in list order, the old header line and
+  # the old stderr progress lines (including the rerun line) (票 #193 审查
+  # 取舍 1 选 A).
+  printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
+  index=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    is_flash_skipped "$cmd" && continue
+    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    run_suite "$index" "$cmd"
+  done
+else
+  printf 'test-all.sh: 自测 %d 项（日志在 %s；并行度 %d，串行项在并行段之后逐个跑）\n' "$total" "$LOG_DIR" "$JOBS"
 
-# Phase two: the serial group, in list order, one at a time, after every
-# parallel entry has finished (票 #194).
-index=0
-for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-  index=$((index + 1))
-  if [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && [ "$cmd" = "$V1_TEST" ]; then
-    continue
-  fi
-  if ! is_serial "$cmd"; then
-    continue
-  fi
-  printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
-  run_suite "$index" "$cmd"
-done
+  # Phase one: every parallel entry, launched in list order, at most JOBS at a
+  # time. A batch is waited for before the next starts (plain `wait`, not
+  # `wait -n`, which macOS Bash 3.2 does not reliably have) (票 #194).
+  index=0
+  launched=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    is_flash_skipped "$cmd" && continue
+    if is_serial "$cmd"; then
+      continue
+    fi
+    if [ "$launched" -ge "$JOBS" ]; then
+      wait
+      launched=0
+    fi
+    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    run_suite "$index" "$cmd" &
+    launched=$((launched + 1))
+  done
+  wait
+
+  # Phase two: the serial group, in list order, one at a time, after every
+  # parallel entry has finished (票 #194).
+  index=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    is_flash_skipped "$cmd" && continue
+    if ! is_serial "$cmd"; then
+      continue
+    fi
+    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    run_suite "$index" "$cmd"
+  done
+fi
 
 # The printing pass: every result as it belongs in list order, from the files
 # the runs left. This is the only place suite output and result lines reach the
@@ -330,7 +353,7 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   # A flash session skips V1, the one entry codex-worker.sh's guard makes
   # unrunnable there; the skip has its reason and does not count as a pass (票
   # #112, MAINTAINING 第 66 条 (e)).
-  if [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && [ "$cmd" = "$V1_TEST" ]; then
+  if is_flash_skipped "$cmd"; then
     skipped=$((skipped + 1))
     printf '[%d/%d] SKIP  %s（%s）\n' "$index" "$total" "$cmd" "$FLASH_SKIP_REASON"
     continue
