@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Shared platform library: the one place that knows this repository may run on
-# Windows through Git Bash (ADR 0005). Scripts under scripts/ and the top-level
-# install.sh source it instead of testing `uname` themselves.
+# Windows through Git Bash (ADR 0005), and the one place the git-layout
+# questions live -- whether a directory is a linked worktree and which main
+# checkout it belongs to (items 14-15 below). Those two are platform-independent
+# but must answer the same way for install.sh's guard and doctor.sh's hint, so
+# they share this file too. Scripts under scripts/ and the top-level install.sh
+# source it instead of testing `uname` or re-deriving the layout themselves.
 #
 # The answers, each kept here so the same question gets the same answer
 # everywhere:
@@ -81,6 +85,24 @@ platform_name() {
   esac
 }
 
+# platform_physicalize <base> <path>: <path> made physical (`.`/`..` and
+# symlinks resolved), the form two paths compare equal only when they name the
+# same place. A relative <path> (git prints `.git` for a plain checkout) is
+# resolved against <base>; a Windows drive-letter path (`C:/…`, `C:\…`) is
+# already absolute and left unjoined. Prints the physical path, or returns 1
+# when it cannot be resolved. Both linked-worktree detection and main-checkout
+# derivation settle their paths here, so the two never spell one path two ways
+# (规格 #197).
+platform_physicalize() { # <base> <path>
+  local base=${1:-} path=${2:-}
+  [ -n "$path" ] || return 1
+  case "$path" in
+    /*|[A-Za-z]:[\\/]*) ;;
+    *) path=$base/$path ;;
+  esac
+  ( cd "$base" 2>/dev/null && cd "$path" 2>/dev/null && pwd -P )
+}
+
 # platform_is_linked_worktree <dir>: true (0) when <dir> is a linked worktree.
 # The judgment is the git one: `--git-dir` and `--git-common-dir`, both made
 # physical with `pwd -P`, are unequal. An independent clone has one .git for
@@ -95,8 +117,8 @@ platform_is_linked_worktree() { # <dir>
   git_common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 1
   # rev-parse may print a path relative to <dir> (a plain checkout says `.git`),
   # so both are resolved from there, the way `git -C` reads them.
-  git_dir=$(cd "$dir" && cd "$git_dir" 2>/dev/null && pwd -P) || return 1
-  git_common=$(cd "$dir" && cd "$git_common" 2>/dev/null && pwd -P) || return 1
+  git_dir=$(platform_physicalize "$dir" "$git_dir") || return 1
+  git_common=$(platform_physicalize "$dir" "$git_common") || return 1
   [ "$git_dir" != "$git_common" ]
 }
 
@@ -113,11 +135,7 @@ platform_main_checkout() { # <dir>
   [ -n "$dir" ] || return 1
   common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 1
   [ -n "$common" ] || return 1
-  case "$common" in
-    /*|[A-Za-z]:[\\/]*) ;;
-    *) common=$dir/$common ;;
-  esac
-  common=$(cd "$common" 2>/dev/null && pwd -P) || return 1
+  common=$(platform_physicalize "$dir" "$common") || return 1
   case "$common" in
     */.git) ;;
     *) return 1 ;;
