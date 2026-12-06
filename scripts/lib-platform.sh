@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Shared platform library: the one place that knows this repository may run on
-# Windows through Git Bash (ADR 0005). Scripts under scripts/ and the top-level
-# install.sh source it instead of testing `uname` themselves.
+# Windows through Git Bash (ADR 0005), and the one place the git-layout
+# questions live -- whether a directory is a linked worktree and which main
+# checkout it belongs to (items 14-15 below). Those two are platform-independent
+# but must answer the same way for install.sh's guard and doctor.sh's hint, so
+# they share this file too. Scripts under scripts/ and the top-level install.sh
+# source it instead of testing `uname` or re-deriving the layout themselves.
 #
 # The answers, each kept here so the same question gets the same answer
 # everywhere:
@@ -38,6 +42,30 @@
 #      target (cmd's rmdir on Windows, never `rm -r`).
 #  13. platform_powershell_quote: text as a PowerShell single-quoted string
 #      body, a single quote doubled.
+#  14. platform_is_linked_worktree: whether a directory is a linked worktree --
+#      its physical git dir and physical git common dir differ. An independent
+#      clone has one .git for both, and a detached HEAD changes neither, so
+#      branch and HEAD are never consulted (票 #200).
+#  15. platform_main_checkout: the main checkout <dir> belongs to. A linked
+#      worktree's physical git common dir is `<main>/.git`, so its parent is the
+#      checkout (checked to look like one: its install.sh is there). A directory
+#      that is not a linked worktree is itself a checkout -- an independent
+#      clone, a plain checkout, or a gitlink layout whose `.git` points at
+#      another clone's `.git` -- so its physical toplevel is the answer, never
+#      the repository `.git` happens to point at; that toplevel must look like a
+#      checkout too (its install.sh is there), so a copy living as a plain
+#      subdirectory of another git repository answers nothing rather than the
+#      enclosing repository's root. Nothing for a linked worktree whose main
+#      cannot be told -- a bare repository, --separate-git-dir, a common dir
+#      without the `.git` suffix -- or a git failure (票 #200、#201、规格 #197
+#      拍板 A、复审收尾).
+#  16. platform_keeper_rerun_cmd: the keeper rerun command, built on item 15 --
+#      `bash "<main>/install.sh" --keeper[ --uninstall]` when the main checkout
+#      can be told, the literal `./install.sh --keeper[ --uninstall]` otherwise.
+#      A caller passes item 15's answer (or the empty string when it cannot be
+#      told) so the git question is asked once. install.sh's refusal and --check
+#      hints and doctor.sh's keeper hints all print this one spelling (规格
+#      #197).
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -68,6 +96,105 @@ platform_name() {
     Darwin) printf 'macos' ;;
     *) printf 'other' ;;
   esac
+}
+
+# platform_physicalize <base> <path>: <path> made physical (`.`/`..` and
+# symlinks resolved), the form two paths compare equal only when they name the
+# same place. A relative <path> (git prints `.git` for a plain checkout) is
+# resolved against <base>; a Windows drive-letter path (`C:/…`, `C:\…`) is
+# already absolute and left unjoined. Prints the physical path, or returns 1
+# when it cannot be resolved. Both linked-worktree detection and main-checkout
+# derivation settle their paths here, so the two never spell one path two ways
+# (规格 #197).
+platform_physicalize() { # <base> <path>
+  local base=${1:-} path=${2:-}
+  [ -n "$path" ] || return 1
+  case "$path" in
+    /*|[A-Za-z]:[\\/]*) ;;
+    *) path=$base/$path ;;
+  esac
+  ( cd "$base" 2>/dev/null && cd "$path" 2>/dev/null && pwd -P )
+}
+
+# platform_is_linked_worktree <dir>: true (0) when <dir> is a linked worktree.
+# The judgment is the git one: `--git-dir` and `--git-common-dir`, both made
+# physical with `pwd -P`, are unequal. An independent clone has one .git for
+# both, and a detached HEAD changes neither, so neither branch nor HEAD is
+# consulted (票 #200). A directory git cannot answer for is not a linked
+# worktree (1): install.sh has already proven it is a git checkout before it
+# asks, so the answer only ever falls back to "not linked".
+platform_is_linked_worktree() { # <dir>
+  local dir=${1:-} git_dir git_common
+  [ -n "$dir" ] || return 1
+  git_dir=$(git -C "$dir" rev-parse --git-dir 2>/dev/null) || return 1
+  git_common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 1
+  # rev-parse may print a path relative to <dir> (a plain checkout says `.git`),
+  # so both are resolved from there, the way `git -C` reads them.
+  git_dir=$(platform_physicalize "$dir" "$git_dir") || return 1
+  git_common=$(platform_physicalize "$dir" "$git_common") || return 1
+  [ "$git_dir" != "$git_common" ]
+}
+
+# platform_main_checkout <dir>: print the main checkout <dir> belongs to. A
+# linked worktree's physical git common dir is <main>/.git, so its parent is the
+# checkout; the parent must look like one (its install.sh is there) or nothing
+# is printed. A directory that is not a linked worktree is itself a checkout --
+# an independent clone, a plain checkout, or a gitlink layout whose .git points
+# at another clone's .git -- so its physical toplevel is the answer, never the
+# repository that .git happens to point at; that toplevel must look like a
+# checkout too (its install.sh is there), so a copy living as a plain
+# subdirectory of another git repository answers nothing rather than the
+# enclosing repository's root. A linked worktree whose main cannot be told (a
+# bare repository, --separate-git-dir's common dir, which does not end in `.git`
+# at all, or a git failure) answers nothing (exit 1); so does a directory git
+# cannot answer for. The caller then falls back to a literal "run it in the main
+# checkout" instruction rather than a path that does not exist (票 #200、#201、
+# 规格 #197 拍板 A、复审收尾).
+platform_main_checkout() { # <dir>
+  local dir=${1:-} common main top
+  [ -n "$dir" ] || return 1
+  if ! platform_is_linked_worktree "$dir"; then
+    top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+    top=$(platform_physicalize "$dir" "$top") || return 1
+    [ -f "$top/install.sh" ] || return 1
+    printf '%s' "$top"
+    return 0
+  fi
+  common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 1
+  [ -n "$common" ] || return 1
+  common=$(platform_physicalize "$dir" "$common") || return 1
+  case "$common" in
+    */.git) ;;
+    *) return 1 ;;
+  esac
+  main=${common%/.git}
+  [ -f "$main/install.sh" ] || return 1
+  printf '%s' "$main"
+}
+
+# platform_keeper_rerun_cmd <main> <install|uninstall>: the command that installs
+# or removes the keeper, built on platform_main_checkout's answer <main>, passed
+# in by the caller so the git question is asked once (规格 #197 拍板修复
+# Standards 4). When <main> is non-empty the command is
+# `bash "<main>/install.sh" --keeper[ --uninstall]` -- the `bash` so it runs even
+# when install.sh is not executable, the quotes so a path with a space still
+# runs -- and the literal `./install.sh --keeper[ --uninstall]` otherwise (the
+# main checkout cannot be told), to run in the main checkout. install.sh's
+# linked-worktree refusal and its --check hints and doctor.sh's keeper hints all
+# print this one spelling (规格 #197 审查三轮 Standards 2、拍板修复 Standards 4、
+# 复审收尾 Standards 2).
+platform_keeper_rerun_cmd() { # <main> <install|uninstall>
+  local main=${1-} action=${2:-}
+  case "$action" in
+    install) action='--keeper' ;;
+    uninstall) action='--keeper --uninstall' ;;
+    *) return 1 ;;
+  esac
+  if [ -n "$main" ]; then
+    printf 'bash "%s/install.sh" %s' "$main" "$action"
+  else
+    printf './install.sh %s' "$action"
+  fi
 }
 
 # platform_native_path <path>: prints the path as a non-MSYS program reads it.
