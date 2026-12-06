@@ -2160,6 +2160,7 @@ run_install "$LINKED" --keeper --json
 expect_exit 2 "keeper (linked worktree): the install is refused with exit 2"
 expect_err_has '主 checkout' "keeper (linked worktree): the refusal names the main checkout"
 expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree): the refusal gives the main-checkout install command"
+expect_err_has '--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）' "keeper (linked worktree): the refusal says --keeper ignores the owner-only flag"
 expect_refused_run "keeper (linked worktree)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (linked worktree): a plain --keeper is refused with exit 2"

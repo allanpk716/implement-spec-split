@@ -297,7 +297,7 @@ if [ -n "$GUARD_REASON" ]; then
     # detached refusal first switch back to main (规格 #199 审查 round 1 取舍 1A).
     rerun=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" "$keeper_action" "$GUARD_REASON")
     if [ "$GUARD_REASON" = linked-worktree ]; then
-      echo "不能从 linked worktree ${verb} keeper：${why}；在主 checkout 里运行 ${rerun}" >&2
+      echo "不能从 linked worktree ${verb} keeper：${why}；在主 checkout 里运行 ${rerun}；--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）" >&2
     else
       echo "不能${verb} keeper：${guard_why}，定时任务属于主 checkout；在主 checkout 里运行 ${rerun}；--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）" >&2
     fi
