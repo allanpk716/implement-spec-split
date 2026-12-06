@@ -387,6 +387,33 @@ print_result() { # <index> <command>
   fi
 }
 
+# The progress line every run entry announces on stderr: one definition for
+# both run paths and the parallel phases (票 #193 审查 坏味道).
+progress_line() { # <index> <command>
+  printf 'test-all.sh: 自测 %d/%d：%s\n' "$1" "$total" "$2" >&2
+}
+
+# The entries a run phase handles, in list order, as "<index><TAB><command>"
+# plus a run/skip marker: every entry (`all`, skipped ones marked for their SKIP
+# line), the parallel entries (`parallel`), or the serial ones (`serial`). One
+# loop keeps index++, the flash skip and the filter in step across the three
+# phases that used to spell them out separately (票 #193 审查 坏味道).
+each_run_entry() { # all|parallel|serial
+  local mode=$1 index=0 cmd
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    if is_flash_skipped "$cmd"; then
+      [ "$mode" = all ] && printf '%d\t%s\tskip\n' "$index" "$cmd"
+      continue
+    fi
+    case "$mode" in
+      parallel) is_serial "$cmd" && continue ;;
+      serial) is_serial "$cmd" || continue ;;
+    esac
+    printf '%d\t%s\trun\n' "$index" "$cmd"
+  done
+}
+
 if [ "$JOBS" -eq 1 ]; then
   # `-j 1` is the previous one-at-a-time run, byte for byte apart from timing:
   # no parallel/serial split, every entry in list order, the old header line and
@@ -395,54 +422,46 @@ if [ "$JOBS" -eq 1 ]; then
   # interleaving of progress line and result (票 #193 审查 Spec (c)2, 取舍 2
   # 选 A).
   printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
-  index=0
-  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-    index=$((index + 1))
-    if is_flash_skipped "$cmd"; then
+  while IFS=$'\t' read -r index cmd action; do
+    if [ "$action" = skip ]; then
       print_result "$index" "$cmd"
       continue
     fi
-    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    progress_line "$index" "$cmd"
     run_suite "$index" "$cmd"
     print_result "$index" "$cmd"
-  done
+  done <<EOF
+$(each_run_entry all)
+EOF
 else
   printf 'test-all.sh: 自测 %d 项（日志在 %s；并行度 %d，串行项在并行段之后逐个跑）\n' "$total" "$LOG_DIR" "$JOBS"
 
   # Phase one: every parallel entry, launched in list order, at most JOBS at a
   # time. A batch is waited for before the next starts (plain `wait`, not
   # `wait -n`, which macOS Bash 3.2 does not reliably have) (票 #194).
-  index=0
   launched=0
-  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-    index=$((index + 1))
-    is_flash_skipped "$cmd" && continue
-    if is_serial "$cmd"; then
-      continue
-    fi
+  while IFS=$'\t' read -r index cmd _; do
     if [ "$launched" -ge "$JOBS" ]; then
       wait
       launched=0
     fi
-    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    progress_line "$index" "$cmd"
     run_suite "$index" "$cmd" &
     CHILD_PIDS+=($!)
     launched=$((launched + 1))
-  done
+  done <<EOF
+$(each_run_entry parallel)
+EOF
   wait
 
   # Phase two: the serial group, in list order, one at a time, after every
   # parallel entry has finished (票 #194).
-  index=0
-  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-    index=$((index + 1))
-    is_flash_skipped "$cmd" && continue
-    if ! is_serial "$cmd"; then
-      continue
-    fi
-    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+  while IFS=$'\t' read -r index cmd _; do
+    progress_line "$index" "$cmd"
     run_suite "$index" "$cmd"
-  done
+  done <<EOF
+$(each_run_entry serial)
+EOF
 
   # The printing pass: every result as it belongs in list order, from the files
   # the runs left. This is the only place suite output and result lines reach
