@@ -970,7 +970,7 @@ native_bash_path() {
 # calls the bash path resolved at install time, not whatever `bash` means on the
 # user's PATH.
 launcher_cmd_text() {
-  printf '@echo off\r\nrem installed by implement-spec-split: claude-%s\r\n"%s" "%%~dp0claude-%s" %%*\r\n' "$1" "$(native_bash_path)" "$1"
+  printf '@echo off\r\nrem installed by implement-spec-split: claude-%s\r\nset "MSYS_NO_PATHCONV=1"\r\nset "MSYS2_ARG_CONV_EXCL=*"\r\n"%s" "%%~dp0claude-%s" %%*\r\n' "$1" "$(native_bash_path)" "$1"
 }
 
 # openclaude_text / openclaude_cmd_text: the shim Orca's OpenClaude slot opens.
@@ -984,7 +984,7 @@ EOF
 }
 
 openclaude_cmd_text() {
-  printf '@echo off\r\nrem installed by implement-spec-split: openclaude -> claude-flash\r\n"%s" "%%~dp0claude-flash" %%*\r\n' "$(native_bash_path)"
+  printf '@echo off\r\nrem installed by implement-spec-split: openclaude -> claude-flash\r\nset "MSYS_NO_PATHCONV=1"\r\nset "MSYS2_ARG_CONV_EXCL=*"\r\n"%s" "%%~dp0claude-flash" %%*\r\n' "$(native_bash_path)"
 }
 
 # put_file <path> <mode> <source file>: leave the file alone when it is already

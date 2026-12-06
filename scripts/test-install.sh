@@ -1954,6 +1954,16 @@ if grep -Fq "\"$EXPECTED_BASH\" \"%~dp0claude-glm\" %*" "$CASE_BIN/claude-glm.cm
 else
   record FAIL "Windows: the .cmd shims call the resolved bash and the launcher beside them" "$(cat "$CASE_BIN/claude-glm.cmd" "$CASE_BIN/openclaude.cmd" 2>&1 | head -c 300)"
 fi
+# MSYS2's bash rewrites arguments that look like POSIX paths ("/find-next" turns
+# into a Git-install path). The shims turn that off before calling bash.
+if grep -Fq 'set "MSYS_NO_PATHCONV=1"' "$CASE_BIN/claude-glm.cmd" \
+  && grep -Fq 'set "MSYS2_ARG_CONV_EXCL=*"' "$CASE_BIN/claude-glm.cmd" \
+  && grep -Fq 'set "MSYS_NO_PATHCONV=1"' "$CASE_BIN/openclaude.cmd" \
+  && grep -Fq 'set "MSYS2_ARG_CONV_EXCL=*"' "$CASE_BIN/openclaude.cmd"; then
+  record PASS "Windows: the .cmd shims disable MSYS path conversion"
+else
+  record FAIL "Windows: the .cmd shims disable MSYS path conversion" "$(cat "$CASE_BIN/claude-glm.cmd" "$CASE_BIN/openclaude.cmd" 2>&1 | head -c 300)"
+fi
 
 # 37. openclaude, three situations. Absent everywhere: the shim is installed,
 # carrying the marker and pointing at claude-flash. Ours already: in place, no
