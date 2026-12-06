@@ -846,14 +846,7 @@ build_prompt "$REVIEWER_LINE"
 run_claude() {
   local prompt=$1
   (
-    unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_MODEL \
-      CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE FLASH_ORCHESTRATOR
-    local name rest
-    while IFS='=' read -r name rest; do
-      if [[ "$name" =~ ^ANTHROPIC_DEFAULT_[A-Za-z0-9_]+_MODEL$ ]]; then
-        unset "$name"
-      fi
-    done < <(env)
+    claude_clean_anthropic_env
     cd "$CWD" || exit 6
     # A GLM launcher sets its own GLM mappings on top of this clean
     # environment, exactly as it does for a session the user starts by hand.
@@ -927,9 +920,10 @@ show_claude_error() {
 
 classify_claude_exit() {
   local out=$1 err=$2 cls
-  # The text rules live in lib-claude-exit.sh, shared with codex-worker.sh. The exit-code
-  # table stays this script's own: quota is 3 here, while codex-worker maps it to 4.
-  cls=$( { cat "$out" 2>/dev/null; printf '\n'; cat "$err" 2>/dev/null; } | claude_exit_class )
+  # The text rules live in lib-claude-exit.sh, shared with codex-worker.sh; this is the
+  # review-order group, unchanged from this script's own old checks. The exit-code table
+  # stays this script's own: quota is 3 here, while codex-worker maps it to 4.
+  cls=$( { cat "$out" 2>/dev/null; printf '\n'; cat "$err" 2>/dev/null; } | claude_exit_class_review )
   case "$cls" in
     transient)
       show_claude_error "transient service or network unavailable" "$out" "$err"

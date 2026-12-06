@@ -426,8 +426,8 @@ cat > "$WORK/claude-bin/claude-glm" <<'EOF'
 #!/usr/bin/env bash
 printf 'claude-glm\n' > "$CLAUDE_LOG"
 for argument in "$@"; do printf 'ARG %s\n' "$argument" >> "$CLAUDE_LOG"; done
-# The prompt arrives on stdin, never argv (审查 round 1, C1): record what stdin held so
-# the case can prove it was delivered.
+# The prompt arrives on stdin, never argv (规格 #198): record what stdin held so the case
+# can prove it was delivered.
 prompt=$(cat)
 printf 'PROMPT %s\n' "$prompt" >> "$CLAUDE_LOG"
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"sess_claude_research"}'

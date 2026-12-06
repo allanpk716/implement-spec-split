@@ -89,15 +89,18 @@
 # events the codex path reads (attempt-<attempt>.jsonl, events.jsonl and watch.json keep
 # their shapes, so progress.sh is unchanged). The prompt goes in on stdin from
 # prompt-<attempt>.md, not as an argv element: claude's variadic options would swallow it
-# and Windows argv is capped (审查 round 1, C1). Read-only is a hard constraint enforced two
+# and Windows argv is capped. Read-only is a hard constraint enforced two
 # ways: the headless permission mode --permission-prompts none pre-approves the tools in
 # --allowedTools (Read, Grep, Glob, WebFetch, WebSearch, Skill, Agent and general Bash --
 # research needs gh, rg and git log) and forbids Edit, Write, NotebookEdit and MultiEdit
 # with --disallowedTools; anything else the run asks for is denied. Bash can still write,
 # so the workspace fingerprint and exit 8 remain the backstop. A completed attempt's final
-# result event becomes result.md and result_file keeps its codex contract; a failed or
-# timed-out attempt writes no result.md, and an idle timeout salvages a final reply the
-# same way. status.json and resume.json carry a `harness` key (codex or claude), and a
+# result event becomes result.md and result_file keeps its codex contract; an ok turn whose
+# final text is empty still creates an empty result.md so result_file never dangles. A
+# failed or timed-out attempt writes no result.md, and an idle timeout salvages a final
+# reply the same way. --add-dir is never passed to claude (no read-only caller sends one;
+# the launcher takes only the argv built in build_claude_args). status.json and resume.json
+# carry a `harness` key (codex or claude), and a
 # Resume restores it. The claude path classifies failures with the same exit codes as codex
 # (auth 2; rate limit or quota, including 429, 4; other network and 5xx errors 4; Time
 # limit 5; stalled 7; read-only violation 8; usage 64), reading network errors from
@@ -106,7 +109,9 @@
 #
 # Run-dir files: brief.md; prompt-<attempt>.md (the finite stdin prompt, F8);
 # attempt-<attempt>.jsonl; on the claude path attempt-<attempt>.claude.jsonl holds the raw
-# claude stream-json before normalization; accumulated events.jsonl; stderr.log;
+# claude stream-json before normalization, attempt-<attempt>.claude.err its stderr, and
+# attempt-<attempt>.claude.cmds.json the tool_use id -> command map; accumulated
+# events.jsonl; stderr.log;
 # resume.json; status.json; queued while slot-waiting; result.md (codex -o output, the
 # claude final result text, or a salvaged final agent_message); fingerprint-start.json
 # and fingerprint-end.json in read-only mode (the first-segment baseline and each segment's
@@ -178,8 +183,8 @@ RETRY_WAIT=60
 THINKING=""
 ROUTE_PROFILE=""
 HARNESS="codex"
-# The one place that decides which harness is running: every branch that used to compare
-# $HARNESS to a literal string asks this predicate instead (审查 round 1, Standards 第 8 条).
+# The one place that decides which harness is running: every branch that needs to know
+# asks this predicate instead of comparing $HARNESS to a literal.
 # HARNESS's default above is also the single default for state written without the key.
 running_claude() { [ "$HARNESS" = claude ]; }
 CWD=""
@@ -311,27 +316,16 @@ run_codex() {
   wait "$CODEX_PID"; CODEX_EXIT=$?
 }
 
-# The official claude profile must not inherit the caller's GLM endpoint, token or model
-# mappings: a GLM-driven session would otherwise make a claude-named research run talk to
-# GLM. opus-review.sh clears the same set before it starts claude (审查 round 1, Standards
-# 第 2 条). The GLM launchers set their own mappings, so only CLAUDE_BIN=claude needs this.
-claude_clean_anthropic_env() {
-  unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_MODEL \
-    CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE FLASH_ORCHESTRATOR
-  local name rest
-  while IFS='=' read -r name rest; do
-    if [[ "$name" =~ ^ANTHROPIC_DEFAULT_[A-Za-z0-9_]+_MODEL$ ]]; then unset "$name"; fi
-  done < <(env)
-}
-
 # One claude attempt: run the routed launcher headless, translating its stream-json output
 # into the codex-shaped events the idle/time-limit watchdog, salvage and classify already
 # read. The launcher runs from Bash (as opus-review.sh does) so kill_tree covers it; the
 # translation happens in this loop's poll and once more after the process ends. The prompt
 # goes in on stdin (a file, F8-style), never as an argv element: claude's variadic options
 # (--mcp-config, --allowedTools, --disallowedTools) would otherwise swallow it, and Windows
-# argv is capped at 32767 characters (审查 round 1, C1/Standards 第 5 条). stdin also works
-# with --resume: the wrapper still passes the saved session id.
+# argv is capped at 32767 characters. stdin also works with --resume: the wrapper still
+# passes the saved session id. On the official `claude` launcher the inherited ANTHROPIC_*
+# mappings are cleared first (claude_clean_anthropic_env, lib-claude-exit.sh), so a
+# GLM-driven session does not make a claude-named research run talk to GLM.
 run_attempt_claude() {
   WATCHDOG=""; PROXY_DOWN=false
   local deadline=$((SEG_START + TIME_LIMIT))
@@ -383,11 +377,11 @@ run_attempt_claude() {
   claude_translate "$raw" "$ATTEMPT_EVENTS" "$cmds" "$offset" >/dev/null
   # result.md is written only when this attempt completed: a failed, timed-out or
   # unsalvaged attempt must not leave an empty or half file for stage-dispatch.sh's
-  # result.md fallback to mistake for a report (审查 round 1, C2).
+  # result.md fallback to mistake for a report.
 }
 
 salvage_reply() {
-  local tmp="$RUN_DIR/.salvage-text" text ok
+  local tmp="$RUN_DIR/.salvage-text" ok
   ok=$(SALVAGE_OUT="$(winpath "$tmp")" EVENT_FILE="$(winpath "$ATTEMPT_EVENTS")" node -e '
     const fs = require("fs"); let msg = null, lastProgress = null;
     const open = new Set();
@@ -409,9 +403,9 @@ salvage_reply() {
     process.stdout.write(salvable ? "yes" : "no");
   ')
   if [ "$ok" = yes ]; then
-    text=$(cat "$tmp")
-    if [ -n "$text" ]; then write_result "$RUN_DIR/result.md" "$text"
-    else printf '\n' > "$RUN_DIR/result.md"; fi
+    # write_result refuses an empty source; a salvaged empty reply still gets a
+    # newline-only result.md so status.json's result_file points at a real file.
+    write_result "$RUN_DIR/result.md" "$tmp" || printf '\n' > "$RUN_DIR/result.md"
     rm -f "$tmp"
     echo yes
   else
@@ -425,9 +419,9 @@ salvage_reply() {
 # stderr. The codex branch is unchanged. The claude branch reads the same exit-code table:
 # auth 2; rate limit or quota (429, 402, usage limit, too many requests) 4; other network
 # and 5xx errors 4; anything else 6. Its text rules are not a second copy: the Node part
-# only extracts the text, and lib-claude-exit.sh's claude_exit_class (shared with
-# opus-review.sh) classifies it. A quota there becomes the codex transient code 4, so
-# claude's 429 keeps behaving like codex's (审查 round 1, Standards 第 4 条).
+# only extracts the text, and lib-claude-exit.sh classifies it with the worker-order group
+# (auth before quota before transient, the order this path always used). A quota there
+# becomes the codex transient code 4, so claude's 429 keeps behaving like codex's.
 classify() {
   local harness="${3:-codex}" text_path="${4:-}" text_env="" result cls msg thread display errline class
   [ -n "$text_path" ] && text_env="$(winpath "$text_path")"
@@ -475,12 +469,14 @@ classify() {
   case "$cls" in
     claude-failed|claude-text)
       if [ "$cls" = claude-text ]; then local kind=claude-text; else local kind=claude-failed; fi
-      class=$(printf '%s' "$msg" | claude_exit_class)
+      class=$(printf '%s' "$msg" | claude_exit_class_worker)
       case "$class" in quota) class=transient ;; esac
       if [ "$class" = error ]; then
         cls=error
         if [ "$kind" = claude-text ]; then
-          msg="claude exited $2 without turn.completed/turn.failed${errline:+ (last error: $errline)}"
+          # Keep the reason: claude's event stream never carries an "error" line, so the
+          # last stderr line (display) is where a launch or key failure shows up.
+          msg="claude exited $2 without turn.completed/turn.failed${display:+ (stderr: $display)}"
         fi
       else
         cls=$class
@@ -495,7 +491,7 @@ RETRY_PROMPT="The previous attempt was interrupted by an API error. Continue the
 RESUME_PROMPT="You were paused because you reached the time limit. If the Brief allows commits, first commit the work that is done and passes its tests; if it says not to commit, keep everything uncommitted. Then continue the remaining work. If you still cannot finish, list the unfinished acceptance criteria in your final report."
 READ_ONLY_PROMPT="本任务只读。不要修改、新建或删除任何文件；不要执行 git commit、git stash、git checkout 或 git reset；只运行查看、搜索和已有测试这类命令。请把结论写在最终回复里。"
 READ_ONLY_RESUME_PROMPT="你因为到达时间上限被暂停。请继续完成调查，不要修改任何文件；如果仍然无法完成，请按 Brief 要求的报告格式给出目前的结论，并写明还没有确认的部分。"
-EFFICIENCY_PROMPT="效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，用 spawn_agent 开 explorer 子代理并行勘察：每个子代理给清楚范围和要回报的内容，等它们都完成再继续。修改文件、git 操作只由你自己做，不交给子代理。任务很小时不要开子代理。"
+EFFICIENCY_PROMPT="效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，可以并行发起多个独立的勘察；如果当前环境提供子代理一类的工具，就用它们各自负责一块，每次给清楚范围和要回报的内容，等全部完成再继续。修改文件、git 操作只由你自己做，不交给并行勘察。任务很小时不要这样做。"
 
 winpid_alive() { PID_W="$1" node -e 'try{process.kill(+process.env.PID_W,0);process.exit(0)}catch{process.exit(1)}'; }
 
@@ -597,7 +593,7 @@ event_stats() {
 # text becomes item.completed agent_message, tool_use/tool_result become command_execution
 # start/complete, and result becomes turn.completed or turn.failed. The tool_use id ->
 # command map lives in <cmds> across polls, so each poll reads only the new bytes instead of
-# rebuilding the whole map from the raw file (O(n²) on a long run; 审查 round 1, Standards 第 8 条).
+# rebuilding the whole map from the raw file (which is O(n²) on a long run).
 claude_translate() {
   CLAUDE_RAW="$(winpath "$1")" CLAUDE_EVENTS_FILE="$(winpath "$2")" CLAUDE_CMDS_FILE="$(winpath "$3")" \
   CLAUDE_OFFSET="${4:-0}" node -e '
@@ -671,24 +667,33 @@ claude_translate() {
   '
 }
 
-# Writes a final reply into a file, and only when there is one: a failed or timed-out
-# attempt must not create an empty or half result.md (审查 round 1, C2). The codex path's
-# salvage and the claude path's completed run share this writer (Standards 第 7 条).
+# Writes a final reply into <out>, reading the reply from the file <src> so the whole
+# reply never travels through an environment variable (which has a platform-dependent
+# size cap). It does not create an empty or half result.md: an empty (or missing) source
+# returns 1. salvage_reply handles the one deliberate exception -- a salvaged empty reply
+# gets a newline-only result.md, so a salvaged attempt's result_file still names a real
+# file. The codex path's salvage and the claude path's completed run share this writer.
 write_result() {
-  local out="$1" text="$2"
-  [ -n "$text" ] || return 1
-  RESULT_OUT="$(winpath "$out")" RESULT_TEXT="$text" node -e '
-    const t = String(process.env.RESULT_TEXT || "");
-    require("fs").writeFileSync(process.env.RESULT_OUT, t.endsWith("\n") ? t : t + "\n");
+  local out="$1" src="$2"
+  [ -f "$src" ] || return 1
+  [ -s "$src" ] || return 1
+  RESULT_OUT="$(winpath "$out")" RESULT_SRC="$(winpath "$src")" node -e '
+    const fs = require("fs");
+    const t = fs.readFileSync(process.env.RESULT_SRC, "utf8");
+    if (!t) process.exit(1);
+    fs.writeFileSync(process.env.RESULT_OUT, t.endsWith("\n") ? t : t + "\n");
   '
 }
 
 # Extracts the claude run's final reply (the last result event's text, or else the last
-# assistant text) and writes it through write_result. Only the successful attempt calls
-# this; a stalled attempt is salvaged by salvage_reply from the normalized events.
+# assistant text) into a scratch file and writes it through write_result. Only the
+# successful attempt calls this; a stalled attempt is salvaged by salvage_reply from the
+# normalized events. An ok turn always leaves result.md: when the final text is empty,
+# write_result returns 1 and this creates an empty result.md so result_file never dangles
+# (the same shape as codex's -o, which writes the file on an ok turn).
 claude_result() {
-  local text
-  text=$(CLAUDE_RAW="$(winpath "$1")" node -e '
+  local src="$RUN_DIR/.claude-result"
+  CLAUDE_RAW="$(winpath "$1")" node -e '
     const fs = require("fs");
     let text = "";
     try {
@@ -702,8 +707,9 @@ claude_result() {
       }
     } catch {}
     process.stdout.write(text);
-  ')
-  write_result "$2" "$text"
+  ' > "$src"
+  write_result "$2" "$src" || : > "$2"
+  rm -f "$src"
 }
 
 write_watch() {
@@ -720,7 +726,6 @@ write_watch() {
 
 command -v node >/dev/null || die "node not found on PATH"
 CODEX_BIN="${CODEX_WORKER_CODEX:-codex}"
-command -v "$CODEX_BIN" >/dev/null || die "codex not found on PATH (CODEX_WORKER_CODEX=${CODEX_WORKER_CODEX:-unset})"
 
 winpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 
@@ -782,8 +787,8 @@ append_mcp_overrides() {
 
 # The argv of the claude path: the routed launcher headless with the routed model and
 # effort, read-only tool rules, and the --mcp three states. The model goes through
-# lib-model-arg.sh's model_arg, the same [1m] rule stage-route.sh's --launch uses (审查
-# round 1, 取舍 3). Bash is allowed on purpose (research needs gh, rg and git log); the
+# lib-model-arg.sh's model_arg, the same [1m] rule stage-route.sh's --launch uses. Bash is
+# allowed on purpose (research needs gh, rg and git log); the
 # workspace fingerprint and exit 8 are the backstop for anything Bash writes.
 CLAUDE_ARGS=()
 CLAUDE_BIN=""
@@ -929,6 +934,8 @@ emit_notice() {
 }
 
 emit_worker_home_warning() {
+  # The claude path does not read the codex worker home, so its absence is not news.
+  running_claude && return 0
   [ -n "$WORKER_HOME_WARNING" ] || return 0
   emit_notice "warning: $WORKER_HOME_WARNING"
 }
@@ -1182,7 +1189,7 @@ if $RESUME; then
     }
     // State saved before ticket #202 has no harness. It must not default here: the single
     // default is HARNESS=codex in the shell, so leave the line out and let the shell keep
-    // its value (Standards 第 7 条, one place per default).
+    // its value (one place for the default).
     let harness = "";
     if ("harness" in s) {
       if (s.harness !== "codex" && s.harness !== "claude") {
@@ -1488,6 +1495,9 @@ if $RESUME; then SEGMENTS=$((SEGMENTS + 1)); write_state; fi
 if running_claude; then
   build_claude_args
 else
+  # The claude path never needs codex, so this check sits in the codex branch only.
+  command -v "$CODEX_BIN" >/dev/null ||
+    die "codex not found on PATH (CODEX_WORKER_CODEX=${CODEX_WORKER_CODEX:-unset})"
   ARGS=(--json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
         -m "$MODEL" -c "model_provider=$PROVIDER"
         -c 'project_doc_fallback_filenames=["CLAUDE.md"]' --disable hooks

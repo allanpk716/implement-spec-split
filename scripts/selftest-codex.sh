@@ -262,7 +262,7 @@ EOF
   check "MCP unknown error lists services" bash -c "grep -q 'available MCP services: alpha, beta-two, gamma, unsafe service' '$ROOT/mcp-unknown.err'"
   check "MCP prompt has efficiency preamble before Brief" node -e '
     const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8");
-    const efficiency = "效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，用 spawn_agent 开 explorer 子代理并行勘察：每个子代理给清楚范围和要回报的内容，等它们都完成再继续。修改文件、git 操作只由你自己做，不交给子代理。任务很小时不要开子代理。";
+    const efficiency = "效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，可以并行发起多个独立的勘察；如果当前环境提供子代理一类的工具，就用它们各自负责一块，每次给清楚范围和要回报的内容，等全部完成再继续。修改文件、git 操作只由你自己做，不交给并行勘察。任务很小时不要这样做。";
     const at = p.indexOf(efficiency), brief = p.indexOf("Say hello.");
     process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
   ' "$ROOT/mcp-default-run/prompt-1.md"
@@ -889,13 +889,13 @@ const fs = require("fs");
 const args = process.argv.slice(2);
 if (process.env.FAKE_CLAUDE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, JSON.stringify(args) + "\n");
 if (process.env.FAKE_CLAUDE_LAUNCHER_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LAUNCHER_LOG, String(process.env.CLAUDE_FAKE_LAUNCHER || "") + "\n");
-// The prompt is the stdin file, never an argv element (审查 round 1, C1). Reading it here
+// The prompt is the stdin file, never an argv element (规格 #198). Reading it here
 // makes a regression to argv fail loudly: argv cannot reach this check.
 const prompt = fs.readFileSync(0, "utf8");
 if (process.env.FAKE_CLAUDE_PROMPT_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_PROMPT_LOG, JSON.stringify(prompt) + "\n");
 if (!prompt) { console.error("fake claude: no prompt on stdin"); process.exit(2); }
 // The official claude profile must arrive with the inherited ANTHROPIC_* settings
-// cleared; record what is still set so the test can tell (审查 round 1, Standards 第 2 条).
+// cleared; record what is still set so the test can tell (规格 #198).
 if (process.env.FAKE_CLAUDE_ENV_LOG) {
   const still = Object.keys(process.env)
     .filter(k => /^ANTHROPIC_|^CLAUDE_CODE_SUBAGENT_MODEL/.test(k) || k === "FLASH_ORCHESTRATOR")
@@ -930,6 +930,8 @@ if (scenario === "ok" || scenario === "read-only-clean") okRun();
 else if (scenario === "read-only-untracked") { mutate("untracked"); okRun(); }
 else if (scenario === "read-only-tracked") { mutate("tracked"); okRun(); }
 else if (scenario === "auth") { init(); fail("unexpected status 401 Unauthorized"); process.exit(1); }
+else if (scenario === "mixed-auth-timeout") { init(); fail("unexpected status 401 Unauthorized; request timed out"); process.exit(1); }
+else if (scenario === "ok-empty") { init(); finish(""); }
 else if (scenario === "result-429") { init(); fail("API Error: 429 Too Many Requests"); process.exit(1); }
 else if (scenario === "network-stderr") { init(); console.error("API Error: Connection error (ECONNRESET) while contacting the API"); process.exit(1); }
 else if (scenario === "retry-then-ok") { init(); if (count <= 2) { fail("API Error: 429 Too Many Requests"); process.exit(1); } okBody(); }
@@ -938,10 +940,23 @@ else if (scenario === "answered-not-completed") { init(); say("final answer", "m
 else if (scenario === "busy-forever") { init(); let n = 0; setInterval(() => { n += 1; emit({type: "assistant", session_id: sid, message: {id: "msg_b" + n, role: "assistant", content: [{type: "text", text: "working " + n}]}}); }, 300); }
 else { console.error("unknown FAKE_CLAUDE_SCENARIO: " + scenario); process.exit(2); }
 CLAUDEEOF
-  for cb in claude claude-glm claude-flash; do
+  for cb in claude claude-glm; do
     printf '#!/usr/bin/env bash\nCLAUDE_FAKE_LAUNCHER=%s exec node "$(dirname "$0")/fake-claude.js" "$@"\n' "$cb" > "$CLAUDE_DIR/bin/$cb"
     chmod +x "$CLAUDE_DIR/bin/$cb"
   done
+  # claude-flash is faithful to launchers/claude-launcher.sh: flash.env sets bypass=1, so
+  # it appends --dangerously-skip-permissions when the caller did not already pass it. The
+  # V1 case then checks the wrapper's --disallowedTools still reaches the launcher's argv.
+  cat > "$CLAUDE_DIR/bin/claude-flash" <<'FLASHEOF'
+#!/usr/bin/env bash
+has=
+for a in "$@"; do if [ "$a" = --dangerously-skip-permissions ]; then has=1; fi; done
+if [ -n "$has" ]; then
+  CLAUDE_FAKE_LAUNCHER=claude-flash exec node "$(dirname "$0")/fake-claude.js" "$@"
+fi
+CLAUDE_FAKE_LAUNCHER=claude-flash exec node "$(dirname "$0")/fake-claude.js" "$@" --dangerously-skip-permissions
+FLASHEOF
+  chmod +x "$CLAUDE_DIR/bin/claude-flash"
   CLAUDE_FAKE_ROUTE="$CLAUDE_DIR/fake-stage-route.sh"
   cat > "$CLAUDE_FAKE_ROUTE" <<EOF
 #!/usr/bin/env bash
@@ -949,6 +964,7 @@ case "\$ISS_STAGE_ROUTE_FILE" in /dev/null) exec "$HERE/stage-route.sh" "\$@" ;;
 [ -e "\$ISS_STAGE_ROUTE_FILE" ] || exec "$HERE/stage-route.sh" "\$@"
 case "\${FAKE_ROUTE_MODE:-}" in
   claude-research) case "\$3" in profile) echo claude-glm ;; model) echo glm-5.3 ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+  claude-flash) case "\$3" in profile) echo claude-flash ;; model) echo glm-5.3-flash ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
   claude-opus) case "\$3" in profile) echo claude ;; model) echo opus ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
   claude-deepseek) case "\$3" in profile) echo claude-deepseek ;; model) echo deepseek-flash ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
 esac
@@ -1069,8 +1085,8 @@ EOF
   CLAUDE_RUN_ENV=(); FAKE_ROUTE_MODE=
 
   # The claude (official) profile carries no [1m] suffix, runs the claude launcher, and
-  # must not inherit a GLM-driven session's ANTHROPIC_*/subagent settings (审查 round 1,
-  # Standards 第 2 条; opus-review.sh clears the same set).
+  # must not inherit a GLM-driven session's ANTHROPIC_*/subagent settings (规格 #198;
+  # opus-review.sh clears the same set through lib-claude-exit.sh).
   FAKE_ROUTE_MODE=claude-opus
   CLAUDE_RUN_ENV=(ANTHROPIC_BASE_URL=https://glm-proxy.invalid/v1 ANTHROPIC_AUTH_TOKEN=fake-glm-token \
     ANTHROPIC_API_KEY=fake-glm-key ANTHROPIC_MODEL=glm-5.4 ANTHROPIC_DEFAULT_OPUS_MODEL=glm-5.4 \
@@ -1200,6 +1216,36 @@ EOF
   claude_run claude-429 result-429 claude-clean-repo --time-limit 60 --idle-timeout 20
   check "claude 429 result error exits transient (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 4
   check "claude 429 result error status is transient" status_is "$CLAUDE_DIR/claude-429" transient
+  # A message naming both an auth failure and a timeout keeps this path's order (auth,
+  # then quota, then transient): auth wins, matching the path before the shared library.
+  claude_run claude-mixed-auth-timeout mixed-auth-timeout claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude auth plus timeout stays auth (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 2
+  check "claude auth plus timeout status is auth" status_is "$CLAUDE_DIR/claude-mixed-auth-timeout" auth
+
+  # An ok turn whose final text is empty still creates result.md, so result_file names a
+  # real file (the same shape as codex's -o on an ok turn).
+  claude_run claude-ok-empty ok-empty claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude ok with empty text exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude ok with empty text creates result.md" test -f "$CLAUDE_DIR/claude-ok-empty/result.md"
+  CLAUDE_EMPTY_RESULT=$(json "$CLAUDE_DIR/claude-ok-empty/status.json" result_file)
+  check "claude ok with empty text keeps result_file on disk" test -n "$CLAUDE_EMPTY_RESULT" -a "$CLAUDE_EMPTY_RESULT" != null -a -f "$CLAUDE_EMPTY_RESULT"
+
+  # claude-flash's launcher adds --dangerously-skip-permissions (flash.env bypass=1). The
+  # wrapper must still pass --disallowedTools, so read-only keeps its tool ban on this
+  # launcher's argv. Whether the real CLI honors the ban under bypass is ticket #187.
+  FAKE_ROUTE_MODE=claude-flash
+  claude_run claude-flash-bypass ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  FAKE_ROUTE_MODE=claude-research
+  check "claude-flash bypass run exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude-flash launcher appended bypass" chas claude-flash-bypass --dangerously-skip-permissions
+  check "claude-flash bypass still gets the disallowed tools" node -e '
+    const fs = require("fs");
+    const rows = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/);
+    const a = JSON.parse(rows[rows.length - 1]);
+    const i = a.indexOf("--disallowedTools");
+    const want = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
+    process.exit(i >= 0 && JSON.stringify(a.slice(i + 1, i + 1 + want.length)) === JSON.stringify(want) ? 0 : 1);
+  ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-flash-bypass.claude-args.jsonl")"
 
   # Retry: transient errors are retried up to --retries, attempt counts advance, and
   # each retry resumes the session the first attempt created.

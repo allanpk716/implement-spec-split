@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Single source (MAINTAINING.md 第 95 条) of how a model is written on a launcher's command
-# line. stage-route.sh's --launch and codex-worker.sh's claude path both call this, so
-# adding a GLM model changes one list, not two (审查 round 1, 取舍 3 / Standards 第 4 条).
+# The single source of how a model is written on a launcher's command line (规格 #198).
+# stage-route.sh's --launch and codex-worker.sh's claude path both call this, so adding a
+# GLM model changes one list, not two.
 model_arg() {
   case "$1" in
     claude-glm|claude-flash)

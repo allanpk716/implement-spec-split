@@ -81,6 +81,7 @@ case "$scenario" in
   blank) exit 0 ;;
   whitespace) printf ' \t\n'; exit 0 ;;
   other) echo 'claude exploded' >&2; exit 17 ;;
+  mixed-auth-timeout) echo 'Invalid API key: 401 Unauthorized; request timed out'; exit 1 ;;
   sleep)
     sleep 30 &
     echo $! > "$FAKE_CLAUDE_CHILD_PID"
@@ -375,6 +376,14 @@ export FAKE_CLAUDE_LOG="$WORK/quota.log" FAKE_CLAUDE_SCENARIO=quota
 run_review --kind draft --input "$WORK/draft.md" --out "$WORK/quota-findings.md" --cwd "$REPO" --timeout 5
 expect_rc "quota or rate-limit failure exits 3" 3 "$RUN_RC"
 check "quota failure writes no findings" test ! -e "$WORK/quota-findings.md"
+
+# A message naming both an auth failure and a timeout keeps the review order it always
+# had (transient, then quota, then auth) over the narrower review network set: "timed out"
+# alone is not a transient there, so auth wins. The widened shared set would call it 4.
+export FAKE_CLAUDE_LOG="$WORK/mixed-auth-timeout.log" FAKE_CLAUDE_SCENARIO=mixed-auth-timeout
+run_review --kind draft --input "$WORK/draft.md" --out "$WORK/mixed-auth-timeout-findings.md" --cwd "$REPO" --timeout 5
+expect_rc "auth plus timeout words still exit auth 2" 2 "$RUN_RC"
+check "auth plus timeout words write no findings" test ! -e "$WORK/mixed-auth-timeout-findings.md"
 
 for scenario in overloaded service529 service503 connection; do
   export FAKE_CLAUDE_LOG="$WORK/$scenario.log" FAKE_CLAUDE_SCENARIO="$scenario"
