@@ -295,13 +295,27 @@ expect_exit 64 '-j -1 exits 64'
 expect_has 'test-all.sh: -j 的取值必须是正整数：-1' '-j -1 says the value must be a positive integer' "$WORK/badj-neg.err"
 expect_not_has 'unknown option' '-j -1 is not reported as an unknown option' "$WORK/badj-neg.err"
 
-# A run with no -j reports a default parallelism of at least 1 (User Story 10).
-TEST_ALL_LIST_FILE=$WORK/pass.list run_all "$WORK/jdefault.out" "$WORK/jdefault.err"
+# The default parallelism is half the CPU count, at least 1. The CPU count is
+# pinned here so the case does not depend on the machine: four CPUs give a
+# default of two and the parallel header says so (User Story 10; 票 #193 审查
+# Spec (c)1).
+NUMBER_OF_PROCESSORS=4 TEST_ALL_LIST_FILE=$WORK/pass.list run_all "$WORK/jdefault.out" "$WORK/jdefault.err"
 expect_exit 0 'a run with no -j uses the default parallelism'
-if grep -Eq '并行度 [1-9][0-9]*' "$WORK/jdefault.out"; then
-  record PASS 'the default parallelism is at least 1'
+if grep -Fq '并行度 2' "$WORK/jdefault.out"; then
+  record PASS 'the default parallelism is half of four CPUs'
 else
-  record FAIL 'the default parallelism is at least 1' "$(grep -o '并行度 [0-9]*' "$WORK/jdefault.out")"
+  record FAIL 'the default parallelism is half of four CPUs' "$(grep -o '并行度 [0-9]*' "$WORK/jdefault.out")"
+fi
+
+# Three CPUs give a default of one, which takes the serial branch: the header
+# says the run goes one at a time and never prints a 并行度 line (票 #193 审查
+# Spec (c)1).
+NUMBER_OF_PROCESSORS=3 TEST_ALL_LIST_FILE=$WORK/pass.list run_all "$WORK/jserial.out" "$WORK/jserial.err"
+expect_exit 0 'a run with no -j on three CPUs still passes'
+if grep -Fq '逐项串行跑' "$WORK/jserial.out" && ! grep -Fq '并行度' "$WORK/jserial.out"; then
+  record PASS 'three CPUs take the serial header without a parallelism line'
+else
+  record FAIL 'three CPUs take the serial header without a parallelism line' "$(grep -o '并行度 [0-9]*' "$WORK/jserial.out")"
 fi
 
 # -j N is honored, the failure tail survives, and the results stay in list order.
