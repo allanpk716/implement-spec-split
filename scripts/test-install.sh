@@ -658,6 +658,19 @@ expect_err_has() { # text name
   fi
 }
 
+# expect_err_lines <n> <name>: stderr is exactly <n> lines -- a refused run prints
+# one line and nothing else, the invariant every refusal form must keep (规格
+# #199 审查 round 1 测试空缺).
+expect_err_lines() { # n name
+  local n
+  n=$(grep -c '' "$CASE_DIR/install.err" 2>/dev/null) || n=0
+  if [ "$n" -eq "$1" ]; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "expected $1 line(s) on stderr, got $n: $(tr '\n' '|' < "$CASE_DIR/install.err" | head -c 400)"
+  fi
+}
+
 json_brief() {
   OUT_FILE=$CASE_DIR/install.out node -e '
     const raw = require("fs").readFileSync(process.env.OUT_FILE, "utf8");
@@ -2179,21 +2192,25 @@ KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
 BEFORE=$(snap_writes)
 run_install "$LINKED" --keeper --json
 expect_exit 2 "keeper (linked worktree): the install is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): the refusal is exactly one line on stderr"
 expect_err_has '主 checkout' "keeper (linked worktree): the refusal names the main checkout"
 expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree): the refusal gives the main-checkout install command"
 expect_err_has '--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）' "keeper (linked worktree): the refusal says --keeper ignores the owner-only flag"
 expect_refused_run "keeper (linked worktree)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (linked worktree): a plain --keeper is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): a plain --keeper's refusal is exactly one line"
 expect_err_has '主 checkout' "keeper (linked worktree): a plain --keeper's refusal names the main checkout"
 expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree): a plain --keeper's refusal gives the main-checkout install command"
 expect_refused_run "keeper (linked worktree)" install launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper --uninstall --json
 expect_exit 2 "keeper (linked worktree): the uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): the uninstall refusal is exactly one line"
 expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree): the refusal gives the main-checkout uninstall command"
 expect_refused_run "keeper (linked worktree)" "uninstall --json" launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper --uninstall
 expect_exit 2 "keeper (linked worktree): a plain --keeper --uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): a plain uninstall's refusal is exactly one line"
 expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree): a plain uninstall's refusal gives the main-checkout uninstall command"
 expect_refused_run "keeper (linked worktree)" uninstall launchctl "$KEEPER_PLIST" plist
 # The read-only forms are exempt: they report and write nothing.
@@ -2239,28 +2256,34 @@ BEFORE=$(snap_writes)
 git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b keeper-non-main
 run_install "$REPO" --keeper --json
 expect_exit 2 "keeper (non-main main checkout): the install is refused with exit 2"
+expect_err_lines 1 "keeper (non-main main checkout): the refusal is exactly one line on stderr"
 expect_err_has '不在 main 分支上' "keeper (non-main main checkout): the refusal names the reason"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper" "keeper (non-main main checkout): the refusal first switches back to main, then gives the install command"
 expect_refused_run "keeper (non-main main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$REPO" --keeper --uninstall
 expect_exit 2 "keeper (non-main main checkout): the uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (non-main main checkout): the uninstall refusal is exactly one line"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper --uninstall" "keeper (non-main main checkout): the uninstall refusal first switches back to main, then gives the uninstall command"
 git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$REPO" --keeper --json
 expect_exit 2 "keeper (detached main checkout): the install is refused with exit 2"
+expect_err_lines 1 "keeper (detached main checkout): the refusal is exactly one line on stderr"
 expect_err_has 'detached HEAD' "keeper (detached main checkout): the refusal names the reason"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper" "keeper (detached main checkout): the refusal first switches back to main, then gives the install command"
 expect_refused_run "keeper (detached main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$REPO" --keeper --uninstall --json
 expect_exit 2 "keeper (detached main checkout): the uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (detached main checkout): the uninstall refusal is exactly one line"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper --uninstall" "keeper (detached main checkout): the uninstall refusal first switches back to main, then gives the uninstall command"
 run_install "$REPO" --keeper
 expect_exit 2 "keeper (detached main checkout): a plain --keeper is refused with exit 2"
+expect_err_lines 1 "keeper (detached main checkout): a plain --keeper's refusal is exactly one line"
 LINKED=$CASE_DIR/linked
 git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-detached
 git -C "$LINKED" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (detached linked worktree): the install is still refused"
+expect_err_lines 1 "keeper (detached linked worktree): the refusal is exactly one line on stderr"
 expect_err_has 'linked worktree' "keeper (detached linked worktree): the linked-worktree reason answers first"
 expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (detached linked worktree): the refusal gives the main-checkout install command"
 AFTER=$(snap_writes)
@@ -2286,30 +2309,36 @@ EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 BEFORE=$(snap_writes)
 run_install "$LINKED" --json
 expect_exit 2 "guard (linked worktree): --json alone is refused with exit 2"
+expect_err_lines 1 "guard (linked worktree): the refusal is exactly one line on stderr"
 expect_err_has 'linked worktree' "guard (linked worktree): stderr names the reason"
 expect_err_has "\"$REPO/install.sh\"" "guard (linked worktree): stderr gives the main checkout's install command"
 expect_err_has '--allow-worktree 仅 owner 可传、代理不得传' "guard (linked worktree): stderr gives the owner-only escape hatch"
 expect_refused_run "guard (linked worktree)" "install --json" launchctl "" json
 run_install "$LINKED"
 expect_exit 2 "guard (linked worktree): a plain install is refused with exit 2"
+expect_err_lines 1 "guard (linked worktree): a plain install's refusal is exactly one line"
 expect_err_has 'linked worktree' "guard (linked worktree): a plain install's stderr names the reason"
 expect_refused_run "guard (linked worktree)" install launchctl "" json
 git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b guard-non-main
 run_install "$REPO" --json
 expect_exit 2 "guard (non-main main checkout): the install is refused with exit 2"
+expect_err_lines 1 "guard (non-main main checkout): the refusal is exactly one line on stderr"
 expect_err_has '不在 main 分支上' "guard (non-main main checkout): stderr names the reason"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (non-main main checkout): stderr first switches back to main, then gives the install command"
 expect_refused_run "guard (non-main main checkout)" "install --json" launchctl "" json
 run_install "$REPO"
 expect_exit 2 "guard (non-main main checkout): a plain install is refused with exit 2"
+expect_err_lines 1 "guard (non-main main checkout): a plain install's refusal is exactly one line"
 git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$REPO"
 expect_exit 2 "guard (detached main checkout): the install is refused with exit 2"
+expect_err_lines 1 "guard (detached main checkout): the refusal is exactly one line on stderr"
 expect_err_has 'detached HEAD' "guard (detached main checkout): stderr names the reason"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (detached main checkout): stderr first switches back to main, then gives the install command"
 expect_refused_run "guard (detached main checkout)" install launchctl "" json
 run_install "$REPO" --json
 expect_exit 2 "guard (detached main checkout): --json alone is refused with exit 2"
+expect_err_lines 1 "guard (detached main checkout): a --json refusal is exactly one line"
 AFTER=$(snap_writes)
 if [ "$AFTER" = "$BEFORE" ]; then
   record PASS "guard: the refused runs touch no skill link, settings or launcher"
@@ -2318,9 +2347,12 @@ else
 fi
 
 # 43d. --allow-worktree is the owner-only escape hatch of the ordinary install:
-# from a linked worktree the install goes through and every link points into
-# that worktree. The keeper never reads the flag: --keeper --allow-worktree from
-# the same worktree is still refused with exit 2 and writes nothing.
+# from a linked worktree, from a checkout off main and from a detached HEAD the
+# install goes through and every link points into that checkout. The keeper never
+# reads the flag: --keeper --allow-worktree from any of the three is still
+# refused with exit 2 and writes nothing (the linked-worktree refusal is checked
+# against a full snap_writes snapshot -- skills, settings, launchers -- 规格 #199
+# 审查 round 1 测试空缺).
 new_case
 fake_launchctl
 make_repo "$CASE_DIR/repo" find-next
@@ -2334,10 +2366,40 @@ expect_exit 0 "--allow-worktree: a linked-worktree install exits 0"
 expect_json "--allow-worktree: the main checkout reported is the linked worktree" 'out.mainCheckout === process.env.CASE_DIR + "/linked" && out.checks.filter(c => c.group === "skills").every(c => c.target.startsWith(process.env.CASE_DIR + "/linked"))'
 expect_link "$CASE_SKILLS/find-next" "$LINKED/find-next" "--allow-worktree: the find-next link points into the linked worktree"
 expect_link "$CASE_SKILLS/implement-spec-split" "$LINKED" "--allow-worktree: the root link points into the linked worktree"
+# The keeper still refuses the flag from the linked worktree; a full snapshot of
+# every write surface stays identical.
+BEFORE=$(snap_writes)
 run_install "$LINKED" --keeper --allow-worktree
 expect_exit 2 "--allow-worktree does not rescue --keeper from a linked worktree"
+expect_err_lines 1 "--allow-worktree --keeper: the linked-worktree refusal is exactly one line"
 expect_err_has 'linked worktree' "--allow-worktree --keeper: stderr names the linked worktree"
+expect_err_has '--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）' "--allow-worktree --keeper: stderr says --keeper ignores the flag"
 expect_refused_run "--allow-worktree --keeper" install launchctl "$KEEPER_PLIST" plist
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "--allow-worktree --keeper: a refused run touches no skill link, settings or launcher"
+else
+  record FAIL "--allow-worktree --keeper: a refused run touches no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+# The ordinary install also goes through off main and detached (unchanged), and
+# the keeper still refuses the flag under both conditions.
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b escape-non-main
+run_install "$REPO" --allow-worktree --json
+expect_exit 0 "--allow-worktree: a non-main checkout's install exits 0"
+expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "--allow-worktree: the non-main install relinks into that checkout"
+run_install "$REPO" --keeper --allow-worktree
+expect_exit 2 "--allow-worktree does not rescue --keeper from a non-main checkout"
+expect_err_lines 1 "--allow-worktree --keeper (non-main): the refusal is exactly one line"
+expect_err_has '不在 main 分支上' "--allow-worktree --keeper (non-main): stderr names the reason"
+expect_refused_run "--allow-worktree --keeper (non-main)" install launchctl "$KEEPER_PLIST" plist
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO" --allow-worktree --json
+expect_exit 0 "--allow-worktree: a detached checkout's install exits 0"
+run_install "$REPO" --keeper --allow-worktree
+expect_exit 2 "--allow-worktree does not rescue --keeper from a detached checkout"
+expect_err_lines 1 "--allow-worktree --keeper (detached): the refusal is exactly one line"
+expect_err_has 'detached HEAD' "--allow-worktree --keeper (detached): stderr names the reason"
+expect_refused_run "--allow-worktree --keeper (detached)" install launchctl "$KEEPER_PLIST" plist
 
 # 43e. --check and --check --json are read-only and exempt: from a linked
 # worktree, a checkout off main and a detached HEAD they report normally and
