@@ -111,12 +111,19 @@ make_repo() { # dir [sub-skill...]
   # install.sh sources the shared platform library; the scratch checkout keeps
   # it in the layout the script expects.
   cp "$ROOT/scripts/lib-platform.sh" "$dir/scripts/lib-platform.sh"
+  # The keeper segment only checks that scripts/keeper.sh exists, but the linked
+  # worktree case links a branch off this checkout, so the scratch checkout has
+  # to be a real one with a commit. The same commit lets a case clone it (票 #200).
+  cp "$ROOT/scripts/keeper.sh" "$dir/scripts/keeper.sh"
   write_skill "$dir" implement-spec-split
   for skill in "$@"; do
     write_skill "$dir/$skill" "$skill"
   done
   git -c init.defaultBranch=main -C "$dir" init -q
   git -C "$dir" add -A
+  # Explicit identity: never depend on the machine's git identity being set.
+  git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.invalid' \
+    commit -q -m 'fixture: initial checkout'
   REPO=$(cd "$dir" && pwd -P)
 }
 
@@ -446,6 +453,41 @@ snapshot() {
       printf 'F %s\n' "${entry##*/}"
     fi
   done | sort
+}
+
+# snaptree <dir>: one line per entry under a directory (relative path, type and,
+# for a file, its content), empty while the directory does not exist. The linked
+# worktree guard cases use it on the launcher bin dir and the launcher data dir,
+# which install.sh must not touch when it refuses a --keeper run.
+snaptree() { # dir
+  [ -d "$1" ] || return 0
+  ( cd "$1" && find . -mindepth 1 -print | LC_ALL=C sort | while IFS= read -r p; do
+      if [ -L "$p" ]; then
+        printf 'L %s -> %s\n' "$p" "$(readlink "$p")"
+      elif [ -d "$p" ]; then
+        printf 'D %s\n' "$p"
+      else
+        printf 'F %s\n' "$p"
+        sed 's/^/  /' "$p" 2>/dev/null || true
+      fi
+    done )
+}
+
+# snap_writes: everything install.sh can write without --keeper, which a refused
+# --keeper run must leave untouched: the skill links, settings.json, the launcher
+# bin dir and the launcher data dir (snapshot alone covers only the links).
+snap_writes() {
+  snapshot
+  if [ -f "$CASE_SETTINGS" ]; then
+    printf 'settings:\n'
+    sed 's/^/  /' "$CASE_SETTINGS"
+  else
+    printf 'settings: <none>\n'
+  fi
+  printf 'bin:\n'
+  snaptree "$CASE_BIN"
+  printf 'launcher-data:\n'
+  snaptree "$CASE_LAUNCHER_DATA"
 }
 
 # make_dangling_link <target> <link>: a directory link at <link> whose target
@@ -1873,23 +1915,24 @@ fi
 new_case
 fake_uname Darwin
 fake_launchctl
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (macOS): the install exits 0"
 expect_json "keeper (macOS): one keeper row, created" 'out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
-expect_json "keeper (macOS): the row names the plist and the keeper script" 'out.checks.find(c => c.group === "keeper").link === process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" && out.checks.find(c => c.group === "keeper").target === "'"$ROOT"'/scripts/keeper.sh"'
+expect_json "keeper (macOS): the row names the plist and the keeper script" 'out.checks.find(c => c.group === "keeper").link === process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" && out.checks.find(c => c.group === "keeper").target === "'"$REPO"'/scripts/keeper.sh"'
 if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): the plist is written"; else record FAIL "keeper (macOS): the plist is written"; fi
 expect_file_has "$KEEPER_PLIST" "<string>$KEEPER_LABEL</string>" "keeper (macOS): the Label carries no author name"
 expect_file_has "$KEEPER_PLIST" '<key>StartInterval</key>' "keeper (macOS): the plist sets StartInterval"
 expect_file_has "$KEEPER_PLIST" '<integer>600</integer>' "keeper (macOS): the keeper runs every 10 minutes"
-expect_file_has "$KEEPER_PLIST" "<string>$ROOT/scripts/keeper.sh</string>" "keeper (macOS): the command points at this checkout's keeper"
+expect_file_has "$KEEPER_PLIST" "<string>$REPO/scripts/keeper.sh</string>" "keeper (macOS): the command points at this checkout's keeper"
 expect_file_has "$KEEPER_PLIST" '<string>--once</string>' "keeper (macOS): the command runs one round with --once"
 expect_file_has "$KEEPER_PLIST" '<key>RunAtLoad</key>' "keeper (macOS): the job runs at load"
 expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (macOS): launchctl bootstraps the plist"
 KEEPER_CALLS=$(scheduler_calls launchctl)
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (macOS): a second install exits 0"
 expect_json "keeper (macOS): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
@@ -1897,23 +1940,23 @@ if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
 else
   record FAIL "keeper (macOS): a second install calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
 fi
-run_install "$ROOT" --keeper --check --json
+run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (macOS): --check on an installed keeper exits 0"
 expect_json "keeper (macOS): --check reports the keeper as in place" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
-run_install "$ROOT" --keeper --uninstall --check --json
+run_install "$REPO" --keeper --uninstall --check --json
 expect_exit 1 "keeper (macOS): --check --uninstall on an installed keeper exits 1"
 expect_json "keeper (macOS): --check --uninstall only reports the installed keeper" 'out.checks.find(c => c.group === "keeper").status === "installed" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): --check --uninstall leaves the plist alone"; else record FAIL "keeper (macOS): --check --uninstall leaves the plist alone"; fi
 rm -f "$KEEPER_PLIST"
-run_install "$ROOT" --keeper --check --json
+run_install "$REPO" --keeper --check --json
 expect_exit 1 "keeper (macOS): --check with the plist removed exits 1"
 expect_json "keeper (macOS): --check reports the missing plist as FAIL" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): --check writes no plist"; else record PASS "keeper (macOS): --check writes no plist"; fi
-run_install "$ROOT" --keeper
+run_install "$REPO" --keeper
 expect_exit 0 "keeper (macOS): the install puts the plist back"
 expect_out_has '[PASS] keeper 已安装' "keeper (macOS): the human output names the installed keeper"
 KEEPER_BOOTOUTS=$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")
-run_install "$ROOT" --keeper --uninstall --json
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (macOS): uninstall exits 0"
 expect_json "keeper (macOS): uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
 if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): uninstall removes the plist file"; else record PASS "keeper (macOS): uninstall removes the plist file"; fi
@@ -1923,7 +1966,7 @@ else
   record FAIL "keeper (macOS): uninstall boots the job out once more" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
 fi
 KEEPER_CALLS=$(scheduler_calls launchctl)
-run_install "$ROOT" --keeper --uninstall --json
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (macOS): a second uninstall exits 0"
 expect_json "keeper (macOS): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
@@ -1939,19 +1982,20 @@ new_case
 fake_uname MINGW64_NT-10.0-19045
 fake_junction_tools
 fake_schtasks
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (Windows): the install exits 0"
 expect_json "keeper (Windows): one keeper row, created" 'out.windows === true && out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true'
 expect_scheduler_call schtasks 1 "/Create /SC MINUTE /MO 10 /TN $KEEPER_LABEL" "keeper (Windows): schtasks creates a task every 10 minutes"
 expect_scheduler_call schtasks 1 '/F' "keeper (Windows): creation overwrites an existing task with /F"
 if [ -f "$KEEPER_TASK" ]; then record PASS "keeper (Windows): the task is recorded"; else record FAIL "keeper (Windows): the task is recorded"; fi
-expect_file_has "$KEEPER_TASK" "$ROOT/scripts/keeper.sh" "keeper (Windows): the task runs this checkout's keeper"
+expect_file_has "$KEEPER_TASK" "$REPO/scripts/keeper.sh" "keeper (Windows): the task runs this checkout's keeper"
 expect_file_has "$KEEPER_TASK" '--once' "keeper (Windows): the task runs one round with --once"
 KEEPER_CREATES=$(scheduler_count schtasks '/Create')
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (Windows): a second install exits 0"
 expect_json "keeper (Windows): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
@@ -1959,16 +2003,16 @@ if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
 else
   record FAIL "keeper (Windows): a second install does not recreate the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
 fi
-run_install "$ROOT" --keeper --check --json
+run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (Windows): --check on an installed keeper exits 0"
 expect_json "keeper (Windows): --check reports the keeper as in place" 'out.checks.find(c => c.group === "keeper").status === "ok"'
-run_install "$ROOT" --keeper --uninstall --json
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (Windows): uninstall exits 0"
 expect_json "keeper (Windows): uninstall removes the task" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true'
 expect_scheduler_call schtasks 1 "/Delete /TN $KEEPER_LABEL /F" "keeper (Windows): uninstall deletes the task with /F"
 if [ -f "$KEEPER_TASK" ]; then record FAIL "keeper (Windows): uninstall removes the task file"; else record PASS "keeper (Windows): uninstall removes the task file"; fi
 KEEPER_DELETES=$(scheduler_count schtasks '/Delete')
-run_install "$ROOT" --keeper --uninstall --json
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (Windows): a second uninstall exits 0"
 expect_json "keeper (Windows): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_count schtasks '/Delete')" = "$KEEPER_DELETES" ]; then
@@ -1982,8 +2026,9 @@ fi
 new_case
 fake_uname Darwin
 fake_launchctl
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 0 "without --keeper: the install exits 0"
 expect_json "without --keeper: no keeper row at all" '!out.checks.some(c => c.group === "keeper")'
 if [ -e "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" ]; then
@@ -2002,13 +2047,170 @@ fi
 # error (64).
 new_case
 fake_uname Linux
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 1 "keeper on Linux: the install exits 1"
 expect_json "keeper on Linux: one WARN row saying the platform has no schedule" 'out.checks.find(c => c.group === "keeper").level === "WARN" && out.checks.find(c => c.group === "keeper").changed === false && out.checks.find(c => c.group === "keeper").message.includes("macOS")'
-run_install "$ROOT" --uninstall
+run_install "$REPO" --uninstall
 expect_exit 64 "keeper: --uninstall without --keeper exits 64"
 expect_err_has 'usage' "keeper: --uninstall without --keeper prints a usage line"
+
+# 43. install.sh --keeper on a linked worktree (规格 #197 票 #200): the schedule
+# would point at a keeper script the worktree's removal deletes, so install and
+# uninstall are both refused with exit 2 and sent to the main checkout, without
+# writing a plist or calling launchctl. --json is not read-only and is refused
+# too; the --check forms only report and are exempt.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" worktree add -q "$LINKED" -b keeper-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+BEFORE=$(snap_writes)
+run_install "$LINKED" --keeper --json
+expect_exit 2 "keeper (linked worktree): the install is refused with exit 2"
+expect_err_has '主 checkout' "keeper (linked worktree): the refusal names the main checkout"
+expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree): the refusal gives the main-checkout install command"
+if [ -s "$CASE_DIR/install.out" ]; then
+  record FAIL "keeper (linked worktree): a refused --json prints no JSON" "$(head -c 200 "$CASE_DIR/install.out")"
+else
+  record PASS "keeper (linked worktree): a refused --json prints no JSON"
+fi
+if [ -e "$KEEPER_PLIST" ]; then
+  record FAIL "keeper (linked worktree): a refused install writes no plist"
+else
+  record PASS "keeper (linked worktree): a refused install writes no plist"
+fi
+if [ "$(scheduler_calls launchctl)" -eq 0 ]; then
+  record PASS "keeper (linked worktree): a refused install calls launchctl not at all"
+else
+  record FAIL "keeper (linked worktree): a refused install calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 300)"
+fi
+run_install "$LINKED" --keeper --uninstall --json
+expect_exit 2 "keeper (linked worktree): the uninstall is refused with exit 2"
+expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree): the refusal gives the main-checkout uninstall command"
+if [ -s "$CASE_DIR/install.out" ]; then
+  record FAIL "keeper (linked worktree): a refused --uninstall --json prints no JSON" "$(head -c 200 "$CASE_DIR/install.out")"
+else
+  record PASS "keeper (linked worktree): a refused --uninstall --json prints no JSON"
+fi
+if [ -e "$KEEPER_PLIST" ]; then
+  record FAIL "keeper (linked worktree): a refused uninstall writes no plist"
+else
+  record PASS "keeper (linked worktree): a refused uninstall writes no plist"
+fi
+# The read-only forms are exempt: they report and write nothing.
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked worktree): --keeper --check --json only reports (exit 1, plist missing)"
+expect_json "keeper (linked worktree): --keeper --check --json reports the missing keeper" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").changed === false'
+run_install "$LINKED" --keeper --check
+expect_exit 1 "keeper (linked worktree): --keeper --check only reports (exit 1, plist missing)"
+expect_out_has 'keeper' "keeper (linked worktree): --keeper --check still prints the keeper row"
+run_install "$LINKED" --keeper --uninstall --check --json
+# Not refused (that would be 2): exit 1 is the other, still-uninstalled segments
+# drifting on a bare scratch checkout, while the keeper row below is "ok".
+expect_exit 1 "keeper (linked worktree): --keeper --uninstall --check --json only reports (not refused)"
+expect_json "keeper (linked worktree): --keeper --uninstall --check --json reports not installed" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok"'
+if [ "$(scheduler_calls launchctl)" -eq 0 ]; then
+  record PASS "keeper (linked worktree): the refusal and the --check forms call launchctl not at all"
+else
+  record FAIL "keeper (linked worktree): the refusal and the --check forms call launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 300)"
+fi
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "keeper (linked worktree): a refused run and the --check forms touch no skill link, settings or launcher"
+else
+  record FAIL "keeper (linked worktree): a refused run and the --check forms touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 44. The same guard on Windows (a fake uname): a linked worktree's --keeper and
+# --keeper --uninstall are refused with exit 2 and never call schtasks; the
+# --check form only reports (its one schtasks /Query is the read-only status
+# probe, so no /Create or /Delete happens).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" worktree add -q "$LINKED" -b keeper-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+BEFORE=$(snap_writes)
+run_install "$LINKED" --keeper --json
+expect_exit 2 "keeper (linked worktree, Windows): the install is refused with exit 2"
+expect_err_has '主 checkout' "keeper (linked worktree, Windows): the refusal names the main checkout"
+expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree, Windows): the refusal gives the main-checkout install command"
+if [ -s "$CASE_DIR/install.out" ]; then
+  record FAIL "keeper (linked worktree, Windows): a refused --json prints no JSON" "$(head -c 200 "$CASE_DIR/install.out")"
+else
+  record PASS "keeper (linked worktree, Windows): a refused --json prints no JSON"
+fi
+if [ -e "$KEEPER_TASK" ]; then
+  record FAIL "keeper (linked worktree, Windows): a refused install writes no task"
+else
+  record PASS "keeper (linked worktree, Windows): a refused install writes no task"
+fi
+if [ "$(scheduler_calls schtasks)" -eq 0 ]; then
+  record PASS "keeper (linked worktree, Windows): a refused install calls schtasks not at all"
+else
+  record FAIL "keeper (linked worktree, Windows): a refused install calls schtasks not at all" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 300)"
+fi
+run_install "$LINKED" --keeper --uninstall --json
+expect_exit 2 "keeper (linked worktree, Windows): the uninstall is refused with exit 2"
+expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree, Windows): the refusal gives the main-checkout uninstall command"
+if [ "$(scheduler_calls schtasks)" -eq 0 ]; then
+  record PASS "keeper (linked worktree, Windows): a refused uninstall calls schtasks not at all"
+else
+  record FAIL "keeper (linked worktree, Windows): a refused uninstall calls schtasks not at all" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 300)"
+fi
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked worktree, Windows): --keeper --check --json only reports (exit 1, task missing)"
+expect_json "keeper (linked worktree, Windows): --keeper --check --json reports the missing keeper" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing"'
+if [ "$(scheduler_count schtasks '/Create')" -eq 0 ] && [ "$(scheduler_count schtasks '/Delete')" -eq 0 ]; then
+  record PASS "keeper (linked worktree, Windows): the --check form creates and deletes nothing"
+else
+  record FAIL "keeper (linked worktree, Windows): the --check form creates and deletes nothing" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 300)"
+fi
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "keeper (linked worktree, Windows): a refused run and --check touch no skill link, settings or launcher"
+else
+  record FAIL "keeper (linked worktree, Windows): a refused run and --check touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 45. An independent clone (a full .git of its own, not a linked worktree) is
+# unaffected: --keeper installs and uninstalls there as before.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+git clone -q "$REPO" "$CASE_DIR/clone"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$CASE_DIR/clone" --keeper --json
+expect_exit 0 "keeper (independent clone): the install exits 0"
+expect_json "keeper (independent clone): the keeper is created for the clone" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.CASE_DIR + "/clone/scripts/keeper.sh"'
+if [ -f "$KEEPER_PLIST" ]; then
+  record PASS "keeper (independent clone): the plist is written"
+else
+  record FAIL "keeper (independent clone): the plist is written"
+fi
+expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (independent clone): launchctl bootstraps the plist"
+run_install "$CASE_DIR/clone" --keeper --uninstall --json
+expect_exit 0 "keeper (independent clone): the uninstall exits 0"
+expect_json "keeper (independent clone): the uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed"'
+if [ -e "$KEEPER_PLIST" ]; then
+  record FAIL "keeper (independent clone): the uninstall removes the plist file"
+else
+  record PASS "keeper (independent clone): the uninstall removes the plist file"
+fi
 
 # MAINTAINING registers the test in its self-test list.
 if grep -Fq 'bash scripts/test-install.sh' "$MAINTAINING"; then
