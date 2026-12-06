@@ -835,16 +835,22 @@ expect_without WARN "没有可用密钥" "a key file is not called missing"
 # keeper is opt-in and doctor only looks: no schedule is a WARN with the command
 # that installs it, never a FAIL (13/14 of the spec).
 
-# 29a. Nothing installed (the case's HOME has no plist, no task).
+# 29a. macOS, nothing installed (the case's HOME has no plist). The platform is
+# pinned instead of read from the host: the keeper schedule is a launchd plist
+# on macOS and an schtasks task on Windows (29c), while Linux has no keeper
+# mechanism at all (29d). An unpinned case would assert the macOS advice on a
+# Linux runner, where doctor rightly reports the unsupported platform.
 new_case
+fake_uname Darwin
 run_doctor --json
 expect_exit 0 "without keeper there is no FAIL exit"
 expect_none FAIL "a missing keeper is no FAIL"
 expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a missing keeper is a WARN with the exact advice"
 expect_hint WARN "./install.sh --keeper" "the missing keeper's hint is the install command"
 
-# 29b. The launchd plist in place.
+# 29b. macOS, the launchd plist in place.
 new_case
+fake_uname Darwin
 mkdir -p "$CASE_HOME/Library/LaunchAgents"
 printf 'plist\n' > "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist"
 run_doctor --json
@@ -862,6 +868,16 @@ printf 'x\n' > "$CASE_DIR/tasks/io.github.implement-spec-split.keeper"
 run_doctor --json
 expect_has PASS "keeper 定时任务已安装" "Windows: the keeper scheduled task is a PASS"
 expect_without WARN "建议装 keeper" "Windows: an installed keeper task is not called missing"
+
+# 29d. Linux: no keeper mechanism, so doctor reports it as unsupported (INFO)
+# and never asks for an install that does not exist there.
+new_case
+fake_uname Linux
+run_doctor --json
+expect_exit 0 "Linux: no keeper mechanism is no FAIL exit"
+expect_none FAIL "Linux: no keeper mechanism is no FAIL"
+expect_has INFO "keeper 只在 macOS 和 Windows 上有安装方式" "Linux: keeper is reported as unsupported"
+expect_without WARN "建议装 keeper" "Linux: an unsupported keeper is not called missing"
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"

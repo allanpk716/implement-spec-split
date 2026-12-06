@@ -356,12 +356,18 @@ EOF
 chmod +x "$BIN/orca"
 
 # Started only by the (fake) Orca terminal, never by the wrapper under test.
-cat > "$BIN/claude-glm" <<'FAKE'
+# Every launcher the design routes name is a stand-in here: the wrapper checks
+# `command -v <launcher>` before it opens anything, so a real claude or
+# claude-flash on the machine would otherwise decide whether these cases run
+# (the CI runners install neither).
+for launcher in claude claude-glm claude-flash; do
+  cat > "$BIN/$launcher" <<FAKE
 #!/usr/bin/env bash
-echo "fake claude-glm must only be started by Orca, never by the wrapper" >&2
+echo "fake $launcher must only be started by Orca, never by the wrapper" >&2
 exit 99
 FAKE
-chmod +x "$BIN/claude-glm"
+  chmod +x "$BIN/$launcher"
+done
 
 # Stands in for stage-route.sh where the real table cannot produce the fault:
 # --launch names a launcher that is not installed, or the read itself fails.
