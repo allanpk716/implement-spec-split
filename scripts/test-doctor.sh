@@ -974,23 +974,35 @@ fake_uname Darwin
 run_doctor --json
 expect_exit 0 "without keeper there is no FAIL exit"
 expect_none FAIL "a missing keeper is no FAIL"
-expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a missing keeper is a WARN with the exact advice"
-# The hint names the main checkout's rerun command, spelled `bash "<main>/install.sh"
-# --keeper` when the main checkout can be told (the literal form only otherwise).
-# This case has no fake git, so the expected main checkout is computed from git
-# directly -- the parent of `rev-parse --path-format=absolute --git-common-dir` --
-# rather than by calling the function under test, which would make the assertion
-# true even if that derivation broke and always answered nothing (规格 #197 审查
-# 三轮 Standards 3).
+# The title and the hint name the main checkout's rerun command, spelled
+# `bash "<main>/install.sh" --keeper` when the main checkout can be told (the
+# literal form only otherwise), under one wording (规格 #197 拍板修复 Standards
+# 5). This case has no fake git, so the expected main checkout is computed from
+# git directly -- the parent of `rev-parse --path-format=absolute
+# --git-common-dir` when it ends in `.git`, the checkout itself otherwise, the
+# two cases platform_main_checkout now separates (拍板 A) -- rather than by
+# calling the function under test, which would make the assertion true even if
+# that derivation broke and always answered nothing (规格 #197 审查三轮
+# Standards 3).
 KEEPER_MISSING_MAIN=
 if KEEPER_MISSING_COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
-  case "$KEEPER_MISSING_COMMON" in
-    */.git) KEEPER_MISSING_MAIN=$(cd "${KEEPER_MISSING_COMMON%/.git}" 2>/dev/null && pwd -P) ;;
-  esac
+  KEEPER_MISSING_DIR=$(git -C "$ROOT" rev-parse --git-dir 2>/dev/null) || KEEPER_MISSING_DIR=
+  if [ -n "$(platform_physicalize "$ROOT" "$KEEPER_MISSING_COMMON")" ]; then
+    if [ "$(platform_physicalize "$ROOT" "$KEEPER_MISSING_DIR")" = "$(platform_physicalize "$ROOT" "$KEEPER_MISSING_COMMON")" ]; then
+      # not a linked worktree: this checkout is its own main checkout (拍板 A)
+      KEEPER_MISSING_MAIN=$(cd "$ROOT" && pwd -P)
+    else
+      case "$KEEPER_MISSING_COMMON" in
+        */.git) KEEPER_MISSING_MAIN=$(cd "${KEEPER_MISSING_COMMON%/.git}" 2>/dev/null && pwd -P) ;;
+      esac
+    fi
+  fi
 fi
 if [ -n "$KEEPER_MISSING_MAIN" ]; then
+  expect_has WARN "无人值守落地建议装 keeper：bash \"$KEEPER_MISSING_MAIN/install.sh\" --keeper" "a missing keeper is a WARN with the exact advice"
   expect_hint WARN "bash \"$KEEPER_MISSING_MAIN/install.sh\" --keeper" "the missing keeper's hint is the install command in the main checkout"
 else
+  expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a missing keeper is a WARN with the exact advice"
   expect_hint WARN "在主 checkout 里运行 ./install.sh --keeper" "the missing keeper's hint is the install command in the main checkout"
 fi
 
@@ -1222,7 +1234,7 @@ fake_uname Darwin
 make_checkout "$CASE_DIR/checkout"
 git clone -q --bare "$CASE_DIR/checkout" "$CASE_DIR/bare.git"
 git -C "$CASE_DIR/bare.git" branch doctor-bare HEAD
-git -C "$CASE_DIR/bare.git" worktree add -q "$CASE_DIR/linked" doctor-bare
+git -C "$CASE_DIR/bare.git" -c core.hooksPath=/dev/null worktree add -q "$CASE_DIR/linked" doctor-bare
 CASE_DOCTOR=$CASE_DIR/linked/scripts/doctor.sh
 write_keeper_plist "$CASE_DIR/gone/scripts/keeper.sh"
 run_doctor --json
@@ -1235,24 +1247,47 @@ else
   record PASS "bare worktree: the hint names no nonexistent bare-repo path"
 fi
 
-# 29o. A checkout whose git dir is elsewhere (--separate-git-dir): the common
-# dir does not end in `.git` either, so the hint again falls back to the literal
-# command, never `<gitdir>/install.sh` (规格 #197 审查取舍项 2).
+# 29o. A checkout whose git dir is elsewhere (--separate-git-dir): it is not a
+# linked worktree, so it is its own main checkout; the hint names that
+# checkout's install.sh, never `<gitdir>/install.sh` (规格 #197 审查取舍项 2、
+# 拍板 A).
 new_case
 fake_uname Darwin
 make_checkout "$CASE_DIR/plain"
-git clone -q --separate-git-dir "$CASE_DIR/gitdir" "$CASE_DIR/plain" "$CASE_DIR/sep"
+git -c core.hooksPath=/dev/null clone -q --separate-git-dir "$CASE_DIR/gitdir" "$CASE_DIR/plain" "$CASE_DIR/sep"
 CASE_DOCTOR=$CASE_DIR/sep/scripts/doctor.sh
+SEP_PHYS=$(cd "$CASE_DIR/sep" && pwd -P)
 write_keeper_plist "$CASE_DIR/gone/scripts/keeper.sh"
 run_doctor --json
 expect_exit 1 "separate git dir: a plist pointing at a deleted keeper script fails doctor"
 expect_has FAIL "keeper 定时任务登记的脚本不存在" "separate git dir: the missing keeper script is a FAIL"
-expect_hint FAIL "在主 checkout 里运行 ./install.sh --keeper" "separate git dir: an underivable main checkout falls back to the literal command"
+expect_hint FAIL "bash \"$SEP_PHYS/install.sh\" --keeper" "separate git dir: the hint is the checkout's own install command"
 if grep -Fq "$CASE_DIR/gitdir/install.sh" "$CASE_DIR/doctor.out"; then
   record FAIL "separate git dir: the hint names no nonexistent git-dir path"
 else
   record PASS "separate git dir: the hint names no nonexistent git-dir path"
 fi
+
+# 29p. A real linked worktree of a plain checkout (`git worktree add`): its
+# physical git common dir is `<main>/.git`, so the reinstall hint is the main
+# checkout's command, not the linked worktree's own (规格 #197 拍板修复 Spec 3).
+new_case
+fake_uname Darwin
+make_checkout "$CASE_DIR/main"
+git -C "$CASE_DIR/main" -c core.hooksPath=/dev/null worktree add -q "$CASE_DIR/linked" -b doctor-linked
+CASE_DOCTOR=$CASE_DIR/linked/scripts/doctor.sh
+MAIN_PHYS=$(cd "$CASE_DIR/main" && pwd -P)
+write_keeper_plist "$CASE_DIR/gone/scripts/keeper.sh"
+run_doctor --json
+expect_exit 1 "real linked worktree: a plist pointing at a deleted keeper script fails doctor"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "real linked worktree: the missing keeper script is a FAIL"
+expect_hint FAIL "bash \"$MAIN_PHYS/install.sh\" --keeper" "real linked worktree: the hint is derived from the main checkout"
+if grep -Fq "$CASE_DIR/linked/install.sh" "$CASE_DIR/doctor.out"; then
+  record FAIL "real linked worktree: the hint does not point at the worktree itself"
+else
+  record PASS "real linked worktree: the hint does not point at the worktree itself"
+fi
+expect_without PASS "keeper 定时任务已安装" "real linked worktree: a missing script is not a false PASS"
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"

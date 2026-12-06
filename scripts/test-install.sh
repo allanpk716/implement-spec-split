@@ -139,7 +139,7 @@ make_repo() { # dir [sub-skill...]
 # symlink can take its place. Sets REPO to <dir>'s physical path.
 make_gitlink_checkout() { # main dir
   local main=$1 dir=$2
-  git clone -q "$main" "$dir"
+  git -c core.hooksPath=/dev/null clone -q "$main" "$dir"
   mv "$dir/.git" "$dir/.git.own"
   ln -s "$main/.git" "$dir/.git"
   REPO=$(cd "$dir" && pwd -P)
@@ -2051,6 +2051,16 @@ fi
 run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (Windows): --check on an installed keeper exits 0"
 expect_json "keeper (Windows): --check reports the keeper as in place" 'out.checks.find(c => c.group === "keeper").status === "ok"'
+# Spec 2 (规格 #197 拍板修复): the Windows side gets the same --uninstall --check
+# exemption the macOS case (39) has -- it only reports the installed task.
+run_install "$REPO" --keeper --uninstall --check --json
+expect_exit 1 "keeper (Windows): --check --uninstall on an installed keeper exits 1"
+expect_json "keeper (Windows): --check --uninstall only reports the installed keeper" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "installed" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ -f "$KEEPER_TASK" ]; then
+  record PASS "keeper (Windows): --check --uninstall leaves the task alone"
+else
+  record FAIL "keeper (Windows): --check --uninstall leaves the task alone"
+fi
 run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (Windows): uninstall exits 0"
 expect_json "keeper (Windows): uninstall removes the task" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true'
@@ -2217,6 +2227,9 @@ expect_refused_run "keeper (linked worktree, Windows)" uninstall schtasks "$KEEP
 run_install "$LINKED" --keeper --check --json
 expect_exit 1 "keeper (linked worktree, Windows): --keeper --check --json only reports (exit 1, task missing)"
 expect_json "keeper (linked worktree, Windows): --keeper --check --json reports the missing keeper" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing"'
+# 「零调用」在 Windows 上按「不写任务」判定：--check 要报告任务现状，就必须调一次
+# 只读的 `schtasks /Query`，所以这里断言的是没有 /Create、没有 /Delete 这两个写
+# 调用（规格 #197 拍板修复 取舍 2A）。
 if [ "$(scheduler_count schtasks '/Create')" -eq 0 ] && [ "$(scheduler_count schtasks '/Delete')" -eq 0 ]; then
   record PASS "keeper (linked worktree, Windows): the --check form creates and deletes nothing"
 else
@@ -2281,7 +2294,7 @@ new_case
 fake_uname Darwin
 fake_launchctl
 make_repo "$CASE_DIR/repo"
-git clone -q "$REPO" "$CASE_DIR/clone"
+git -c core.hooksPath=/dev/null clone -q "$REPO" "$CASE_DIR/clone"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
@@ -2330,7 +2343,7 @@ new_case
 fake_uname Darwin
 fake_launchctl
 make_repo "$CASE_DIR/repo"
-git clone -q --separate-git-dir "$CASE_DIR/gitdir" "$REPO" "$CASE_DIR/sep"
+git -c core.hooksPath=/dev/null clone -q --separate-git-dir "$CASE_DIR/gitdir" "$REPO" "$CASE_DIR/sep"
 git -C "$CASE_DIR/sep" -c core.hooksPath=/dev/null worktree add -q "$CASE_DIR/linked" -b keeper-sep
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 run_install "$CASE_DIR/linked" --keeper
@@ -2375,6 +2388,25 @@ if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS" ]; then
 else
   record FAIL "keeper (gitlink checkout, macOS): a second install does not bootstrap again" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
 fi
+# 拍板 A（规格 #197 拍板修复）: --check from the gitlink checkout must report the
+# keeper it just installed as ok and name this checkout -- never the other clone
+# whose .git the symlink points at. This is the assertion that failed before A:
+# the check compared $MAIN_CHECKOUT/scripts/keeper.sh, so it reported stale and
+# its hint sent the operator to the other checkout.
+KEEPER_BOOTSTRAPS_CHECK=$(scheduler_count launchctl bootstrap)
+run_install "$REPO" --keeper --check --json
+expect_exit 0 "keeper (gitlink checkout, macOS): --check on the installed keeper exits 0"
+expect_json "keeper (gitlink checkout, macOS): --check reports the keeper in place and names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, macOS): --check names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, macOS): --check names no other checkout"
+fi
+if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS_CHECK" ]; then
+  record PASS "keeper (gitlink checkout, macOS): --check does not bootstrap"
+else
+  record FAIL "keeper (gitlink checkout, macOS): --check does not bootstrap" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
 
 # 50. The same layout on Windows: the status probe compares this checkout's
 # script, so an installed task is "ok" and is not re-created on every run (the
@@ -2407,6 +2439,22 @@ if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
   record PASS "keeper (gitlink checkout, Windows): a second install does not re-create the task"
 else
   record FAIL "keeper (gitlink checkout, Windows): a second install does not re-create the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+# 拍板 A 的 Windows 侧（规格 #197 拍板修复）: the --check status probe compares this
+# checkout's script too, so the task is ok and named as this checkout's.
+KEEPER_CREATES_CHECK=$(scheduler_count schtasks '/Create')
+run_install "$REPO" --keeper --check --json
+expect_exit 0 "keeper (gitlink checkout, Windows): --check on the installed task exits 0"
+expect_json "keeper (gitlink checkout, Windows): --check reports the task in place and names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, Windows): --check names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, Windows): --check names no other checkout"
+fi
+if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES_CHECK" ]; then
+  record PASS "keeper (gitlink checkout, Windows): --check does not create the task"
+else
+  record FAIL "keeper (gitlink checkout, Windows): --check does not create the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
 fi
 
 # MAINTAINING registers the test in its self-test list.
