@@ -2166,5 +2166,17 @@ has '`test-all.sh` 默认按 `max(1, 核数的一半)` 并行，`-j N` 指定并
 has '会写共享状态的套件（`test-doctor.sh`、`test-design-session.sh`、`selftest-codex.sh --only V1`、`test_scan.py`）归入串行组，排在所有并行套件之后逐个运行' \
   'MAINTAINING 自测: the shared-state suites form the serial group' "$ROOT/MAINTAINING.md"
 
+# --- the Release trusts CI clearance (票 #196; 规格 #193) --------------------
+# GLOSSARY's Release entry now says a CI clearance can stand in for the local
+# self-tests and points at the CI clearance entry; MAINTAINING 第 66 条 records
+# the same judgement and the test-all.sh -j fallback. Each pin is on a sentence
+# this ticket added, so deleting any of them turns the check red.
+has 'a **CI clearance** (see **CI clearance**) can stand in for them: when the required Ubuntu and macOS CI jobs succeeded on the very commit about to be tagged the local run is skipped' \
+  'GLOSSARY: the Release entry lets a CI clearance stand in for the self-tests' "$GLOSSARY"
+has '（2026-12-06 注，票 #196：自测闸门先看 **CI clearance**' \
+  'MAINTAINING 第 66 条: the Release gate looks for a CI clearance first' "$ROOT/MAINTAINING.md"
+has '退回本机时直接调用 `scripts/test-all.sh -j` 并以它的退出码为准' \
+  'MAINTAINING 第 66 条: the fallback runs test-all.sh -j and takes its exit code' "$ROOT/MAINTAINING.md"
+
 summary
 exit "$FAILED"
