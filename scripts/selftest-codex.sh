@@ -889,8 +889,17 @@ const fs = require("fs");
 const args = process.argv.slice(2);
 if (process.env.FAKE_CLAUDE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, JSON.stringify(args) + "\n");
 if (process.env.FAKE_CLAUDE_LAUNCHER_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LAUNCHER_LOG, String(process.env.CLAUDE_FAKE_LAUNCHER || "") + "\n");
+let count = 0;
+if (process.env.FAKE_CLAUDE_COUNTER) {
+  try { count = +fs.readFileSync(process.env.FAKE_CLAUDE_COUNTER, "utf8") || 0; } catch {}
+  count++; fs.writeFileSync(process.env.FAKE_CLAUDE_COUNTER, String(count));
+}
+// A --resume continues the same claude session: the wrapper passes --resume <id> and the
+// fake answers with that id in its init event, so the same session never forks.
+const resumeAt = args.findIndex(a => a === "-r" || a === "--resume");
+const resumeId = resumeAt >= 0 ? String(args[resumeAt + 1] || "") : "";
 const scenario = process.env.FAKE_CLAUDE_SCENARIO || "ok";
-const sid = "claude-sess-" + process.pid + "-" + Date.now();
+const sid = resumeId || ("claude-sess-" + process.pid + "-" + Date.now());
 const emit = e => process.stdout.write(JSON.stringify(e) + "\n");
 const init = () => emit({type: "system", subtype: "init", session_id: sid, tools: ["Bash", "Read", "Grep", "Glob"]});
 const say = (text, id) => emit({type: "assistant", session_id: sid, message: {id: id || ("msg_" + process.pid), role: "assistant", content: [{type: "text", text: text}]}});
@@ -902,11 +911,15 @@ const mutate = kind => {
   if (kind === "untracked") fs.writeFileSync("untracked.txt", "untracked\n");
   else fs.appendFileSync("tracked.txt", "changed by fake claude\n");
 };
-const okRun = () => { init(); tool("toolu_1", "Bash", {command: "npm test"}); toolResult("toolu_1", "ok", false); say("done", "msg_done"); finish("done"); };
+const okBody = () => { tool("toolu_1", "Bash", {command: "npm test"}); toolResult("toolu_1", "ok", false); say("done", "msg_done"); finish("done"); };
+const okRun = () => { init(); okBody(); };
 if (scenario === "ok" || scenario === "read-only-clean") okRun();
 else if (scenario === "read-only-untracked") { mutate("untracked"); okRun(); }
 else if (scenario === "read-only-tracked") { mutate("tracked"); okRun(); }
 else if (scenario === "auth") { init(); fail("unexpected status 401 Unauthorized"); process.exit(1); }
+else if (scenario === "result-429") { init(); fail("API Error: 429 Too Many Requests"); process.exit(1); }
+else if (scenario === "network-stderr") { init(); console.error("API Error: Connection error (ECONNRESET) while contacting the API"); process.exit(1); }
+else if (scenario === "retry-then-ok") { init(); if (count <= 2) { fail("API Error: 429 Too Many Requests"); process.exit(1); } okBody(); }
 else if (scenario === "silent") { init(); setInterval(() => {}, 1000); }
 else if (scenario === "answered-not-completed") { init(); say("final answer", "msg_final"); setInterval(() => {}, 1000); }
 else if (scenario === "busy-forever") { init(); let n = 0; setInterval(() => { n += 1; emit({type: "assistant", session_id: sid, message: {id: "msg_b" + n, role: "assistant", content: [{type: "text", text: "working " + n}]}}); }, 300); }
@@ -943,6 +956,7 @@ EOF
       FAKE_CLAUDE_SCENARIO="$scenario" \
       FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/$name.claude-args.jsonl" \
       FAKE_CLAUDE_LAUNCHER_LOG="$CLAUDE_DIR/$name.launcher" \
+      FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/$name.claude-counter" \
       FAKE_CODEX_SCENARIO=ok \
       FAKE_CODEX_ARGS_LOG="$CLAUDE_DIR/$name.codex-args.jsonl" \
       ${CLAUDE_RUN_ENV[@]+"${CLAUDE_RUN_ENV[@]}"} \
@@ -959,6 +973,23 @@ EOF
       "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-args.jsonl")" "$2"
   }
   clauncher() { cat "$CLAUDE_DIR/$1.launcher" 2>/dev/null; }
+  claude_resume() {
+    # <name> <scenario> [wrapper args...]: --resume the run dir a prior claude_run made.
+    local name="$1" scenario="$2"; shift 2
+    env PATH="$CLAUDE_DIR/bin:$PATH" \
+      ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+      CODEX_WORKER_HOME="$CODEX_WORKER_HOME" \
+      CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" \
+      FAKE_ROUTE_MODE="${FAKE_ROUTE_MODE:-claude-research}" \
+      FAKE_CLAUDE_SCENARIO="$scenario" \
+      FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/$name.claude-args.jsonl" \
+      FAKE_CLAUDE_LAUNCHER_LOG="$CLAUDE_DIR/$name.launcher" \
+      FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/$name.claude-counter" \
+      ${CLAUDE_RUN_ENV[@]+"${CLAUDE_RUN_ENV[@]}"} \
+      "$WORKER" --resume --run-dir "$CLAUDE_DIR/$name" --retries 0 --time-limit 30 --idle-timeout 20 "$@" \
+        >/dev/null 2>"$CLAUDE_DIR/$name.err"
+    CLAUDE_EXIT=$?
+  }
 
   new_readonly_repo claude-clean-repo
   new_readonly_repo claude-untracked-repo
@@ -1047,6 +1078,91 @@ EOF
   check "claude named --mcp exits 64 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 64
   check "claude named --mcp does not start claude" bash -c "! test -e '$CLAUDE_DIR/claude-mcp-named.claude-args.jsonl'"
   check "claude named --mcp names the follow-up ticket" grep -q 'follow-up ticket' "$CLAUDE_DIR/claude-mcp-named.err"
+
+  # --- claude Resume and failure/retry classification (规格 #198 票 #203) ---
+  # A --resume continues the same claude session: the wrapper passes claude's
+  # --resume <session-id>, keeps the first segment's model/effort/profile, read-only
+  # baseline and MCP selection, and continues attempt numbering and new_commits.
+  new_readonly_repo claude-resume-repo
+  claude_run claude-resume busy-forever claude-resume-repo --time-limit 5 --idle-timeout 20
+  CLAUDE_FIRST_EXIT=$CLAUDE_EXIT
+  CLAUDE_OLD_SESSION=$(json "$CLAUDE_DIR/claude-resume/status.json" session_id)
+  CLAUDE_FIRST_BASE_HEAD=$(json "$CLAUDE_DIR/claude-resume/resume.json" base_head)
+  check "claude first segment times out (got $CLAUDE_FIRST_EXIT)" test "$CLAUDE_FIRST_EXIT" -eq 5
+  check "claude first segment saved a claude session" test -n "$CLAUDE_OLD_SESSION"
+  check "claude first segment saved harness, model, effort and profile" test "$(json "$CLAUDE_DIR/claude-resume/resume.json" harness)" = claude -a "$(json "$CLAUDE_DIR/claude-resume/resume.json" model)" = glm-5.3 -a "$(json "$CLAUDE_DIR/claude-resume/resume.json" thinking)" = high -a "$(json "$CLAUDE_DIR/claude-resume/resume.json" profile)" = claude-glm
+  check "claude first segment saved the read-only baseline" test -s "$CLAUDE_DIR/claude-resume/fingerprint-start.json"
+
+  claude_resume claude-resume ok
+  check "claude resume exit code (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude resume continues the same session" test "$(json "$CLAUDE_DIR/claude-resume/status.json" session_id)" = "$CLAUDE_OLD_SESSION"
+  check "claude resume passes --resume with the saved session id" test "$(carg claude-resume --resume)" = "$CLAUDE_OLD_SESSION"
+  check "claude resume never starts codex" bash -c "! test -e '$CLAUDE_DIR/claude-resume.codex-args.jsonl'"
+  check "claude resume keeps harness claude" test "$(json "$CLAUDE_DIR/claude-resume/status.json" harness)" = claude
+  check "claude resume keeps the first segment's model with the [1m] suffix" test "$(carg claude-resume --model)" = 'glm-5.3[1m]'
+  check "claude resume keeps the first segment's effort" test "$(carg claude-resume --effort)" = high
+  check "claude resume records the first segment's model and profile" test "$(json "$CLAUDE_DIR/claude-resume/status.json" model)" = glm-5.3 -a "$(json "$CLAUDE_DIR/claude-resume/status.json" profile)" = claude-glm -a "$(json "$CLAUDE_DIR/claude-resume/status.json" thinking)" = high
+  check "claude resume increases segments to two" test "$(json "$CLAUDE_DIR/claude-resume/status.json" segments)" -eq 2
+  check "claude resume continues the segment attempt count" test "$(json "$CLAUDE_DIR/claude-resume/status.json" attempts)" -eq 1
+  check "claude resume continues the global attempt count" test "$(json "$CLAUDE_DIR/claude-resume/resume.json" attempts)" -eq 2
+  check "claude resume keeps the first segment's base_head" test "$(json "$CLAUDE_DIR/claude-resume/resume.json" base_head)" = "$CLAUDE_FIRST_BASE_HEAD"
+  check "claude resume counts new commits from the first base_head" test "$(json "$CLAUDE_DIR/claude-resume/status.json" new_commits)" -eq 0
+  check "claude resume reuses the default MCP-off selection" chas claude-resume --strict-mcp-config
+  check "claude resume prompt keeps the read-only instruction" bash -c "grep -q '本任务只读' '$CLAUDE_DIR/claude-resume/prompt-2.md' && grep -q '继续完成调查' '$CLAUDE_DIR/claude-resume/prompt-2.md'"
+  check "claude resume result.md holds the resumed reply" grep -q '^done$' "$CLAUDE_DIR/claude-resume/result.md"
+
+  # A Resume rejects the same fresh-run-only arguments on the claude path.
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --model glm-5.4 >/dev/null 2>&1
+  check "claude resume rejects --model" test $? -eq 64
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --thinking low >/dev/null 2>&1
+  check "claude resume rejects --thinking" test $? -eq 64
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --read-only >/dev/null 2>&1
+  check "claude resume rejects --read-only" test $? -eq 64
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --mcp alpha >/dev/null 2>&1
+  check "claude resume rejects --mcp" test $? -eq 64
+
+  # Read-only is still a hard constraint after a Resume: a workspace change on the
+  # resumed segment exits 8, marks read_only_violation and lists the path.
+  new_readonly_repo claude-resume-ro-repo
+  claude_run claude-resume-ro busy-forever claude-resume-ro-repo --time-limit 5 --idle-timeout 20
+  check "claude read-only resume setup times out (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 5
+  claude_resume claude-resume-ro read-only-tracked
+  check "claude read-only resume violation exits 8 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 8
+  check "claude read-only resume status is violation" status_is "$CLAUDE_DIR/claude-resume-ro" violation
+  check "claude read-only resume reports the changed path" changed_has "$CLAUDE_DIR/claude-resume-ro" tracked.txt
+
+  # Failure classification matches the codex exit-code table: a network error on stderr
+  # (no result event) and a 429 result error are both transient (exit 4).
+  claude_run claude-network network-stderr claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude network error on stderr exits transient (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 4
+  check "claude network error status is transient" status_is "$CLAUDE_DIR/claude-network" transient
+  claude_run claude-429 result-429 claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude 429 result error exits transient (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 4
+  check "claude 429 result error status is transient" status_is "$CLAUDE_DIR/claude-429" transient
+
+  # Retry: transient errors are retried up to --retries, attempt counts advance, and
+  # each retry resumes the session the first attempt created.
+  env PATH="$CLAUDE_DIR/bin:$PATH" ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+    CODEX_WORKER_HOME="$CODEX_WORKER_HOME" CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" FAKE_ROUTE_MODE=claude-research \
+    FAKE_CLAUDE_SCENARIO=retry-then-ok FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/claude-retry.claude-args.jsonl" \
+    FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/claude-retry.claude-counter" \
+    "$WORKER" --cwd "$ROOT/claude-clean-repo" --brief "$BRIEF" --run-dir "$CLAUDE_DIR/claude-retry" \
+      --retries 2 --retry-wait 1 --time-limit 120 --idle-timeout 20 --read-only >/dev/null 2>"$CLAUDE_DIR/claude-retry.err"
+  CLRETRY=$?
+  check "claude transient retry succeeds (got $CLRETRY)" test "$CLRETRY" -eq 0
+  check "claude retry counts three attempts" test "$(json "$CLAUDE_DIR/claude-retry/status.json" attempts)" -eq 3
+  check "claude retry resumes the same session on every retry" node -e '
+    const fs = require("fs");
+    const rows = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/).map(JSON.parse);
+    const st = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+    if (rows.length < 3) process.exit(1);
+    if (rows[0].includes("--resume") || rows[0].includes("-r")) process.exit(1);
+    const second = rows[1].indexOf("--resume"), third = rows[2].indexOf("--resume");
+    if (second < 0 || third < 0) process.exit(1);
+    const id = rows[1][second + 1];
+    if (!id || rows[2][third + 1] !== id) process.exit(1);
+    if (st.session_id !== id) process.exit(1);
+  ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry.claude-args.jsonl")" "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry/status.json")"
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
   check "every existing V1 case ran codex on \$MODEL ($MODEL)" node -e '
