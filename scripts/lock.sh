@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Named mkdir locks and counted worker slots for implement-spec-split.
-# macOS has no flock(1); mkdir(2) is the atomic primitive used here.
+# macOS has no flock(1); the atomic primitive is mkdir(2). It is issued through
+# node's fs.mkdirSync, not the mkdir(1) command: Ubuntu 26.04 ships uutils
+# coreutils, whose mkdir(1) lets concurrent callers of one path all succeed
+# (observed: up to 61 of 100 racers "created" the same directory), which broke
+# this lock there. fs.mkdirSync calls mkdir(2) directly and stays exclusive on
+# Linux, macOS and Git Bash on Windows; node is already required for owner.json.
 
 set -u
 
@@ -48,6 +53,19 @@ lock_validate_name() {
 
 lock_validate_nonnegative() {
   [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+# Create one lock directory exclusively: 0 when created, 1 when it already
+# exists, 2 on another error. See the header for why this is not `mkdir`.
+lock_mkdir() {
+  local dir="$1"
+  LOCK_MKDIR="$dir" node -e '
+    try {
+      require("fs").mkdirSync(process.env.LOCK_MKDIR);
+    } catch (e) {
+      process.exit(e && e.code === "EEXIST" ? 1 : 2);
+    }
+  '
 }
 
 # A freshly mkdir'd lock has a tiny window before owner.json is renamed into place.
@@ -112,11 +130,11 @@ lock_takeover_directory() {
 # process killed during takeover; remove only an old, empty mutex and retry once.
 lock_acquire_takeover_mutex() {
   local mutex="$1"
-  if mkdir "$mutex" 2>/dev/null; then
+  if lock_mkdir "$mutex"; then
     return 0
   fi
   if lock_takeover_mutex_is_old "$mutex" && rmdir "$mutex" 2>/dev/null; then
-    mkdir "$mutex" 2>/dev/null && return 0
+    lock_mkdir "$mutex" && return 0
   fi
   return 1
 }
@@ -125,7 +143,7 @@ lock_try_acquire_path() {
   local dir="$1" label="$2" pid="$3" pid_start="$4"
   local fields opid ostart line first_opid first_ostart first_missing=false
   local still_stale=false mutex="${dir}.takeover" owner_rc=0
-  if mkdir "$dir" 2>/dev/null; then
+  if lock_mkdir "$dir"; then
     lock_write_owner "$dir" "$pid" "$pid_start" || return 1
     return 0
   fi
@@ -179,7 +197,7 @@ lock_try_acquire_path() {
   fi
 
   if $still_stale && lock_takeover_directory "$dir" "$label"; then
-    if mkdir "$dir" 2>/dev/null; then
+    if lock_mkdir "$dir"; then
       lock_write_owner "$dir" "$pid" "$pid_start" || owner_rc=1
       rmdir "$mutex" 2>/dev/null || \
         echo "lock.sh: warning: could not remove takeover mutex $mutex" >&2

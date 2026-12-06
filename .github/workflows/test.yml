@@ -1,10 +1,12 @@
 # Three-platform CI for the unified test entry scripts/test-all.sh (票 #112,
-# 规格 #188). Runs every self-test that needs no model on macOS, Ubuntu and
-# Windows (Git Bash, as ADR 0005 requires); the tests use fake gh / orca /
-# codex, so no secret, codex, claude, orca or gh is installed. Serial: the
-# suites share no state, but test-design-session.sh is known to flap under load
-# (MAINTAINING 第 62 条), so the run stays sequential and the timeout is
-# generous (a full local run is 十几分钟).
+# 规格 #188), run in parallel (`-j` below, 票 #194). Runs every self-test that
+# needs no model on macOS, Ubuntu and Windows (Git Bash, as ADR 0005 requires);
+# the tests use fake gh / orca / codex, so no secret, codex, claude, orca or gh
+# is installed. Except the serial group, no suite shares writable state (票 #194's
+# isolation audit); test-design-session.sh is known to flap under load
+# (MAINTAINING 第 62 条), so the serial-group members (design-session among them)
+# run one at a time after every parallel entry ends, absorbing that flap, and the
+# timeout stays generous (a full local run is 十几分钟).
 name: tests
 
 on:
@@ -19,7 +21,10 @@ jobs:
   test:
     name: self-tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Windows Git Bash runs the suite far slower than macOS/Linux (58m21s on
+    # 77ba06e, right at the old 60-minute cap; later runs were cancelled mid-way
+    # at 32/38). The cap is only a runaway guard, not the expected duration.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -56,4 +61,27 @@ jobs:
 
       - name: Run the unified test entry
         shell: bash
-        run: bash scripts/test-all.sh
+        # Parallelism is computed from the runner's cores here, not left to
+        # test-all.sh's `-j` default (half the cores): macos-latest has 3 vCPU,
+        # so half would be 1 — the old serial path — and CI would not speed up.
+        # cores = NUMBER_OF_PROCESSORS → nproc → getconf → sysctl (the same
+        # chain as scripts/test-all.sh's cpu_count, so Git Bash on Windows
+        # works); at least 2, so macOS gets 2+ and Ubuntu's 4 vCPU gets 4 (票
+        # #193 审查 Spec (c)1, 取舍 1 选 A).
+        run: |
+          if [ -n "${NUMBER_OF_PROCESSORS:-}" ]; then
+            cores=$NUMBER_OF_PROCESSORS
+          elif command -v nproc >/dev/null 2>&1; then
+            cores=$(nproc 2>/dev/null || true)
+          elif command -v getconf >/dev/null 2>&1; then
+            cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)
+          elif command -v sysctl >/dev/null 2>&1; then
+            cores=$(sysctl -n hw.ncpu 2>/dev/null || true)
+          fi
+          # The fallback 2 is deliberate (not 1 as in test-all.sh): macOS runners
+          # have 3 vCPU, so test-all.sh's half-the-cores default would be 1 and
+          # CI would not speed up; at least 2 keeps the parallel path exercised
+          # (票 #193 审查 Spec 取舍 3 选 A).
+          case "$cores" in ''|*[!0-9]*) cores=2 ;; esac
+          [ "$cores" -ge 2 ] || cores=2
+          bash scripts/test-all.sh -j "$cores"

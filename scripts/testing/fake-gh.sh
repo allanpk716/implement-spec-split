@@ -73,6 +73,99 @@ fi
 
 : "${CR_GH_DATA:?CR_GH_DATA is required}"
 GH_REPO=${CR_GH_REPO:-example/repo}
+
+# ---- CI clearance (票 #196) --------------------------------------------------
+# release.sh asks `gh run list` for the latest push run of test.yml on a commit
+# and `gh run view` for that run's jobs. The test proves the judgement by the
+# argv it sees and the fixtures here:
+#   FAKE_GH_CALL_LOG                appended with each call's full argv, one
+#                                   call per line (`run list --workflow …`,
+#                                   `run view <id> …`).
+#   FAKE_GH_RUN_LIST_FAIL=1         `gh run list` exits 1 (a gh error).
+#   FAKE_GH_RUN_MISSING=1           `gh run list` exits 0 with nothing (no run).
+#   FAKE_GH_RUN_ID/URL/STATUS/...   the run the list reports.
+#   FAKE_GH_RUN_VIEW_FAIL=1         `gh run view` exits 1 (a gh error).
+#   FAKE_GH_AFTER_RUN_LIST          a script run after a successful `run list`
+#                                   answer (a test uses it to move the remote
+#                                   between the clearance and the tag section's
+#                                   fetch, 票 #193 审查 Spec (d)4).
+#   FAKE_GH_CI_DIR                  holds jobs-N (name<TAB>status<TAB>conclusion),
+#                                   optional status-N (the run status on the N-th
+#                                   view), and a `calls` counter: the N-th `run
+#                                   view` reads status-N / jobs-N (each falling
+#                                   back to status / jobs, then to a completed run
+#                                   with both required jobs as success). That is
+#                                   how a queued/in_progress run is made to turn
+#                                   green, and how a run that completes while a
+#                                   required job stays missing is made visible.
+# The answer ignores the argv beyond the subcommand and the --jq program —
+# whatever release.sh asks, the fixture's TSV comes back — but the call log
+# records the whole argv, so a test can prove what release.sh asked for.
+if [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
+  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_GH_CALL_LOG"
+  if [ "${FAKE_GH_RUN_LIST_FAIL:-0}" = 1 ]; then
+    printf 'fake gh: run list failed\n' >&2
+    exit 1
+  fi
+  if [ "${FAKE_GH_RUN_MISSING:-0}" = 1 ]; then
+    exit 0
+  fi
+  # The same three fields release.sh asks the real `gh run list` for: the
+  # conclusion is not fetched at all (票 #193 审查 Standards 5).
+  printf '%s\t%s\t%s\n' \
+    "${FAKE_GH_RUN_ID:-4242}" "${FAKE_GH_RUN_STATUS:-completed}" \
+    "${FAKE_GH_RUN_URL:-https://ci.example/runs/4242}"
+  # A test can move the remote after the clearance is given but before the tag
+  # section fetches again; ignoring the hook's exit code keeps this a test seam,
+  # not a release decision (票 #193 审查 Spec (d)4).
+  if [ -n "${FAKE_GH_AFTER_RUN_LIST:-}" ]; then
+    bash "$FAKE_GH_AFTER_RUN_LIST" || true
+  fi
+  exit 0
+fi
+if [ "${1:-}" = run ] && [ "${2:-}" = view ]; then
+  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_GH_CALL_LOG"
+  if [ "${FAKE_GH_RUN_VIEW_FAIL:-0}" = 1 ]; then
+    printf 'fake gh: run view failed\n' >&2
+    exit 1
+  fi
+  if [ -n "${FAKE_GH_CI_DIR:-}" ]; then
+    calls=0
+    [ -f "$FAKE_GH_CI_DIR/calls" ] && calls=$(cat "$FAKE_GH_CI_DIR/calls")
+    calls=$((calls + 1))
+    printf '%s' "$calls" > "$FAKE_GH_CI_DIR/calls"
+    # The N-th view reads status-N / jobs-N, and a view past the last fixture
+    # repeats the last one (a run that stays in progress answers the same every
+    # poll).
+    jobs_round=$calls
+    while [ "$jobs_round" -ge 1 ] && [ ! -f "$FAKE_GH_CI_DIR/jobs-$jobs_round" ]; do
+      jobs_round=$((jobs_round - 1))
+    done
+    # release.sh reads the run status and the jobs from the same view (票 #193
+    # 審查 Standards 1): the first line is the status, the rest are the jobs.
+    status_file=$FAKE_GH_CI_DIR/status-$jobs_round
+    [ -f "$status_file" ] || status_file=$FAKE_GH_CI_DIR/status
+    if [ -f "$status_file" ]; then
+      cat "$status_file"
+    else
+      printf '%s\n' "${FAKE_GH_RUN_STATUS:-completed}"
+    fi
+    jobs_file=$FAKE_GH_CI_DIR/jobs-$jobs_round
+    [ -f "$jobs_file" ] || jobs_file=$FAKE_GH_CI_DIR/jobs
+    if [ -f "$jobs_file" ]; then
+      cat "$jobs_file"
+      exit 0
+    fi
+    printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
+    printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
+    exit 0
+  fi
+  printf '%s\n' "${FAKE_GH_RUN_STATUS:-completed}"
+  printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
+  printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
+  exit 0
+fi
+
 issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
 issue_var() {
   local file value

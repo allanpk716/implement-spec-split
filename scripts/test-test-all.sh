@@ -65,8 +65,10 @@ expect_not_has() { # text name file
   fi
 }
 
-run_all() { # outfile errfile
-  TEST_ALL_LIST_FILE="${TEST_ALL_LIST_FILE:-}" bash "$ALL" > "$1" 2> "$2"
+run_all() { # outfile errfile [extra args...]
+  local out=$1 err=$2
+  shift 2
+  TEST_ALL_LIST_FILE="${TEST_ALL_LIST_FILE:-}" bash "$ALL" "$@" > "$out" 2> "$err"
   RUN_EXIT=$?
 }
 
@@ -218,7 +220,10 @@ expect_not_has '原样重跑' 'only the recorded flaky suite is rerun' "$WORK/mi
 # The rerun exception itself, exercised against a scratch copy of the entry
 # point with a flaky stub at the one path it reruns (so the real design-session
 # suite never runs here). First run fails, rerun passes → the entry passes and
-# both results are shown (票 #112).
+# both results are shown. Explicitly run under both -j 1 (the one-at-a-time
+# path) and -j 2 (the serial group after a parallel phase), so the result does
+# not depend on the machine's default parallelism (票 #112, 票 #193 审查 Spec
+# (a)).
 MINI=$WORK/mini
 mkdir -p "$MINI/scripts"
 cp "$ALL" "$MINI/scripts/test-all.sh"
@@ -236,26 +241,331 @@ exit 0
 EOF
 chmod +x "$MINI/scripts/test-design-session.sh"
 printf 'bash scripts/test-design-session.sh\n' > "$WORK/flaky.list"
-STUB_ONCE_MARKER=$WORK/flaky.marker TEST_ALL_LIST_FILE=$WORK/flaky.list \
-  bash "$MINI/scripts/test-all.sh" > "$WORK/flaky.out" 2> "$WORK/flaky.err"
-RUN_EXIT=$?
-expect_exit 0 'a flaky suite that passes on its rerun exits zero'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/flaky.out"
-expect_has 'stub: first-run failure' "the first run's output tail is shown" "$WORK/flaky.out"
-expect_has '重跑通过  bash scripts/test-design-session.sh' 'the rerun result is shown' "$WORK/flaky.out"
-expect_has 'stub: rerun pass' "the rerun's output tail is shown" "$WORK/flaky.out"
-expect_has 'TEST_ALL_COUNT=1' 'the rerun-passing entry counts as one pass' "$WORK/flaky.out"
+for flaky_jobs in 1 2; do
+  STUB_ONCE_MARKER=$WORK/flaky-j$flaky_jobs.marker TEST_ALL_LIST_FILE=$WORK/flaky.list \
+    bash "$MINI/scripts/test-all.sh" -j "$flaky_jobs" > "$WORK/flaky-j$flaky_jobs.out" 2> "$WORK/flaky-j$flaky_jobs.err"
+  RUN_EXIT=$?
+  expect_exit 0 "a flaky suite that passes on its rerun exits zero (-j $flaky_jobs)"
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' "the first failure is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has 'stub: first-run failure' "the first run's output tail is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has '重跑通过  bash scripts/test-design-session.sh' "the rerun result is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has 'stub: rerun pass' "the rerun's output tail is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has 'TEST_ALL_COUNT=1' "the rerun-passing entry counts as one pass (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  rerun_count=$(grep -c '重跑：bash scripts/test-design-session.sh' "$WORK/flaky-j$flaky_jobs.err" 2>/dev/null || true)
+  if [ "$rerun_count" = 1 ]; then
+    record PASS "the flaky suite is rerun exactly once (-j $flaky_jobs)"
+  else
+    record FAIL "the flaky suite is rerun exactly once (-j $flaky_jobs)" "rerun lines=$rerun_count"
+  fi
+done
 
 # The same suite fails twice → the entry fails like any other, both results are
-# shown and the exit code is nonzero (票 #112).
-STUB_FAIL=1 TEST_ALL_LIST_FILE=$WORK/flaky.list \
-  bash "$MINI/scripts/test-all.sh" > "$WORK/flaky2.out" 2> "$WORK/flaky2.err"
+# shown and the exit code is nonzero, under both run paths (票 #112, 票 #193 审查
+# Spec (a)).
+for flaky_jobs in 1 2; do
+  STUB_FAIL=1 TEST_ALL_LIST_FILE=$WORK/flaky.list \
+    bash "$MINI/scripts/test-all.sh" -j "$flaky_jobs" > "$WORK/flaky2-j$flaky_jobs.out" 2> "$WORK/flaky2-j$flaky_jobs.err"
+  RUN_EXIT=$?
+  expect_exit 1 "a flaky suite that fails twice exits nonzero (-j $flaky_jobs)"
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' "the first failure is shown on a second failure too (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+  expect_has '重跑仍失败  bash scripts/test-design-session.sh（退出码 1）' "the second failure is shown (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+  expect_has 'FAIL  bash scripts/test-design-session.sh（退出码 1）' "the entry is reported as FAIL after the second failure (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+  expect_has 'TEST_ALL_FAILED=1' "the twice-failing entry counts as one failure (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+done
+
+# --- 票 #194: -j parallelism, the serial group and ordered output ------------
+
+# An invalid -j value is a usage error (exit 64), never a silent default.
+for bad_j in 0 -1 abc; do
+  bash "$ALL" -j "$bad_j" > "$WORK/badj.out" 2> "$WORK/badj.err"
+  RUN_EXIT=$?
+  if [ "$RUN_EXIT" -eq 64 ]; then
+    record PASS "an invalid -j value exits 64: $bad_j"
+  else
+    record FAIL "an invalid -j value exits 64: $bad_j" "exit=$RUN_EXIT"
+  fi
+done
+
+# A negative value is a value, not another option: the error says the value must
+# be a positive integer instead of falling through as an unknown option (票 #193
+# 审查 Standards 3).
+bash "$ALL" -j -1 > "$WORK/badj-neg.out" 2> "$WORK/badj-neg.err"
 RUN_EXIT=$?
-expect_exit 1 'a flaky suite that fails twice exits nonzero'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown on a second failure too' "$WORK/flaky2.out"
-expect_has '重跑仍失败  bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/flaky2.out"
-expect_has 'FAIL  bash scripts/test-design-session.sh（退出码 1）' 'the entry is reported as FAIL after the second failure' "$WORK/flaky2.out"
-expect_has 'TEST_ALL_FAILED=1' 'the twice-failing entry counts as one failure' "$WORK/flaky2.out"
+expect_exit 64 '-j -1 exits 64'
+expect_has 'test-all.sh: -j 的取值必须是正整数：-1' '-j -1 says the value must be a positive integer' "$WORK/badj-neg.err"
+expect_not_has 'unknown option' '-j -1 is not reported as an unknown option' "$WORK/badj-neg.err"
+
+# The default parallelism is half the CPU count, at least 1. The CPU count is
+# pinned here so the case does not depend on the machine: four CPUs give a
+# default of two and the parallel header says so (User Story 10; 票 #193 审查
+# Spec (c)1).
+NUMBER_OF_PROCESSORS=4 TEST_ALL_LIST_FILE=$WORK/pass.list run_all "$WORK/jdefault.out" "$WORK/jdefault.err"
+expect_exit 0 'a run with no -j uses the default parallelism'
+if grep -Fq '并行度 2' "$WORK/jdefault.out"; then
+  record PASS 'the default parallelism is half of four CPUs'
+else
+  record FAIL 'the default parallelism is half of four CPUs' "$(grep -o '并行度 [0-9]*' "$WORK/jdefault.out")"
+fi
+
+# Three CPUs give a default of one, which takes the serial branch: the header
+# says the run goes one at a time and never prints a 并行度 line (票 #193 审查
+# Spec (c)1).
+NUMBER_OF_PROCESSORS=3 TEST_ALL_LIST_FILE=$WORK/pass.list run_all "$WORK/jserial.out" "$WORK/jserial.err"
+expect_exit 0 'a run with no -j on three CPUs still passes'
+if grep -Fq '逐项串行跑' "$WORK/jserial.out" && ! grep -Fq '并行度' "$WORK/jserial.out"; then
+  record PASS 'three CPUs take the serial header without a parallelism line'
+else
+  record FAIL 'three CPUs take the serial header without a parallelism line' "$(grep -o '并行度 [0-9]*' "$WORK/jserial.out")"
+fi
+
+# -j N is honored, the failure tail survives, and the results stay in list order.
+TEST_ALL_LIST_FILE=$WORK/mixed.list run_all "$WORK/j3.out" "$WORK/j3.err" -j 3
+expect_exit 1 'a -j run with a failing entry exits nonzero'
+expect_has '并行度 3' 'the -j value is reported in the run header' "$WORK/j3.out"
+expect_has 'failure marker: boom' 'a -j run still shows the failing tail' "$WORK/j3.out"
+expect_has 'TEST_ALL_FAILED=1' 'a -j run still reports the failure count' "$WORK/j3.out"
+grep -E '^\[[0-9]+/[0-9]+\] (PASS|FAIL)  ' "$WORK/j3.out" |
+  sed -E -e 's/^\[[0-9]+\/[0-9]+\] (PASS|FAIL)  //' -e 's/（退出码 [0-9]+）$//' > "$WORK/j3.order"
+if cmp -s "$WORK/j3.order" "$WORK/mixed.list"; then
+  record PASS 'a -j run prints its results in list order'
+else
+  record FAIL 'a -j run prints its results in list order' "$(tr '\n' '|' < "$WORK/j3.order")"
+fi
+
+# Two failing suites run together would interleave if their output were
+# streamed; captured per suite and printed in list order, each tail is one
+# contiguous block (票 #194).
+cat > "$WORK/noisy-a.sh" <<'EOF'
+#!/usr/bin/env bash
+for i in 1 2 3; do echo "AAA$i"; sleep 0.05; done
+echo "noisy-a marker: a-boom"
+exit 4
+EOF
+cat > "$WORK/noisy-b.sh" <<'EOF'
+#!/usr/bin/env bash
+for i in 1 2 3; do echo "BBB$i"; sleep 0.05; done
+echo "noisy-b marker: b-boom"
+exit 5
+EOF
+chmod +x "$WORK/noisy-a.sh" "$WORK/noisy-b.sh"
+printf 'bash %s/noisy-a.sh\nbash %s/noisy-b.sh\n' "$WORK" "$WORK" > "$WORK/noisy.list"
+TEST_ALL_LIST_FILE=$WORK/noisy.list run_all "$WORK/noisy.out" "$WORK/noisy.err" -j 2
+expect_exit 1 'two failing parallel suites exit nonzero'
+expect_has 'noisy-a marker: a-boom' "the first suite's tail is shown" "$WORK/noisy.out"
+expect_has 'noisy-b marker: b-boom' "the second suite's tail is shown" "$WORK/noisy.out"
+got_order=$(grep -E 'AAA[0-9]|BBB[0-9]' "$WORK/noisy.out" | sed 's/^ *//' | tr '\n' ' ')
+if [ "$got_order" = 'AAA1 AAA2 AAA3 BBB1 BBB2 BBB3 ' ]; then
+  record PASS 'parallel suite output does not interleave: each tail is contiguous and in list order'
+else
+  record FAIL 'parallel suite output does not interleave: each tail is contiguous and in list order' "$got_order"
+fi
+
+# -j 1 is the previous one-at-a-time run, byte for byte apart from timing: every
+# entry in list order, the old header line and the old stderr progress lines.
+# The expected stdout below is the pre-#194 shape; only the log directory is
+# normalized, and timing is never compared (票 #193 审查 取舍 1 选 A).
+TEST_ALL_LIST_FILE=$WORK/mixed.list run_all "$WORK/j1.out" "$WORK/j1.err" -j 1
+expect_exit 1 'a -j 1 run with a failing entry exits nonzero'
+sed -E -e 's#（日志在 [^；]+；#（日志在 <LOG>；#' -e 's#^Scratch retained: .*#Scratch retained: <LOG>#' \
+  "$WORK/j1.out" > "$WORK/j1.norm"
+cat > "$WORK/j1.expected" <<EOF
+test-all.sh: 自测 3 项（日志在 <LOG>；逐项串行跑，全量要跑十几分钟）
+[1/3] PASS  bash $WORK/pass.sh
+[2/3] PASS  bash $WORK/skip.sh
+        SKIP permission check (Windows chmod semantics)
+[3/3] FAIL  bash $WORK/fail.sh（退出码 3）
+        about to fail
+        failure marker: boom
+test-all.sh: 自测 3 项：2 项通过，1 项失败（bash $WORK/fail.sh）
+TEST_ALL_COUNT=2
+TEST_ALL_FAILED=1
+Scratch retained: <LOG>
+EOF
+if diff -u "$WORK/j1.expected" "$WORK/j1.norm" > "$WORK/j1.diff" 2>&1; then
+  record PASS '-j 1 stdout matches the previous one-at-a-time output'
+else
+  record FAIL '-j 1 stdout matches the previous one-at-a-time output' "$(head -n 5 "$WORK/j1.diff" | tr '\n' '|')"
+fi
+cat > "$WORK/j1.err.expected" <<EOF
+test-all.sh: 自测 1/3：bash $WORK/pass.sh
+test-all.sh: 自测 2/3：bash $WORK/skip.sh
+test-all.sh: 自测 3/3：bash $WORK/fail.sh
+EOF
+if diff -u "$WORK/j1.err.expected" "$WORK/j1.err" > "$WORK/j1.err.diff" 2>&1; then
+  record PASS '-j 1 stderr keeps the previous progress lines in list order'
+else
+  record FAIL '-j 1 stderr keeps the previous progress lines in list order' "$(head -n 5 "$WORK/j1.err.diff" | tr '\n' '|')"
+fi
+
+# With stdout and stderr on one stream (`2>&1`, a terminal or CI log), every
+# result line still follows its own progress line: the old one-at-a-time order,
+# not "all progress first, all results after" (票 #193 审查 Spec (c)2, 取舍 2
+# 选 A).
+TEST_ALL_LIST_FILE=$WORK/mixed.list bash "$ALL" -j 1 > "$WORK/j1-merged.log" 2>&1
+RUN_EXIT=$?
+expect_exit 1 '-j 1 on a merged stream still exits nonzero'
+grep -E '^test-all.sh: 自测 [0-9]+/[0-9]+：|^\[[0-9]+/[0-9]+\] ' \
+  "$WORK/j1-merged.log" > "$WORK/j1-merged.order"
+cat > "$WORK/j1-merged.expected" <<EOF
+test-all.sh: 自测 1/3：bash $WORK/pass.sh
+[1/3] PASS  bash $WORK/pass.sh
+test-all.sh: 自测 2/3：bash $WORK/skip.sh
+[2/3] PASS  bash $WORK/skip.sh
+test-all.sh: 自测 3/3：bash $WORK/fail.sh
+[3/3] FAIL  bash $WORK/fail.sh（退出码 3）
+EOF
+if diff -u "$WORK/j1-merged.expected" "$WORK/j1-merged.order" > "$WORK/j1-merged.diff" 2>&1; then
+  record PASS '-j 1 merged stdout+stderr keeps progress then result per entry'
+else
+  record FAIL '-j 1 merged stdout+stderr keeps progress then result per entry' "$(head -n 8 "$WORK/j1-merged.diff" | tr '\n' '|')"
+fi
+
+# A flaky entry that fails once and passes its rerun keeps the pre-#194 order
+# on a merged stdout+stderr too: the first-failure block and tail, then the
+# rerun line, then the rerun result and tail. Only the log directory is
+# normalized; timing is never compared (票 #193 审查 Spec (c)1).
+cat > "$MINI/scripts/test-design-session.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ ! -e "${STUB_ONCE_MARKER:?}" ]; then
+  : > "$STUB_ONCE_MARKER"
+  echo "stub: first-run failure"
+  exit 1
+fi
+echo "stub: rerun pass"
+exit 0
+EOF
+chmod +x "$MINI/scripts/test-design-session.sh"
+STUB_ONCE_MARKER=$WORK/j1-flaky.marker TEST_ALL_LIST_FILE=$WORK/flaky.list \
+  bash "$MINI/scripts/test-all.sh" -j 1 > "$WORK/j1-flaky.log" 2>&1
+RUN_EXIT=$?
+expect_exit 0 '-j 1 with a flaky suite that passes on its rerun exits zero'
+sed -E -e 's#（日志在 [^；]+；#（日志在 <LOG>；#' -e 's#^Scratch retained: .*#Scratch retained: <LOG>#' \
+  "$WORK/j1-flaky.log" > "$WORK/j1-flaky.norm"
+cat > "$WORK/j1-flaky.expected" <<EOF
+test-all.sh: 自测 1 项（日志在 <LOG>；逐项串行跑，全量要跑十几分钟）
+test-all.sh: 自测 1/1：bash scripts/test-design-session.sh
+[1/1] 第一次失败（退出码 1）：bash scripts/test-design-session.sh，输出末尾：
+        stub: first-run failure
+test-all.sh: 自测 1/1 重跑：bash scripts/test-design-session.sh（第 62 条记过抖动的套件，原样重跑一次）
+[1/1] 重跑通过  bash scripts/test-design-session.sh
+        stub: rerun pass
+[1/1] PASS  bash scripts/test-design-session.sh
+test-all.sh: 自测 1 项全部通过
+TEST_ALL_COUNT=1
+Scratch retained: <LOG>
+EOF
+if diff -u "$WORK/j1-flaky.expected" "$WORK/j1-flaky.norm" > "$WORK/j1-flaky.diff" 2>&1; then
+  record PASS '-j 1 rerun output matches the previous one-at-a-time order'
+else
+  record FAIL '-j 1 rerun output matches the previous one-at-a-time order' "$(head -n 8 "$WORK/j1-flaky.diff" | tr '\n' '|')"
+fi
+
+# -j 1 does not move the serial group behind a parallel phase: the serial
+# command comes first here, so a two-phase run would announce entry 2 before
+# entry 1 (票 #193 审查 Spec (c)1).
+cat > "$MINI/scripts/test-design-session.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "serial stub in -j 1"
+exit 0
+EOF
+chmod +x "$MINI/scripts/test-design-session.sh"
+printf 'bash scripts/test-design-session.sh\nbash %s/pass.sh\n' "$WORK" > "$WORK/j1-serial.list"
+TEST_ALL_LIST_FILE=$WORK/j1-serial.list bash "$MINI/scripts/test-all.sh" -j 1 \
+  > "$WORK/j1-serial.out" 2> "$WORK/j1-serial.err"
+RUN_EXIT=$?
+expect_exit 0 '-j 1 runs the serial group in list order and exits zero'
+cat > "$WORK/j1-serial.err.expected" <<EOF
+test-all.sh: 自测 1/2：bash scripts/test-design-session.sh
+test-all.sh: 自测 2/2：bash $WORK/pass.sh
+EOF
+if diff -u "$WORK/j1-serial.err.expected" "$WORK/j1-serial.err" > "$WORK/j1-serial.err.diff" 2>&1; then
+  record PASS '-j 1 keeps the serial group in list order'
+else
+  record FAIL '-j 1 keeps the serial group in list order' "$(head -n 5 "$WORK/j1-serial.err.diff" | tr '\n' '|')"
+fi
+
+# A list whose parallel segment is empty (only serial entries) or whose serial
+# segment is empty (only parallel entries) must not run an empty extra entry:
+# the loop's command substitution leaves one blank line, which used to read as
+# index 0 and print a bogus `自测 0/N：` progress line (and run `env` with no
+# command, writing the whole environment into a retained log) (票 #193 审查
+# Standards 1).
+printf 'bash scripts/test-design-session.sh\n' > "$WORK/serial-only.list"
+TEST_ALL_LIST_FILE=$WORK/serial-only.list bash "$MINI/scripts/test-all.sh" -j 2 \
+  > "$WORK/serial-only.out" 2> "$WORK/serial-only.err"
+RUN_EXIT=$?
+expect_exit 0 'a list of only serial entries runs and exits zero'
+expect_not_has '自测 0/' 'an empty parallel segment never prints a zero-index progress line' "$WORK/serial-only.err"
+printf 'bash %s/pass.sh\n' "$WORK" > "$WORK/parallel-only.list"
+TEST_ALL_LIST_FILE=$WORK/parallel-only.list bash "$MINI/scripts/test-all.sh" -j 2 \
+  > "$WORK/parallel-only.out" 2> "$WORK/parallel-only.err"
+RUN_EXIT=$?
+expect_exit 0 'a list of only parallel entries runs and exits zero'
+expect_not_has '自测 0/' 'an empty serial segment never prints a zero-index progress line' "$WORK/parallel-only.err"
+
+# An empty list is still an error under -j (票 #194).
+TEST_ALL_LIST_FILE=$WORK/empty.list run_all "$WORK/empty-j.out" "$WORK/empty-j.err" -j 2
+expect_exit 1 'an empty list with -j still exits nonzero'
+expect_has '自测清单为空' 'an empty list with -j names the empty list' "$WORK/empty-j.err"
+
+# The serial group starts only after every parallel entry has finished. The
+# serial entry (the exact design-session command, recognized as serial) fails
+# unless the slow parallel stand-in has already dropped its marker, so a run
+# that started the serial group alongside parallelism turns red (票 #194).
+SERIAL_MARKER=$WORK/serial.marker
+cat > "$WORK/slow-parallel.sh" <<'EOF'
+#!/usr/bin/env bash
+sleep 0.3
+: > "${SERIAL_MARKER:?}"
+echo "slow parallel finished"
+exit 0
+EOF
+chmod +x "$WORK/slow-parallel.sh"
+cat > "$MINI/scripts/test-design-session.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ ! -e "${SERIAL_MARKER:?}" ]; then
+  echo "serial entry started before the parallel entry finished"
+  exit 1
+fi
+echo "serial entry started after the parallel entry finished"
+exit 0
+EOF
+chmod +x "$MINI/scripts/test-design-session.sh"
+printf 'bash scripts/test-design-session.sh\nbash %s/slow-parallel.sh\n' "$WORK" > "$WORK/serial.list"
+SERIAL_MARKER=$SERIAL_MARKER TEST_ALL_LIST_FILE=$WORK/serial.list \
+  bash "$MINI/scripts/test-all.sh" -j 2 > "$WORK/serial.out" 2> "$WORK/serial.err"
+RUN_EXIT=$?
+expect_exit 0 'the serial group starts after every parallel entry finished'
+expect_has 'PASS  bash scripts/test-design-session.sh' 'the serial entry passes once the parallel entry is done' "$WORK/serial.out"
+expect_not_has 'serial entry started before' 'the serial entry never starts before the parallel entry ends' "$WORK/serial.out"
+
+# A TERM (Ctrl-C or a CI timeout kill) must reap a still-running background
+# suite, not leave it as an orphan (票 #193 审查 Standards 4).
+cat > "$WORK/sleeper.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s' "$$" > "${SLEEPER_PID_FILE:?}"
+sleep 30
+EOF
+chmod +x "$WORK/sleeper.sh"
+printf 'bash %s/sleeper.sh\n' "$WORK" > "$WORK/slow.list"
+SLEEPER_PID_FILE=$WORK/sleeper.pid TEST_ALL_LIST_FILE=$WORK/slow.list \
+  bash "$ALL" -j 2 > "$WORK/trap.out" 2> "$WORK/trap.err" &
+trap_wrapper=$!
+i=0
+while [ "$i" -lt 200 ] && [ ! -s "$WORK/sleeper.pid" ]; do sleep 0.05; i=$((i + 1)); done
+sleeper_pid=$(cat "$WORK/sleeper.pid" 2>/dev/null || true)
+kill -TERM "$trap_wrapper" 2>/dev/null || true
+wait "$trap_wrapper"
+RUN_EXIT=$?
+expect_exit 143 'a TERM interrupt exits 143'
+i=0
+while [ "$i" -lt 200 ] && kill -0 "$sleeper_pid" 2>/dev/null; do sleep 0.05; i=$((i + 1)); done
+if [ -n "$sleeper_pid" ] && ! kill -0 "$sleeper_pid" 2>/dev/null; then
+  record PASS 'the trap reaps a background suite on TERM'
+else
+  record FAIL 'the trap reaps a background suite on TERM' "pid=${sleeper_pid:-unset} still running"
+  [ -z "$sleeper_pid" ] || kill "$sleeper_pid" 2>/dev/null || true
+fi
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'TEST_ALL_TEST_COUNT=%d\n' "$PASSED"
