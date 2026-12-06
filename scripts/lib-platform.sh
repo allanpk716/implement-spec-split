@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Shared platform library: the one place that knows this repository may run on
 # Windows through Git Bash (ADR 0005), and the one place the git-layout
-# questions live -- whether a directory is a linked worktree and which main
-# checkout it belongs to (items 14-15 below). Those two are platform-independent
-# but must answer the same way for install.sh's guard and doctor.sh's hint, so
-# they share this file too. Scripts under scripts/ and the top-level install.sh
-# source it instead of testing `uname` or re-deriving the layout themselves.
+# questions live -- whether a directory is a linked worktree, which main
+# checkout it belongs to, and whether install.sh may write from it (items 14-18
+# below). Those questions are platform-independent but must answer the same way
+# for install.sh's guard and doctor.sh's hint, so they share this file too.
+# Scripts under scripts/ and the top-level install.sh source it instead of
+# testing `uname` or re-deriving the layout themselves.
 #
 # The answers, each kept here so the same question gets the same answer
 # everywhere:
