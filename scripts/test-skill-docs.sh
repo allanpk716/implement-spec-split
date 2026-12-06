@@ -2157,5 +2157,26 @@ has 'The close-self step checks whether it is gone and records the cleanup resul
 has '残留点名：`--next-wave` 补开下一波时，它自己输出的点名行（landing 收尾遗留的 `spec-<n>` / `land-<n>` 工作区逐行输出为 ` #<n>（残留工作区：…；close-self：<exit>/<reason>）`）原样转述进给用户读的进度行；`ALL_DONE` 总结前才运行 `launch-wave.sh --repo <owner/name> --list-leftovers` 只读开关，把它的输出同样原样转述进总结。这些行都不改写、不省略。' \
   'find-next: the two trigger points relay the landing leftover naming to the user' "$FIND_NEXT"
 
+# --- test-all.sh runs in parallel with a serial group (票 #194; 规格 #193) -----
+# MAINTAINING's 自测 entry now describes the default parallelism, -j, and the
+# serial group; each pin is on a sentence this ticket added, so deleting one (or
+# dropping a serial member) turns a check red.
+has '`test-all.sh` 默认按 `max(1, 核数的一半)` 并行，`-j N` 指定并行度、裸 `-j` 用默认、`-j 1` 退回逐项串行' \
+  'MAINTAINING 自测: test-all.sh runs in parallel with -j and a serial -j 1 fallback' "$ROOT/MAINTAINING.md"
+has '会写共享状态的套件（`test-doctor.sh`、`test-design-session.sh`、`selftest-codex.sh --only V1`、`test_scan.py`）归入串行组，排在所有并行套件之后逐个运行' \
+  'MAINTAINING 自测: the shared-state suites form the serial group' "$ROOT/MAINTAINING.md"
+
+# --- the Release trusts CI clearance (票 #196; 规格 #193) --------------------
+# GLOSSARY's Release entry now says a CI clearance can stand in for the local
+# self-tests and points at the CI clearance entry; MAINTAINING 第 66 条 records
+# the same judgement and the test-all.sh -j fallback. Each pin is on a sentence
+# this ticket added, so deleting any of them turns the check red.
+has 'a **CI clearance** (see **CI clearance**) can stand in for them: when the required Ubuntu and macOS CI jobs succeeded on the very commit about to be tagged the local run is skipped' \
+  'GLOSSARY: the Release entry lets a CI clearance stand in for the self-tests' "$GLOSSARY"
+has '（2026-12-06 注，票 #196：自测闸门先看 **CI clearance**' \
+  'MAINTAINING 第 66 条: the Release gate looks for a CI clearance first' "$ROOT/MAINTAINING.md"
+has '退回本机时直接调用 `scripts/test-all.sh -j` 并以它的退出码为准' \
+  'MAINTAINING 第 66 条: the fallback runs test-all.sh -j and takes its exit code' "$ROOT/MAINTAINING.md"
+
 summary
 exit "$FAILED"

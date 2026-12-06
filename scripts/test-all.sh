@@ -7,17 +7,44 @@
 # `bash scripts/test-all.sh` runs each command from the repository root with
 # DELEGATE_GUARD_DISABLE dropped (the claude-glm launcher exports it, and with
 # it delegate-guard allows every write, so its own test would fail for the
-# environment alone). Each entry's result is printed (PASS / FAIL), every SKIP
-# line an entry prints is shown with its reason, a failure's output tail is
-# shown, and the exit code is nonzero when any entry failed. A flash session
+# environment alone). Entries run in parallel up to a limit: half the CPU count,
+# at least 1, unless `-j N` names another — `-j` alone and no `-j` at all both
+# take that default, and `-j 1` is the previous one-at-a-time run (票 #194). Each
+# entry's output is captured to its own log (`$LOG_DIR/NN.log`) and shown only
+# after the run, once, in list order: PASS / FAIL, every SKIP line with its
+# reason, a failure's output tail. The exit code is nonzero when any entry
+# failed, and an empty list is an error in both modes. A flash session
 # (`FLASH_ORCHESTRATOR=1`, the Supervisor's own) skips the codex V1 entry with a
 # line saying why: codex-worker.sh refuses to start a worker there (exit 64), so
 # V1 cannot run; CI and the non-flash full run cover it (票 #112). The one suite
 # the release gate reruns (test-design-session.sh, MAINTAINING 第 62 条's
 # attach-case flap) is rerun here once on failure too, both results printed, so a
 # CI run through this entry point is not reddened by that flap (票 #112,
-# MAINTAINING 第 66 条). release.sh runs the same commands itself and keeps its
-# own two exceptions, so its gate does not depend on this script's copy.
+# MAINTAINING 第 66 条). release.sh reads this same list and delegates its local
+# run to this script (`-j`), so the list, the flash skip and the rerun live in
+# one place (票 #196).
+#
+# Isolation audit (票 #194): each suite was checked for writes to a fixed path
+# in the repository, a fixed path under the global HOME, a fixed port, or a
+# fixed temp name. Every suite outside the serial group below is isolated — it
+# uses mktemp / a scratch HOME / fake gh·orca·codex / a read-only repository.
+# The rest are not, and form the serial group (SERIAL_TESTS) that runs one at a
+# time after every parallel entry ends:
+#   - `bash scripts/test-design-session.sh`: 规格 #193 requires it here; its
+#     attach case flaps under load (MAINTAINING 第 62 条), and the rerun below
+#     assumes it has the machine.
+#   - `bash scripts/test-doctor.sh`: free_port() binds port 0, reads the port,
+#     closes it and reuses it (scripts/test-doctor.sh:343-368), a TOCTOU window
+#     under load.
+#   - `bash scripts/selftest-codex.sh --only V1`: V1 closes and reuses a port
+#     the same way (scripts/selftest-codex.sh:276-336).
+#   - `python3 find-next/scripts/test_scan.py`: importing scan.py from its own
+#     directory can write find-next/scripts/__pycache__/ — a fixed path in the
+#     repository, .gitignore'd but still a fixed write.
+# The serial group is matched by full command string, so it never changes what
+# `--print-tests` prints; the flash skip, the design-session rerun, the
+# DELEGATE_GUARD_DISABLE stripping and the `_COUNT=` self-report line all keep
+# their meaning in both modes.
 #
 # `--print-tests` prints the commands, one per line, in order — the list
 # release.sh follows. TEST_ALL_LIST_FILE names a file of commands to use
@@ -37,15 +64,14 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 # shellcheck source=lib-platform.sh
 source "$HERE/lib-platform.sh"
 
-# The one entry a flash session skips (see the header). release.sh uses the same
-# literal to keep its own skip, and scripts/test-release.sh requires it to appear
-# verbatim in --print-tests (票 #112).
+# The one entry a flash session skips (see the header). scripts/test-release.sh
+# requires it to appear verbatim in --print-tests (票 #112).
 V1_TEST='bash scripts/selftest-codex.sh --only V1'
 FLASH_SKIP_REASON='flash 会话：codex-worker.sh 在 FLASH_ORCHESTRATOR=1 下拒跑 worker（退出 64），V1 无法运行；由 CI 与非 flash 全量覆盖，与 release.sh 的做法一致'
 # The one entry rerun once when it fails: MAINTAINING 第 62 条 records this
-# suite's attach case flapping under load and passing on a rerun. release.sh
-# keeps the same exception for its own gate; CI runs through this entry point,
-# so the rerun lives here too and MAINTAINING 第 66 条 records both (票 #112).
+# suite's attach case flapping under load and passing on a rerun. CI and
+# release.sh's local fallback both run through this entry point, so the rerun
+# lives only here and MAINTAINING 第 66 条 records it once (票 #112, #196).
 FLAKY_TEST='bash scripts/test-design-session.sh'
 
 # MAINTAINING「自测」, in that section's order, as run from the repository root
@@ -93,22 +119,120 @@ TESTS=(
   'bash scripts/test-launchers.sh'
 )
 
+# The serial group: full command strings that may write shared state (see the
+# isolation audit in the header). They run one at a time, after every parallel
+# entry has finished, so parallel runs add no new flakiness. Matched by exact
+# string against the active list, so a TEST_ALL_LIST_FILE entry with the same
+# command is treated the same way and --print-tests is unchanged (票 #194).
+SERIAL_TESTS=(
+  "$FLAKY_TEST"
+  'bash scripts/test-doctor.sh'
+  "$V1_TEST"
+  'python3 find-next/scripts/test_scan.py'
+)
+
+is_serial() { # <command>
+  local serial
+  for serial in ${SERIAL_TESTS[@]+"${SERIAL_TESTS[@]}"}; do
+    [ "$serial" = "$1" ] && return 0
+  done
+  return 1
+}
+
+# A flash session skips V1, the one entry codex-worker.sh's guard makes
+# unrunnable there (see the header). One definition keeps the run loops and the
+# printing pass in step (票 #112, MAINTAINING 第 66 条 (e)).
+is_flash_skipped() { # <command>
+  [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && [ "$1" = "$V1_TEST" ]
+}
+
+# CPU count for the default parallelism. Platforms spell it differently: Git
+# Bash / Windows sets NUMBER_OF_PROCESSORS, Linux has nproc or getconf, macOS
+# has sysctl. A missing or non-numeric answer counts as 1, so the default is
+# always at least 1 (票 #194).
+cpu_count() {
+  local n=''
+  if [ -n "${NUMBER_OF_PROCESSORS:-}" ]; then
+    n=$NUMBER_OF_PROCESSORS
+  elif command -v nproc >/dev/null 2>&1; then
+    n=$(nproc 2>/dev/null || true)
+  elif command -v getconf >/dev/null 2>&1; then
+    n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)
+  elif command -v sysctl >/dev/null 2>&1; then
+    n=$(sysctl -n hw.ncpu 2>/dev/null || true)
+  fi
+  case "$n" in ''|*[!0-9]*) n=1 ;; esac
+  if [ "$n" -lt 1 ] 2>/dev/null; then n=1; fi
+  printf '%s' "$n"
+}
+
+# The default parallelism: half the CPU count, at least 1 (User Story 10).
+default_jobs() {
+  local half
+  half=$(( $(cpu_count) / 2 ))
+  [ "$half" -ge 1 ] || half=1
+  printf '%s' "$half"
+}
+
 usage() {
   cat <<'USAGE'
-Usage: test-all.sh [--print-tests]
+Usage: test-all.sh [-j [N]] [--print-tests]
 
 Run every self-test that needs no model, from the repository root, in the
 order MAINTAINING「自测」 lists them; print each result (PASS / FAIL, every
 SKIP line with its reason, a failure's output tail) and exit nonzero when any
-failed. --print-tests prints the commands, one per line, in order.
+failed. Entries run in parallel up to half the CPU count (at least 1); -j N
+runs up to N at once, a bare -j takes that default, and -j 1 is the previous
+one-at-a-time run. Suites that write shared state run one at a time after every
+parallel entry finishes. --print-tests prints the commands, one per line, in
+order.
 USAGE
 }
 
+# One usage error for every way `-j` can name a value that is not a positive
+# integer (票 #193 审查 Standards 5): the three sites below only decide whether
+# the next token is a value and whether it parses.
+jobs_value_error() { # <value>
+  printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
+  usage >&2
+  exit 64
+}
+
 PRINT_TESTS=false
+JOBS=''
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --print-tests) PRINT_TESTS=true; shift ;;
+    -j)
+      shift
+      # A value only when the next token does not look like another option. A
+      # negative number (`-1`) is still a value, not another option: it names
+      # the positive-integer rule instead of falling through as an unknown
+      # option (票 #193 审查 Standards 3).
+      if [ $# -gt 0 ]; then
+        case "$1" in
+          -[0-9]*)
+            jobs_value_error "$1"
+            ;;
+          -*)
+            : # another option, e.g. --print-tests: bare -j takes the default
+            ;;
+          *)
+            case "$1" in
+              ''|*[!0-9]*)
+                jobs_value_error "$1" ;;
+            esac
+            if [ "$1" -ge 1 ] 2>/dev/null; then
+              JOBS=$1
+            else
+              jobs_value_error "$1"
+            fi
+            shift
+            ;;
+        esac
+      fi
+      ;;
     *) printf 'test-all.sh: unknown option: %s\n' "$1" >&2; usage >&2; exit 64 ;;
   esac
 done
@@ -147,48 +271,126 @@ if [ "$PRINT_TESTS" = true ]; then
   exit 0
 fi
 
+# The default parallelism when -j named none: half the CPU count, at least 1.
+[ -n "$JOBS" ] || JOBS=$(default_jobs)
+
+# One run of one entry into its own files. It never writes the shared result
+# arrays, so it can run in a background subshell: the final rc and log path go
+# into <base>.rc / <base>.logpath, and the design-session rerun's first attempt
+# into <base>.first.rc / <base>.first.log. The printing pass below reads them in
+# list order, so no two suites' output ever interleaves (票 #194).
+run_suite() { # <index> <command>
+  local index=$1 cmd=$2 base log rc rc2 cmd_to_run retry_log child
+  base=$LOG_DIR/$(printf '%02d' "$index")
+  log=$base.log
+  cmd_to_run=$(platform_python_command "$cmd")
+  rc=0
+  # `exec` makes the subshell become the suite itself, so $! is the suite's own
+  # bash: the exit trap below kills a still-running suite by that pid. It only
+  # reaches the suite's own process — anything the suite started (a fake orca,
+  # codex, …) can outlive an interrupt, which is the Git Bash limitation
+  # MAINTAINING.md:49 records (票 #193 审查 Standards 3, 取舍 2 选 A). The pid
+  # is also written to <base>.pid, which the trap reads for suites launched
+  # from a subshell.
+  ( cd "$ROOT" && exec env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 &
+  child=$!
+  printf '%d' "$child" > "$base.pid"
+  wait "$child" || rc=$?
+  rm -f "$base.pid"
+  # MAINTAINING 第 62 条: under load the design-session suite's attach case
+  # flaps on four assertions and passes on a rerun. It alone is rerun once, as
+  # it stands; both results are kept and a second failure still counts (票
+  # #112; the rerun lives only here, release.sh delegates to this entry point,
+  # 票 #196).
+  if [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
+    printf '%d' "$rc" > "$base.first.rc"
+    cp "$log" "$base.first.log"
+    # Under -j 1 the rerun line belongs between the first-failure block and the
+    # rerun result, the old one-at-a-time order; run_suite cannot print it there
+    # (print_result owns the first-failure block), so print_result does. In a
+    # parallel run run_suite prints it here, in the entry's own progress stream
+    # (票 #193 审查 Spec (c)1).
+    if [ "$JOBS" -ne 1 ]; then
+      printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' \
+        "$index" "$total" "$cmd" >&2
+    fi
+    retry_log=$base.retry.log
+    rc2=0
+    ( cd "$ROOT" && exec env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$retry_log" 2>&1 &
+    child=$!
+    printf '%d' "$child" > "$base.pid"
+    wait "$child" || rc2=$?
+    rm -f "$base.pid"
+    rc=$rc2
+    log=$retry_log
+  fi
+  printf '%d' "$rc" > "$base.rc"
+  printf '%s' "$log" > "$base.logpath"
+}
+
 LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/test-all.XXXXXX")
 total=${#ACTIVE_TESTS[@]}
-printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
-index=0
+
+# Ctrl-C or a CI timeout kill must not leave a background suite running as an
+# orphan: kill every suite still running on exit or on INT / TERM (票 #193 审查
+# Standards 4). CHILD_PIDS holds the background run_suite subshells; the
+# <base>.pid files hold the suites themselves (run_suite execs into the suite),
+# so both are reaped. Logs are kept either way (the run always says where).
+CHILD_PIDS=()
+cleanup_children() {
+  local pid pid_file
+  for pid in ${CHILD_PIDS[@]+"${CHILD_PIDS[@]}"}; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid_file in "$LOG_DIR"/*.pid; do
+    [ -f "$pid_file" ] || continue
+    pid=$(cat "$pid_file" 2>/dev/null || true)
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup_children EXIT
+trap 'cleanup_children; exit 130' INT
+trap 'cleanup_children; exit 143' TERM
+
+# The per-entry printing, shared by both run paths (票 #193 审查 Spec (c)2,
+# 取舍 2 选 A). Under -j 1 it is called right after each entry ends, restoring
+# the old one-at-a-time order on a merged stdout+stderr; after a parallel run it
+# is called in list order once, so no two suites' output ever interleaves (票
+# #194). It reads the files the run left and counts the entry.
 passed=0
 failed=0
 skipped=0
 failed_names=()
-for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-  index=$((index + 1))
-  log=$LOG_DIR/$(printf '%02d' "$index").log
-  rc=0
-  tail_shown=false
+print_result() { # <index> <command>
+  local index=$1 cmd=$2 base rc log tail_shown=false first_rc skip_line
   # A flash session skips V1, the one entry codex-worker.sh's guard makes
   # unrunnable there; the skip has its reason and does not count as a pass (票
   # #112, MAINTAINING 第 66 条 (e)).
-  if [ "${FLASH_ORCHESTRATOR:-}" = 1 ] && [ "$cmd" = "$V1_TEST" ]; then
+  if is_flash_skipped "$cmd"; then
     skipped=$((skipped + 1))
     printf '[%d/%d] SKIP  %s（%s）\n' "$index" "$total" "$cmd" "$FLASH_SKIP_REASON"
-    continue
+    return 0
   fi
-  printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
-  cmd_to_run=$(platform_python_command "$cmd")
-  ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 || rc=$?
-  # MAINTAINING 第 62 条: under load the design-session suite's attach case
-  # flaps on four assertions and passes on a rerun. It alone is rerun once, as
-  # it stands; both results are printed and a second failure still counts (票
-  # #112, the same exception release.sh keeps in its own gate).
-  if [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
-    printf '[%d/%d] 第一次失败（退出码 %d）：%s，输出末尾：\n' "$index" "$total" "$rc" "$cmd"
-    tail -n 15 "$log" | sed 's/^/        /'
-    printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' "$index" "$total" "$cmd" >&2
-    retry_log=$LOG_DIR/$(printf '%02d' "$index").retry.log
-    rc=0
-    ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$retry_log" 2>&1 || rc=$?
-    log=$retry_log
+  base=$LOG_DIR/$(printf '%02d' "$index")
+  rc=$(cat "$base.rc" 2>/dev/null || printf '1')
+  log=$(cat "$base.logpath" 2>/dev/null || printf '%s.log' "$base")
+  if [ -f "$base.first.rc" ]; then
+    first_rc=$(cat "$base.first.rc")
+    printf '[%d/%d] 第一次失败（退出码 %d）：%s，输出末尾：\n' "$index" "$total" "$first_rc" "$cmd"
+    tail -n 15 "$base.first.log" | sed 's/^/        /'
+    # -j 1 restores the old interleaving: the first-failure block and its tail
+    # first, then this stderr rerun line, then the rerun result (票 #193 审查
+    # Spec (c)1). A parallel run printed it from run_suite already.
+    if [ "$JOBS" -eq 1 ]; then
+      printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' \
+        "$index" "$total" "$cmd" >&2
+    fi
     if [ "$rc" -eq 0 ]; then
       printf '[%d/%d] 重跑通过  %s\n' "$index" "$total" "$cmd"
     else
       printf '[%d/%d] 重跑仍失败  %s（退出码 %d）\n' "$index" "$total" "$cmd" "$rc"
     fi
-    tail -n 15 "$retry_log" | sed 's/^/        /'
+    tail -n 15 "$log" | sed 's/^/        /'
     tail_shown=true
   fi
   if [ "$rc" -eq 0 ]; then
@@ -206,7 +408,105 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   if [ "$rc" -ne 0 ] && [ "$tail_shown" = false ]; then
     tail -n 15 "$log" | sed 's/^/        /'
   fi
-done
+}
+
+# The progress line every run entry announces on stderr: one definition for
+# both run paths and the parallel phases (票 #193 审查 坏味道).
+progress_line() { # <index> <command>
+  printf 'test-all.sh: 自测 %d/%d：%s\n' "$1" "$total" "$2" >&2
+}
+
+# The entries a run phase handles, in list order, as "<index><TAB><command>"
+# plus a run/skip marker: every entry (`all`, skipped ones marked for their SKIP
+# line), the parallel entries (`parallel`), or the serial ones (`serial`). One
+# loop keeps index++, the flash skip and the filter in step across the three
+# phases that used to spell them out separately (票 #193 审查 坏味道).
+each_run_entry() { # all|parallel|serial
+  local mode=$1 index=0 cmd
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    if is_flash_skipped "$cmd"; then
+      [ "$mode" = all ] && printf '%d\t%s\tskip\n' "$index" "$cmd"
+      continue
+    fi
+    case "$mode" in
+      parallel) is_serial "$cmd" && continue ;;
+      serial) is_serial "$cmd" || continue ;;
+    esac
+    printf '%d\t%s\trun\n' "$index" "$cmd"
+  done
+}
+
+if [ "$JOBS" -eq 1 ]; then
+  # `-j 1` is the previous one-at-a-time run, byte for byte apart from timing:
+  # no parallel/serial split, every entry in list order, the old header line and
+  # the old stderr progress lines. Each result is printed as soon as its entry
+  # ends, so a merged stdout+stderr keeps the old interleaving: progress line,
+  # result, and — when the flaky suite fails once — the first-failure block and
+  # tail, then the rerun line, then the rerun result (print_result prints the
+  # rerun line on this path; run_suite leaves it to print_result under -j 1)
+  # (票 #193 审查 Spec (c)1, (c)2, 取舍 2 选 A).
+  printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
+  while IFS=$'\t' read -r index cmd action; do
+    # An empty segment leaves one blank heredoc line; skip it instead of running
+    # index 0 with no command (票 #193 审查 Standards 1).
+    [ -n "$index" ] || continue
+    if [ "$action" = skip ]; then
+      print_result "$index" "$cmd"
+      continue
+    fi
+    progress_line "$index" "$cmd"
+    run_suite "$index" "$cmd"
+    print_result "$index" "$cmd"
+  done <<EOF
+$(each_run_entry all)
+EOF
+else
+  printf 'test-all.sh: 自测 %d 项（日志在 %s；并行度 %d，串行项在并行段之后逐个跑）\n' "$total" "$LOG_DIR" "$JOBS"
+
+  # Phase one: every parallel entry, launched in list order, at most JOBS at a
+  # time. A batch is waited for before the next starts (plain `wait`, not
+  # `wait -n`, which macOS Bash 3.2 does not reliably have) (票 #194).
+  launched=0
+  while IFS=$'\t' read -r index cmd _; do
+    [ -n "$index" ] || continue
+    if [ "$launched" -ge "$JOBS" ]; then
+      wait
+      # The batch is reaped: drop its pids so the exit trap never runs `kill`
+      # on a pid the system has since reused (票 #193 审查 Standards 2).
+      CHILD_PIDS=()
+      launched=0
+    fi
+    progress_line "$index" "$cmd"
+    run_suite "$index" "$cmd" &
+    CHILD_PIDS+=($!)
+    launched=$((launched + 1))
+  done <<EOF
+$(each_run_entry parallel)
+EOF
+  wait
+  CHILD_PIDS=()
+
+  # Phase two: the serial group, in list order, one at a time, after every
+  # parallel entry has finished (票 #194).
+  while IFS=$'\t' read -r index cmd _; do
+    [ -n "$index" ] || continue
+    progress_line "$index" "$cmd"
+    run_suite "$index" "$cmd"
+  done <<EOF
+$(each_run_entry serial)
+EOF
+
+  # The printing pass: every result as it belongs in list order, from the files
+  # the runs left. This is the only place suite output and result lines reach
+  # the terminal, so a parallel run reads exactly like the serial one (票
+  # #194).
+  index=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    print_result "$index" "$cmd"
+  done
+fi
 
 if [ "$failed" -eq 0 ]; then
   if [ "$skipped" -eq 0 ]; then
