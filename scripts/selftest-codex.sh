@@ -1111,6 +1111,20 @@ EOF
   check "claude resume prompt keeps the read-only instruction" bash -c "grep -q '本任务只读' '$CLAUDE_DIR/claude-resume/prompt-2.md' && grep -q '继续完成调查' '$CLAUDE_DIR/claude-resume/prompt-2.md'"
   check "claude resume result.md holds the resumed reply" grep -q '^done$' "$CLAUDE_DIR/claude-resume/result.md"
 
+  # An --mcp all selection is saved and reused by the Resume: the resumed invocation carries
+  # no --strict-mcp-config.
+  new_readonly_repo claude-resume-mcp-repo
+  claude_run claude-resume-mcp busy-forever claude-resume-mcp-repo --time-limit 5 --idle-timeout 20 --mcp all
+  check "claude mcp-all resume setup times out (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 5
+  check "claude mcp-all selection is saved" test "$(json "$CLAUDE_DIR/claude-resume-mcp/resume.json" mcp)" = all
+  claude_resume claude-resume-mcp ok
+  check "claude mcp-all resume exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude mcp-all resume reuses --mcp all (no strict config)" node -e '
+    const fs = require("fs");
+    const a = JSON.parse(fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/).pop());
+    process.exit(a.includes("--strict-mcp-config") ? 1 : 0);
+  ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-resume-mcp.claude-args.jsonl")"
+
   # A Resume rejects the same fresh-run-only arguments on the claude path.
   "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --model glm-5.4 >/dev/null 2>&1
   check "claude resume rejects --model" test $? -eq 64
