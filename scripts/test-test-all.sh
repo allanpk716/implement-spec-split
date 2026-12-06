@@ -272,6 +272,15 @@ for bad_j in 0 -1 abc; do
   fi
 done
 
+# A negative value is a value, not another option: the error says the value must
+# be a positive integer instead of falling through as an unknown option (票 #193
+# 审查 Standards 3).
+bash "$ALL" -j -1 > "$WORK/badj-neg.out" 2> "$WORK/badj-neg.err"
+RUN_EXIT=$?
+expect_exit 64 '-j -1 exits 64'
+expect_has 'test-all.sh: -j 的取值必须是正整数：-1' '-j -1 says the value must be a positive integer' "$WORK/badj-neg.err"
+expect_not_has 'unknown option' '-j -1 is not reported as an unknown option' "$WORK/badj-neg.err"
+
 # A run with no -j reports a default parallelism of at least 1 (User Story 10).
 TEST_ALL_LIST_FILE=$WORK/pass.list run_all "$WORK/jdefault.out" "$WORK/jdefault.err"
 expect_exit 0 'a run with no -j uses the default parallelism'
@@ -360,6 +369,29 @@ else
   record FAIL '-j 1 stderr keeps the previous progress lines in list order' "$(head -n 5 "$WORK/j1.err.diff" | tr '\n' '|')"
 fi
 
+# With stdout and stderr on one stream (`2>&1`, a terminal or CI log), every
+# result line still follows its own progress line: the old one-at-a-time order,
+# not "all progress first, all results after" (票 #193 审查 Spec (c)2, 取舍 2
+# 选 A).
+TEST_ALL_LIST_FILE=$WORK/mixed.list bash "$ALL" -j 1 > "$WORK/j1-merged.log" 2>&1
+RUN_EXIT=$?
+expect_exit 1 '-j 1 on a merged stream still exits nonzero'
+grep -E '^test-all.sh: 自测 [0-9]+/[0-9]+：|^\[[0-9]+/[0-9]+\] ' \
+  "$WORK/j1-merged.log" > "$WORK/j1-merged.order"
+cat > "$WORK/j1-merged.expected" <<EOF
+test-all.sh: 自测 1/3：bash $WORK/pass.sh
+[1/3] PASS  bash $WORK/pass.sh
+test-all.sh: 自测 2/3：bash $WORK/skip.sh
+[2/3] PASS  bash $WORK/skip.sh
+test-all.sh: 自测 3/3：bash $WORK/fail.sh
+[3/3] FAIL  bash $WORK/fail.sh（退出码 3）
+EOF
+if diff -u "$WORK/j1-merged.expected" "$WORK/j1-merged.order" > "$WORK/j1-merged.diff" 2>&1; then
+  record PASS '-j 1 merged stdout+stderr keeps progress then result per entry'
+else
+  record FAIL '-j 1 merged stdout+stderr keeps progress then result per entry' "$(head -n 8 "$WORK/j1-merged.diff" | tr '\n' '|')"
+fi
+
 # -j 1 does not move the serial group behind a parallel phase: the serial
 # command comes first here, so a two-phase run would announce entry 2 before
 # entry 1 (票 #193 审查 Spec (c)1).
@@ -419,6 +451,34 @@ RUN_EXIT=$?
 expect_exit 0 'the serial group starts after every parallel entry finished'
 expect_has 'PASS  bash scripts/test-design-session.sh' 'the serial entry passes once the parallel entry is done' "$WORK/serial.out"
 expect_not_has 'serial entry started before' 'the serial entry never starts before the parallel entry ends' "$WORK/serial.out"
+
+# A TERM (Ctrl-C or a CI timeout kill) must reap a still-running background
+# suite, not leave it as an orphan (票 #193 审查 Standards 4).
+cat > "$WORK/sleeper.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s' "$$" > "${SLEEPER_PID_FILE:?}"
+sleep 30
+EOF
+chmod +x "$WORK/sleeper.sh"
+printf 'bash %s/sleeper.sh\n' "$WORK" > "$WORK/slow.list"
+SLEEPER_PID_FILE=$WORK/sleeper.pid TEST_ALL_LIST_FILE=$WORK/slow.list \
+  bash "$ALL" -j 2 > "$WORK/trap.out" 2> "$WORK/trap.err" &
+trap_wrapper=$!
+i=0
+while [ "$i" -lt 200 ] && [ ! -s "$WORK/sleeper.pid" ]; do sleep 0.05; i=$((i + 1)); done
+sleeper_pid=$(cat "$WORK/sleeper.pid" 2>/dev/null || true)
+kill -TERM "$trap_wrapper" 2>/dev/null || true
+wait "$trap_wrapper"
+RUN_EXIT=$?
+expect_exit 143 'a TERM interrupt exits 143'
+i=0
+while [ "$i" -lt 200 ] && kill -0 "$sleeper_pid" 2>/dev/null; do sleep 0.05; i=$((i + 1)); done
+if [ -n "$sleeper_pid" ] && ! kill -0 "$sleeper_pid" 2>/dev/null; then
+  record PASS 'the trap reaps a background suite on TERM'
+else
+  record FAIL 'the trap reaps a background suite on TERM' "pid=${sleeper_pid:-unset} still running"
+  [ -z "$sleeper_pid" ] || kill "$sleeper_pid" 2>/dev/null || true
+fi
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'TEST_ALL_TEST_COUNT=%d\n' "$PASSED"

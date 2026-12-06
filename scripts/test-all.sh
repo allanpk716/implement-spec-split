@@ -197,20 +197,34 @@ while [ $# -gt 0 ]; do
     --print-tests) PRINT_TESTS=true; shift ;;
     -j)
       shift
-      # A value only when the next token does not look like another option.
-      if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
+      # A value only when the next token does not look like another option. A
+      # negative number (`-1`) is still a value, not another option: it names
+      # the positive-integer rule instead of falling through as an unknown
+      # option (票 #193 审查 Standards 3).
+      if [ $# -gt 0 ]; then
         case "$1" in
-          ''|*[!0-9]*)
-            printf 'test-all.sh: -j 的取值不是正整数：%s\n' "$1" >&2
-            usage >&2; exit 64 ;;
+          -[0-9]*)
+            printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
+            usage >&2; exit 64
+            ;;
+          -*)
+            : # another option, e.g. --print-tests: bare -j takes the default
+            ;;
+          *)
+            case "$1" in
+              ''|*[!0-9]*)
+                printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
+                usage >&2; exit 64 ;;
+            esac
+            if [ "$1" -ge 1 ] 2>/dev/null; then
+              JOBS=$1
+            else
+              printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
+              usage >&2; exit 64
+            fi
+            shift
+            ;;
         esac
-        if [ "$1" -ge 1 ] 2>/dev/null; then
-          JOBS=$1
-        else
-          printf 'test-all.sh: -j 的取值必须大于 0：%s\n' "$1" >&2
-          usage >&2; exit 64
-        fi
-        shift
       fi
       ;;
     *) printf 'test-all.sh: unknown option: %s\n' "$1" >&2; usage >&2; exit 64 ;;
@@ -260,12 +274,20 @@ fi
 # into <base>.first.rc / <base>.first.log. The printing pass below reads them in
 # list order, so no two suites' output ever interleaves (票 #194).
 run_suite() { # <index> <command>
-  local index=$1 cmd=$2 base log rc rc2 cmd_to_run retry_log
+  local index=$1 cmd=$2 base log rc rc2 cmd_to_run retry_log child
   base=$LOG_DIR/$(printf '%02d' "$index")
   log=$base.log
   cmd_to_run=$(platform_python_command "$cmd")
   rc=0
-  ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 || rc=$?
+  # `exec` makes the subshell become the suite itself, so $! is the suite's own
+  # pid: the exit trap below can kill a still-running suite by that pid and
+  # leaves no orphan behind (票 #193 审查 Standards 4). The pid is also written
+  # to <base>.pid, which the trap reads for suites launched from a subshell.
+  ( cd "$ROOT" && exec env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 &
+  child=$!
+  printf '%d' "$child" > "$base.pid"
+  wait "$child" || rc=$?
+  rm -f "$base.pid"
   # MAINTAINING 第 62 条: under load the design-session suite's attach case
   # flaps on four assertions and passes on a rerun. It alone is rerun once, as
   # it stands; both results are kept and a second failure still counts (票
@@ -278,7 +300,11 @@ run_suite() { # <index> <command>
       "$index" "$total" "$cmd" >&2
     retry_log=$base.retry.log
     rc2=0
-    ( cd "$ROOT" && env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$retry_log" 2>&1 || rc2=$?
+    ( cd "$ROOT" && exec env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$retry_log" 2>&1 &
+    child=$!
+    printf '%d' "$child" > "$base.pid"
+    wait "$child" || rc2=$?
+    rm -f "$base.pid"
     rc=$rc2
     log=$retry_log
   fi
@@ -289,79 +315,49 @@ run_suite() { # <index> <command>
 LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/test-all.XXXXXX")
 total=${#ACTIVE_TESTS[@]}
 
-if [ "$JOBS" -eq 1 ]; then
-  # `-j 1` is the previous one-at-a-time run, byte for byte apart from timing:
-  # no parallel/serial split, every entry in list order, the old header line and
-  # the old stderr progress lines (including the rerun line) (票 #193 审查
-  # 取舍 1 选 A).
-  printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
-  index=0
-  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-    index=$((index + 1))
-    is_flash_skipped "$cmd" && continue
-    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
-    run_suite "$index" "$cmd"
+# Ctrl-C or a CI timeout kill must not leave a background suite running as an
+# orphan: kill every suite still running on exit or on INT / TERM (票 #193 审查
+# Standards 4). CHILD_PIDS holds the background run_suite subshells; the
+# <base>.pid files hold the suites themselves (run_suite execs into the suite),
+# so both are reaped. Logs are kept either way (the run always says where).
+CHILD_PIDS=()
+cleanup_children() {
+  local pid pid_file
+  for pid in ${CHILD_PIDS[@]+"${CHILD_PIDS[@]}"}; do
+    kill "$pid" 2>/dev/null || true
   done
-else
-  printf 'test-all.sh: 自测 %d 项（日志在 %s；并行度 %d，串行项在并行段之后逐个跑）\n' "$total" "$LOG_DIR" "$JOBS"
-
-  # Phase one: every parallel entry, launched in list order, at most JOBS at a
-  # time. A batch is waited for before the next starts (plain `wait`, not
-  # `wait -n`, which macOS Bash 3.2 does not reliably have) (票 #194).
-  index=0
-  launched=0
-  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-    index=$((index + 1))
-    is_flash_skipped "$cmd" && continue
-    if is_serial "$cmd"; then
-      continue
-    fi
-    if [ "$launched" -ge "$JOBS" ]; then
-      wait
-      launched=0
-    fi
-    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
-    run_suite "$index" "$cmd" &
-    launched=$((launched + 1))
+  for pid_file in "$LOG_DIR"/*.pid; do
+    [ -f "$pid_file" ] || continue
+    pid=$(cat "$pid_file" 2>/dev/null || true)
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
-  wait
+}
+trap cleanup_children EXIT
+trap 'cleanup_children; exit 130' INT
+trap 'cleanup_children; exit 143' TERM
 
-  # Phase two: the serial group, in list order, one at a time, after every
-  # parallel entry has finished (票 #194).
-  index=0
-  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-    index=$((index + 1))
-    is_flash_skipped "$cmd" && continue
-    if ! is_serial "$cmd"; then
-      continue
-    fi
-    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
-    run_suite "$index" "$cmd"
-  done
-fi
-
-# The printing pass: every result as it belongs in list order, from the files
-# the runs left. This is the only place suite output and result lines reach the
-# terminal, so a parallel run reads exactly like the serial one (票 #194).
-index=0
+# The per-entry printing, shared by both run paths (票 #193 审查 Spec (c)2,
+# 取舍 2 选 A). Under -j 1 it is called right after each entry ends, restoring
+# the old one-at-a-time order on a merged stdout+stderr; after a parallel run it
+# is called in list order once, so no two suites' output ever interleaves (票
+# #194). It reads the files the run left and counts the entry.
 passed=0
 failed=0
 skipped=0
 failed_names=()
-for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-  index=$((index + 1))
+print_result() { # <index> <command>
+  local index=$1 cmd=$2 base rc log tail_shown=false first_rc skip_line
   # A flash session skips V1, the one entry codex-worker.sh's guard makes
   # unrunnable there; the skip has its reason and does not count as a pass (票
   # #112, MAINTAINING 第 66 条 (e)).
   if is_flash_skipped "$cmd"; then
     skipped=$((skipped + 1))
     printf '[%d/%d] SKIP  %s（%s）\n' "$index" "$total" "$cmd" "$FLASH_SKIP_REASON"
-    continue
+    return 0
   fi
   base=$LOG_DIR/$(printf '%02d' "$index")
   rc=$(cat "$base.rc" 2>/dev/null || printf '1')
   log=$(cat "$base.logpath" 2>/dev/null || printf '%s.log' "$base")
-  tail_shown=false
   if [ -f "$base.first.rc" ]; then
     first_rc=$(cat "$base.first.rc")
     printf '[%d/%d] 第一次失败（退出码 %d）：%s，输出末尾：\n' "$index" "$total" "$first_rc" "$cmd"
@@ -389,7 +385,75 @@ for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
   if [ "$rc" -ne 0 ] && [ "$tail_shown" = false ]; then
     tail -n 15 "$log" | sed 's/^/        /'
   fi
-done
+}
+
+if [ "$JOBS" -eq 1 ]; then
+  # `-j 1` is the previous one-at-a-time run, byte for byte apart from timing:
+  # no parallel/serial split, every entry in list order, the old header line and
+  # the old stderr progress lines (including the rerun line). Each result is
+  # printed as soon as its entry ends, so a merged stdout+stderr keeps the old
+  # interleaving of progress line and result (票 #193 审查 Spec (c)2, 取舍 2
+  # 选 A).
+  printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
+  index=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    if is_flash_skipped "$cmd"; then
+      print_result "$index" "$cmd"
+      continue
+    fi
+    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    run_suite "$index" "$cmd"
+    print_result "$index" "$cmd"
+  done
+else
+  printf 'test-all.sh: 自测 %d 项（日志在 %s；并行度 %d，串行项在并行段之后逐个跑）\n' "$total" "$LOG_DIR" "$JOBS"
+
+  # Phase one: every parallel entry, launched in list order, at most JOBS at a
+  # time. A batch is waited for before the next starts (plain `wait`, not
+  # `wait -n`, which macOS Bash 3.2 does not reliably have) (票 #194).
+  index=0
+  launched=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    is_flash_skipped "$cmd" && continue
+    if is_serial "$cmd"; then
+      continue
+    fi
+    if [ "$launched" -ge "$JOBS" ]; then
+      wait
+      launched=0
+    fi
+    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    run_suite "$index" "$cmd" &
+    CHILD_PIDS+=($!)
+    launched=$((launched + 1))
+  done
+  wait
+
+  # Phase two: the serial group, in list order, one at a time, after every
+  # parallel entry has finished (票 #194).
+  index=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    is_flash_skipped "$cmd" && continue
+    if ! is_serial "$cmd"; then
+      continue
+    fi
+    printf 'test-all.sh: 自测 %d/%d：%s\n' "$index" "$total" "$cmd" >&2
+    run_suite "$index" "$cmd"
+  done
+
+  # The printing pass: every result as it belongs in list order, from the files
+  # the runs left. This is the only place suite output and result lines reach
+  # the terminal, so a parallel run reads exactly like the serial one (票
+  # #194).
+  index=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    index=$((index + 1))
+    print_result "$index" "$cmd"
+  done
+fi
 
 if [ "$failed" -eq 0 ]; then
   if [ "$skipped" -eq 0 ]; then
