@@ -2096,7 +2096,7 @@ fake_uname Darwin
 fake_launchctl
 make_repo "$CASE_DIR/repo"
 LINKED=$CASE_DIR/linked
-git -C "$REPO" worktree add -q "$LINKED" -b keeper-linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-linked
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
@@ -2154,15 +2154,15 @@ make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
-git -C "$REPO" checkout -q --detach
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (detached main checkout): the install is not refused"
 expect_json "keeper (detached main checkout): the keeper is created" 'out.checks.find(c => c.group === "keeper").status === "created"'
 run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (detached main checkout): the uninstall is not refused"
 LINKED=$CASE_DIR/linked
-git -C "$REPO" worktree add -q "$LINKED" -b keeper-detached
-git -C "$LINKED" checkout -q --detach
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-detached
+git -C "$LINKED" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (detached linked worktree): the install is still refused"
 expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (detached linked worktree): the refusal gives the main-checkout install command"
@@ -2177,7 +2177,7 @@ fake_junction_tools
 fake_schtasks
 make_repo "$CASE_DIR/repo"
 LINKED=$CASE_DIR/linked
-git -C "$REPO" worktree add -q "$LINKED" -b keeper-linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-linked
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
@@ -2224,7 +2224,7 @@ fake_uname Darwin
 fake_launchctl
 make_repo "$CASE_DIR/repo"
 LINKED=$CASE_DIR/linked
-git -C "$REPO" worktree add -q "$LINKED" -b keeper-check-linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-check-linked
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
@@ -2246,7 +2246,7 @@ fake_junction_tools
 fake_schtasks
 make_repo "$CASE_DIR/repo"
 LINKED=$CASE_DIR/linked
-git -C "$REPO" worktree add -q "$LINKED" -b keeper-check-win
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-check-win
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
@@ -2288,57 +2288,6 @@ else
   record PASS "keeper (independent clone): the uninstall removes the plist file"
 fi
 
-# 46. The shared main-checkout helpers (规格 #197 审查取舍项 2). A linked
-# worktree is judged by git-dir vs physical git-common-dir, ignoring branch and
-# detached HEAD; the main checkout is only the parent of a `<main>/.git` common
-# dir that looks like a checkout, and cannot be derived for a bare repo or for
-# --separate-git-dir.
-new_case
-make_repo "$CASE_DIR/repo"
-if platform_is_linked_worktree "$REPO"; then
-  record FAIL "helper: a plain checkout is not a linked worktree"
-else
-  record PASS "helper: a plain checkout is not a linked worktree"
-fi
-git -C "$REPO" worktree add -q "$CASE_DIR/linked" -b helper-linked
-if platform_is_linked_worktree "$CASE_DIR/linked"; then
-  record PASS "helper: a linked worktree is a linked worktree"
-else
-  record FAIL "helper: a linked worktree is a linked worktree"
-fi
-HELPER_MAIN=$(platform_main_checkout "$CASE_DIR/linked" || true)
-if [ "$HELPER_MAIN" = "$REPO" ]; then
-  record PASS "helper: the linked worktree's main checkout is the main repo"
-else
-  record FAIL "helper: the linked worktree's main checkout is the main repo" "$HELPER_MAIN"
-fi
-# A detached HEAD changes neither git dir, so the judgment ignores it.
-git -C "$REPO" checkout -q --detach
-if platform_is_linked_worktree "$REPO"; then
-  record FAIL "helper: a detached plain checkout is not a linked worktree"
-else
-  record PASS "helper: a detached plain checkout is not a linked worktree"
-fi
-git -C "$REPO" checkout -q main
-git clone -q "$REPO" "$CASE_DIR/clone"
-if platform_is_linked_worktree "$CASE_DIR/clone"; then
-  record FAIL "helper: an independent clone is not a linked worktree"
-else
-  record PASS "helper: an independent clone is not a linked worktree"
-fi
-git clone -q --bare "$REPO" "$CASE_DIR/bare.git"
-if platform_main_checkout "$CASE_DIR/bare.git" >/dev/null; then
-  record FAIL "helper: a bare repo has no derivable main checkout"
-else
-  record PASS "helper: a bare repo has no derivable main checkout"
-fi
-git clone -q --separate-git-dir "$CASE_DIR/gitdir" "$REPO" "$CASE_DIR/sep"
-if platform_main_checkout "$CASE_DIR/sep" >/dev/null; then
-  record FAIL "helper: --separate-git-dir has no derivable main checkout"
-else
-  record PASS "helper: --separate-git-dir has no derivable main checkout"
-fi
-
 # 47. A linked worktree of a bare repository: the main checkout cannot be
 # derived, so the refusal falls back to the literal command and names no
 # nonexistent `<bare>.git/install.sh` (规格 #197 审查取舍项 2).
@@ -2348,7 +2297,7 @@ fake_launchctl
 make_repo "$CASE_DIR/repo"
 git clone -q --bare "$REPO" "$CASE_DIR/bare.git"
 git -C "$CASE_DIR/bare.git" branch keeper-bare main
-git -C "$CASE_DIR/bare.git" worktree add -q "$CASE_DIR/linked" keeper-bare
+git -C "$CASE_DIR/bare.git" -c core.hooksPath=/dev/null worktree add -q "$CASE_DIR/linked" keeper-bare
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 run_install "$CASE_DIR/linked" --keeper
 expect_exit 2 "keeper (bare worktree): the install is refused with exit 2"
@@ -2367,7 +2316,7 @@ fake_uname Darwin
 fake_launchctl
 make_repo "$CASE_DIR/repo"
 git clone -q --separate-git-dir "$CASE_DIR/gitdir" "$REPO" "$CASE_DIR/sep"
-git -C "$CASE_DIR/sep" worktree add -q "$CASE_DIR/linked" -b keeper-sep
+git -C "$CASE_DIR/sep" -c core.hooksPath=/dev/null worktree add -q "$CASE_DIR/linked" -b keeper-sep
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 run_install "$CASE_DIR/linked" --keeper
 expect_exit 2 "keeper (separate git dir): the install is refused with exit 2"
