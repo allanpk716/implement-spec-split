@@ -323,6 +323,67 @@ else
   record FAIL 'parallel suite output does not interleave: each tail is contiguous and in list order' "$got_order"
 fi
 
+# -j 1 is the previous one-at-a-time run, byte for byte apart from timing: every
+# entry in list order, the old header line and the old stderr progress lines.
+# The expected stdout below is the pre-#194 shape; only the log directory is
+# normalized, and timing is never compared (票 #193 审查 取舍 1 选 A).
+TEST_ALL_LIST_FILE=$WORK/mixed.list run_all "$WORK/j1.out" "$WORK/j1.err" -j 1
+expect_exit 1 'a -j 1 run with a failing entry exits nonzero'
+sed -E -e 's#（日志在 [^；]+；#（日志在 <LOG>；#' -e 's#^Scratch retained: .*#Scratch retained: <LOG>#' \
+  "$WORK/j1.out" > "$WORK/j1.norm"
+cat > "$WORK/j1.expected" <<EOF
+test-all.sh: 自测 3 项（日志在 <LOG>；逐项串行跑，全量要跑十几分钟）
+[1/3] PASS  bash $WORK/pass.sh
+[2/3] PASS  bash $WORK/skip.sh
+        SKIP permission check (Windows chmod semantics)
+[3/3] FAIL  bash $WORK/fail.sh（退出码 3）
+        about to fail
+        failure marker: boom
+test-all.sh: 自测 3 项：2 项通过，1 项失败（bash $WORK/fail.sh）
+TEST_ALL_COUNT=2
+TEST_ALL_FAILED=1
+Scratch retained: <LOG>
+EOF
+if diff -u "$WORK/j1.expected" "$WORK/j1.norm" > "$WORK/j1.diff" 2>&1; then
+  record PASS '-j 1 stdout matches the previous one-at-a-time output'
+else
+  record FAIL '-j 1 stdout matches the previous one-at-a-time output' "$(head -n 5 "$WORK/j1.diff" | tr '\n' '|')"
+fi
+cat > "$WORK/j1.err.expected" <<EOF
+test-all.sh: 自测 1/3：bash $WORK/pass.sh
+test-all.sh: 自测 2/3：bash $WORK/skip.sh
+test-all.sh: 自测 3/3：bash $WORK/fail.sh
+EOF
+if diff -u "$WORK/j1.err.expected" "$WORK/j1.err" > "$WORK/j1.err.diff" 2>&1; then
+  record PASS '-j 1 stderr keeps the previous progress lines in list order'
+else
+  record FAIL '-j 1 stderr keeps the previous progress lines in list order' "$(head -n 5 "$WORK/j1.err.diff" | tr '\n' '|')"
+fi
+
+# -j 1 does not move the serial group behind a parallel phase: the serial
+# command comes first here, so a two-phase run would announce entry 2 before
+# entry 1 (票 #193 审查 Spec (c)1).
+cat > "$MINI/scripts/test-design-session.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "serial stub in -j 1"
+exit 0
+EOF
+chmod +x "$MINI/scripts/test-design-session.sh"
+printf 'bash scripts/test-design-session.sh\nbash %s/pass.sh\n' "$WORK" > "$WORK/j1-serial.list"
+TEST_ALL_LIST_FILE=$WORK/j1-serial.list bash "$MINI/scripts/test-all.sh" -j 1 \
+  > "$WORK/j1-serial.out" 2> "$WORK/j1-serial.err"
+RUN_EXIT=$?
+expect_exit 0 '-j 1 runs the serial group in list order and exits zero'
+cat > "$WORK/j1-serial.err.expected" <<EOF
+test-all.sh: 自测 1/2：bash scripts/test-design-session.sh
+test-all.sh: 自测 2/2：bash $WORK/pass.sh
+EOF
+if diff -u "$WORK/j1-serial.err.expected" "$WORK/j1-serial.err" > "$WORK/j1-serial.err.diff" 2>&1; then
+  record PASS '-j 1 keeps the serial group in list order'
+else
+  record FAIL '-j 1 keeps the serial group in list order' "$(head -n 5 "$WORK/j1-serial.err.diff" | tr '\n' '|')"
+fi
+
 # An empty list is still an error under -j (票 #194).
 TEST_ALL_LIST_FILE=$WORK/empty.list run_all "$WORK/empty-j.out" "$WORK/empty-j.err" -j 2
 expect_exit 1 'an empty list with -j still exits nonzero'

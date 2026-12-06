@@ -320,8 +320,9 @@ fi
 [ -n "\${RELEASE_TEST_ALL_ARG_LOG:-}" ] && printf 'test-all:%s\n' "\$*" >> "\$RELEASE_TEST_ALL_ARG_LOG"
 [ -n "\${RELEASE_TEST_ALL_ENV_LOG:-}" ] && printf 'TEST_ALL_LIST_FILE=%s DELEGATE_GUARD_DISABLE=%s\n' "\${TEST_ALL_LIST_FILE:-unset}" "\${DELEGATE_GUARD_DISABLE:-unset}" >> "\$RELEASE_TEST_ALL_ENV_LOG"
 if [ "\${RELEASE_TEST_ALL_EXIT:-0}" -ne 0 ]; then
-  echo "test-all stub: simulated failure"
-  echo "test-all stub: second context line"
+  echo "[3/38] FAIL  bash scripts/test-early.sh（退出码 \${RELEASE_TEST_ALL_EXIT}）"
+  echo "        test-all stub: simulated failure"
+  echo "        test-all stub: second context line"
   exit "\$RELEASE_TEST_ALL_EXIT"
 fi
 echo "test-all stub: ok"
@@ -366,6 +367,8 @@ run_release_as() { # script out stderr -- args...
       FAKE_GH_CI_DIR="${GH_CI_DIR:-}" \
       FAKE_GH_RUN_ID="${GH_RUN_ID:-}" \
       FAKE_GH_RUN_URL="${GH_RUN_URL:-}" \
+      FAKE_GH_RUN_STATUS="${GH_RUN_STATUS:-}" \
+      FAKE_GH_RUN_CONCLUSION="${GH_RUN_CONCLUSION:-}" \
       RELEASE_TEST_ALL_EXIT="${TEST_ALL_EXIT:-0}" \
       RELEASE_TEST_ALL_ARG_LOG="${TEST_ALL_ARG_LOG:-}" \
       RELEASE_TEST_ALL_ENV_LOG="${TEST_ALL_ENV_LOG:-}" \
@@ -853,7 +856,7 @@ W='self-tests (windows-latest)'
 
 reset_ci_env() {
   GH_CALL_LOG= GH_RUN_LIST_FAIL= GH_RUN_MISSING= GH_RUN_VIEW_FAIL=
-  GH_CI_DIR= GH_RUN_ID= GH_RUN_URL=
+  GH_CI_DIR= GH_RUN_ID= GH_RUN_URL= GH_RUN_STATUS= GH_RUN_CONCLUSION=
   TEST_ALL_EXIT= TEST_ALL_ARG_LOG= TEST_ALL_ENV_LOG=
   CI_POLL_SECONDS= CI_TIMEOUT_SECONDS=
 }
@@ -888,6 +891,7 @@ GH_CALL_LOG=$WORK/calls-o.log; : > "$GH_CALL_LOG"
 TEST_ALL_ARG_LOG=$WORK/testall-o.log; : > "$TEST_ALL_ARG_LOG"
 ci_reset "$WORK/ci-o"
 ci_jobs "$WORK/ci-o" 1 "$U|completed|success" "$M|completed|success" "$W|completed|success"
+REL_SHA=$(git -C "$CLONE" rev-parse origin/main)
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s19.out" "$WORK/s19.err" "$CLONE"
 expect_exit 0 'a CI clearance releases the skill repository'
 expect_has 'CI 放行：https://ci.example/runs/4242' 'the clearance names the run' "$WORK/s19.out"
@@ -896,6 +900,11 @@ expect_not_has '退回本机' 'a clearance does not fall back to the local run' 
 expect_count 0 'a clearance runs no local test-all' "$TEST_ALL_ARG_LOG"
 expect_has 'run list' 'the clearance asked gh run list' "$GH_CALL_LOG"
 expect_has 'run view' 'the clearance read the run jobs' "$GH_CALL_LOG"
+# The call log carries the whole argv, so the query itself is pinned: only
+# test.yml's push run on the release commit counts (票 #193 审查 Spec (a)2).
+expect_has '--workflow test.yml' 'the run query names the test.yml workflow' "$GH_CALL_LOG"
+expect_has "--commit $REL_SHA" 'the run query names the release commit' "$GH_CALL_LOG"
+expect_has '--event push' 'the run query asks for the push event' "$GH_CALL_LOG"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the clearance released the tag'
 reset_ci_env
 
@@ -1036,6 +1045,8 @@ run_release_as "$CLONE/scripts/release.sh" "$WORK/s19i.out" "$WORK/s19i.err" "$C
 expect_exit 0 'a failed required job falls back and releases'
 expect_has '退回本机自测：必需 job 未成功：self-tests (ubuntu-latest)（failure）' \
   'the failed required job is named' "$WORK/s19i.out"
+expect_has 'Windows 参考：没有 self-tests (windows-latest) 这个 job（不挡发版）' \
+  'the fallback still prints the Windows reference line' "$WORK/s19i.out"
 expect_has 'test-all:-j' 'the failed-job fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the failed-job fallback tagged the remote'
 reset_ci_env
@@ -1124,10 +1135,47 @@ ci_jobs "$WORK/ci-o15" 1 "$U|completed|failure" "$M|completed|success"
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s19o.out" "$WORK/s19o.err" "$CLONE"
 expect_exit 1 'a failing local fallback blocks the release'
 expect_has '本机自测失败（test-all.sh -j 退出码 1）' 'the local failure is named with its exit code' "$WORK/s19o.out"
-expect_has 'test-all stub: simulated failure' "the local failure's output tail is shown" "$WORK/s19o.out"
+expect_has '[3/38] FAIL  bash scripts/test-early.sh（退出码 1）' \
+  "test-all.sh's FAIL line is relayed" "$WORK/s19o.out"
+expect_has 'test-all stub: simulated failure' "the failing entry's tail is shown" "$WORK/s19o.out"
+expect_has 'test-all.sh 日志：' 'the fallback prints the test-all.sh log path' "$WORK/s19o.out"
+local_log=$(sed -n 's/.*test-all.sh 日志：//p' "$WORK/s19o.out" | head -n 1)
+if [ -n "$local_log" ] && [ -f "$local_log" ]; then
+  record PASS 'the printed log path points at a real file'
+else
+  record FAIL 'the printed log path points at a real file' "path=[$local_log]"
+fi
 expect_has '本机自测失败：scripts/test-all.sh -j（退出码 1）' 'the local failure is a blocking reason' "$WORK/s19o.out"
 expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s19o.out"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a failing local fallback'
+reset_ci_env
+
+# Scenario 19p: the run is still in progress and its matrix has not produced the
+# required jobs yet → a missing job is "waiting", not a fallback. The second poll
+# brings both jobs in as success, and the run URL (the field after the empty
+# conclusion) must survive the tab parsing (票 #193 审查 Spec (c)2,
+# Standards 1).
+make_skill_repo o16
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o16.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o16"
+: > "$WORK/ci-o16/jobs-1"
+ci_jobs "$WORK/ci-o16" 2 "$U|completed|success" "$M|completed|success"
+GH_RUN_STATUS=in_progress
+GH_RUN_CONCLUSION=
+CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=10
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19p.out" "$WORK/s19p.err" "$CLONE"
+expect_exit 0 'a run without its required jobs yet is polled, then clears'
+expect_has 'CI 还在跑' 'the missing-job poll is announced' "$WORK/s19p.err"
+expect_has 'CI 放行：https://ci.example/runs/4242' \
+  'the clearance keeps the run URL past the empty conclusion' "$WORK/s19p.out"
+expect_not_has '退回本机' 'a not-yet-expanded run does not fall back' "$WORK/s19p.out"
+expect_count 0 'a polled clearance runs no local test-all' "$TEST_ALL_ARG_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the polled clearance tagged the remote'
 reset_ci_env
 
   # Scenario 22 (⑤): this skill's repository reached through a directory link,

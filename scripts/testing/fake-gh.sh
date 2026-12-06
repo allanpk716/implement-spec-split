@@ -78,7 +78,9 @@ GH_REPO=${CR_GH_REPO:-example/repo}
 # release.sh asks `gh run list` for the latest push run of test.yml on a commit
 # and `gh run view` for that run's jobs. The test proves the judgement by the
 # argv it sees and the fixtures here:
-#   FAKE_GH_CALL_LOG                appended `run list` / `run view` per call.
+#   FAKE_GH_CALL_LOG                appended with each call's full argv, one
+#                                   call per line (`run list --workflow …`,
+#                                   `run view <id> …`).
 #   FAKE_GH_RUN_LIST_FAIL=1         `gh run list` exits 1 (a gh error).
 #   FAKE_GH_RUN_MISSING=1           `gh run list` exits 0 with nothing (no run).
 #   FAKE_GH_RUN_ID/URL/STATUS/...   the run the list reports.
@@ -88,10 +90,11 @@ GH_REPO=${CR_GH_REPO:-example/repo}
 #                                   reads jobs-N (falling back to jobs, then to
 #                                   both required jobs as success). That is how a
 #                                   queued/in_progress run is made to turn green.
-# Both `run list` and `run view` ignore the argv beyond the subcommand and the
-# --jq program: whatever release.sh asks, the answer is the fixture's TSV.
+# The answer ignores the argv beyond the subcommand and the --jq program —
+# whatever release.sh asks, the fixture's TSV comes back — but the call log
+# records the whole argv, so a test can prove what release.sh asked for.
 if [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
-  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf 'run list\n' >> "$FAKE_GH_CALL_LOG"
+  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_GH_CALL_LOG"
   if [ "${FAKE_GH_RUN_LIST_FAIL:-0}" = 1 ]; then
     printf 'fake gh: run list failed\n' >&2
     exit 1
@@ -105,7 +108,7 @@ if [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
   exit 0
 fi
 if [ "${1:-}" = run ] && [ "${2:-}" = view ]; then
-  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf 'run view\n' >> "$FAKE_GH_CALL_LOG"
+  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_GH_CALL_LOG"
   if [ "${FAKE_GH_RUN_VIEW_FAIL:-0}" = 1 ]; then
     printf 'fake gh: run view failed\n' >&2
     exit 1
