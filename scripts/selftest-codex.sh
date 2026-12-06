@@ -875,6 +875,179 @@ EOF
   check "a codex-glm route keeps model_provider=custom" ran_has override model_provider=custom
   check "a codex-glm route has no deepseek provider argument" bash -c "! grep -q 'model_providers.deepseek' '$ROUTE_DIR/override.args.jsonl'"
 
+  # --- claude-type headless research path (规格 #198 票 #202) ---
+  # A fresh --read-only dispatch whose route profile is claude-type (claude, claude-glm,
+  # claude-flash; not claude-deepseek) runs the claude launcher headless instead of
+  # mapping the route back to codex. The fake stage-route answers the dispatch's own
+  # table; it defers to the real script for the default route (/dev/null), so the
+  # default stays the real one. The fake claude-glm speaks the claude stream-json shape
+  # the worker normalizes into thread./turn./item. events.
+  CLAUDE_DIR="$ROUTE_DIR/claude"; mkdir -p "$CLAUDE_DIR/bin"
+  cat > "$CLAUDE_DIR/bin/fake-claude.js" <<'CLAUDEEOF'
+#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2);
+if (process.env.FAKE_CLAUDE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, JSON.stringify(args) + "\n");
+if (process.env.FAKE_CLAUDE_LAUNCHER_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LAUNCHER_LOG, String(process.env.CLAUDE_FAKE_LAUNCHER || "") + "\n");
+const scenario = process.env.FAKE_CLAUDE_SCENARIO || "ok";
+const sid = "claude-sess-" + process.pid + "-" + Date.now();
+const emit = e => process.stdout.write(JSON.stringify(e) + "\n");
+const init = () => emit({type: "system", subtype: "init", session_id: sid, tools: ["Bash", "Read", "Grep", "Glob"]});
+const say = (text, id) => emit({type: "assistant", session_id: sid, message: {id: id || ("msg_" + process.pid), role: "assistant", content: [{type: "text", text: text}]}});
+const tool = (id, name, input) => emit({type: "assistant", session_id: sid, message: {id: id + "_m", role: "assistant", content: [{type: "tool_use", id: id, name: name, input: input}]}});
+const toolResult = (id, content, isError) => emit({type: "user", session_id: sid, message: {role: "user", content: [{type: "tool_result", tool_use_id: id, content: content, is_error: !!isError}]}});
+const finish = text => emit({type: "result", subtype: "success", is_error: false, result: text, session_id: sid, usage: {input_tokens: 100, output_tokens: 10}});
+const fail = message => emit({type: "result", subtype: "error", is_error: true, result: message, session_id: sid});
+const mutate = kind => {
+  if (kind === "untracked") fs.writeFileSync("untracked.txt", "untracked\n");
+  else fs.appendFileSync("tracked.txt", "changed by fake claude\n");
+};
+const okRun = () => { init(); tool("toolu_1", "Bash", {command: "npm test"}); toolResult("toolu_1", "ok", false); say("done", "msg_done"); finish("done"); };
+if (scenario === "ok" || scenario === "read-only-clean") okRun();
+else if (scenario === "read-only-untracked") { mutate("untracked"); okRun(); }
+else if (scenario === "read-only-tracked") { mutate("tracked"); okRun(); }
+else if (scenario === "auth") { init(); fail("unexpected status 401 Unauthorized"); process.exit(1); }
+else if (scenario === "silent") { init(); setInterval(() => {}, 1000); }
+else if (scenario === "answered-not-completed") { init(); say("final answer", "msg_final"); setInterval(() => {}, 1000); }
+else if (scenario === "busy-forever") { init(); let n = 0; setInterval(() => { n += 1; emit({type: "assistant", session_id: sid, message: {id: "msg_b" + n, role: "assistant", content: [{type: "text", text: "working " + n}]}}); }, 300); }
+else { console.error("unknown FAKE_CLAUDE_SCENARIO: " + scenario); process.exit(2); }
+CLAUDEEOF
+  for cb in claude claude-glm claude-flash; do
+    printf '#!/usr/bin/env bash\nCLAUDE_FAKE_LAUNCHER=%s exec node "$(dirname "$0")/fake-claude.js" "$@"\n' "$cb" > "$CLAUDE_DIR/bin/$cb"
+    chmod +x "$CLAUDE_DIR/bin/$cb"
+  done
+  CLAUDE_FAKE_ROUTE="$CLAUDE_DIR/fake-stage-route.sh"
+  cat > "$CLAUDE_FAKE_ROUTE" <<EOF
+#!/usr/bin/env bash
+case "\$ISS_STAGE_ROUTE_FILE" in /dev/null) exec "$HERE/stage-route.sh" "\$@" ;; esac
+[ -e "\$ISS_STAGE_ROUTE_FILE" ] || exec "$HERE/stage-route.sh" "\$@"
+case "\${FAKE_ROUTE_MODE:-}" in
+  claude-research) case "\$3" in profile) echo claude-glm ;; model) echo glm-5.3 ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+  claude-opus) case "\$3" in profile) echo claude ;; model) echo opus ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+  claude-deepseek) case "\$3" in profile) echo claude-deepseek ;; model) echo deepseek-flash ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+esac
+exec "$HERE/stage-route.sh" "\$@"
+EOF
+  chmod +x "$CLAUDE_FAKE_ROUTE"
+  CLAUDE_ROUTE_TABLE="$CLAUDE_DIR/stage-route"
+  printf 'research=claude-glm/glm-5.3/high\n' > "$CLAUDE_ROUTE_TABLE"
+  CLAUDE_RUN_ENV=()
+  claude_run() {
+    # <name> <scenario> <repo> [wrapper args...]; CLAUDE_RUN_ENV passes extra env.
+    local name="$1" scenario="$2" repo="$3"; shift 3
+    env PATH="$CLAUDE_DIR/bin:$PATH" \
+      ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+      CODEX_WORKER_HOME="$CODEX_WORKER_HOME" \
+      CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" \
+      FAKE_ROUTE_MODE="${FAKE_ROUTE_MODE:-claude-research}" \
+      FAKE_CLAUDE_SCENARIO="$scenario" \
+      FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/$name.claude-args.jsonl" \
+      FAKE_CLAUDE_LAUNCHER_LOG="$CLAUDE_DIR/$name.launcher" \
+      FAKE_CODEX_SCENARIO=ok \
+      FAKE_CODEX_ARGS_LOG="$CLAUDE_DIR/$name.codex-args.jsonl" \
+      ${CLAUDE_RUN_ENV[@]+"${CLAUDE_RUN_ENV[@]}"} \
+      "$WORKER" --cwd "$ROOT/$repo" --brief "$BRIEF" --run-dir "$CLAUDE_DIR/$name" \
+        --retries 0 --read-only "$@" >/dev/null 2>"$CLAUDE_DIR/$name.err"
+    CLAUDE_EXIT=$?
+  }
+  carg() {
+    node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8").trim().split(/\r?\n/).pop());const i=a.indexOf(process.argv[2]);process.stdout.write(i<0?"<none>":a[i+1])' \
+      "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-args.jsonl")" "$2"
+  }
+  chas() {
+    node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8").trim().split(/\r?\n/).pop());process.exit(a.includes(process.argv[2])?0:1)' \
+      "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-args.jsonl")" "$2"
+  }
+  clauncher() { cat "$CLAUDE_DIR/$1.launcher" 2>/dev/null; }
+
+  new_readonly_repo claude-clean-repo
+  new_readonly_repo claude-untracked-repo
+  new_readonly_repo claude-tracked-repo
+
+  claude_run claude-ok ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude research clean run exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude research runs the claude-glm launcher" test "$(clauncher claude-ok)" = claude-glm
+  check "claude research never starts codex" bash -c "! test -e '$CLAUDE_DIR/claude-ok.codex-args.jsonl'"
+  check "claude receives -p (headless print mode)" chas claude-ok -p
+  check "claude receives the routed model with the glm [1m] suffix" test "$(carg claude-ok --model)" = 'glm-5.3[1m]'
+  check "claude receives the routed thinking effort" test "$(carg claude-ok --effort)" = high
+  check "claude status records harness claude" test "$(json "$CLAUDE_DIR/claude-ok/status.json" harness)" = claude
+  check "claude status records the routed model, profile and thinking" test "$(json "$CLAUDE_DIR/claude-ok/status.json" model)" = glm-5.3 -a "$(json "$CLAUDE_DIR/claude-ok/status.json" profile)" = claude-glm -a "$(json "$CLAUDE_DIR/claude-ok/status.json" thinking)" = high
+  check "claude resume.json records harness claude" test "$(json "$CLAUDE_DIR/claude-ok/resume.json" harness)" = claude
+  check "claude status session id is recorded" test "$(json "$CLAUDE_DIR/claude-ok/status.json" session_id)" != ""
+  check "claude status result_file points at result.md" bash -c "node -e 'const s=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\"));process.exit(typeof s.result_file===\"string\" && s.result_file.endsWith(\"/result.md\")?0:1)' \"\$(cygpath -m '$CLAUDE_DIR/claude-ok/status.json' 2>/dev/null || echo '$CLAUDE_DIR/claude-ok/status.json')\""
+  check "claude result.md holds the final reply" grep -q '^done$' "$CLAUDE_DIR/claude-ok/result.md"
+  check "claude progress reports finished ok" bash -c "'$PROGRESS' '$CLAUDE_DIR/claude-ok' | grep -q '^state: finished: ok'"
+  check "claude progress shows the normalized command" bash -c "'$PROGRESS' '$CLAUDE_DIR/claude-ok' | grep -q 'npm test'"
+  check "claude read-only forbids Edit" chas claude-ok Edit
+  check "claude read-only forbids Write" chas claude-ok Write
+  check "claude read-only forbids NotebookEdit" chas claude-ok NotebookEdit
+  check "claude read-only keeps general Bash allowed" chas claude-ok Bash
+  check "claude headless permission prompts are denied" test "$(carg claude-ok --permission-prompts)" = none
+  check "claude MCP is off by default with strict config" chas claude-ok --strict-mcp-config
+  check "claude MCP default passes an empty config" test "$(carg claude-ok --mcp-config)" = '{"mcpServers":{}}'
+
+  # implementation (no --read-only) stays on codex even when the fake table answers a
+  # claude-type profile: the fake claude must never be called.
+  env PATH="$CLAUDE_DIR/bin:$PATH" ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+    CODEX_WORKER_HOME="$CODEX_WORKER_HOME" CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" FAKE_ROUTE_MODE=claude-research \
+    FAKE_CLAUDE_SCENARIO=ok FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/claude-impl.claude-args.jsonl" \
+    FAKE_CODEX_SCENARIO=ok FAKE_CODEX_ARGS_LOG="$CLAUDE_DIR/claude-impl.codex-args.jsonl" \
+    "$WORKER" --cwd "$ROOT/claude-clean-repo" --brief "$BRIEF" --run-dir "$CLAUDE_DIR/claude-impl" \
+      --retries 0 --time-limit 60 --idle-timeout 20 >/dev/null 2>"$CLAUDE_DIR/claude-impl.err"
+  IMPL_EXIT=$?
+  check "implementation with a claude-type route still runs codex (got $IMPL_EXIT)" bash -c "test $IMPL_EXIT -eq 0 && test -s '$CLAUDE_DIR/claude-impl.codex-args.jsonl' && ! test -e '$CLAUDE_DIR/claude-impl.claude-args.jsonl'"
+
+  # claude-deepseek research keeps the existing mapping to codex-deepseek.
+  FAKE_ROUTE_MODE=claude-deepseek
+  CLAUDE_RUN_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key)
+  claude_run claude-deepseek ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude-deepseek research exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude-deepseek research still runs codex-deepseek" bash -c "test -s '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl' && ! test -e '$CLAUDE_DIR/claude-deepseek.claude-args.jsonl' && grep -q 'model_provider=deepseek' '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl' && grep -q 'deepseek-flash' '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl'"
+  CLAUDE_RUN_ENV=(); FAKE_ROUTE_MODE=
+
+  # The claude (official) profile carries no [1m] suffix and runs the claude launcher.
+  FAKE_ROUTE_MODE=claude-opus
+  claude_run claude-opus ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude profile research runs the claude launcher (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0 -a "$(clauncher claude-opus)" = claude
+  check "claude profile passes opus without the glm suffix" test "$(carg claude-opus --model)" = opus
+  FAKE_ROUTE_MODE=
+
+  # Read-only is a hard constraint: a clean run exits 0; a workspace change exits 8,
+  # marks read_only_violation and lists the path.
+  claude_run claude-untracked read-only-untracked claude-untracked-repo --time-limit 60 --idle-timeout 20
+  check "claude read-only untracked change exits 8 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 8
+  check "claude read-only untracked status is violation" status_is "$CLAUDE_DIR/claude-untracked" violation
+  check "claude read-only untracked path reported" changed_has "$CLAUDE_DIR/claude-untracked" untracked.txt
+  claude_run claude-tracked read-only-tracked claude-tracked-repo --time-limit 60 --idle-timeout 20
+  check "claude read-only tracked change exits 8 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 8
+  check "claude read-only tracked path reported" changed_has "$CLAUDE_DIR/claude-tracked" tracked.txt
+
+  # Event-stream compatibility: claude progress counts drive idle/time-limit, and a
+  # normal busy claude is not mistaken for a stall.
+  claude_run claude-silent silent claude-clean-repo --time-limit 60 --idle-timeout 2
+  check "claude silent run stalls on idle (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 7
+  check "claude silent run status is stalled" status_is "$CLAUDE_DIR/claude-silent" stalled
+  claude_run claude-busy busy-forever claude-clean-repo --time-limit 5 --idle-timeout 2
+  check "claude progress keeps a busy run alive to Time limit (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 5
+  check "claude busy run status is timeout" status_is "$CLAUDE_DIR/claude-busy" timeout
+  claude_run claude-salvage answered-not-completed claude-clean-repo --time-limit 60 --idle-timeout 2
+  check "claude idle salvage keeps exit 7 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 7
+  check "claude idle salvage saved the final reply" grep -q 'final answer' "$CLAUDE_DIR/claude-salvage/result.md"
+  check "claude idle salvage records the salvaged status" bash -c "grep -q 'already gave a final reply' '$CLAUDE_DIR/claude-salvage/status.json'"
+  claude_run claude-auth auth claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude result error classifies as auth (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 2
+  check "claude auth status" status_is "$CLAUDE_DIR/claude-auth" auth
+
+  # --mcp three states on the claude path.
+  claude_run claude-mcp-all ok claude-clean-repo --time-limit 60 --idle-timeout 20 --mcp all
+  check "claude --mcp all exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude --mcp all passes no strict config" bash -c "test $CLAUDE_EXIT -eq 0 && ! grep -q 'strict-mcp-config' '$CLAUDE_DIR/claude-mcp-all.claude-args.jsonl' && ! grep -q 'mcp-config' '$CLAUDE_DIR/claude-mcp-all.claude-args.jsonl'"
+  claude_run claude-mcp-named ok claude-clean-repo --time-limit 60 --idle-timeout 20 --mcp alpha
+  check "claude named --mcp exits 64 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 64
+  check "claude named --mcp does not start claude" bash -c "! test -e '$CLAUDE_DIR/claude-mcp-named.claude-args.jsonl'"
+  check "claude named --mcp names the follow-up ticket" grep -q 'follow-up ticket' "$CLAUDE_DIR/claude-mcp-named.err"
+
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
   check "every existing V1 case ran codex on \$MODEL ($MODEL)" node -e '
     const fs = require("fs"), path = require("path");

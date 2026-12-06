@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
-# Run one External worker: a headless codex process on GLM, inside a worktree, with a
-# Brief. Terms follow GLOSSARY.md.
+# Run one External worker: a headless agent process (codex, or on the research path the
+# claude CLI) inside a worktree, with a Brief. Terms follow GLOSSARY.md.
+#
+# The entry is named codex-worker.sh for history: it is still the single External worker
+# entry, and it still runs codex for implementation and for codex-type research. A fresh
+# --read-only dispatch whose Stage route profile is claude-type is the one exception: it
+# runs the claude launcher headless (see "The claude path" below), which is why the name
+# says codex while the file can drive a claude harness too. When the route table cannot
+# name a claude profile for research (today's verified catalog has no research claude
+# row), the dispatch runs codex exactly as before.
 #
 # Usage:
 #   codex-worker.sh --cwd <worktree> --brief <file> --run-dir <dir>
@@ -12,34 +20,40 @@
 #   codex-worker.sh --resume --run-dir <dir> [--time-limit ..] [--idle-timeout ..]
 #                    [--retries ..] [--retry-wait ..] [--no-slot]
 #
-# The model (-m) and the reasoning effort (model_reasoning_effort) come from the Stage
-# route table (GLOSSARY.md "Stage route", ADR 0004; scripts/stage-route.sh,
+# The model (-m, or --model on the claude path) and the reasoning effort come from the
+# Stage route table (GLOSSARY.md "Stage route", ADR 0004; scripts/stage-route.sh,
 # ~/.claude/state/stage-route): a dispatch with --read-only is the research stage, any
-# other the implementation stage. The wrapper runs the codex-glm Launcher profile for
-# every route but codex-deepseek and claude-deepseek (the latter mapped to
-# codex-deepseek, since the wrapper runs codex only), which run codex on the DeepSeek
-# provider
-# (`[model_providers.deepseek]` in the worker home's config.toml, the key read from
-# DEEPSEEK_API_KEY in the environment); it takes from the route its model and effort,
-# and from a DeepSeek route its provider too. A route whose model or effort the
-# profile does not take is a usage error (exit 64) that names the route and its reset
-# command (/grill-router). Priority: the route when it is not the stage's default
-# (its model or effort differs from the default's), then an explicit
-# --model / --thinking, then the default route. On every fresh run one line on
-# stderr (also appended to the run dir's stderr.log) names the route; off the
-# default it also names any overridden --model / --thinking, the expiry and the
-# reset command. status.json and resume.json record the route in effect, as the
-# table names it (profile, model, effort): the codex worker runs through codex-glm
-# unless the table names codex-deepseek or claude-deepseek, so profile is the table's entry
-# (claude-glm by default), not the launcher that ran. A Resume does not read the
-# table: it keeps what the first segment saved, provider included.
+# other the implementation stage. A fresh --read-only dispatch whose route profile is
+# claude-type (claude, claude-glm, claude-flash; not claude-deepseek) runs that claude
+# launcher headless (see "The claude path" below). Every other route runs codex: codex-glm
+# through the codex-glm Launcher profile, and the implementation stage's claude-type
+# profiles mapped back to codex-glm, since implementation still runs codex. codex-deepseek
+# and claude-deepseek run codex on the DeepSeek provider (`[model_providers.deepseek]` in
+# the worker home's config.toml, the key read from DEEPSEEK_API_KEY in the environment);
+# the wrapper takes from the route its model and effort, and from a DeepSeek route its
+# provider too. A route whose model or effort the codex profile does not take is a usage
+# error (exit 64) that names the route and its reset command (/grill-router); the claude
+# path trusts the route stage-route.sh already validated. Priority: the route when it is
+# not the stage's default (its model or effort differs from the default's; every claude
+# research route counts as off the default, since the research default is codex-glm), then
+# an explicit --model / --thinking, then the default route. On every fresh run one line on
+# stderr (also appended to the run dir's stderr.log) names the route; off the default it
+# also names any overridden --model / --thinking, the expiry and the reset command.
+# status.json and resume.json record the route in effect, as the table names it (profile,
+# model, effort): on the codex path profile is the table's entry (research defaults to
+# codex-glm; only a --read-only dispatch whose route is claude-type runs the claude path),
+# not the launcher that ran; on the claude path it is the launcher that ran. A Resume does
+# not read the table: it keeps what the first segment saved, provider included. This ticket
+# only Resumes a codex run; a claude resume is a later ticket.
 #
 # --time-limit is one segment's hard budget:
 # it spans every attempt and retry wait since the segment started, and each attempt gets
-# only the remainder. --idle-timeout is per attempt and counts only codex progress lines,
-# meaning event types beginning thread., turn. or item.; top-level error lines such as
-# "Reconnecting..." never reset it (F4). Three "waiting for network" errors since the
-# last progress line mean the proxy is unreachable and are classified transient.
+# only the remainder. --idle-timeout is per attempt and counts only progress lines, meaning
+# event types beginning thread., turn. or item.; on the claude path the wrapper normalizes
+# claude's stream-json events into those same shapes, so claude's normal progress counts
+# too. Top-level error lines such as "Reconnecting..." never reset it (F4). Three "waiting
+# for network" errors since the last progress line mean the proxy is unreachable and are
+# classified transient.
 #
 # --resume continues the same codex thread in the same worktree and run dir. It rejects
 # --cwd, --brief, --model, --skill, --thinking, --add-dir and --mcp, loads resume.json, and
@@ -61,11 +75,30 @@
 # Without it every service is disabled with mcp_servers.<name>.enabled=false (services whose
 # names are not bare TOML keys stay enabled and are warned about in stderr.log). --mcp all
 # keeps the configured behavior; named selections keep only those services. Resume reuses the
-# first segment's selection and rejects another --mcp.
+# first segment's selection and rejects another --mcp. The claude path has its own three
+# states: no --mcp passes --strict-mcp-config with an empty config ({"mcpServers":{}}), so
+# no MCP server loads; --mcp all passes neither flag and uses the launcher's configured MCP;
+# a named selection is a usage error (exit 64) saying a later ticket will add it.
+#
+# The claude path (fresh --read-only dispatch on a claude-type route) starts
+# <profile> -p --model <model>[1m] --effort <effort> with --output-format stream-json
+# --verbose, so the wrapper can translate the stream into the same thread./turn./item.
+# events the codex path reads (attempt-<attempt>.jsonl, events.jsonl and watch.json keep
+# their shapes, so progress.sh is unchanged). Read-only is a hard constraint enforced two
+# ways: the headless permission mode --permission-prompts none pre-approves the tools in
+# --allowedTools (Read, Grep, Glob, WebFetch, WebSearch, Skill, Agent and general Bash --
+# research needs gh, rg and git log) and forbids Edit, Write, NotebookEdit and MultiEdit
+# with --disallowedTools; anything else the run asks for is denied. Bash can still write,
+# so the workspace fingerprint and exit 8 remain the backstop. The final result event
+# becomes result.md and result_file keeps its codex contract; an idle timeout salvages a
+# final reply the same way. status.json and resume.json gain a `harness` key (codex or
+# claude). A claude resume and claude failure-classification breadth are a later ticket.
 #
 # Run-dir files: brief.md; prompt-<attempt>.md (the finite stdin prompt, F8);
-# attempt-<attempt>.jsonl; accumulated events.jsonl; stderr.log; resume.json; status.json; queued while slot-waiting;
-# result.md (codex -o output, or a salvaged final agent_message); fingerprint-start.json
+# attempt-<attempt>.jsonl; on the claude path attempt-<attempt>.claude.jsonl holds the raw
+# claude stream-json before normalization; accumulated events.jsonl; stderr.log;
+# resume.json; status.json; queued while slot-waiting; result.md (codex -o output, the
+# claude final result text, or a salvaged final agent_message); fingerprint-start.json
 # and fingerprint-end.json in read-only mode (the first-segment baseline and each segment's
 # final fingerprint); pid (this wrapper's Windows pid and Windows start ticks, or its POSIX
 # pid and process start identity, so progress.sh cannot mistake a recycled pid for this
@@ -79,7 +112,9 @@
 # not Resumable | 8 read-only violation | 64 bad usage. status.json's attempts and
 # duration_s cover only the current segment; segments increases once per Resume;
 # new_commits counts from the first segment's base_head; result_file is set for ok and for
-# a stalled attempt whose final agent_message was salvaged. In read-only mode status.json
+# a stalled attempt whose final agent_message was salvaged. status.json and resume.json
+# also carry a `harness` key (codex or claude); every other key keeps its shape. In
+# read-only mode status.json
 # also has read_only, read_only_violation, and sorted changed_paths (capped at 50 entries
 # plus a "<+N more>" marker; "<HEAD>" when
 # HEAD changed). A violation changes only ok to violation/exit 8; timeout, stalled, error,
@@ -132,6 +167,7 @@ RETRIES=2
 RETRY_WAIT=60
 THINKING=""
 ROUTE_PROFILE=""
+HARNESS="codex"
 CWD=""
 BRIEF=""
 RUN_DIR=""
@@ -255,6 +291,43 @@ run_codex() {
     kill_tree "$CODEX_PID"
   fi
   wait "$CODEX_PID"; CODEX_EXIT=$?
+}
+
+# One claude attempt: run the routed launcher headless, translating its stream-json output
+# into the codex-shaped events the idle/time-limit watchdog, salvage and classify already
+# read. The launcher runs from Bash (as opus-review.sh does) so kill_tree covers it; the
+# translation happens in this loop's poll and once more after the process ends.
+run_attempt_claude() {
+  WATCHDOG=""; PROXY_DOWN=false
+  local deadline=$((SEG_START + TIME_LIMIT))
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "=== segment Time limit spent before attempt $ATTEMPT $(date -Iseconds) ===" >> "$STDERR"
+    : > "$ATTEMPT_EVENTS"; WATCHDOG="time-limit"; return
+  fi
+  ATTEMPT_START=$(date +%s); LAST_PROGRESS_AT=$ATTEMPT_START; PROGRESS_LINES=0
+  local raw="$RUN_DIR/attempt-$ATTEMPT.claude.jsonl" prompt_text offset=0 now progress waiting thread idle_for
+  : > "$ATTEMPT_EVENTS"; : > "$raw"
+  prompt_text=$(cat "$PROMPT_FILE")
+  ( cd "$CWD" && exec "$CLAUDE_BIN" "${CLAUDE_ARGS[@]}" "$prompt_text" ) > "$raw" 2>>"$STDERR" &
+  CLAUDE_PID=$!
+  while kill -0 "$CLAUDE_PID" 2>/dev/null; do
+    sleep "$POLL"; now=$(date +%s)
+    offset=$(claude_translate "$raw" "$ATTEMPT_EVENTS" "$offset")
+    IFS=$'\t' read -r progress waiting thread < <(event_stats "$ATTEMPT_EVENTS")
+    if [ -n "${thread:-}" ] && [ "$thread" != "$SESSION_ID" ]; then SESSION_ID="$thread"; write_state; fi
+    if [ "${progress:-0}" -gt "$PROGRESS_LINES" ]; then PROGRESS_LINES=$progress; LAST_PROGRESS_AT=$now; fi
+    write_watch "$now"
+    if [ "$now" -ge "$deadline" ]; then WATCHDOG="time-limit"; break; fi
+    idle_for=$((now - LAST_PROGRESS_AT))
+    if [ "$idle_for" -ge "$IDLE_TIMEOUT" ]; then WATCHDOG="idle"; break; fi
+  done
+  if [ -n "$WATCHDOG" ]; then
+    echo "=== watchdog killed claude ($WATCHDOG) $(date -Iseconds) ===" >> "$STDERR"
+    kill_tree "$CLAUDE_PID"
+  fi
+  wait "$CLAUDE_PID"; CODEX_EXIT=$?
+  claude_translate "$raw" "$ATTEMPT_EVENTS" "$offset" >/dev/null
+  claude_result "$raw" "$RUN_DIR/result.md"
 }
 
 salvage_reply() {
@@ -406,6 +479,101 @@ event_stats() {
   '
 }
 
+# Translates complete claude stream-json lines from <raw> into codex-shaped events
+# appended to <events>, reading from byte <offset>; prints the next byte offset, leaving a
+# trailing partial line for the next call. system init becomes thread.started, assistant
+# text becomes item.completed agent_message, tool_use/tool_result become command_execution
+# start/complete, and result becomes turn.completed or turn.failed.
+claude_translate() {
+  CLAUDE_RAW="$(winpath "$1")" CLAUDE_EVENTS_FILE="$(winpath "$2")" CLAUDE_OFFSET="${3:-0}" node -e '
+    const fs = require("fs");
+    let raw;
+    try { raw = fs.readFileSync(process.env.CLAUDE_RAW); }
+    catch { process.stdout.write("0"); process.exit(0); }
+    let offset = +process.env.CLAUDE_OFFSET || 0;
+    if (offset > raw.length) offset = 0;
+    const nl = raw.lastIndexOf(10);
+    if (nl < offset) { process.stdout.write(String(offset)); process.exit(0); }
+    const text = raw.slice(offset, nl + 1).toString("utf8");
+    const blocks = msg => (msg && Array.isArray(msg.content)) ? msg.content : [];
+    const toolCommand = b => {
+      const name = String(b.name || "tool");
+      const input = (b.input && typeof b.input === "object") ? b.input : {};
+      return typeof input.command === "string" ? input.command : name + " " + JSON.stringify(input);
+    };
+    // commands named earlier in the raw stream, so a tool_result completes the item with
+    // the same command progress.sh shows (tool_use and tool_result may arrive in
+    // different poll windows).
+    const cmdById = new Map();
+    for (const line of raw.slice(0, nl + 1).toString("utf8").split("\n")) {
+      if (!line) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      if (e.type === "assistant") for (const b of blocks(e.message)) if (b && b.type === "tool_use" && b.id) cmdById.set(String(b.id), toolCommand(b));
+    }
+    const out = [];
+    const push = o => out.push(JSON.stringify(o));
+    let seq = 0;
+    for (const line of text.split("\n")) {
+      if (!line) continue;
+      let e; try { e = JSON.parse(line); } catch { continue; }
+      const type = String(e.type || "");
+      if (type === "system" && e.subtype === "init") {
+        if (e.session_id) push({type: "thread.started", thread_id: String(e.session_id)});
+        continue;
+      }
+      if (type === "assistant" || type === "user") {
+        for (const b of blocks(e.message)) {
+          if (!b || typeof b !== "object") continue;
+          if (b.type === "text" && typeof b.text === "string") {
+            const id = "msg-" + ((e.message && e.message.id) || ("seq" + (++seq))) + "-text";
+            push({type: "item.completed", item: {id: id, type: "agent_message", text: b.text}});
+          } else if (b.type === "tool_use") {
+            const id = String(b.id || ("tool-" + (++seq)));
+            push({type: "item.started", item: {id: id, type: "command_execution", command: toolCommand(b), status: "in_progress"}});
+          } else if (b.type === "tool_result") {
+            const content = typeof b.content === "string" ? b.content : JSON.stringify(b.content || "");
+            const tid = String(b.tool_use_id || ("tool-" + (++seq)));
+            push({type: "item.completed", item: {id: tid, type: "command_execution", command: cmdById.get(tid) || "", exit_code: b.is_error ? 1 : 0, status: "completed", aggregated_output: content}});
+          }
+        }
+        continue;
+      }
+      if (type === "result") {
+        if (e.is_error) {
+          const msg = typeof e.result === "string" ? e.result : (e.error ? String(e.error.message || e.error) : "claude reported an error");
+          push({type: "turn.failed", error: {message: msg}});
+        } else {
+          const usage = e.usage || {};
+          push({type: "turn.completed", usage: {input_tokens: +usage.input_tokens || 0, output_tokens: +usage.output_tokens || 0}});
+        }
+        continue;
+      }
+    }
+    if (out.length) fs.appendFileSync(process.env.CLAUDE_EVENTS_FILE, out.join("\n") + "\n");
+    process.stdout.write(String(nl + 1));
+  '
+}
+
+# Writes the claude run's final reply into result.md: the last result event's text, or else
+# the last assistant text. Always creates the file so result_file never dangles on ok.
+claude_result() {
+  CLAUDE_RAW="$(winpath "$1")" CLAUDE_RESULT_OUT="$(winpath "$2")" node -e '
+    const fs = require("fs");
+    let text = "";
+    try {
+      for (const line of fs.readFileSync(process.env.CLAUDE_RAW, "utf8").split("\n")) {
+        if (!line.trim()) continue;
+        let e; try { e = JSON.parse(line); } catch { continue; }
+        if (e.type === "result" && typeof e.result === "string") text = e.result;
+        else if (e.type === "assistant" && e.message && Array.isArray(e.message.content)) {
+          for (const b of e.message.content) if (b && b.type === "text" && typeof b.text === "string") text = b.text;
+        }
+      }
+    } catch {}
+    fs.writeFileSync(process.env.CLAUDE_RESULT_OUT, text ? (text.endsWith("\n") ? text : text + "\n") : "");
+  '
+}
+
 write_watch() {
   WATCH_SEGMENT="$SEGMENTS" WATCH_ATTEMPT="$ATTEMPT" WATCH_FILE="$(winpath "$ATTEMPT_EVENTS")" \
   WATCH_STARTED="$ATTEMPT_START" WATCH_PROGRESS="$LAST_PROGRESS_AT" WATCH_LINES="$PROGRESS_LINES" \
@@ -478,6 +646,41 @@ append_mcp_overrides() {
       echo "codex-worker: MCP service '$name' has a name that cannot be safely disabled; leaving it enabled" >> "$STDERR"
     fi
   done
+}
+
+# Prints the model the way a claude-type route's launcher takes it, mirroring the
+# [1m] convention of stage-route.sh's model_arg for claude-glm and claude-flash.
+claude_model_arg() {
+  case "$1" in
+    claude-glm|claude-flash)
+      case "$2" in
+        glm-5.4|glm-5.3|glm-5.3-flash) printf '%s[1m]' "$2" ;;
+        *) printf '%s' "$2" ;;
+      esac ;;
+    *) printf '%s' "$2" ;;
+  esac
+}
+
+# The argv of the claude path: the routed launcher headless with the routed model and
+# effort, read-only tool rules, and the --mcp three states. Bash is allowed on purpose
+# (research needs gh, rg and git log); the workspace fingerprint and exit 8 are the
+# backstop for anything Bash writes.
+CLAUDE_ARGS=()
+CLAUDE_BIN=""
+build_claude_args() {
+  CLAUDE_BIN="$ROUTE_PROFILE"
+  command -v "$CLAUDE_BIN" >/dev/null ||
+    die "claude launcher not found on PATH: $CLAUDE_BIN (route profile ${ROUTE_PROFILE}); not starting claude"
+  CLAUDE_ARGS=(-p --model "$(claude_model_arg "$ROUTE_PROFILE" "$MODEL")" --effort "$THINKING"
+    --output-format stream-json --verbose
+    --permission-prompts none
+    --allowedTools Bash Read Grep Glob WebFetch WebSearch Skill Agent
+    --disallowedTools Edit Write NotebookEdit MultiEdit)
+  case "$MCP" in
+    "") CLAUDE_ARGS+=(--strict-mcp-config --mcp-config '{"mcpServers":{}}') ;;
+    all) : ;;
+    *) die "--mcp with named services is not supported on the claude (research) path yet: only --mcp all or no --mcp work here; a follow-up ticket will add named selections" ;;
+  esac
 }
 
 workspace_fingerprint() {
@@ -714,27 +917,39 @@ resolve_stage_route() {
   route_read model /dev/null; default_model=$ROUTE_VALUE
   route_read effort /dev/null; default_effort=$ROUTE_VALUE
   default_route="$default_route/$default_model/$default_effort"
-  # The route's profile decides which models the wrapper may start codex on; the model
-  # and the effort must be ones that profile takes. The codex worker runs headless only,
-  # so a claude-type profile maps to the codex profile of its provider family:
-  # claude-deepseek runs as codex-deepseek, every other as codex-glm.
+  # The claude path: a fresh --read-only dispatch whose route profile is claude-type
+  # (claude, claude-glm, claude-flash; claude-deepseek stays mapped to codex-deepseek)
+  # runs the claude launcher headless instead of mapping the profile back to codex. The
+  # route stage-route.sh printed is already validated against its verified catalog, so
+  # the claude path does not re-check the model and effort here (no second copy of the
+  # list). Every other route runs codex: a claude-type profile maps to the codex profile
+  # of its provider family, claude-deepseek as codex-deepseek and every other as
+  # codex-glm, and the model and effort must be ones that profile takes.
   case "$ROUTE_PROFILE" in
     codex-deepseek|claude-deepseek) route_profile=codex-deepseek; route_profile_models=$CODEX_DEEPSEEK_PROFILE_MODELS ;;
+    claude|claude-glm|claude-flash)
+      if $READ_ONLY && ! $RESUME; then
+        HARNESS=claude
+      else
+        route_profile=codex-glm; route_profile_models=$CODEX_PROFILE_MODELS
+      fi ;;
     *) route_profile=codex-glm; route_profile_models=$CODEX_PROFILE_MODELS ;;
   esac
-  case " $route_profile_models " in
-    *" $ROUTE_MODEL "*) ;;
-    *) why="模型 $ROUTE_MODEL 不在 ${route_profile} 档案的已验证组合里（${route_profile_models// /, }）" ;;
-  esac
-  if [ -z "$why" ]; then
-    case " $CODEX_PROFILE_EFFORTS " in
-      *" $ROUTE_EFFORT "*) ;;
-      *) why="思考强度 $ROUTE_EFFORT 不是 ${route_profile} 接受的（${CODEX_PROFILE_EFFORTS// /, }）" ;;
+  if [ "$HARNESS" = codex ]; then
+    case " $route_profile_models " in
+      *" $ROUTE_MODEL "*) ;;
+      *) why="模型 $ROUTE_MODEL 不在 ${route_profile} 档案的已验证组合里（${route_profile_models// /, }）" ;;
     esac
+    if [ -z "$why" ]; then
+      case " $CODEX_PROFILE_EFFORTS " in
+        *" $ROUTE_EFFORT "*) ;;
+        *) why="思考强度 $ROUTE_EFFORT 不是 ${route_profile} 接受的（${CODEX_PROFILE_EFFORTS// /, }）" ;;
+      esac
+    fi
+    [ -z "$why" ] ||
+      die "路由的${label}阶段是 ${ROUTE_PROFILE} / ${ROUTE_MODEL} / ${ROUTE_EFFORT}：${why}，codex worker 跑不了；不启动 codex。复位：/grill-router use ${ROUTE_STAGE}=${default_route}"
   fi
-  [ -z "$why" ] ||
-    die "路由的${label}阶段是 ${ROUTE_PROFILE} / ${ROUTE_MODEL} / ${ROUTE_EFFORT}：${why}，codex worker 跑不了；不启动 codex。复位：/grill-router use ${ROUTE_STAGE}=${default_route}"
-  if [ "$ROUTE_MODEL" != "$default_model" ] || [ "$ROUTE_EFFORT" != "$default_effort" ]; then
+  if [ "$HARNESS" = claude ] || [ "$ROUTE_MODEL" != "$default_model" ] || [ "$ROUTE_EFFORT" != "$default_effort" ]; then
     # Off the default: the route wins over an explicit --model / --thinking.
     off_default=true
     if $GOT_MODEL; then notes="覆盖 --model $MODEL"; fi
@@ -755,7 +970,8 @@ resolve_stage_route() {
   fi
   # The catalog hint of the worker home: said per dispatch when the model codex is
   # started on is not in it. Information only; the reset command stays the last part.
-  if [ "$(catalog_status "$MODEL")" = no ]; then
+  # The claude path is not codex and does not ask this catalog.
+  if [ "$HARNESS" = codex ] && [ "$(catalog_status "$MODEL")" = no ]; then
     notes="${notes:+${notes}；}不在 worker 目录，L1 未验"
   fi
   if $off_default; then
@@ -769,7 +985,7 @@ write_state() {
   for s in ${SKILLS[@]+"${SKILLS[@]}"}; do skills_nl+="$(winpath "$s")"$'\n'; done
   for s in ${ADD_DIRS[@]+"${ADD_DIRS[@]}"}; do add_nl+="$(winpath "$s")"$'\n'; done
   RUN_DIR_W="$(winpath "$RUN_DIR")" CWD_W="$(winpath "$CWD")" MODEL="$MODEL" THINKING="$THINKING" \
-  ROUTE_PROFILE="$ROUTE_PROFILE" \
+  ROUTE_PROFILE="$ROUTE_PROFILE" HARNESS="$HARNESS" \
   SESSION_ID="$SESSION_ID" BASE_HEAD="$BASE_HEAD" SEGMENTS="$SEGMENTS" ATTEMPTS="$ATTEMPT" \
   CODEX_HOME_W="$(winpath "$WORKER_HOME")" \
   READ_ONLY="$READ_ONLY" \
@@ -781,6 +997,7 @@ write_state() {
       cwd: e.CWD_W, model: e.MODEL,
       skills: (e.SKILLS_NL || "").split("\n").filter(Boolean),
       thinking: e.THINKING || "", profile: e.ROUTE_PROFILE || "",
+      harness: e.HARNESS || "codex",
       add_dirs: (e.ADD_NL || "").split("\n").filter(Boolean),
       session_id: e.SESSION_ID, base_head: e.BASE_HEAD || "", segments: +e.SEGMENTS,
       attempts: +e.ATTEMPTS,
@@ -929,14 +1146,16 @@ fi
 # first segment saved, so it keeps its provider too.
 PROVIDER=custom
 PROVIDER_TABLE=model_providers.custom
-case "$ROUTE_PROFILE" in
-  codex-deepseek|claude-deepseek)
-    PROVIDER=deepseek
-    PROVIDER_TABLE=model_providers.deepseek
-    [ -n "${DEEPSEEK_API_KEY:-}" ] ||
-      die "the route is ${ROUTE_PROFILE} / ${ROUTE_MODEL} / ${ROUTE_EFFORT} and needs DEEPSEEK_API_KEY in the environment (the deepseek provider reads it through env_key); not starting codex"
-    ;;
-esac
+if [ "$HARNESS" = codex ]; then
+  case "$ROUTE_PROFILE" in
+    codex-deepseek|claude-deepseek)
+      PROVIDER=deepseek
+      PROVIDER_TABLE=model_providers.deepseek
+      [ -n "${DEEPSEEK_API_KEY:-}" ] ||
+        die "the route is ${ROUTE_PROFILE} / ${ROUTE_MODEL} / ${ROUTE_EFFORT} and needs DEEPSEEK_API_KEY in the environment (the deepseek provider reads it through env_key); not starting codex"
+      ;;
+  esac
+fi
 
 # Publish liveness only after usage, Resume state and rollout validation have passed.
 # The optional second field identifies this process instance; Windows reuses pids.
@@ -958,7 +1177,7 @@ write_status() {
   DIRTY=false
   [ -n "$(git -C "$CWD" status --porcelain 2>/dev/null)" ] && DIRTY=true
   STATUS="$STATUS" ERROR="$ERROR" ATTEMPTS="${SEG_ATTEMPT:-0}" SEGMENTS="$SEGMENTS" \
-  DURATION="$((END - START))" MODEL="$MODEL" THINKING="$THINKING" ROUTE_PROFILE="$ROUTE_PROFILE" \
+  DURATION="$((END - START))" MODEL="$MODEL" THINKING="$THINKING" ROUTE_PROFILE="$ROUTE_PROFILE" HARNESS="$HARNESS" \
   SESSION_ID="$SESSION_ID" BASE_HEAD="$BASE_HEAD" \
   HEAD_NOW="$HEAD_NOW" COMMITS="$COMMITS" DIRTY="$DIRTY" SALVAGED="${SALVAGED:-false}" \
   READ_ONLY="$READ_ONLY" READ_ONLY_VIOLATION="${READ_ONLY_VIOLATION:-false}" CHANGED_PATHS="${CHANGED_PATHS:-[]}" \
@@ -969,6 +1188,7 @@ write_status() {
     const s = {
       status: e.STATUS, error: e.ERROR || null, attempts: +e.ATTEMPTS, segments: +e.SEGMENTS,
       duration_s: +e.DURATION, model: e.MODEL, thinking: e.THINKING || "", profile: e.ROUTE_PROFILE || "",
+      harness: e.HARNESS || "codex",
       session_id: e.SESSION_ID, cwd: e.CWD_W,
       run_dir: e.RUN_DIR_W, base_head: e.BASE_HEAD, head: e.HEAD_NOW,
       new_commits: +e.COMMITS, dirty: e.DIRTY === "true",
@@ -1040,7 +1260,11 @@ acquire_worker_slot
 
 BASE_URL="${CODEX_WORKER_BASE_URL:-}"
 PROXY_HOST=""; PROXY_PORT=""
-if [ -n "${CODEX_WORKER_PREFLIGHT:-}" ]; then
+# The TCP preflight guards the codex provider endpoint; the claude path has no codex
+# provider, so it never probes.
+if [ "$HARNESS" = claude ]; then
+  PREFLIGHT_RESULT="skip"
+elif [ -n "${CODEX_WORKER_PREFLIGHT:-}" ]; then
   if [ "$CODEX_WORKER_PREFLIGHT" = off ]; then
     PREFLIGHT_RESULT="skip"
   else
@@ -1114,21 +1338,25 @@ fi
 
 if $RESUME; then SEGMENTS=$((SEGMENTS + 1)); write_state; fi
 
-ARGS=(--json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
-      -m "$MODEL" -c "model_provider=$PROVIDER"
-      -c 'project_doc_fallback_filenames=["CLAUDE.md"]' --disable hooks
-      -c "$PROVIDER_TABLE.stream_idle_timeout_ms=120000"
-      -c "$PROVIDER_TABLE.stream_max_retries=2"
-      -o "$(winpath "$RUN_DIR/result.md")" -C "$(winpath "$CWD")")
-[ -n "$THINKING" ] && ARGS+=(-c "model_reasoning_effort=$THINKING")
-for d in ${ADD_DIRS[@]+"${ADD_DIRS[@]}"}; do ARGS+=(--add-dir "$(winpath "$d")"); done
-if [ -n "$BASE_URL" ]; then ARGS+=(-c "$PROVIDER_TABLE.base_url=\"$BASE_URL\""); fi
-# The deepseek route's endpoint follows DEEPSEEK_BASE_URL (the provider block in
-# config.toml carries the same value); the CODEX_WORKER_BASE_URL test hook keeps priority.
-if [ "$PROVIDER" = deepseek ] && [ -z "$BASE_URL" ] && [ -n "${DEEPSEEK_BASE_URL:-}" ]; then
-  ARGS+=(-c "$PROVIDER_TABLE.base_url=\"$DEEPSEEK_BASE_URL\"")
+if [ "$HARNESS" = claude ]; then
+  build_claude_args
+else
+  ARGS=(--json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
+        -m "$MODEL" -c "model_provider=$PROVIDER"
+        -c 'project_doc_fallback_filenames=["CLAUDE.md"]' --disable hooks
+        -c "$PROVIDER_TABLE.stream_idle_timeout_ms=120000"
+        -c "$PROVIDER_TABLE.stream_max_retries=2"
+        -o "$(winpath "$RUN_DIR/result.md")" -C "$(winpath "$CWD")")
+  [ -n "$THINKING" ] && ARGS+=(-c "model_reasoning_effort=$THINKING")
+  for d in ${ADD_DIRS[@]+"${ADD_DIRS[@]}"}; do ARGS+=(--add-dir "$(winpath "$d")"); done
+  if [ -n "$BASE_URL" ]; then ARGS+=(-c "$PROVIDER_TABLE.base_url=\"$BASE_URL\""); fi
+  # The deepseek route's endpoint follows DEEPSEEK_BASE_URL (the provider block in
+  # config.toml carries the same value); the CODEX_WORKER_BASE_URL test hook keeps priority.
+  if [ "$PROVIDER" = deepseek ] && [ -z "$BASE_URL" ] && [ -n "${DEEPSEEK_BASE_URL:-}" ]; then
+    ARGS+=(-c "$PROVIDER_TABLE.base_url=\"$DEEPSEEK_BASE_URL\"")
+  fi
+  append_mcp_overrides
 fi
-append_mcp_overrides
 
 START=$(date +%s); SEG_START=$START; SEG_ATTEMPT=0
 STATUS="error"; ERROR=""; EXIT_CODE=6; SALVAGED=false
@@ -1159,7 +1387,7 @@ while :; do
     printf '%s\n' "$RETRY_PROMPT" >> "$PROMPT_FILE"
   fi
   echo "=== attempt $ATTEMPT (segment $SEGMENTS) $(date -Iseconds) ===" >> "$STDERR"
-  run_codex
+  if [ "$HARNESS" = claude ]; then run_attempt_claude; else run_codex; fi
   cat "$ATTEMPT_EVENTS" >> "$EVENTS"; write_state
   if [ "$WATCHDOG" = time-limit ]; then STATUS=timeout; ERROR="Time limit reached: codex did not finish within ${TIME_LIMIT}s"; EXIT_CODE=5; break; fi
   if [ "$WATCHDOG" = idle ]; then
