@@ -2356,8 +2356,7 @@ else
 fi
 
 # 49. A checkout that is not a linked worktree but whose .git is a symlink to
-# another clone's .git: platform_main_checkout names that other checkout while
-# REPO_ROOT is this one. --keeper must write this checkout's keeper.sh, not the
+# another clone's .git. --keeper must write this checkout's keeper.sh, not the
 # other checkout's, and a second run must see its own plist as in place; before
 # 审查三轮 Standards 1 the plist pointed into the other clone and every run
 # reported "updated" (规格 #197 审查三轮 Standards 1).
@@ -2388,11 +2387,10 @@ if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS" ]; then
 else
   record FAIL "keeper (gitlink checkout, macOS): a second install does not bootstrap again" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
 fi
-# 拍板 A（规格 #197 拍板修复）: --check from the gitlink checkout must report the
-# keeper it just installed as ok and name this checkout -- never the other clone
-# whose .git the symlink points at. This is the assertion that failed before A:
-# the check compared $MAIN_CHECKOUT/scripts/keeper.sh, so it reported stale and
-# its hint sent the operator to the other checkout.
+# 拍板 A（规格 #197 拍板修复）：gitlink checkout 上的 --check 必须把刚装好的
+# keeper 报成 ok 并点名本 checkout，绝不能是软链指向的另一份 clone。这正是
+# 拍板 A 之前会失败的断言：当时比较的是 $MAIN_CHECKOUT/scripts/keeper.sh，
+# 于是报 stale，提示也把操作者引向另一份 checkout。
 KEEPER_BOOTSTRAPS_CHECK=$(scheduler_count launchctl bootstrap)
 run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (gitlink checkout, macOS): --check on the installed keeper exits 0"
@@ -2406,6 +2404,28 @@ if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS_CHECK" ]; th
   record PASS "keeper (gitlink checkout, macOS): --check does not bootstrap"
 else
   record FAIL "keeper (gitlink checkout, macOS): --check does not bootstrap" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+
+# 49b. The same gitlink layout, but with the keeper not installed: --check is
+# the path that actually prints the hint (an ok row prints none), so here the
+# hint must be `bash "<this checkout>/install.sh" --keeper` -- never the other
+# clone's install.sh. This puts the "hint names no other checkout" assertion on
+# a scenario that really prints a hint (规格 #197 复审 Spec 3).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+run_install "$REPO" --keeper --check --json
+expect_exit 1 "keeper (gitlink checkout, macOS): --check on a missing keeper exits 1"
+expect_json "keeper (gitlink checkout, macOS): the missing keeper is reported and its hint names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("bash \"" + process.env.REPO + "/install.sh\" --keeper")'
+if grep -Fq -- "$MAIN_CHECKOUT/install.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, macOS): the missing keeper's hint names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, macOS): the missing keeper's hint names no other checkout"
 fi
 
 # 50. The same layout on Windows: the status probe compares this checkout's
@@ -2440,8 +2460,8 @@ if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
 else
   record FAIL "keeper (gitlink checkout, Windows): a second install does not re-create the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
 fi
-# 拍板 A 的 Windows 侧（规格 #197 拍板修复）: the --check status probe compares this
-# checkout's script too, so the task is ok and named as this checkout's.
+# 拍板 A 的 Windows 侧（规格 #197 拍板修复）：--check 的状态探测同样比较本
+# checkout 的脚本，于是计划任务报 ok 并点名本 checkout。
 KEEPER_CREATES_CHECK=$(scheduler_count schtasks '/Create')
 run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (gitlink checkout, Windows): --check on the installed task exits 0"
@@ -2455,6 +2475,26 @@ if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES_CHECK" ]; then
   record PASS "keeper (gitlink checkout, Windows): --check does not create the task"
 else
   record FAIL "keeper (gitlink checkout, Windows): --check does not create the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+
+# 50b. The Windows side of the same missing-keeper check: the hint names this
+# checkout's install.sh, never the other clone's (规格 #197 复审 Spec 3).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+run_install "$REPO" --keeper --check --json
+expect_exit 1 "keeper (gitlink checkout, Windows): --check on a missing task exits 1"
+expect_json "keeper (gitlink checkout, Windows): the missing task is reported and its hint names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("bash \"" + process.env.REPO + "/install.sh\" --keeper")'
+if grep -Fq -- "$MAIN_CHECKOUT/install.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, Windows): the missing task's hint names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, Windows): the missing task's hint names no other checkout"
 fi
 
 # MAINTAINING registers the test in its self-test list.

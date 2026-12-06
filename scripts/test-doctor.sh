@@ -151,7 +151,11 @@ EOF
 # keeper_main_fixture: the main checkout the keeper reinstall hint is derived
 # from (票 #201), as a fixture rather than the machine the tests run on:
 # <case>/main with a fake git answering <case>/main/.git for --git-common-dir.
-# Sets KEEPER_MAIN; a case that needs files there makes them itself.
+# Sets KEEPER_MAIN; a case that needs files there makes them itself. The fake
+# git answers only --git-common-dir; --git-dir goes to the real git, and
+# platform_is_linked_worktree judges the case linked only because the fixture
+# directory differs from the real git dir. Keep that premise when changing the
+# fixture (规格 #197 复审收尾 Standards 5).
 keeper_main_fixture() {
   KEEPER_MAIN=$CASE_DIR/main
   mkdir -p "$KEEPER_MAIN/.git"
@@ -985,15 +989,27 @@ expect_none FAIL "a missing keeper is no FAIL"
 # that derivation broke and always answered nothing (规格 #197 审查三轮
 # Standards 3).
 KEEPER_MISSING_MAIN=
-if KEEPER_MISSING_COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
-  KEEPER_MISSING_DIR=$(git -C "$ROOT" rev-parse --git-dir 2>/dev/null) || KEEPER_MISSING_DIR=
-  if [ -n "$(platform_physicalize "$ROOT" "$KEEPER_MISSING_COMMON")" ]; then
-    if [ "$(platform_physicalize "$ROOT" "$KEEPER_MISSING_DIR")" = "$(platform_physicalize "$ROOT" "$KEEPER_MISSING_COMMON")" ]; then
-      # not a linked worktree: this checkout is its own main checkout (拍板 A)
-      KEEPER_MISSING_MAIN=$(cd "$ROOT" && pwd -P)
+if KEEPER_MISSING_COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+  && KEEPER_MISSING_GITDIR=$(git -C "$ROOT" rev-parse --path-format=absolute --git-dir 2>/dev/null); then
+  KEEPER_MISSING_COMMON=$(cd "$KEEPER_MISSING_COMMON" 2>/dev/null && pwd -P) || KEEPER_MISSING_COMMON=
+  KEEPER_MISSING_GITDIR=$(cd "$KEEPER_MISSING_GITDIR" 2>/dev/null && pwd -P) || KEEPER_MISSING_GITDIR=
+  if [ -n "$KEEPER_MISSING_COMMON" ] && [ -n "$KEEPER_MISSING_GITDIR" ]; then
+    if [ "$KEEPER_MISSING_GITDIR" = "$KEEPER_MISSING_COMMON" ]; then
+      # not a linked worktree: this checkout's physical toplevel is its own main
+      # checkout, provided it looks like one (install.sh is there) (拍板 A)
+      KEEPER_MISSING_TOP=$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null) || KEEPER_MISSING_TOP=
+      if [ -n "$KEEPER_MISSING_TOP" ]; then
+        KEEPER_MISSING_TOP=$(cd "$KEEPER_MISSING_TOP" 2>/dev/null && pwd -P) || KEEPER_MISSING_TOP=
+        if [ -n "$KEEPER_MISSING_TOP" ] && [ -f "$KEEPER_MISSING_TOP/install.sh" ]; then
+          KEEPER_MISSING_MAIN=$KEEPER_MISSING_TOP
+        fi
+      fi
     else
       case "$KEEPER_MISSING_COMMON" in
-        */.git) KEEPER_MISSING_MAIN=$(cd "${KEEPER_MISSING_COMMON%/.git}" 2>/dev/null && pwd -P) ;;
+        */.git)
+          KEEPER_MISSING_PARENT=${KEEPER_MISSING_COMMON%/.git}
+          [ -f "$KEEPER_MISSING_PARENT/install.sh" ] && KEEPER_MISSING_MAIN=$KEEPER_MISSING_PARENT
+          ;;
       esac
     fi
   fi
@@ -1288,6 +1304,38 @@ else
   record PASS "real linked worktree: the hint does not point at the worktree itself"
 fi
 expect_without PASS "keeper 定时任务已安装" "real linked worktree: a missing script is not a false PASS"
+
+# 29q. A copy of this checkout living as a plain subdirectory of another git
+# repository (dotfiles, a git-managed ~/.claude): from the copy,
+# `git rev-parse --show-toplevel` answers the enclosing repository's root, which
+# is not a checkout and has no install.sh. platform_main_checkout must answer
+# nothing there, so the keeper hint falls back to the literal command and never
+# names the enclosing repository's install.sh (规格 #197 复审收尾 取舍 2A).
+new_case
+fake_uname Darwin
+OUTER=$CASE_DIR/outer
+INNER=$OUTER/inner
+mkdir -p "$INNER"
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  mkdir -p "$INNER/$(dirname "$f")"
+  cp "$ROOT/$f" "$INNER/$f"
+done < <(git -C "$ROOT" ls-files)
+git -C "$OUTER" init -q
+git -C "$OUTER" add -A
+git -C "$OUTER" -c user.name='fixture' -c user.email='fixture@example.invalid' \
+  -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+  commit -q -m 'fixture: enclosing repository'
+CASE_DOCTOR=$INNER/scripts/doctor.sh
+OUTER_PHYS=$(cd "$OUTER" && pwd -P)
+run_doctor --json
+expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a copy in an enclosing repo: a missing keeper falls back to the literal command"
+expect_hint WARN "在主 checkout 里运行 ./install.sh --keeper" "a copy in an enclosing repo: the hint is the literal command"
+if grep -Fq -- "$OUTER_PHYS/install.sh" "$CASE_DIR/doctor.out"; then
+  record FAIL "a copy in an enclosing repo: the hint names no enclosing-repo install.sh"
+else
+  record PASS "a copy in an enclosing repo: the hint names no enclosing-repo install.sh"
+fi
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"
