@@ -158,6 +158,25 @@ keeper_main_fixture() {
   fake_git_common_dir "$KEEPER_MAIN/.git"
 }
 
+# make_checkout <dir>: a real, self-contained checkout of this tree, one file
+# per tracked path and a fixture commit (no fake git). The keeper cases run
+# doctor from it so `git rev-parse --git-common-dir` answers for real: a plain
+# checkout says the relative `.git` doctor has to resolve against SKILL_DIR.
+make_checkout() { # dir
+  local dir=$1 f
+  mkdir -p "$dir"
+  git -C "$ROOT" ls-files | while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    mkdir -p "$dir/$(dirname "$f")"
+    cp "$ROOT/$f" "$dir/$f"
+  done
+  git -C "$dir" init -q
+  git -C "$dir" add -A
+  git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.invalid' \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+    commit -q -m 'fixture: checkout'
+}
+
 # A fake cygpath that translates the native paths a Windows keeper task stores
 # (`cygpath -u`) into this case's POSIX paths, and fails every other request so
 # callers fall back to the path as given (票 #201: native path -> POSIX path).
@@ -1087,6 +1106,38 @@ expect_exit 1 "macOS: a missing script still FAILs when the main checkout is unk
 expect_has FAIL "keeper 定时任务登记的脚本不存在" "macOS: the missing keeper script is a FAIL here too"
 expect_hint FAIL "在主 checkout 里运行 ./install.sh --keeper" "macOS: an underivable main checkout falls back to the literal command"
 expect_without PASS "keeper 定时任务已安装" "macOS: no false PASS when the main checkout is unknown"
+
+# 29l. A real checkout, no fake git: doctor runs from a plain checkout of this
+# tree, where `git rev-parse --git-common-dir` answers the relative `.git` the
+# derivation has to resolve against SKILL_DIR, and the reinstall hint names that
+# checkout. The keeper script is gone, so the row is a FAIL.
+new_case
+fake_uname Darwin
+make_checkout "$CASE_DIR/checkout"
+CASE_DOCTOR=$CASE_DIR/checkout/scripts/doctor.sh
+write_keeper_plist "$CASE_DIR/gone/scripts/keeper.sh"
+run_doctor --json
+expect_exit 1 "a real checkout: a plist pointing at a deleted keeper script fails doctor"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "a real checkout: the missing keeper script is a FAIL"
+expect_has FAIL "$CASE_DIR/gone/scripts/keeper.sh" "a real checkout: the FAIL names the missing script"
+expect_hint FAIL "bash \"$CASE_DIR/checkout/install.sh\" --keeper" "a real checkout: the hint is the reinstall command derived from real git"
+expect_without PASS "keeper 定时任务已安装" "a real checkout: a missing script is not a false PASS"
+
+# 29m. A character reference outside Unicode in the plist is a decode failure,
+# so the row is the usual WARN -- and no node stack leaks onto doctor's stderr.
+new_case
+fake_uname Darwin
+keeper_main_fixture
+write_keeper_plist "$KEEPER_MAIN/scripts/keeper.sh&#x110000;"
+run_doctor --json
+expect_exit 0 "an out-of-range character reference is a WARN exit"
+expect_has WARN "无法核对 keeper 登记的脚本路径" "an out-of-range character reference cannot be verified"
+expect_without PASS "keeper 定时任务已安装" "an out-of-range character reference is not a false PASS"
+if grep -Fq 'RangeError' "$CASE_DIR/doctor.err"; then
+  record FAIL "an out-of-range character reference prints no stack trace" "$(head -c 300 "$CASE_DIR/doctor.err")"
+else
+  record PASS "an out-of-range character reference prints no stack trace"
+fi
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"
