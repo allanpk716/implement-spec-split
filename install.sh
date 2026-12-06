@@ -205,6 +205,44 @@ done
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || { echo "cannot locate the script directory: $0" >&2; exit 2; }
 REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: ${SCRIPT_DIR}（主 checkout 取脚本所在的仓库根）" >&2; exit 2; }
 REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
+
+# --keeper writes a per-user launchd plist / scheduled task that runs this
+# checkout's scripts/keeper.sh (票 #184、#200). A linked worktree is temporary:
+# once it is removed the schedule still points at a script that is gone and the
+# keeper stops silently, which doctor cannot notice. So the segments that write
+# a schedule -- --keeper and --keeper --uninstall -- refuse to run from a linked
+# worktree and send the operator to the main checkout's same command. The
+# read-only --check forms write nothing and stay exempt; --json is not read-only,
+# so it is refused too. Linked worktree is judged the git way: --git-dir differs
+# from --git-common-dir (an independent clone has one .git for both, and a
+# detached HEAD changes neither). This runs before TMP_ROOT and before the
+# skills, settings and launcher segments, so a refused run touches nothing and
+# calls no launchctl / schtasks. Exit 2 is the script's "could not run".
+if [ "$KEEPER_MODE" -eq 1 ] && [ "$CHECK_MODE" -eq 0 ]; then
+  git_dir=$(git -C "$SCRIPT_DIR" rev-parse --git-dir 2>/dev/null) \
+    || { echo "cannot resolve the git directory of ${SCRIPT_DIR}" >&2; exit 2; }
+  git_common=$(git -C "$SCRIPT_DIR" rev-parse --git-common-dir 2>/dev/null) \
+    || { echo "cannot resolve the git common directory of ${SCRIPT_DIR}" >&2; exit 2; }
+  # rev-parse may print a path relative to $SCRIPT_DIR (a plain checkout says
+  # `.git`), so resolve both from there, the way `git -C` reads them.
+  git_dir=$(cd "$SCRIPT_DIR" && cd "$git_dir" && pwd -P) \
+    || { echo "cannot resolve the git directory path of ${SCRIPT_DIR}" >&2; exit 2; }
+  git_common=$(cd "$SCRIPT_DIR" && cd "$git_common" && pwd -P) \
+    || { echo "cannot resolve the git common directory path of ${SCRIPT_DIR}" >&2; exit 2; }
+  if [ "$git_dir" != "$git_common" ]; then
+    # A linked worktree's common dir is the main checkout's .git, so its parent
+    # is the main checkout the rerun command has to point at.
+    main_checkout=${git_common%/.git}
+    if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
+      echo "不能从 linked worktree 卸载 keeper：定时任务属于主 checkout；请从主 checkout 运行同一卸载命令：" >&2
+      echo "  ${main_checkout}/install.sh --keeper --uninstall" >&2
+    else
+      echo "不能从 linked worktree 安装 keeper：定时任务会指向这份工作区里将被删除的 scripts/keeper.sh；请从主 checkout 运行：" >&2
+      echo "  ${main_checkout}/install.sh --keeper" >&2
+    fi
+    exit 2
+  fi
+fi
 # shellcheck source=scripts/lib-platform.sh
 . "$SCRIPT_DIR/scripts/lib-platform.sh" || { echo "cannot load scripts/lib-platform.sh" >&2; exit 2; }
 
