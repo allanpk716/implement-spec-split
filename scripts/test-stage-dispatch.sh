@@ -26,6 +26,7 @@ ORCA_LOG=$WORK/orca.log
 GUARD_LOG=$WORK/guard.log
 LAUNCHER_LOG=$WORK/launcher.log
 FAKE_LOG=$WORK/fake.log
+CLAUDE_LOG=$WORK/claude.log
 SPEC_LOG=$WORK/spec.md
 STAGE_ROUTE_FILE=$WORK/stage-route
 RUN_DIR=$WORK/runs/implement-spec-split-26-20261128-0900
@@ -393,6 +394,49 @@ esac
 EOF
 chmod +x "$WORK/fake-stage-route.sh"
 
+# A claude-type research route: what both stage-dispatch and the real
+# codex-worker must read so the same route reaches the worker (票 #204). The
+# real table refuses research=claude-glm/glm-5.3, so the test supplies this
+# table through both STAGE_DISPATCH_STAGE_ROUTE and CODEX_WORKER_STAGE_ROUTE.
+cat > "$WORK/fake-claude-route.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ "${DISPATCH_TEST_FAKE_ROUTE_EXIT:-0}" != 0 ]; then
+  echo "fake claude stage-route: cannot read the route" >&2
+  exit "$DISPATCH_TEST_FAKE_ROUTE_EXIT"
+fi
+case "$1" in
+  --launch) printf '%s\n' claude-glm -p --model 'glm-5.3[1m]' --effort high ;;
+  --print)
+    case "$3" in
+      profile) printf 'claude-glm\n' ;;
+      model) printf 'glm-5.3\n' ;;
+      effort) printf 'high\n' ;;
+      until) printf '\n' ;;
+    esac
+    ;;
+esac
+EOF
+chmod +x "$WORK/fake-claude-route.sh"
+
+# The claude launcher the real worker starts on the claude path: records the
+# argv it was given and answers with a minimal stream-json run (init, one
+# assistant message, a successful result), which the worker normalizes.
+mkdir -p "$WORK/claude-bin"
+cat > "$WORK/claude-bin/claude-glm" <<'EOF'
+#!/usr/bin/env bash
+printf 'claude-glm\n' > "$CLAUDE_LOG"
+for argument in "$@"; do printf 'ARG %s\n' "$argument" >> "$CLAUDE_LOG"; done
+# The prompt arrives on stdin, never argv (规格 #198): record what stdin held so the case
+# can prove it was delivered.
+prompt=$(cat)
+printf 'PROMPT %s\n' "$prompt" >> "$CLAUDE_LOG"
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"sess_claude_research"}'
+printf '%s\n' '{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"调研完成。"}]}}'
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"调研完成。","usage":{"input_tokens":12,"output_tokens":4}}'
+exit 0
+EOF
+chmod +x "$WORK/claude-bin/claude-glm"
+
 # run <module arguments...>
 #   Runs the module with the fakes, stdout in RUN_STDOUT and stderr in
 #   RUN_STDERR. The knobs a case sets are the shell variables below;
@@ -416,6 +460,9 @@ run_module() {
       STAGE_DISPATCH_CODEX_WORKER="$STAGE_DISPATCH_CODEX_WORKER" \
       STAGE_DISPATCH_OPUS_REVIEW="$STAGE_DISPATCH_OPUS_REVIEW" \
       STAGE_DISPATCH_STAGE_ROUTE="$STAGE_DISPATCH_STAGE_ROUTE" \
+      CODEX_WORKER_STAGE_ROUTE="$CODEX_WORKER_STAGE_ROUTE" \
+      WORKER_ALLOW_FLASH="$WORKER_ALLOW_FLASH" ISS_WORKER_SLOTS="$ISS_WORKER_SLOTS" \
+      CLAUDE_LOG="$CLAUDE_LOG" \
       PATH="${EXTRA_PATH_PREFIX:+$EXTRA_PATH_PREFIX:}$BIN:$PATH" \
       bash "$SCRIPT" "$@" >"$RUN_STDOUT" 2>"$RUN_STDERR" </dev/null
   RUN_EXIT=$?
@@ -456,6 +503,7 @@ fresh_case() {
   : > "$ORCA_LOG"
   : > "$LAUNCHER_LOG"
   : > "$FAKE_LOG"
+  : > "$CLAUDE_LOG"
   : > "$SPEC_LOG"
   RUN_DIR=$WORK/runs/case-$CASE_N
   mkdir -p "$RUN_DIR"
@@ -485,6 +533,11 @@ fresh_case() {
   STAGE_DISPATCH_CODEX_WORKER=$BIN/fake-codex-worker
   STAGE_DISPATCH_OPUS_REVIEW=$BIN/fake-opus-review
   STAGE_DISPATCH_STAGE_ROUTE=$ROOT/scripts/stage-route.sh
+  CODEX_WORKER_STAGE_ROUTE=
+  WORKER_ALLOW_FLASH=
+  # Real codex-worker runs in the claude-type research case; skip its worker
+  # slot so the test needs no queue. The fake worker never reads it.
+  ISS_WORKER_SLOTS=0
 }
 
 fresh_case
@@ -2187,6 +2240,9 @@ expect_json high 'the research sidecar names the research route effort' "$RESEAR
 expect_json "$BIN/fake-codex-worker" 'the research sidecar names the executor' "$RESEARCH" script
 expect_json 0 'the research sidecar records the exit code' "$RESEARCH" exit_code
 expect_json "$RUN_DIR/research-41/result.md" 'the research sidecar records the report path' "$RESEARCH" report_path
+# The fake worker's status.json has no harness key, so stage-dispatch must not invent one
+# (the module records the harness only when the worker's status.json carries it).
+expect_file_without '"harness"' 'a sidecar omits harness when the worker did not record one' "$RESEARCH"
 expect_file_has '本次派发路由：调研起草（research）：codex-glm / glm-5.3 / high' 'the research route is reported on stderr' "$RUN_STDERR"
 if [ -s "$ORCA_LOG" ]; then
   record FAIL 'a headless dispatch calls no Orca' "log=$(cat "$ORCA_LOG")"
@@ -2219,6 +2275,52 @@ expect_exit 0 'a research dispatch without a ticket exits 0'
 expect_json glm-5.3 'the research sidecar follows a switched research route model' "$RUN_DIR/dispatch-research.json" route.model
 expect_json xhigh 'the research sidecar follows a switched research route effort' "$RUN_DIR/dispatch-research.json" route.effort
 set_route research=codex-glm/glm-5.3/high
+
+# research on a claude-type route: stage-dispatch still hands it to the real
+# codex-worker.sh, which routes it to the claude headless path inside the worker
+# (票 #204). The case does not swap the worker; stage-dispatch and the worker
+# read the same fake table, and PATH's fake claude-glm records the argv it was
+# started with and answers with a minimal stream-json run.
+fresh_case
+STAGE_DISPATCH_CODEX_WORKER=
+STAGE_DISPATCH_STAGE_ROUTE=$WORK/fake-claude-route.sh
+CODEX_WORKER_STAGE_ROUTE=$WORK/fake-claude-route.sh
+WORKER_ALLOW_FLASH=1
+EXTRA_PATH_PREFIX=$WORK/claude-bin
+run_module dispatch --stage research --brief "$WORK/brief-41.md" --run-dir "$RUN_DIR" --ticket 41 --cwd "$SPEC_WT"
+expect_exit 0 'a claude-type research dispatch exits 0 through the real codex-worker'
+if [ -s "$FAKE_LOG" ]; then
+  record FAIL 'the claude research case drives the real codex-worker, not the fake' "log=$(cat "$FAKE_LOG")"
+else
+  record PASS 'the claude research case drives the real codex-worker, not the fake'
+fi
+expect_file_has 'claude-glm' 'the real worker starts the claude launcher' "$CLAUDE_LOG"
+expect_file_has 'ARG -p' 'the claude path runs headless (-p)' "$CLAUDE_LOG"
+expect_file_has 'ARG --model' 'the claude path names a model' "$CLAUDE_LOG"
+expect_file_has 'ARG glm-5.3[1m]' "the model is the routed one with the launcher's [1m] suffix" "$CLAUDE_LOG"
+expect_file_has 'ARG --effort' 'the claude path names a reasoning effort' "$CLAUDE_LOG"
+expect_file_has 'ARG high' 'the effort is the routed one' "$CLAUDE_LOG"
+expect_file_has 'ARG stream-json' 'the claude path asks for the stream-json it normalizes' "$CLAUDE_LOG"
+expect_file_has 'PROMPT 本任务只读' 'the claude path delivers the prompt on stdin' "$CLAUDE_LOG"
+expect_file_without 'ARG 本任务只读' 'the claude path puts no prompt in argv' "$CLAUDE_LOG"
+RESEARCH_CLAUDE=$RUN_DIR/dispatch-research-41.json
+RESEARCH_CLAUDE_RUN=$RUN_DIR/research-41
+expect_json claude-glm 'the claude research sidecar names the routed profile' "$RESEARCH_CLAUDE" route.profile
+expect_json glm-5.3 'the claude research sidecar names the routed model' "$RESEARCH_CLAUDE" route.model
+expect_json high 'the claude research sidecar names the routed effort' "$RESEARCH_CLAUDE" route.effort
+expect_json claude 'the claude research sidecar records the harness the worker ran' "$RESEARCH_CLAUDE" harness
+expect_json "$ROOT/scripts/codex-worker.sh" 'the claude research sidecar names the real worker' "$RESEARCH_CLAUDE" script
+expect_json "$RESEARCH_CLAUDE_RUN/result.md" 'the claude research sidecar records the worker result file' "$RESEARCH_CLAUDE" report_path
+expect_json claude 'the worker status.json records the claude harness' "$RESEARCH_CLAUDE_RUN/status.json" harness
+expect_json claude-glm 'the worker status.json records the routed profile' "$RESEARCH_CLAUDE_RUN/status.json" profile
+expect_json glm-5.3 'the worker status.json records the routed model' "$RESEARCH_CLAUDE_RUN/status.json" model
+expect_json high 'the worker status.json records the routed effort' "$RESEARCH_CLAUDE_RUN/status.json" thinking
+expect_json ok 'the worker reports a completed run' "$RESEARCH_CLAUDE_RUN/status.json" status
+# Back to the case's own table and fakes for the stages that follow.
+STAGE_DISPATCH_STAGE_ROUTE=$ROOT/scripts/stage-route.sh
+CODEX_WORKER_STAGE_ROUTE=
+WORKER_ALLOW_FLASH=
+EXTRA_PATH_PREFIX=
 
 # review: opus-review.sh --kind code on the review route, findings where --out says.
 run_module dispatch --stage review --input HEAD~1 --run-dir "$RUN_DIR" --ticket 41 --cwd "$SPEC_WT" --timeout 900

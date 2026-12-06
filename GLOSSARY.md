@@ -21,7 +21,7 @@ An executor that Orca orchestration runs for one dispatch of a Stage and keeps t
 _Avoid_: External worker (that is the headless executor outside Orca), subagent, backend
 
 **Worker harness**:
-The coding-agent CLI program an External worker runs in (codex); it decides how progress is observed, how a stopped worker is Resumed and how its processes are killed, independent of which model it talks to.
+The coding-agent CLI program an External worker runs in (codex, or the claude CLI when a research dispatch's Stage route profile is claude-type); it decides how progress is observed, how a stopped worker is Resumed and how its processes are killed, independent of which model it talks to.
 _Avoid_: codex worker when the model matters, agent CLI
 
 **Worker model**:

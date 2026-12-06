@@ -1819,6 +1819,19 @@ without '各派一个实现者 worker 执行它的整节步骤' 'find-next step 
 has '每张 task 票各派一个 worker 执行它的整节步骤' 'find-next step 3 dispatches one worker per task ticket' "$FIND_NEXT"
 without '运维步骤由主会话派实现者执行' 'brief-task does not call the codex-worker.sh worker an implementer' "$TASK_TEMPLATE"
 has '运维步骤由主会话派 worker 执行：`codex-worker.sh` 不带 `--read-only`' 'brief-task names codex-worker.sh as the worker of the ops steps' "$TASK_TEMPLATE"
+# 规格 #199 票 #206: the ops worker of a find-next run installs this skill from
+# the main checkout, not the integration workspace (install.sh refuses a linked
+# worktree / non-main checkout unless the owner passes --allow-worktree, which a
+# dispatched worker must not use). Both the SKILL.md dispatch paragraph and the
+# brief-task writer say it; neither document may teach the flag.
+has '运维票装本技能从主 checkout 跑 install.sh，不从集成工作区跑' \
+  'find-next step 3 tells the ops worker to install this skill from the main checkout' "$FIND_NEXT"
+has '运维票装本技能从主 checkout 跑 install.sh，不从集成工作区跑' \
+  'brief-task tells the ops-step writer to install this skill from the main checkout' "$TASK_TEMPLATE"
+without '--allow-worktree' \
+  'find-next SKILL.md does not teach the owner-only worktree escape hatch' "$FIND_NEXT"
+without '--allow-worktree' \
+  'brief-task does not teach the owner-only worktree escape hatch' "$TASK_TEMPLATE"
 # 规格 #151 Implementation Decisions「拆票规则」: a task ticket whose
 # acceptance needs the owner (phone/real device, a physical action) is marked
 # ready-for-human as a whole or has its human acceptance split into a
@@ -2252,6 +2265,35 @@ has '（2026-12-06 注，票 #196：自测闸门先看 **CI clearance**' \
   'MAINTAINING 第 66 条: the Release gate looks for a CI clearance first' "$ROOT/MAINTAINING.md"
 has '退回本机时直接调用 `scripts/test-all.sh -j` 并以它的退出码为准' \
   'MAINTAINING 第 66 条: the fallback runs test-all.sh -j and takes its exit code' "$ROOT/MAINTAINING.md"
+
+# --- install.sh refuses a checkout it may not write from (票 #205; 规格 #199) —
+# Every run that writes refuses a linked worktree, a checkout off main and a
+# detached HEAD; --allow-worktree is owner-only and rescues the ordinary install
+# only, never --keeper. The three bracketed usage lines carry the flag together,
+# and the README and both setup documents say who may pass it. Each pin is on
+# text this ticket added, so deleting or changing it turns the check red.
+has 'Only the owner may pass it; agents must not.' \
+  'install.sh help: --allow-worktree is owner-only' "$ROOT/install.sh"
+count_at_least './install.sh [--check] [--json] [--allow-worktree] [--help] [--keeper [--uninstall]]' 3 \
+  'install.sh: all three usage lines carry --allow-worktree' "$ROOT/install.sh"
+has 'Without `--check`, the install refuses (exit 2, after naming the reason) a linked worktree, a checkout that is not on `main`, and a detached HEAD' \
+  'README: the install refuses a linked worktree, an off-main checkout and a detached HEAD' "$ROOT/README.md"
+has '`--allow-worktree` is the escape hatch of the ordinary install only (never `--keeper`)' \
+  'README: --allow-worktree never rescues the keeper' "$ROOT/README.md"
+has 'Only the owner may pass it; agents must not.' \
+  'README: --allow-worktree is owner-only' "$ROOT/README.md"
+has '当前在 `main` 分支上、不是 detached HEAD；不带 `--check` 的安装否则以退出码 2 拒绝' \
+  'docs/setup.md: the install needs the main checkout on main' "$ROOT/docs/setup.md"
+has '`./install.sh --json` 单独出现仍是安装形态，照常受这份主 checkout 判定' \
+  'docs/setup.md: --json alone is an install shape under the judgment' "$ROOT/docs/setup.md"
+has '`--allow-worktree` 只给普通安装的 owner 用，只跳过默认安装段的判定：仅 owner 可传、代理不得传' \
+  'docs/setup.md: --allow-worktree is owner-only for the ordinary install' "$ROOT/docs/setup.md"
+has 'must have `main` checked out, and must not be a detached HEAD; without `--check` the install otherwise refuses with exit 2' \
+  'docs/setup.en.md: the install needs the main checkout on main' "$ROOT/docs/setup.en.md"
+has '`./install.sh --json` alone is still an install shape and stays subject to that main-checkout judgment' \
+  'docs/setup.en.md: --json alone is an install shape under the judgment' "$ROOT/docs/setup.en.md"
+has '`--allow-worktree` is owner-only and skips only the judgment of the ordinary install: only the owner may pass it; agents must not.' \
+  'docs/setup.en.md: --allow-worktree is owner-only for the ordinary install' "$ROOT/docs/setup.en.md"
 
 summary
 exit "$FAILED"

@@ -68,3 +68,40 @@ claude-glm/glm-5.4 的 `release` 被安全机制拒（sidecar 无 worker_done �
 - CI 三平台绿：844913d 的 `tests` workflow run 进行中（此前 77ba06e 的 run 因本文件第 5.2 条失败）。
 - #114 验收对照：install/doctor 无 FAIL ✅；7 组合证据 ✅（本文件第 3、4 节）；openclaude 槽位 ✅；CI 三平台绿 ⏳；现场修复提交+测试 ✅（`90a50b7`、`844913d`）。
 - 冒烟文档本身即 `docs/orca-smoke-2026-12-06-windows.md`（票面要求的产物）。
+
+---
+
+## 冒烟（二）（2026-12-07）
+
+> 环境：train3060，Windows 10 Pro 19045（i5-10400F）；Orca 1.4.290；Claude Code 2.1.273；测试仓库 [allanpk716/iss-win-smoke-20261207](https://github.com/allanpk716/iss-win-smoke-20261207)（保留）；运行时间 2026-12-07 01:45–05:00 CST。
+
+### 端到端一（默认 GLM 路由）
+
+- **会话与路由**：Orca openclaude（→ `claude-flash`）起主会话发 `/find-next`，`FLASH_ORCHESTRATOR=1`。
+- **链路**：拿 `find-next-advance` 锁 → 扫描 → spec 票 #1 拆执行票 #2 → 发布 → `launch-wave` 起 `spec-1` 规格会话 → `spec-1-t2` worktree 实现（`claude-glm` / glm-5.3）→ 审查 3 个 review fix 提交 → merge `33b658a`「add scripts/ok.sh and its test (Closes #1, closes #2)」落测试仓库 `main`，票 #1/#2 全关。
+- **交付物**：`scripts/ok.sh` + `scripts/test-ok.sh`（含 CR 剥离、可执行位等 Windows 细节修复）。
+
+### 端到端二（DeepSeek 路由）
+
+- **切路由**：research=`codex-deepseek/deepseek-flash/high`、implementation=`claude-deepseek/deepseek-flash/high`。
+- **第一轮 auth 停车**：`codex-deepseek` 需要 `DEEPSEEK_API_KEY` 环境变量（`env_key` 机制），本机只有 `keys/deepseek` 文件（`claude-deepseek` 用）——worker 凭据检查正确拒绝（exit 64），停车纪律完整（零写入、锁释放、报告出票）。
+- **恢复**：key 从本地文件 `setx` 成 Windows 用户级变量；`spec-3` 会话经手工 env 注入 + `claude-flash --continue` 恢复（Ferryman「强续」过闸一次）；会话派发时自「从 Windows 用户级环境注入」。
+- **第二轮跑通**：拆票 #4 → 审查（会话内 glm-5.3，3 个机械项全处理）→ 发布 → `spec-3` worktree 实现 → merge `f865a50`「add scripts/now.sh and its test (#3, #4)」落 `main`，票 #4 关。
+- **还原**：跑完路由已还原（research=`codex-glm/glm-5.3/high`、implementation=`claude-glm/glm-5.3/high`）。
+
+### Design session 验证
+
+- `/grill-feature` 起 Design session：`design-session.sh` 竞态误报 exit 6（`agent_unconfigured`，实际终端已就绪），`--attach` 续等恢复。
+- `glm-5.3[1m]` / high 全程：讨论 → 拍板（英文极简根目录 README，不立 ADR、不动术语）→ 规格 #6 发布（`ready-for-agent`）→ 执行票 #7 拆分（README + `scripts/test-readme.sh`）→ `handoff.md` 写出（运行目录 `design/iss-win-smoke-20261207-20261207-0446-feature/`）。
+
+### 观察项
+
+1. **MSYS 参数路径转换**：`.cmd` 垫片裸调 `bash.exe` 把 `/find-next` 改写成 `C:/Program Files/Git/find-next`。已修 spec-188（`15346e1`）：垫片 `set MSYS_NO_PATHCONV=1` + `MSYS2_ARG_CONV_EXCL='*'`；红 746+1 失败 → 绿 747/0，`test-launchers` 91/0；train3060 已装 `.cmd` 就地补丁（落地 main 后重装对齐）。
+2. **node 路径错转**：POSIX 路径 `/c/...` 传给 node 被错转成 `C:\c\...`（幻影目录 `C:\c\WorkSpace`、`C:\c\Users\allan716` 即此根因；`C:\c` 是其他工具既有目录，未删）——脚本调用改用 Windows 形式路径（`C:/...`）规避。
+3. **key 双来源**：`claude-deepseek`（launcher 读 `keys/deepseek` 文件）与 `codex-deepseek`（codex provider `env_key` 读环境变量）凭据机制不同，装 key 要两处都顾。
+4. **auth 停车行为正确**：缺凭据时 worker 启动前拒绝（exit 64）、零写入、锁释放、停车报告出票。
+5. **Orca 环境快照**：用户级 `setx` 对运行中的 Orca 及其 fork 的终端不生效；auth 恢复需在目标终端手工注入 env + `claude-flash --continue`。
+6. **`/tmp` 映射不一致**：Git Bash `mktemp` 的 `/tmp` 与 node 路径解析不一致（node 读 `/tmp/...` 成 `C:\tmp\...`，实际在 `AppData\Local\Temp`）——命令加 `TMPDIR=C:/Users/allan716/AppData/Local/Temp` 兜底（spec-3 会话自解并记录）。
+7. **规格会话退出残留**：spec-3 发完落地报告退出时规格票 #3 未关（#5 清理票拆出时标「不卡规格收尾」但报告口径「剩 #5 待实现」，两处口径不一致）。
+8. **`design-session.sh` 启动竞态**：起终端后立即 check 会在启动器加载完成前误报 `agent_unconfigured`（exit 6）——实际已就绪，`--attach` 可续。
+9. **GCM `wincredman`（旧观察项沿用）**：在 SSH 非交互会话不可持久化，`git clone`/`push` 要 `gh repo clone` + 仓库级 `credential.helper='!gh auth git-credential'`（本次实测同样命中）。

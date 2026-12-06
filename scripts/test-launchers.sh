@@ -130,12 +130,19 @@ EOF
   mkdir -p "$CASE_KEYS"
 }
 
+# The launcher cases exercise the launcher segment from this repository's real
+# checkout, which is on a ticket's branch while the ticket is built. Since
+# 规格 #199 票 #205 the ordinary install refuses a checkout that is not on main,
+# so the flag is passed here on purpose: this suite tests the launchers, not the
+# guard, and --allow-worktree is the owner's escape hatch for exactly this. The
+# --check sub-case does not need it, but the flag does not change a read-only
+# run.
 install_launchers() {
   env -u CLAUDE_CONFIG_DIR -u ISS_CONFIG_EXPECTATIONS_FILE -u ISS_INSTALL_FAULT \
     -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_CONFIG_HOME -u XDG_DATA_HOME \
     HOME="$CASE_HOME" ISS_SKILLS_DIR="$CASE_DIR/skills" ISS_CLAUDE_SETTINGS="$CASE_DIR/claude/settings.json" \
     ISS_BIN_DIR="$CASE_BIN" ISS_LAUNCHER_DATA_DIR="$CASE_DATA" PATH="$(case_tools)" \
-    "$BASH_BIN" "$INSTALL" --json "$@" > "$CASE_DIR/install.out" 2> "$CASE_DIR/install.err"
+    "$BASH_BIN" "$INSTALL" --json --allow-worktree "$@" > "$CASE_DIR/install.out" 2> "$CASE_DIR/install.err"
   RUN_EXIT=$?
 }
 

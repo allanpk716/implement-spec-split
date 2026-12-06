@@ -41,7 +41,7 @@ CC 原生套餐用量不够。Opus 的额度只花在判断上，体量大而判
 
    需要 TDD 时加 `--skill <tdd 技能目录>`。调查任务加 `--read-only`：工作区一旦有改动，`status.json` 会标记 `read_only_violation`，退出码为 8（`violation`），这次报告作废，改动要由我检查后处理。
 
-   MCP 默认关闭：要联网搜索的调研任务加 `--mcp all`，要操作远程服务器的加 `--mcp ssh-manager`（可写多个服务名，逗号分隔）；写代码的任务不加。
+   MCP 默认关闭：要联网搜索的调研任务加 `--mcp all`，要操作远程服务器的加 `--mcp ssh-manager`（可写多个服务名，逗号分隔）；写代码的任务不加。claude 型 research 路由（走 claude headless 路径）目前只接受 `--mcp all`，指名的 `--mcp` 子集会退出 64。
 
    codex worker 的模型和思考强度取自阶段路由表的对应阶段（带 `--read-only` 是「调研起草」，否则是「实现」；默认都是 glm-5.3 / high），由用户经 `/grill-router` 设置。不要给 wrapper 传 `--model`（`--thinking` 同理），路由非默认时它会被覆盖。
 3. 结束后读 `<运行目录>/status.json` 和 `result.md`。

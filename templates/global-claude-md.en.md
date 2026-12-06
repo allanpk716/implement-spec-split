@@ -43,7 +43,7 @@ Invocation (all scripts are in `~/.claude/skills/implement-spec-split/scripts/`)
 
    Add `--skill <tdd-skill-directory>` when TDD is needed. Add `--read-only` for investigation tasks: once the workspace changes, `status.json` marks `read_only_violation` with exit code 8 (`violation`); discard that report, and I inspect and handle the changes.
 
-   MCP is off by default: add `--mcp all` for research that needs web search, `--mcp ssh-manager` for remote-server work (several names may be comma-separated); omit it for coding tasks.
+   MCP is off by default: add `--mcp all` for research that needs web search, `--mcp ssh-manager` for remote-server work (several names may be comma-separated); omit it for coding tasks. A claude-type research route (the claude headless path) accepts only `--mcp all` for now: a named `--mcp` selection exits 64 there.
 
    The codex worker's model and reasoning effort come from the Stage route table's matching Stage (research with `--read-only`, implementation otherwise; both default to glm-5.3 / high) and are set by the user with `/grill-router`. Do not pass `--model` (`--thinking` likewise) to the wrapper: it is overridden while the route is off its default.
 3. When it finishes, read `<run-directory>/status.json` and `result.md`.
