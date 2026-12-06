@@ -50,9 +50,12 @@
 #      derived from the physical git common dir (`<main>/.git`) and checked to
 #      look like one (its install.sh is there). Nothing when it cannot be told
 #      -- a bare repository, --separate-git-dir, a common dir without the
-#      `.git` suffix, or a git failure -- so the caller falls back to a literal
-#      instruction (票 #200、#201). install.sh's rerun command and doctor.sh's
-#      reinstall hint both come from here, so the two cannot disagree.
+#      `.git` suffix, or a git failure (票 #200、#201).
+#  16. platform_keeper_rerun_cmd: the keeper rerun command, built on item 15 --
+#      `bash "<main>/install.sh" --keeper[ --uninstall]` when the main checkout
+#      can be told, the literal `./install.sh --keeper[ --uninstall]` otherwise.
+#      install.sh's refusal and --check hints and doctor.sh's keeper hints all
+#      print this one spelling (规格 #197).
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -143,6 +146,29 @@ platform_main_checkout() { # <dir>
   main=${common%/.git}
   [ -f "$main/install.sh" ] || return 1
   printf '%s' "$main"
+}
+
+# platform_keeper_rerun_cmd <dir> <install|uninstall>: the command that installs
+# or removes the keeper from the main checkout. It builds on
+# platform_main_checkout: `bash "<main>/install.sh" --keeper[ --uninstall]` when
+# the main checkout can be told -- the `bash` so it runs even when install.sh is
+# not executable, the quotes so a path with a space still runs -- and the
+# literal `./install.sh --keeper[ --uninstall]` otherwise, to run in the main
+# checkout. install.sh's linked-worktree refusal and its --check hints and
+# doctor.sh's keeper hints all print this one spelling (规格 #197 审查三轮
+# Standards 2).
+platform_keeper_rerun_cmd() { # <dir> <install|uninstall>
+  local dir=${1:-} action=${2:-} main
+  case "$action" in
+    install) action='--keeper' ;;
+    uninstall) action='--keeper --uninstall' ;;
+    *) return 1 ;;
+  esac
+  if main=$(platform_main_checkout "$dir"); then
+    printf 'bash "%s/install.sh" %s' "$main" "$action"
+  else
+    printf './install.sh %s' "$action"
+  fi
 }
 
 # platform_native_path <path>: prints the path as a non-MSYS program reads it.

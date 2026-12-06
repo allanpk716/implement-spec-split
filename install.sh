@@ -215,8 +215,15 @@ REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 # it empty, and every caller below then falls back to the literal checkout.
 # Only --keeper runs need it, so the ordinary install does not call git for it.
 KEEPER_MAIN=
+KEEPER_RERUN_INSTALL=
+KEEPER_RERUN_UNINSTALL=
 if [ "$KEEPER_MODE" -eq 1 ]; then
   KEEPER_MAIN=$(platform_main_checkout "$SCRIPT_DIR") || KEEPER_MAIN=
+  # The one spelling of the rerun command, shared with doctor.sh (规格 #197 审查
+  # 三轮 Standards 2): it names the main checkout when that can be told, else the
+  # literal relative command.
+  KEEPER_RERUN_INSTALL=$(platform_keeper_rerun_cmd "$SCRIPT_DIR" install)
+  KEEPER_RERUN_UNINSTALL=$(platform_keeper_rerun_cmd "$SCRIPT_DIR" uninstall)
 fi
 
 # --keeper writes a per-user launchd plist / scheduled task that runs this
@@ -234,31 +241,20 @@ if [ "$KEEPER_MODE" -eq 1 ] && [ "$CHECK_MODE" -eq 0 ]; then
   if platform_is_linked_worktree "$SCRIPT_DIR"; then
     if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
       verb='卸载'
-      subcmd='--keeper --uninstall'
+      rerun=$KEEPER_RERUN_UNINSTALL
       why='定时任务属于主 checkout'
     else
       verb='安装'
-      subcmd='--keeper'
+      rerun=$KEEPER_RERUN_INSTALL
       why='定时任务会指向这份工作区里将被删除的 scripts/keeper.sh'
     fi
-    # The rerun command is spelled one way everywhere (`bash "<main>/install.sh"
-    # …`): the `bash` so it runs even when install.sh is not executable, the
-    # quotes so a path with a space still runs. It names the main checkout when
-    # that can be told, else the literal relative command (规格 #197).
-    if [ -n "$KEEPER_MAIN" ]; then
-      rerun="bash \"$KEEPER_MAIN/install.sh\" $subcmd"
-    else
-      rerun="./install.sh $subcmd"
-    fi
+    # The rerun command comes from platform_keeper_rerun_cmd, the same function
+    # doctor.sh's hints use, so the spelling is the one the main checkout's guard
+    # accepts (规格 #197 审查三轮 Standards 2).
     echo "不能从 linked worktree ${verb} keeper：${why}；在主 checkout 里运行 ${rerun}" >&2
     exit 2
   fi
 fi
-
-# Where the --check hints send the operator: the main checkout when it can be
-# told, else this checkout (the old literal). Quoted at every use site, so a
-# main checkout whose path has a space still yields a command that runs.
-KEEPER_RERUN_ROOT=${KEEPER_MAIN:-$REPO_ROOT}
 
 [ -n "${ISS_SKILLS_DIR:-}" ] || [ -n "${HOME:-}" ] || { echo "HOME is not set; set ISS_SKILLS_DIR" >&2; exit 2; }
 SKILLS_DIR=${ISS_SKILLS_DIR:-$HOME/.claude/skills}
@@ -1248,25 +1244,28 @@ keeper_task_state() {
   fi
 }
 
-# keeper_macos <script> <plist>
+# keeper_macos <script> <expected> <plist>
 keeper_macos() {
-  local script=$1 plist=$2 dir text state target
+  local script=$1 expected=$2 plist=$3 dir text state target
   # The row's target names what was compared: in --check that is the main
-  # checkout's keeper.sh (KEEPER_EXPECTED) when there is one, not this
-  # worktree-local path, so the reported path matches the comparison baseline
-  # (规格 #197 审查二轮 Standards 8).
+  # checkout's keeper.sh (expected) when there is one, not this worktree-local
+  # path, so the reported path matches the comparison baseline (规格 #197 审查
+  # 二轮 Standards 8).
   target=$script
-  [ "$CHECK_MODE" -eq 1 ] && target=$KEEPER_EXPECTED
+  [ "$CHECK_MODE" -eq 1 ] && target=$expected
   dir=$(dirname -- "$plist")
   text=$TMP_ROOT/keeper.plist
-  keeper_plist "$KEEPER_EXPECTED" "${PATH:-}" > "$text"
+  # A --check compares (and reports) the target -- the main checkout's script
+  # when one can be told; every write uses this checkout's $script, so the plist
+  # never points into another clone (规格 #197 审查三轮 Standards 1).
+  keeper_plist "$target" "${PATH:-}" > "$text"
   if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
     if [ ! -f "$plist" ]; then
       add_row keeper PASS ok 0 keeper "$dir" "$plist" "$target" "keeper 未安装（已是未安装状态）：${plist}" ""
       return
     fi
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add_row keeper FAIL installed 0 keeper "$dir" "$plist" "$target" "keeper 已安装（--check 只报告，不卸载）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
+      add_row keeper FAIL installed 0 keeper "$dir" "$plist" "$target" "keeper 已安装（--check 只报告，不卸载）：${plist}" "运行 ${KEEPER_RERUN_UNINSTALL} 卸载"
       return
     fi
     if command -v launchctl >/dev/null 2>&1; then
@@ -1286,9 +1285,9 @@ keeper_macos() {
   if [ -f "$plist" ]; then state=other; else state=absent; fi
   if [ "$CHECK_MODE" -eq 1 ]; then
     if [ "$state" = absent ]; then
-      add_row keeper FAIL missing 0 keeper "$dir" "$plist" "$target" "keeper 未安装：缺 ${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
+      add_row keeper FAIL missing 0 keeper "$dir" "$plist" "$target" "keeper 未安装：缺 ${plist}" "运行 ${KEEPER_RERUN_INSTALL} 安装"
     else
-      add_row keeper FAIL stale 0 keeper "$dir" "$plist" "$target" "keeper 与仓库不一致（--check 不写）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
+      add_row keeper FAIL stale 0 keeper "$dir" "$plist" "$target" "keeper 与仓库不一致（--check 不写）：${plist}" "运行 ${KEEPER_RERUN_INSTALL} 更新"
     fi
     return
   fi
@@ -1313,23 +1312,27 @@ keeper_macos() {
   fi
 }
 
-# keeper_windows <script>
+# keeper_windows <script> <expected>
 keeper_windows() {
-  local script=$1 task=schtasks:$KEEPER_LABEL tr state target
+  local script=$1 expected=$2 task=schtasks:$KEEPER_LABEL tr state target
   # See keeper_macos: --check reports the comparison baseline as the target, so
   # a linked worktree's check names the main checkout's keeper.sh it compared
   # (规格 #197 审查二轮 Standards 8).
   target=$script
-  [ "$CHECK_MODE" -eq 1 ] && target=$KEEPER_EXPECTED
+  [ "$CHECK_MODE" -eq 1 ] && target=$expected
+  # The task is created from this checkout's $script; the status probe compares
+  # what a run would install -- the main checkout's script only under --check,
+  # so a non-check run never sees its own task as "other" and re-creates it each
+  # time (规格 #197 审查三轮 Standards 1).
   tr=$(keeper_task_command "$script")
-  state=$(keeper_task_state "$KEEPER_EXPECTED")
+  state=$(keeper_task_state "$target")
   if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
     if [ "$state" = absent ]; then
       add_row keeper PASS ok 0 keeper "" "$task" "$target" "keeper 未安装（已是未安装状态）：计划任务 ${KEEPER_LABEL}" ""
       return
     fi
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add_row keeper FAIL installed 0 keeper "" "$task" "$target" "keeper 已安装（--check 只报告，不卸载）：计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
+      add_row keeper FAIL installed 0 keeper "" "$task" "$target" "keeper 已安装（--check 只报告，不卸载）：计划任务 ${KEEPER_LABEL}" "运行 ${KEEPER_RERUN_UNINSTALL} 卸载"
       return
     fi
     if run_schtasks /Delete /TN "$KEEPER_LABEL" /F >/dev/null 2>"$ERR"; then
@@ -1345,9 +1348,9 @@ keeper_windows() {
   fi
   if [ "$CHECK_MODE" -eq 1 ]; then
     if [ "$state" = absent ]; then
-      add_row keeper FAIL missing 0 keeper "" "$task" "$target" "keeper 未安装：没有计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
+      add_row keeper FAIL missing 0 keeper "" "$task" "$target" "keeper 未安装：没有计划任务 ${KEEPER_LABEL}" "运行 ${KEEPER_RERUN_INSTALL} 安装"
     else
-      add_row keeper FAIL stale 0 keeper "" "$task" "$target" "keeper 的计划任务与仓库不一致（--check 不写）：${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
+      add_row keeper FAIL stale 0 keeper "" "$task" "$target" "keeper 的计划任务与仓库不一致（--check 不写）：${KEEPER_LABEL}" "运行 ${KEEPER_RERUN_INSTALL} 更新"
     fi
     return
   fi
@@ -1368,15 +1371,18 @@ keeper_windows() {
 
 # keeper_segment: the opt-in scheduled keeper, after the launchers.
 keeper_segment() {
-  local script=$REPO_ROOT/scripts/keeper.sh
-  # The checker compares against the main checkout's script when there is one
-  # (规格 #197 审查取舍项 5): a keeper installed from the main checkout is in
+  local script=$REPO_ROOT/scripts/keeper.sh expected
+  # Under --check the comparison uses the main checkout's script when there is
+  # one (规格 #197 审查取舍项 5): a keeper installed from the main checkout is in
   # place even when this --check runs from a linked worktree, so a worktree's
-  # --check does not report a false stale. When the main checkout cannot be
-  # told (or has no keeper script), this checkout is the reference, as before.
-  KEEPER_EXPECTED=$script
-  if [ -n "$KEEPER_MAIN" ] && [ -f "$KEEPER_MAIN/scripts/keeper.sh" ]; then
-    KEEPER_EXPECTED=$KEEPER_MAIN/scripts/keeper.sh
+  # --check does not report a false stale. When the main checkout cannot be told
+  # (or has no keeper script), this checkout is the reference, as before. The
+  # expected path is passed in, never a global, and is used only for a --check's
+  # comparison and target; both writes and the non-check status probe use this
+  # checkout's $script (规格 #197 审查三轮 Standards 1).
+  expected=$script
+  if [ "$CHECK_MODE" -eq 1 ] && [ -n "$KEEPER_MAIN" ] && [ -f "$KEEPER_MAIN/scripts/keeper.sh" ]; then
+    expected=$KEEPER_MAIN/scripts/keeper.sh
   fi
   [ "$KEEPER_MODE" -eq 1 ] || return 0
   if [ -z "${HOME:-}" ]; then
@@ -1388,8 +1394,8 @@ keeper_segment() {
     return
   fi
   case "$(platform_name)" in
-    macos) keeper_macos "$script" "$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist" ;;
-    windows) keeper_windows "$script" ;;
+    macos) keeper_macos "$script" "$expected" "$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist" ;;
+    windows) keeper_windows "$script" "$expected" ;;
     *) add_row keeper WARN unsupported 0 keeper "" "" "$script" "keeper 只在 macOS 和 Windows 上有安装方式（本机是 $(uname -s 2>/dev/null)）" "无人值守落地需要 keeper 时，在 macOS 或 Windows 上运行 ${REPO_ROOT}/install.sh --keeper" ;;
   esac
 }
