@@ -382,21 +382,12 @@ keeper_script_from_task_xml() {
   '
 }
 
-# 从物理化的 git-common-dir 推主 checkout：linked worktree 的 common dir 形如
-# <主 checkout>/.git，其父目录即主 checkout；算不出时留空。install JSON 里的
-# mainCheckout 在 linked worktree 里指向 worktree 本身，不能当依据。
-KEEPER_MAIN=
-if keeper_common=$(git -C "$SKILL_DIR" rev-parse --git-common-dir 2>/dev/null) && [ -n "$keeper_common" ]; then
-  case "$keeper_common" in
-    /*|[A-Za-z]:[\\/]*) ;;
-    *) keeper_common=$SKILL_DIR/$keeper_common ;;
-  esac
-  if keeper_common=$(cd "$keeper_common" 2>/dev/null && pwd); then
-    case "$keeper_common" in
-      */.git) KEEPER_MAIN=${keeper_common%/.git} ;;
-    esac
-  fi
-fi
+# 从物理化的 git-common-dir 推主 checkout。推导收在 scripts/lib-platform.sh
+# 的 platform_main_checkout（规格 #197 审查取舍项 2），和 install.sh 的护栏
+# 共用一套，两处不会再给出不同答案；推不出（bare 仓库、--separate-git-dir、
+# git 失败）时留空，重装提示退回字面写法。install JSON 里的 mainCheckout 在
+# linked worktree 里指向 worktree 本身，不能当依据。
+KEEPER_MAIN=$(platform_main_checkout "$SKILL_DIR") || KEEPER_MAIN=
 if [ -n "$KEEPER_MAIN" ]; then
   KEEPER_REINSTALL_HINT_ZH="在主 checkout 重装 keeper：bash \"$KEEPER_MAIN/install.sh\" --keeper"
   KEEPER_REINSTALL_HINT_EN="Reinstall keeper from the main checkout: bash \"$KEEPER_MAIN/install.sh\" --keeper"

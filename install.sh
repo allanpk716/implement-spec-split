@@ -206,6 +206,19 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || { echo "cannot locate the script
 REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: ${SCRIPT_DIR}（主 checkout 取脚本所在的仓库根）" >&2; exit 2; }
 REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 
+# shellcheck source=scripts/lib-platform.sh
+. "$SCRIPT_DIR/scripts/lib-platform.sh" || { echo "cannot load scripts/lib-platform.sh" >&2; exit 2; }
+
+# The main checkout this repository belongs to, when it can be told (规格 #197
+# 审查取舍项 2、4、5). platform_main_checkout answers only for a real linked
+# worktree layout; a bare repository, --separate-git-dir, or git's failure leave
+# it empty, and every caller below then falls back to the literal checkout.
+# Only --keeper runs need it, so the ordinary install does not call git for it.
+KEEPER_MAIN=
+if [ "$KEEPER_MODE" -eq 1 ]; then
+  KEEPER_MAIN=$(platform_main_checkout "$SCRIPT_DIR") || KEEPER_MAIN=
+fi
+
 # --keeper writes a per-user launchd plist / scheduled task that runs this
 # checkout's scripts/keeper.sh (票 #184、#200). A linked worktree is temporary:
 # once it is removed the schedule still points at a script that is gone and the
@@ -213,38 +226,35 @@ REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 # a schedule -- --keeper and --keeper --uninstall -- refuse to run from a linked
 # worktree and send the operator to the main checkout's same command. The
 # read-only --check forms write nothing and stay exempt; --json is not read-only,
-# so it is refused too. Linked worktree is judged the git way: --git-dir differs
-# from --git-common-dir (an independent clone has one .git for both, and a
-# detached HEAD changes neither). This runs before TMP_ROOT and before the
-# skills, settings and launcher segments, so a refused run touches nothing and
-# calls no launchctl / schtasks. Exit 2 is the script's "could not run".
+# so it is refused too. platform_is_linked_worktree judges it the git way and
+# ignores branch/detached HEAD. This runs before TMP_ROOT and before the skills,
+# settings and launcher segments, so a refused run touches nothing and calls no
+# launchctl / schtasks. Exit 2 is the script's "could not run".
 if [ "$KEEPER_MODE" -eq 1 ] && [ "$CHECK_MODE" -eq 0 ]; then
-  git_dir=$(git -C "$SCRIPT_DIR" rev-parse --git-dir 2>/dev/null) \
-    || { echo "无法解析 ${SCRIPT_DIR} 的 git 目录" >&2; exit 2; }
-  git_common=$(git -C "$SCRIPT_DIR" rev-parse --git-common-dir 2>/dev/null) \
-    || { echo "无法解析 ${SCRIPT_DIR} 的 git 公共目录" >&2; exit 2; }
-  # rev-parse may print a path relative to $SCRIPT_DIR (a plain checkout says
-  # `.git`), so resolve both from there, the way `git -C` reads them.
-  git_dir=$(cd "$SCRIPT_DIR" && cd "$git_dir" && pwd -P) \
-    || { echo "无法解析 ${SCRIPT_DIR} 的 git 目录路径" >&2; exit 2; }
-  git_common=$(cd "$SCRIPT_DIR" && cd "$git_common" && pwd -P) \
-    || { echo "无法解析 ${SCRIPT_DIR} 的 git 公共目录路径" >&2; exit 2; }
-  if [ "$git_dir" != "$git_common" ]; then
-    # A linked worktree's common dir is the main checkout's .git, so its parent
-    # is the main checkout the rerun command has to point at.
-    main_checkout=${git_common%/.git}
+  if platform_is_linked_worktree "$SCRIPT_DIR"; then
     if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
-      echo "不能从 linked worktree 卸载 keeper：定时任务属于主 checkout；请从主 checkout 运行同一卸载命令：" >&2
-      echo "  ${main_checkout}/install.sh --keeper --uninstall" >&2
+      if [ -n "$KEEPER_MAIN" ]; then
+        echo "不能从 linked worktree 卸载 keeper：定时任务属于主 checkout；请从主 checkout 运行同一卸载命令：" >&2
+        echo "  \"$KEEPER_MAIN/install.sh\" --keeper --uninstall" >&2
+      else
+        echo "不能从 linked worktree 卸载 keeper：定时任务属于主 checkout；在主 checkout 里运行 ./install.sh --keeper --uninstall" >&2
+      fi
     else
-      echo "不能从 linked worktree 安装 keeper：定时任务会指向这份工作区里将被删除的 scripts/keeper.sh；请从主 checkout 运行：" >&2
-      echo "  ${main_checkout}/install.sh --keeper" >&2
+      if [ -n "$KEEPER_MAIN" ]; then
+        echo "不能从 linked worktree 安装 keeper：定时任务会指向这份工作区里将被删除的 scripts/keeper.sh；请从主 checkout 运行：" >&2
+        echo "  \"$KEEPER_MAIN/install.sh\" --keeper" >&2
+      else
+        echo "不能从 linked worktree 安装 keeper：定时任务会指向这份工作区里将被删除的 scripts/keeper.sh；在主 checkout 里运行 ./install.sh --keeper" >&2
+      fi
     fi
     exit 2
   fi
 fi
-# shellcheck source=scripts/lib-platform.sh
-. "$SCRIPT_DIR/scripts/lib-platform.sh" || { echo "cannot load scripts/lib-platform.sh" >&2; exit 2; }
+
+# Where the --check hints send the operator: the main checkout when it can be
+# told, else this checkout (the old literal). Quoted at every use site, so a
+# main checkout whose path has a space still yields a command that runs.
+KEEPER_RERUN_ROOT=${KEEPER_MAIN:-$REPO_ROOT}
 
 [ -n "${ISS_SKILLS_DIR:-}" ] || [ -n "${HOME:-}" ] || { echo "HOME is not set; set ISS_SKILLS_DIR" >&2; exit 2; }
 SKILLS_DIR=${ISS_SKILLS_DIR:-$HOME/.claude/skills}

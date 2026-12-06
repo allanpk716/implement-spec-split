@@ -155,6 +155,9 @@ EOF
 keeper_main_fixture() {
   KEEPER_MAIN=$CASE_DIR/main
   mkdir -p "$KEEPER_MAIN/.git"
+  # platform_main_checkout accepts the parent of `<main>/.git` only when it
+  # looks like a checkout; install.sh is the marker (规格 #197 审查取舍项 2).
+  printf '#!/usr/bin/env bash\n' > "$KEEPER_MAIN/install.sh"
   fake_git_common_dir "$KEEPER_MAIN/.git"
 }
 
@@ -1114,13 +1117,16 @@ expect_without PASS "keeper 定时任务已安装" "macOS: no false PASS when th
 new_case
 fake_uname Darwin
 make_checkout "$CASE_DIR/checkout"
+# The derivation makes the common dir physical (`pwd -P`), so on macOS the
+# hint names /private/var/... even when $CASE_DIR is spelled /var/...
+CHECKOUT_PHYS=$(cd "$CASE_DIR/checkout" && pwd -P)
 CASE_DOCTOR=$CASE_DIR/checkout/scripts/doctor.sh
 write_keeper_plist "$CASE_DIR/gone/scripts/keeper.sh"
 run_doctor --json
 expect_exit 1 "a real checkout: a plist pointing at a deleted keeper script fails doctor"
 expect_has FAIL "keeper 定时任务登记的脚本不存在" "a real checkout: the missing keeper script is a FAIL"
 expect_has FAIL "$CASE_DIR/gone/scripts/keeper.sh" "a real checkout: the FAIL names the missing script"
-expect_hint FAIL "bash \"$CASE_DIR/checkout/install.sh\" --keeper" "a real checkout: the hint is the reinstall command derived from real git"
+expect_hint FAIL "bash \"$CHECKOUT_PHYS/install.sh\" --keeper" "a real checkout: the hint is the reinstall command derived from real git"
 expect_without PASS "keeper 定时任务已安装" "a real checkout: a missing script is not a false PASS"
 
 # 29m. A character reference outside Unicode in the plist is a decode failure,
@@ -1137,6 +1143,47 @@ if grep -Fq 'RangeError' "$CASE_DIR/doctor.err"; then
   record FAIL "an out-of-range character reference prints no stack trace" "$(head -c 300 "$CASE_DIR/doctor.err")"
 else
   record PASS "an out-of-range character reference prints no stack trace"
+fi
+
+# 29n. A linked worktree of a bare repository: `git rev-parse --git-common-dir`
+# answers `/x/repo.git`, which has no `/.git` at the end, so the main checkout
+# cannot be derived. The reinstall hint falls back to the literal command and
+# never names the nonexistent `<bare>.git/install.sh` (规格 #197 审查取舍项 2).
+new_case
+fake_uname Darwin
+make_checkout "$CASE_DIR/checkout"
+git clone -q --bare "$CASE_DIR/checkout" "$CASE_DIR/bare.git"
+git -C "$CASE_DIR/bare.git" branch doctor-bare HEAD
+git -C "$CASE_DIR/bare.git" worktree add -q "$CASE_DIR/linked" doctor-bare
+CASE_DOCTOR=$CASE_DIR/linked/scripts/doctor.sh
+write_keeper_plist "$CASE_DIR/gone/scripts/keeper.sh"
+run_doctor --json
+expect_exit 1 "bare worktree: a plist pointing at a deleted keeper script fails doctor"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "bare worktree: the missing keeper script is a FAIL"
+expect_hint FAIL "在主 checkout 里运行 ./install.sh --keeper" "bare worktree: an underivable main checkout falls back to the literal command"
+if grep -Fq "$CASE_DIR/bare.git/install.sh" "$CASE_DIR/doctor.out"; then
+  record FAIL "bare worktree: the hint names no nonexistent bare-repo path"
+else
+  record PASS "bare worktree: the hint names no nonexistent bare-repo path"
+fi
+
+# 29o. A checkout whose git dir is elsewhere (--separate-git-dir): the common
+# dir does not end in `.git` either, so the hint again falls back to the literal
+# command, never `<gitdir>/install.sh` (规格 #197 审查取舍项 2).
+new_case
+fake_uname Darwin
+make_checkout "$CASE_DIR/plain"
+git clone -q --separate-git-dir "$CASE_DIR/gitdir" "$CASE_DIR/plain" "$CASE_DIR/sep"
+CASE_DOCTOR=$CASE_DIR/sep/scripts/doctor.sh
+write_keeper_plist "$CASE_DIR/gone/scripts/keeper.sh"
+run_doctor --json
+expect_exit 1 "separate git dir: a plist pointing at a deleted keeper script fails doctor"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "separate git dir: the missing keeper script is a FAIL"
+expect_hint FAIL "在主 checkout 里运行 ./install.sh --keeper" "separate git dir: an underivable main checkout falls back to the literal command"
+if grep -Fq "$CASE_DIR/gitdir/install.sh" "$CASE_DIR/doctor.out"; then
+  record FAIL "separate git dir: the hint names no nonexistent git-dir path"
+else
+  record PASS "separate git dir: the hint names no nonexistent git-dir path"
 fi
 
 if [ "$FAILED" -eq 0 ]; then

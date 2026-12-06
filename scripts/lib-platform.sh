@@ -38,6 +38,17 @@
 #      target (cmd's rmdir on Windows, never `rm -r`).
 #  13. platform_powershell_quote: text as a PowerShell single-quoted string
 #      body, a single quote doubled.
+#  14. platform_is_linked_worktree: whether a directory is a linked worktree --
+#      its physical git dir and physical git common dir differ. An independent
+#      clone has one .git for both, and a detached HEAD changes neither, so
+#      branch and HEAD are never consulted (票 #200).
+#  15. platform_main_checkout: the main checkout a linked worktree belongs to,
+#      derived from the physical git common dir (`<main>/.git`) and checked to
+#      look like one (its install.sh is there). Nothing when it cannot be told
+#      -- a bare repository, --separate-git-dir, a common dir without the
+#      `.git` suffix, or a git failure -- so the caller falls back to a literal
+#      instruction (票 #200、#201). install.sh's rerun command and doctor.sh's
+#      reinstall hint both come from here, so the two cannot disagree.
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -68,6 +79,52 @@ platform_name() {
     Darwin) printf 'macos' ;;
     *) printf 'other' ;;
   esac
+}
+
+# platform_is_linked_worktree <dir>: true (0) when <dir> is a linked worktree.
+# The judgment is the git one: `--git-dir` and `--git-common-dir`, both made
+# physical with `pwd -P`, are unequal. An independent clone has one .git for
+# both, and a detached HEAD changes neither, so neither branch nor HEAD is
+# consulted (票 #200). A directory git cannot answer for is not a linked
+# worktree (1): install.sh has already proven it is a git checkout before it
+# asks, so the answer only ever falls back to "not linked".
+platform_is_linked_worktree() { # <dir>
+  local dir=${1:-} git_dir git_common
+  [ -n "$dir" ] || return 1
+  git_dir=$(git -C "$dir" rev-parse --git-dir 2>/dev/null) || return 1
+  git_common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 1
+  # rev-parse may print a path relative to <dir> (a plain checkout says `.git`),
+  # so both are resolved from there, the way `git -C` reads them.
+  git_dir=$(cd "$dir" && cd "$git_dir" 2>/dev/null && pwd -P) || return 1
+  git_common=$(cd "$dir" && cd "$git_common" 2>/dev/null && pwd -P) || return 1
+  [ "$git_dir" != "$git_common" ]
+}
+
+# platform_main_checkout <dir>: print the main checkout of the repository that
+# contains <dir>. A linked worktree's physical git common dir is <main>/.git,
+# so its parent is the checkout; the parent must look like one (its install.sh
+# is there) or nothing is printed. A bare repository's common dir is
+# `/x/repo.git`, which has no `/.git` at the end; --separate-git-dir's common
+# dir does not end in `.git` at all; a git failure answers nothing. All are
+# exit 1, and the caller falls back to a literal "run it in the main checkout"
+# instruction rather than a path that does not exist (票 #200、#201).
+platform_main_checkout() { # <dir>
+  local dir=${1:-} common main
+  [ -n "$dir" ] || return 1
+  common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 1
+  [ -n "$common" ] || return 1
+  case "$common" in
+    /*|[A-Za-z]:[\\/]*) ;;
+    *) common=$dir/$common ;;
+  esac
+  common=$(cd "$common" 2>/dev/null && pwd -P) || return 1
+  case "$common" in
+    */.git) ;;
+    *) return 1 ;;
+  esac
+  main=${common%/.git}
+  [ -f "$main/install.sh" ] || return 1
+  printf '%s' "$main"
 }
 
 # platform_native_path <path>: prints the path as a non-MSYS program reads it.

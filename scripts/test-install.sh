@@ -2104,20 +2104,20 @@ BEFORE=$(snap_writes)
 run_install "$LINKED" --keeper --json
 expect_exit 2 "keeper (linked worktree): the install is refused with exit 2"
 expect_err_has '主 checkout' "keeper (linked worktree): the refusal names the main checkout"
-expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree): the refusal gives the main-checkout install command"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree): the refusal gives the main-checkout install command"
 expect_refused_run "keeper (linked worktree)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (linked worktree): a plain --keeper is refused with exit 2"
 expect_err_has '主 checkout' "keeper (linked worktree): a plain --keeper's refusal names the main checkout"
-expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree): a plain --keeper's refusal gives the main-checkout install command"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree): a plain --keeper's refusal gives the main-checkout install command"
 expect_refused_run "keeper (linked worktree)" install launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper --uninstall --json
 expect_exit 2 "keeper (linked worktree): the uninstall is refused with exit 2"
-expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree): the refusal gives the main-checkout uninstall command"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree): the refusal gives the main-checkout uninstall command"
 expect_refused_run "keeper (linked worktree)" "uninstall --json" launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper --uninstall
 expect_exit 2 "keeper (linked worktree): a plain --keeper --uninstall is refused with exit 2"
-expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree): a plain uninstall's refusal gives the main-checkout uninstall command"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree): a plain uninstall's refusal gives the main-checkout uninstall command"
 expect_refused_run "keeper (linked worktree)" uninstall launchctl "$KEEPER_PLIST" plist
 # The read-only forms are exempt: they report and write nothing.
 run_install "$LINKED" --keeper --check --json
@@ -2165,7 +2165,7 @@ git -C "$REPO" worktree add -q "$LINKED" -b keeper-detached
 git -C "$LINKED" checkout -q --detach
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (detached linked worktree): the install is still refused"
-expect_err_has "$REPO/install.sh --keeper" "keeper (detached linked worktree): the refusal gives the main-checkout install command"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (detached linked worktree): the refusal gives the main-checkout install command"
 
 # 44. The same guard on Windows (a fake uname): a linked worktree's --keeper and
 # --keeper --uninstall are refused with exit 2 and never call schtasks; the
@@ -2185,19 +2185,19 @@ BEFORE=$(snap_writes)
 run_install "$LINKED" --keeper --json
 expect_exit 2 "keeper (linked worktree, Windows): the install is refused with exit 2"
 expect_err_has '主 checkout' "keeper (linked worktree, Windows): the refusal names the main checkout"
-expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree, Windows): the refusal gives the main-checkout install command"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree, Windows): the refusal gives the main-checkout install command"
 expect_refused_run "keeper (linked worktree, Windows)" "install --json" schtasks "$KEEPER_TASK" task
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (linked worktree, Windows): a plain --keeper is refused with exit 2"
-expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree, Windows): a plain --keeper's refusal gives the main-checkout install command"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree, Windows): a plain --keeper's refusal gives the main-checkout install command"
 expect_refused_run "keeper (linked worktree, Windows)" install schtasks "$KEEPER_TASK" task
 run_install "$LINKED" --keeper --uninstall --json
 expect_exit 2 "keeper (linked worktree, Windows): the uninstall is refused with exit 2"
-expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree, Windows): the refusal gives the main-checkout uninstall command"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree, Windows): the refusal gives the main-checkout uninstall command"
 expect_refused_run "keeper (linked worktree, Windows)" "uninstall --json" schtasks "$KEEPER_TASK" task
 run_install "$LINKED" --keeper --uninstall
 expect_exit 2 "keeper (linked worktree, Windows): a plain --keeper --uninstall is refused with exit 2"
-expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree, Windows): a plain uninstall's refusal gives the main-checkout uninstall command"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree, Windows): a plain uninstall's refusal gives the main-checkout uninstall command"
 expect_refused_run "keeper (linked worktree, Windows)" uninstall schtasks "$KEEPER_TASK" task
 run_install "$LINKED" --keeper --check --json
 expect_exit 1 "keeper (linked worktree, Windows): --keeper --check --json only reports (exit 1, task missing)"
@@ -2240,6 +2240,96 @@ if [ -e "$KEEPER_PLIST" ]; then
   record FAIL "keeper (independent clone): the uninstall removes the plist file"
 else
   record PASS "keeper (independent clone): the uninstall removes the plist file"
+fi
+
+# 46. The shared main-checkout helpers (规格 #197 审查取舍项 2). A linked
+# worktree is judged by git-dir vs physical git-common-dir, ignoring branch and
+# detached HEAD; the main checkout is only the parent of a `<main>/.git` common
+# dir that looks like a checkout, and cannot be derived for a bare repo or for
+# --separate-git-dir.
+new_case
+make_repo "$CASE_DIR/repo"
+if platform_is_linked_worktree "$REPO"; then
+  record FAIL "helper: a plain checkout is not a linked worktree"
+else
+  record PASS "helper: a plain checkout is not a linked worktree"
+fi
+git -C "$REPO" worktree add -q "$CASE_DIR/linked" -b helper-linked
+if platform_is_linked_worktree "$CASE_DIR/linked"; then
+  record PASS "helper: a linked worktree is a linked worktree"
+else
+  record FAIL "helper: a linked worktree is a linked worktree"
+fi
+HELPER_MAIN=$(platform_main_checkout "$CASE_DIR/linked" || true)
+if [ "$HELPER_MAIN" = "$REPO" ]; then
+  record PASS "helper: the linked worktree's main checkout is the main repo"
+else
+  record FAIL "helper: the linked worktree's main checkout is the main repo" "$HELPER_MAIN"
+fi
+# A detached HEAD changes neither git dir, so the judgment ignores it.
+git -C "$REPO" checkout -q --detach
+if platform_is_linked_worktree "$REPO"; then
+  record FAIL "helper: a detached plain checkout is not a linked worktree"
+else
+  record PASS "helper: a detached plain checkout is not a linked worktree"
+fi
+git -C "$REPO" checkout -q main
+git clone -q "$REPO" "$CASE_DIR/clone"
+if platform_is_linked_worktree "$CASE_DIR/clone"; then
+  record FAIL "helper: an independent clone is not a linked worktree"
+else
+  record PASS "helper: an independent clone is not a linked worktree"
+fi
+git clone -q --bare "$REPO" "$CASE_DIR/bare.git"
+if platform_main_checkout "$CASE_DIR/bare.git" >/dev/null; then
+  record FAIL "helper: a bare repo has no derivable main checkout"
+else
+  record PASS "helper: a bare repo has no derivable main checkout"
+fi
+git clone -q --separate-git-dir "$CASE_DIR/gitdir" "$REPO" "$CASE_DIR/sep"
+if platform_main_checkout "$CASE_DIR/sep" >/dev/null; then
+  record FAIL "helper: --separate-git-dir has no derivable main checkout"
+else
+  record PASS "helper: --separate-git-dir has no derivable main checkout"
+fi
+
+# 47. A linked worktree of a bare repository: the main checkout cannot be
+# derived, so the refusal falls back to the literal command and names no
+# nonexistent `<bare>.git/install.sh` (规格 #197 审查取舍项 2).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+git clone -q --bare "$REPO" "$CASE_DIR/bare.git"
+git -C "$CASE_DIR/bare.git" branch keeper-bare main
+git -C "$CASE_DIR/bare.git" worktree add -q "$CASE_DIR/linked" keeper-bare
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$CASE_DIR/linked" --keeper
+expect_exit 2 "keeper (bare worktree): the install is refused with exit 2"
+expect_err_has '在主 checkout 里运行 ./install.sh --keeper' "keeper (bare worktree): the refusal falls back to the literal command"
+if grep -Fq "$CASE_DIR/bare.git/install.sh" "$CASE_DIR/install.err"; then
+  record FAIL "keeper (bare worktree): the refusal names no nonexistent bare-repo path"
+else
+  record PASS "keeper (bare worktree): the refusal names no nonexistent bare-repo path"
+fi
+
+# 48. A main checkout with --separate-git-dir and a linked worktree: the common
+# dir does not end in `.git`, so the refusal falls back to the literal command
+# (规格 #197 审查取舍项 2).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+git clone -q --separate-git-dir "$CASE_DIR/gitdir" "$REPO" "$CASE_DIR/sep"
+git -C "$CASE_DIR/sep" worktree add -q "$CASE_DIR/linked" -b keeper-sep
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$CASE_DIR/linked" --keeper
+expect_exit 2 "keeper (separate git dir): the install is refused with exit 2"
+expect_err_has '在主 checkout 里运行 ./install.sh --keeper' "keeper (separate git dir): the refusal falls back to the literal command"
+if grep -Fq "$CASE_DIR/gitdir/install.sh" "$CASE_DIR/install.err"; then
+  record FAIL "keeper (separate git dir): the refusal names no nonexistent git-dir path"
+else
+  record PASS "keeper (separate git dir): the refusal names no nonexistent git-dir path"
 fi
 
 # MAINTAINING registers the test in its self-test list.
