@@ -303,25 +303,181 @@ if [ -z "${DEEPSEEK_API_KEY:-}" ] && ! { [ -r "$KEY_DIR/deepseek" ] && [ -s "$KE
   add basic INFO "claude-deepseek 没有配置密钥（可选档案；DEEPSEEK_API_KEY 或 ${KEY_DIR}/deepseek）" "claude-deepseek has no key (an optional profile; DEEPSEEK_API_KEY or ${KEY_DIR}/deepseek)" "只在用 DeepSeek 路由时需要：export DEEPSEEK_API_KEY=<key>，或写进 ${KEY_DIR}/deepseek" "Needed only for a DeepSeek route: export DEEPSEEK_API_KEY=<key>, or write it into ${KEY_DIR}/deepseek"
 fi
 
-# keeper（规格 #104 票 #111）：无人值守落地用它定时拉起 Run，选装。doctor 只查
-# 有没有装：macOS 是本用户的 launchd plist（$HOME/Library/LaunchAgents/<label>.plist，
-# install.sh --keeper 写的那个），Windows 是 schtasks 里的同名计划任务。查不到只报
-# WARN 并给出安装命令，不报 FAIL——没装 keeper 不影响手动跑；别的平台 install.sh
-# 没有安装方式，记 INFO。
+# keeper（规格 #104 票 #111；脚本路径核对见规格 #197 票 #201）：无人值守落地用它
+# 定时拉起 Run，选装。doctor 先查有没有装：macOS 是本用户的 launchd plist
+# （$HOME/Library/LaunchAgents/<label>.plist，install.sh --keeper 写的那个），
+# Windows 是 schtasks 里的同名计划任务。没装只报 WARN 并给出安装命令，不报 FAIL
+# ——没装 keeper 不影响手动跑；别的平台 install.sh 没有安装方式，记 INFO。
+# 装了就解析任务里登记的 keeper 脚本路径并判存在性：路径不存在报 FAIL，读不出
+# 路径报 WARN（不报假 PASS），两者都附上从主 checkout 重装 keeper 的命令。
 KEEPER_LABEL=io.github.implement-spec-split.keeper
-case "$(platform_name)" in
+
+# keeper_decode_js：下面两个 keeper 解析器共用的 XML 实体解码器，只写一份，
+# plist 解析器和任务 XML 解析器不会各写一版而漂移（规格 #197 审查机械项）。
+# 超出 Unicode 范围的字符引用让 decode 返回 null，而不是让 String.fromCodePoint
+# 把异常栈打到 stderr；调用方把它当成通常的解析失败（退出码 1，doctor WARN）。
+keeper_decode_js() {
+  cat <<'JS'
+const decode = s => {
+  let bad = false;
+  const cp = n => {
+    if (!(n >= 0 && n <= 0x10ffff)) { bad = true; return ""; }
+    return String.fromCodePoint(n);
+  };
+  const out = s
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => cp(parseInt(n, 16)))
+    .replace(/&#([0-9]+);/g, (_, n) => cp(Number(n)))
+    .replace(/&quot;/g, "\"").replace(/&apos;/g, "\x27")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+  return bad ? null : out;
+};
+JS
+}
+
+# keeper_script_from_plist <plist>：打印 launchd plist 的 ProgramArguments 里
+# basename 为 keeper.sh 的脚本路径。文件读不出、没有 ProgramArguments、数组为空、
+# 实体解码失败或找不到 keeper.sh 都以退出码 1 表示解析失败。用 node 而不用
+# plutil：CI 在 Linux 上伪造 macOS 跑本套测试，那里没有 plutil。
+keeper_script_from_plist() {
+  PLIST_FILE=$1 node -e "$(keeper_decode_js)"'
+    const fs = require("fs");
+    let text;
+    try { text = fs.readFileSync(process.env.PLIST_FILE, "utf8"); } catch (e) { process.exit(1); }
+    const block = text.match(/<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/);
+    if (!block) process.exit(1);
+    const values = [...block[1].matchAll(/<string>([\s\S]*?)<\/string>/g)].map(m => decode(m[1]));
+    if (values.some(v => v === null)) process.exit(1);
+    const keeper = values.find(v => v.split(/[\\/]/).pop() === "keeper.sh");
+    if (!keeper) process.exit(1);
+    process.stdout.write(keeper);
+  '
+}
+
+# keeper_script_from_task_xml：从 stdin 读 `schtasks /Query /XML` 的输出，打印
+# <Arguments> 里 basename 为 keeper.sh 的 token（XML 实体解码、按引号拆 token）。
+# 没有 <Arguments>、实体解码失败或找不到 keeper.sh 都以退出码 1 表示解析失败。
+# 退出码 2 专门表示「<Arguments> 不是合法的 UTF-8」：中文 Windows 的 schtasks
+# 可能输出控制台代码页（GBK）而不是 XML 头声明的 UTF-16，调用方把 1 和 2 都落到
+# 同一个 WARN「无法核对」，但 2 不假装路径不存在（规格 #197 审查取舍项 3 结论 D）。
+#
+# 只对 <Arguments> 片段严格解码、不对整份 XML 严格解码：<Author>/<UserId> 带本次
+# 任务的用户名，中文用户名的机器上即使仓库在 D:\repo 这种纯 ASCII 路径，整份严格
+# 解码也会无谓地把检查降级成 WARN。
+#
+# 调用方对任何非 ASCII 的缺失路径（合法 UTF-8 的中文路径也算）一律报 WARN、不报
+# FAIL：GBK 双字节（首 0xC0-0xDF、尾 0x80-0xBF）恰好也是合法的 UTF-8 双字节序列，
+# 严格解码会「成功」得到乱码路径，`[ -f ]` 因错误的原因失败；误报一个假 FAIL 会让
+# 人去重装本来没坏的 keeper，代价比漏报一次大（规格 #197 审查取舍项 1A）。只有纯
+# ASCII 的缺失路径才是 FAIL。
+#
+# 代码页事实（schtasks 输出到管道时到底按哪种编码）还没在真机上验证，待人工确认；
+# 结论出来之前按上面的保守口径处理（规格 #197 审查取舍项 3 结论 D）。
+keeper_script_from_task_xml() {
+  node -e "$(keeper_decode_js)"'
+    // 先把每一块都收成 Buffer：`data += chunk` 会逐块解码，跨块的多字节字符
+    // 会被切坏。
+    const chunks = [];
+    process.stdin.on("data", chunk => { chunks.push(chunk); });
+    process.stdin.on("end", () => {
+      const buf = Buffer.concat(chunks);
+      // 在字节的 latin1 读法上定位标签：GBK 的第二字节（0x40-0xFE）不可能是
+      // `<`、`/` 或 `>`，所以即使内容不是 UTF-8，逐字节找标签也安全。只把
+      // Arguments 片段严格按 UTF-8 解码，绝不解码整份 XML：<Author>/<UserId>
+      // 带用户名，非 ASCII 用户名会让纯 ASCII 路径的机器被无谓地降级。
+      const block = buf.toString("latin1").match(/<Arguments>([\s\S]*?)<\/Arguments>/i);
+      if (!block) process.exit(1);
+      let text;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(block[1], "latin1"));
+      } catch (e) {
+        process.exit(2);
+      }
+      text = decode(text);
+      if (text === null) process.exit(1);
+      const tokens = [];
+      let cur = "", quoted = false;
+      for (const ch of text) {
+        if (ch === "\"") { quoted = !quoted; continue; }
+        if (!quoted && /\s/.test(ch)) { if (cur) { tokens.push(cur); cur = ""; } continue; }
+        cur += ch;
+      }
+      if (cur) tokens.push(cur);
+      const keeper = tokens.find(t => t.split(/[\\/]/).pop() === "keeper.sh");
+      if (!keeper) process.exit(1);
+      process.stdout.write(keeper);
+    });
+  '
+}
+
+# 从物理化的 git-common-dir 推主 checkout。推导收在 scripts/lib-platform.sh
+# 的 platform_main_checkout（规格 #197 审查取舍项 2），和 install.sh 的护栏
+# 共用一套；linked worktree 推不出主 checkout（bare 仓库、--separate-git-dir、
+# git 失败）时留空，不是 linked worktree 时就是本 checkout。重跑命令由同一文件
+# 的 platform_keeper_rerun_cmd 给出（规格 #197 审查三轮 Standards 2），和
+# install.sh 的护栏、--check 提示是同一写法；主 checkout（或推不出时的空串）
+# 作为参数传进去，git 只问一次（规格 #197 拍板修复 Standards 4、复审收尾
+# Standards 2）。这些只在 macOS / Windows 的
+# keeper 分支里用得到，别的平台不跑这些 git（同条）。install JSON 里的
+# mainCheckout 在 linked worktree 里指向 worktree 本身，不能当依据。
+KEEPER_PLATFORM=$(platform_name)
+case "$KEEPER_PLATFORM" in
+  macos|windows)
+    KEEPER_MAIN=$(platform_main_checkout "$SKILL_DIR") || KEEPER_MAIN=
+    KEEPER_RERUN_CMD=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" install)
+    # 提示统一一种口径：主 checkout 能算出来时命令里已经是它的绝对路径，算不出来
+    # 时退回字面命令；正文与标题写同一条命令、同一个前缀（规格 #197 拍板修复
+    # Standards 5）。
+    KEEPER_REINSTALL_HINT_ZH="在主 checkout 里运行 ${KEEPER_RERUN_CMD}"
+    KEEPER_REINSTALL_HINT_EN="Run ${KEEPER_RERUN_CMD} in the main checkout"
+    KEEPER_MISSING_HINT_ZH="在主 checkout 里运行 ${KEEPER_RERUN_CMD}（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）"
+    KEEPER_MISSING_HINT_EN="Run ${KEEPER_RERUN_CMD} in the main checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+    ;;
+esac
+KEEPER_UNREADABLE_ZH="无法核对 keeper 登记的脚本路径"
+KEEPER_UNREADABLE_EN="cannot verify the script path registered by keeper"
+KEEPER_MISSING_SCRIPT_ZH="keeper 定时任务登记的脚本不存在："
+KEEPER_MISSING_SCRIPT_EN="keeper's scheduled task points at a missing script: "
+
+case "$KEEPER_PLATFORM" in
   macos)
-    if [ -f "$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist" ]; then
-      add basic PASS "keeper 定时任务已安装（launchd：${KEEPER_LABEL}）" "keeper's scheduled task is installed (launchd: $KEEPER_LABEL)"
+    keeper_plist=$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+    if [ -f "$keeper_plist" ]; then
+      if keeper_script=$(keeper_script_from_plist "$keeper_plist"); then
+        if [ -f "$keeper_script" ]; then
+          add basic PASS "keeper 定时任务已安装（launchd：${KEEPER_LABEL}）" "keeper's scheduled task is installed (launchd: $KEEPER_LABEL)"
+        else
+          add basic FAIL "${KEEPER_MISSING_SCRIPT_ZH}${keeper_script}" "${KEEPER_MISSING_SCRIPT_EN}${keeper_script}" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+        fi
+      else
+        add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+      fi
     else
-      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+      add basic WARN "无人值守落地建议装 keeper：${KEEPER_RERUN_CMD}" "For unattended landing, install keeper: ${KEEPER_RERUN_CMD}" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
     fi
     ;;
   windows)
     if MSYS2_ARG_CONV_EXCL='*' schtasks /Query /TN "$KEEPER_LABEL" >/dev/null 2>&1; then
-      add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
+      keeper_xml=$(MSYS2_ARG_CONV_EXCL='*' schtasks /Query /TN "$KEEPER_LABEL" /XML 2>/dev/null) || keeper_xml=
+      if [ -n "$keeper_xml" ] && keeper_native=$(printf '%s' "$keeper_xml" | keeper_script_from_task_xml); then
+        keeper_script=$(platform_msys_path "$keeper_native")
+        if [ -f "$keeper_script" ]; then
+          add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
+        elif printf '%s' "$keeper_script" | LC_ALL=C grep -q '[^ -~]'; then
+          # 注册路径里的非 ASCII 字符不能当作「脚本真的没了」：GBK 的两个字节也
+          # 可能是合法的 UTF-8 两字节序列，`[ -f ]` 失败的原因未必是文件不存在
+          # （解码与代码页的细节见上面 keeper_script_from_task_xml）。误报 FAIL
+          # 比漏报更伤，所以这里降级成「无法核对」的 WARN 并给出重装提示；只有
+          # 纯 ASCII 路径确实消失才留作 FAIL（规格 #197 审查取舍项 1A）。
+          add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+        else
+          add basic FAIL "${KEEPER_MISSING_SCRIPT_ZH}${keeper_script}" "${KEEPER_MISSING_SCRIPT_EN}${keeper_script}" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+        fi
+      else
+        add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+      fi
     else
-      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+      add basic WARN "无人值守落地建议装 keeper：${KEEPER_RERUN_CMD}" "For unattended landing, install keeper: ${KEEPER_RERUN_CMD}" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
     fi
     ;;
   *)

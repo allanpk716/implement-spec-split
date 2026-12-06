@@ -111,12 +111,54 @@ make_repo() { # dir [sub-skill...]
   # install.sh sources the shared platform library; the scratch checkout keeps
   # it in the layout the script expects.
   cp "$ROOT/scripts/lib-platform.sh" "$dir/scripts/lib-platform.sh"
+  # The keeper segment only checks that scripts/keeper.sh exists, but the linked
+  # worktree case links a branch off this checkout, so the scratch checkout has
+  # to be a real one with a commit. The same commit lets a case clone it (票 #200).
+  cp "$ROOT/scripts/keeper.sh" "$dir/scripts/keeper.sh"
   write_skill "$dir" implement-spec-split
   for skill in "$@"; do
     write_skill "$dir/$skill" "$skill"
   done
   git -c init.defaultBranch=main -C "$dir" init -q
   git -C "$dir" add -A
+  # Explicit identity and signing/hook switches: never depend on the machine's
+  # git config -- a global commit.gpgsign without an agent, or a core.hooksPath
+  # running the user's hooks, would fail the commit and redden every case after.
+  git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.invalid' \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+    commit -q -m 'fixture: initial checkout'
+  REPO=$(cd "$dir" && pwd -P)
+}
+
+# make_launcher_repo <dir> [sub-skill...]: make_repo plus this repository's
+# launchers/ and hooks/ trees, committed on top of the fixture's first commit.
+# The launcher segment renders real files, so the launcher cases need them, and
+# since 规格 #199 票 #205 they must run from a scratch main checkout (the real
+# checkout is off main while a ticket is built) without giving up a real
+# template. Sets REPO like make_repo.
+make_launcher_repo() { # dir [sub-skill...]
+  local dir=$1
+  make_repo "$@"
+  cp -R "$ROOT/launchers" "$dir/launchers"
+  cp -R "$ROOT/hooks" "$dir/hooks"
+  git -C "$dir" add -A
+  git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.invalid' \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+    commit -q -m 'fixture: launchers and hooks'
+}
+
+# make_gitlink_checkout <main> <dir>: a full checkout of <main> whose `.git` is
+# a symlink to <main>/.git. It is not a linked worktree (git-dir and
+# git-common-dir name the same physical directory) yet platform_main_checkout
+# names <main>, so the main checkout and REPO_ROOT differ -- the layout where
+# the old code wrote the other checkout's keeper (规格 #197 审查三轮 Standards 1).
+# The clone supplies a complete work tree; its own .git is moved aside so the
+# symlink can take its place. Sets REPO to <dir>'s physical path.
+make_gitlink_checkout() { # main dir
+  local main=$1 dir=$2
+  git -c core.hooksPath=/dev/null clone -q "$main" "$dir"
+  mv "$dir/.git" "$dir/.git.own"
+  ln -s "$main/.git" "$dir/.git"
   REPO=$(cd "$dir" && pwd -P)
 }
 
@@ -128,6 +170,27 @@ if [ "\${1:-}" = "-s" ]; then printf '%s\n' "$1"; exit 0; fi
 /bin/uname "\$@"
 EOF
   chmod +x "$CASE_BIN/uname"
+}
+
+# fake_git_symbolic_ref_error: a git on PATH that fails `symbolic-ref` with exit
+# 128 (a lock, dubious ownership, ...) and delegates every other call to the real
+# git. A git failure names no branch, so it must not be reported as a detached
+# HEAD (规格 #199 审查 round 1 正确性 2). Create it after make_repo -- the fixture
+# setup needs the real git, install.sh reads this one.
+fake_git_symbolic_ref_error() {
+  local real_git
+  real_git=$(command -v git)
+  cat > "$CASE_BIN/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = symbolic-ref ]; then
+    printf 'fatal: cannot lock ref: simulated git failure\n' >&2
+    exit 128
+  fi
+done
+exec '$real_git' "\$@"
+EOF
+  chmod +x "$CASE_BIN/git"
 }
 
 # fake_junction_tools: the fake cmd.exe and powershell.exe the Windows cases
@@ -363,6 +426,33 @@ expect_scheduler_call() { # tool n text name
   fi
 }
 
+# expect_refused_run <prefix> <verb> <scheduler> <artifact> <noun>: a refused
+# --keeper run writes nothing -- stdout is empty, no schedule file appears at
+# <artifact> -- and calls <scheduler> not at all. <prefix> names the case, <verb>
+# the action (install, install --json, uninstall ...) and <noun> the schedule
+# file (plist / task).
+expect_refused_run() { # prefix verb scheduler artifact noun
+  local prefix=$1 verb=$2 scheduler=$3 artifact=$4 noun=$5 label
+  label="$prefix: a refused $verb prints nothing on stdout"
+  if [ -s "$CASE_DIR/install.out" ]; then
+    record FAIL "$label" "$(head -c 200 "$CASE_DIR/install.out")"
+  else
+    record PASS "$label"
+  fi
+  label="$prefix: a refused $verb writes no $noun"
+  if [ -e "$artifact" ]; then
+    record FAIL "$label"
+  else
+    record PASS "$label"
+  fi
+  label="$prefix: a refused $verb calls $scheduler not at all"
+  if [ "$(scheduler_calls "$scheduler")" -eq 0 ]; then
+    record PASS "$label"
+  else
+    record FAIL "$label" "$(tr '\n' '|' < "$CASE_DIR/$scheduler.log" | head -c 300)"
+  fi
+}
+
 # run_install <checkout> [args...]: runs <checkout>/install.sh with the scratch
 # HOME, ISS_SKILLS_DIR and ISS_CLAUDE_SETTINGS, CLAUDE_CONFIG_DIR unset so that
 # nothing can fall back to a real one; stdout in install.out, stderr in
@@ -448,6 +538,41 @@ snapshot() {
   done | sort
 }
 
+# snaptree <dir>: one line per entry under a directory (relative path, type and,
+# for a file, its content), empty while the directory does not exist. The linked
+# worktree guard cases use it on the launcher bin dir and the launcher data dir,
+# which install.sh must not touch when it refuses a --keeper run.
+snaptree() { # dir
+  [ -d "$1" ] || return 0
+  ( cd "$1" && find . -mindepth 1 -print | LC_ALL=C sort | while IFS= read -r p; do
+      if [ -L "$p" ]; then
+        printf 'L %s -> %s\n' "$p" "$(readlink "$p")"
+      elif [ -d "$p" ]; then
+        printf 'D %s\n' "$p"
+      else
+        printf 'F %s\n' "$p"
+        sed 's/^/  /' "$p" 2>/dev/null || true
+      fi
+    done )
+}
+
+# snap_writes: everything install.sh can write without --keeper, which a refused
+# --keeper run must leave untouched: the skill links, settings.json, the launcher
+# bin dir and the launcher data dir (snapshot alone covers only the links).
+snap_writes() {
+  snapshot
+  if [ -f "$CASE_SETTINGS" ]; then
+    printf 'settings:\n'
+    sed 's/^/  /' "$CASE_SETTINGS"
+  else
+    printf 'settings: <none>\n'
+  fi
+  printf 'bin:\n'
+  snaptree "$CASE_BIN"
+  printf 'launcher-data:\n'
+  snaptree "$CASE_LAUNCHER_DATA"
+}
+
 # make_dangling_link <target> <link>: a directory link at <link> whose target
 # does not exist — the dangling-link fixtures (6, 7, 8, 12). A Windows junction
 # usually accepts a missing target directly; where mklink refuses, the target is
@@ -530,6 +655,19 @@ expect_err_has() { # text name
     record PASS "$2"
   else
     record FAIL "$2" "stderr lacks: $1"
+  fi
+}
+
+# expect_err_lines <n> <name>: stderr is exactly <n> lines -- a refused run prints
+# one line and nothing else, the invariant every refusal form must keep (规格
+# #199 审查 round 1 测试空缺).
+expect_err_lines() { # n name
+  local n
+  n=$(grep -c '' "$CASE_DIR/install.err" 2>/dev/null) || n=0
+  if [ "$n" -eq "$1" ]; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "expected $1 line(s) on stderr, got $n: $(tr '\n' '|' < "$CASE_DIR/install.err" | head -c 400)"
   fi
 }
 
@@ -725,28 +863,33 @@ expect_backup_is() {
   expect_same_file "$file" "$1" "$2"
 }
 
-# 1. Fresh install from the real checkout: every directory git tracks with a
-# SKILL.md gets a link named after its frontmatter name, pointing into this
-# checkout. The expected set is read the same way, so a skill added later is
-# covered without editing this file; today's five skills are named.
+# 1. Fresh install from a scratch main checkout (规格 #199 票 #205): every
+# directory git tracks with a SKILL.md gets a link named after its frontmatter
+# name, pointing into that checkout, and the launcher segment installs beside
+# them. The checkout is a temporary one committed on main, carrying this
+# repository's launchers/ and hooks/, because the ordinary install now refuses
+# to run from the real checkout while it is on a ticket's branch. The expected
+# set is read from the fixture the same way, so a skill added later is covered
+# without editing this file; today's five skills are named.
 new_case
-run_install "$ROOT"
-expect_exit 0 "fresh install from the real checkout exits 0"
-EXPECTED=$(git -C "$ROOT" ls-files | grep -E '(^|/)SKILL\.md$' | while IFS= read -r f; do
+make_launcher_repo "$CASE_DIR/repo" find-next grill-feature grill-map grill-router
+run_install "$REPO"
+expect_exit 0 "fresh install from a scratch main checkout exits 0"
+EXPECTED=$(git -C "$REPO" ls-files | grep -E '(^|/)SKILL\.md$' | while IFS= read -r f; do
   if [ "$f" = SKILL.md ]; then d=.; else d=${f%/SKILL.md}; fi
-  n=$(tr -d '\r' < "$ROOT/$f" | sed -n 's/^name:[[:space:]]*//p' | head -n 1)
+  n=$(tr -d '\r' < "$REPO/$f" | sed -n 's/^name:[[:space:]]*//p' | head -n 1)
   printf '%s %s\n' "$n" "$d"
 done)
 while IFS=' ' read -r n d; do
   [ -n "$n" ] || continue
-  if [ "$d" = . ]; then t=$ROOT; else t=$ROOT/$d; fi
-  expect_link "$CASE_SKILLS/$n" "$t" "real checkout: $n links to $d"
+  if [ "$d" = . ]; then t=$REPO; else t=$REPO/$d; fi
+  expect_link "$CASE_SKILLS/$n" "$t" "scratch main checkout: $n links to $d"
 done <<< "$EXPECTED"
 for n in implement-spec-split find-next grill-feature grill-map grill-router; do
   if printf '%s\n' "$EXPECTED" | cut -d ' ' -f1 | grep -Fxq -- "$n"; then
-    record PASS "real checkout has the skill $n"
+    record PASS "scratch main checkout has the skill $n"
   else
-    record FAIL "real checkout has the skill $n" "not tracked with a SKILL.md"
+    record FAIL "scratch main checkout has the skill $n" "not tracked with a SKILL.md"
   fi
 done
 COUNT=$(printf '%s\n' "$EXPECTED" | grep -c .)
@@ -759,12 +902,12 @@ expect_entries "$COUNT" "fresh install leaves nothing but the links"
 # their data, the PATH row and the openclaude shim (already in place, from the
 # case's fixture).
 for p in glm flash deepseek; do
-  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "real checkout: claude-$p is installed and executable"; else record FAIL "real checkout: claude-$p is installed and executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
-  if [ -f "$CASE_LAUNCHER_DATA/$p.env" ]; then record PASS "real checkout: the data for claude-$p is installed"; else record FAIL "real checkout: the data for claude-$p is installed"; fi
+  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "scratch main checkout: claude-$p is installed and executable"; else record FAIL "scratch main checkout: claude-$p is installed and executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+  if [ -f "$CASE_LAUNCHER_DATA/$p.env" ]; then record PASS "scratch main checkout: the data for claude-$p is installed"; else record FAIL "scratch main checkout: the data for claude-$p is installed"; fi
 done
-expect_out_has '[PASS] claude-glm 已安装' "real checkout: the install names the installed launchers"
-expect_out_has '[PASS] 启动器目录' "real checkout: the install reports the PATH state"
-expect_out_has '[PASS] openclaude 已接到 claude-flash' "real checkout: the installed openclaude counts as in place"
+expect_out_has '[PASS] claude-glm 已安装' "scratch main checkout: the install names the installed launchers"
+expect_out_has '[PASS] 启动器目录' "scratch main checkout: the install reports the PATH state"
+expect_out_has '[PASS] openclaude 已接到 claude-flash' "scratch main checkout: the installed openclaude counts as in place"
 
 # 2. The --json shape follows doctor.sh: one object with a checks array (one
 # row per skill) and a summary; every row is PASS/created and the links are on
@@ -1736,13 +1879,15 @@ else
 fi
 
 
-# 34. The launcher segment (规格 #104 票 #109): install, data, --check and a
-# second install. The launchers land where ISS_BIN_DIR says, the data under
-# ISS_LAUNCHER_DATA_DIR, and the flash settings carry this checkout's hooks
-# directory (the repository's copy has a placeholder instead).
+# 34. The launcher segment (规格 #104 票 #109; 规格 #199 票 #205 moves it to a
+# scratch main checkout): install, data, --check and a second install. The
+# launchers land where ISS_BIN_DIR says, the data under ISS_LAUNCHER_DATA_DIR,
+# and the flash settings carry the fixture checkout's hooks directory (the
+# repository's copy has a placeholder instead).
 new_case
-run_install "$ROOT" --json
-expect_exit 0 "the launcher segment installs from the real checkout"
+make_launcher_repo "$CASE_DIR/repo"
+run_install "$REPO" --json
+expect_exit 0 "the launcher segment installs from a scratch main checkout"
 for p in glm flash deepseek; do
   if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "launcher segment: claude-$p is executable"; else record FAIL "launcher segment: claude-$p is executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
 done
@@ -1754,7 +1899,7 @@ if [ -e "$CASE_LAUNCHER_DATA/deepseek/settings.json" ]; then
 else
   record PASS "launcher segment: claude-deepseek injects no settings"
 fi
-if grep -Fq "$ROOT/hooks/ask-sanitize.js" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
+if grep -Fq "$REPO/hooks/ask-sanitize.js" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
   record PASS "launcher segment: the installed flash settings name this checkout's hook"
 else
   record FAIL "launcher segment: the installed flash settings name this checkout's hook" "$(head -c 300 "$CASE_LAUNCHER_DATA/flash/settings.json")"
@@ -1766,19 +1911,20 @@ else
 fi
 expect_json "launcher segment: one row per profile, then the PATH and openclaude rows" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.status + ":" + c.name)) === JSON.stringify(["created:claude-glm","created:claude-flash","created:claude-deepseek","ok:launcher-path","ok:openclaude"])'
 expect_json "launcher segment: its rows carry the bin and data directories" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.dir === process.env.CASE_DIR + "/bin" && c.link === process.env.CASE_DIR + "/bin/" + c.name && c.target === process.env.CASE_DIR + "/launcher-data/" + c.name.replace("claude-", ""))'
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 0 "a second install of the launchers exits 0"
 expect_json "a second install of the launchers changes nothing" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0'
-run_install "$ROOT" --check --json
+run_install "$REPO" --check --json
 expect_exit 0 "--check on the installed launchers exits 0"
 expect_json "--check reports every launcher row as PASS ok" 'out.mode === "check" && out.checks.filter(c => c.group === "launchers").every(c => c.level === "PASS" && c.status === "ok") && out.summary.changed === 0 && out.summary.drift === 0'
 
 # 35. --check with the launchers not installed writes nothing: the rows are
 # FAIL missing and the bin and data directories do not appear.
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 rm -f "$CASE_BIN/openclaude"
 tiny_path
-run_install "$ROOT" --check --json
+run_install "$REPO" --check --json
 expect_exit 1 "--check with the launchers missing exits 1"
 expect_json "--check reports each missing launcher and the missing shim" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["FAIL:missing:claude-glm","FAIL:missing:claude-flash","FAIL:missing:claude-deepseek","PASS:ok:launcher-path","FAIL:missing:openclaude"])'
 if [ -e "$CASE_BIN/claude-glm" ] || [ -e "$CASE_LAUNCHER_DATA" ]; then
@@ -1791,7 +1937,8 @@ fi
 # files, and openclaude gets one too.
 new_case
 fake_uname MINGW64_NT-10.0-19045
-run_install "$ROOT" --json
+make_launcher_repo "$CASE_DIR/repo"
+run_install "$REPO" --json
 expect_json "Windows: the launcher rows are created all the same" 'out.windows === true && out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.status === "created" && c.changed === true)'
 for p in glm flash deepseek; do
   if [ -f "$CASE_BIN/claude-$p.cmd" ]; then record PASS "Windows: claude-$p.cmd is generated"; else record FAIL "Windows: claude-$p.cmd is generated" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
@@ -1813,9 +1960,10 @@ fi
 # change. Somebody else's: never touched, WARN, and the way to fix it is Orca's
 # command override.
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 rm -f "$CASE_BIN/openclaude"
 tiny_path
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 0 "no openclaude anywhere: the install exits 0"
 expect_json "no openclaude anywhere: the shim is created" 'out.checks.find(c => c.name === "openclaude").status === "created" && out.checks.find(c => c.name === "openclaude").level === "PASS"'
 if grep -Fq 'installed by implement-spec-split' "$CASE_BIN/openclaude" && grep -Fq 'exec claude-flash "$@"' "$CASE_BIN/openclaude"; then
@@ -1825,15 +1973,17 @@ else
 fi
 
 new_case
-run_install "$ROOT" --json
+make_launcher_repo "$CASE_DIR/repo"
+run_install "$REPO" --json
 expect_exit 0 "our openclaude already in place: exit 0"
 expect_json "our openclaude already in place: no change" 'out.checks.find(c => c.name === "openclaude").status === "ok" && out.checks.find(c => c.name === "openclaude").changed === false'
 
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 printf '#!/usr/bin/env bash\nexec somebody-elses-claude "$@"\n' > "$CASE_BIN/openclaude"
 chmod +x "$CASE_BIN/openclaude"
 cp "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 1 "somebody else's openclaude: exit 1"
 expect_json "somebody else's openclaude: WARN conflict, nothing changed" 'out.checks.find(c => c.name === "openclaude").level === "WARN" && out.checks.find(c => c.name === "openclaude").status === "conflict" && out.checks.find(c => c.name === "openclaude").changed === false'
 expect_out_has 'Orca 设置 → Agents → OpenClaude 的命令覆盖' "somebody else's openclaude: the hint gives Orca's command override"
@@ -1851,10 +2001,11 @@ run_install "$REPO" --json
 expect_json "a checkout without launchers/ has no launcher rows" 'out.checks.every(c => c.group === "skills") && !out.checks.some(c => c.group === "launchers")'
 
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 printf '#!/usr/bin/env bash\nexec my-own-glm "$@"\n' > "$CASE_BIN/claude-glm"
 chmod +x "$CASE_BIN/claude-glm"
 cp "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 1 "a foreign claude-glm: exit 1"
 expect_json "a foreign claude-glm: WARN conflict, the other two still installed" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["WARN:conflict:claude-glm","PASS:created:claude-flash","PASS:created:claude-deepseek","PASS:ok:launcher-path","PASS:ok:openclaude"])'
 if cmp -s "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"; then
@@ -1873,23 +2024,24 @@ fi
 new_case
 fake_uname Darwin
 fake_launchctl
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (macOS): the install exits 0"
 expect_json "keeper (macOS): one keeper row, created" 'out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
-expect_json "keeper (macOS): the row names the plist and the keeper script" 'out.checks.find(c => c.group === "keeper").link === process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" && out.checks.find(c => c.group === "keeper").target === "'"$ROOT"'/scripts/keeper.sh"'
+expect_json "keeper (macOS): the row names the plist and the keeper script" 'out.checks.find(c => c.group === "keeper").link === process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" && out.checks.find(c => c.group === "keeper").target === "'"$REPO"'/scripts/keeper.sh"'
 if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): the plist is written"; else record FAIL "keeper (macOS): the plist is written"; fi
 expect_file_has "$KEEPER_PLIST" "<string>$KEEPER_LABEL</string>" "keeper (macOS): the Label carries no author name"
 expect_file_has "$KEEPER_PLIST" '<key>StartInterval</key>' "keeper (macOS): the plist sets StartInterval"
 expect_file_has "$KEEPER_PLIST" '<integer>600</integer>' "keeper (macOS): the keeper runs every 10 minutes"
-expect_file_has "$KEEPER_PLIST" "<string>$ROOT/scripts/keeper.sh</string>" "keeper (macOS): the command points at this checkout's keeper"
+expect_file_has "$KEEPER_PLIST" "<string>$REPO/scripts/keeper.sh</string>" "keeper (macOS): the command points at this checkout's keeper"
 expect_file_has "$KEEPER_PLIST" '<string>--once</string>' "keeper (macOS): the command runs one round with --once"
 expect_file_has "$KEEPER_PLIST" '<key>RunAtLoad</key>' "keeper (macOS): the job runs at load"
 expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (macOS): launchctl bootstraps the plist"
 KEEPER_CALLS=$(scheduler_calls launchctl)
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (macOS): a second install exits 0"
 expect_json "keeper (macOS): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
@@ -1897,23 +2049,23 @@ if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
 else
   record FAIL "keeper (macOS): a second install calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
 fi
-run_install "$ROOT" --keeper --check --json
+run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (macOS): --check on an installed keeper exits 0"
 expect_json "keeper (macOS): --check reports the keeper as in place" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
-run_install "$ROOT" --keeper --uninstall --check --json
+run_install "$REPO" --keeper --uninstall --check --json
 expect_exit 1 "keeper (macOS): --check --uninstall on an installed keeper exits 1"
 expect_json "keeper (macOS): --check --uninstall only reports the installed keeper" 'out.checks.find(c => c.group === "keeper").status === "installed" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): --check --uninstall leaves the plist alone"; else record FAIL "keeper (macOS): --check --uninstall leaves the plist alone"; fi
 rm -f "$KEEPER_PLIST"
-run_install "$ROOT" --keeper --check --json
+run_install "$REPO" --keeper --check --json
 expect_exit 1 "keeper (macOS): --check with the plist removed exits 1"
 expect_json "keeper (macOS): --check reports the missing plist as FAIL" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): --check writes no plist"; else record PASS "keeper (macOS): --check writes no plist"; fi
-run_install "$ROOT" --keeper
+run_install "$REPO" --keeper
 expect_exit 0 "keeper (macOS): the install puts the plist back"
 expect_out_has '[PASS] keeper 已安装' "keeper (macOS): the human output names the installed keeper"
 KEEPER_BOOTOUTS=$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")
-run_install "$ROOT" --keeper --uninstall --json
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (macOS): uninstall exits 0"
 expect_json "keeper (macOS): uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
 if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): uninstall removes the plist file"; else record PASS "keeper (macOS): uninstall removes the plist file"; fi
@@ -1923,7 +2075,7 @@ else
   record FAIL "keeper (macOS): uninstall boots the job out once more" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
 fi
 KEEPER_CALLS=$(scheduler_calls launchctl)
-run_install "$ROOT" --keeper --uninstall --json
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (macOS): a second uninstall exits 0"
 expect_json "keeper (macOS): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
@@ -1939,19 +2091,20 @@ new_case
 fake_uname MINGW64_NT-10.0-19045
 fake_junction_tools
 fake_schtasks
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (Windows): the install exits 0"
 expect_json "keeper (Windows): one keeper row, created" 'out.windows === true && out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true'
 expect_scheduler_call schtasks 1 "/Create /SC MINUTE /MO 10 /TN $KEEPER_LABEL" "keeper (Windows): schtasks creates a task every 10 minutes"
 expect_scheduler_call schtasks 1 '/F' "keeper (Windows): creation overwrites an existing task with /F"
 if [ -f "$KEEPER_TASK" ]; then record PASS "keeper (Windows): the task is recorded"; else record FAIL "keeper (Windows): the task is recorded"; fi
-expect_file_has "$KEEPER_TASK" "$ROOT/scripts/keeper.sh" "keeper (Windows): the task runs this checkout's keeper"
+expect_file_has "$KEEPER_TASK" "$REPO/scripts/keeper.sh" "keeper (Windows): the task runs this checkout's keeper"
 expect_file_has "$KEEPER_TASK" '--once' "keeper (Windows): the task runs one round with --once"
 KEEPER_CREATES=$(scheduler_count schtasks '/Create')
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (Windows): a second install exits 0"
 expect_json "keeper (Windows): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
@@ -1959,16 +2112,26 @@ if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
 else
   record FAIL "keeper (Windows): a second install does not recreate the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
 fi
-run_install "$ROOT" --keeper --check --json
+run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (Windows): --check on an installed keeper exits 0"
 expect_json "keeper (Windows): --check reports the keeper as in place" 'out.checks.find(c => c.group === "keeper").status === "ok"'
-run_install "$ROOT" --keeper --uninstall --json
+# Spec 2 (规格 #197 拍板修复): the Windows side gets the same --uninstall --check
+# exemption the macOS case (39) has -- it only reports the installed task.
+run_install "$REPO" --keeper --uninstall --check --json
+expect_exit 1 "keeper (Windows): --check --uninstall on an installed keeper exits 1"
+expect_json "keeper (Windows): --check --uninstall only reports the installed keeper" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "installed" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ -f "$KEEPER_TASK" ]; then
+  record PASS "keeper (Windows): --check --uninstall leaves the task alone"
+else
+  record FAIL "keeper (Windows): --check --uninstall leaves the task alone"
+fi
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (Windows): uninstall exits 0"
 expect_json "keeper (Windows): uninstall removes the task" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true'
 expect_scheduler_call schtasks 1 "/Delete /TN $KEEPER_LABEL /F" "keeper (Windows): uninstall deletes the task with /F"
 if [ -f "$KEEPER_TASK" ]; then record FAIL "keeper (Windows): uninstall removes the task file"; else record PASS "keeper (Windows): uninstall removes the task file"; fi
 KEEPER_DELETES=$(scheduler_count schtasks '/Delete')
-run_install "$ROOT" --keeper --uninstall --json
+run_install "$REPO" --keeper --uninstall --json
 expect_exit 0 "keeper (Windows): a second uninstall exits 0"
 expect_json "keeper (Windows): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_count schtasks '/Delete')" = "$KEEPER_DELETES" ]; then
@@ -1982,8 +2145,9 @@ fi
 new_case
 fake_uname Darwin
 fake_launchctl
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 0 "without --keeper: the install exits 0"
 expect_json "without --keeper: no keeper row at all" '!out.checks.some(c => c.group === "keeper")'
 if [ -e "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" ]; then
@@ -2002,13 +2166,620 @@ fi
 # error (64).
 new_case
 fake_uname Linux
+make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
-run_install "$ROOT" --keeper --json
+run_install "$REPO" --keeper --json
 expect_exit 1 "keeper on Linux: the install exits 1"
 expect_json "keeper on Linux: one WARN row saying the platform has no schedule" 'out.checks.find(c => c.group === "keeper").level === "WARN" && out.checks.find(c => c.group === "keeper").changed === false && out.checks.find(c => c.group === "keeper").message.includes("macOS")'
-run_install "$ROOT" --uninstall
+run_install "$REPO" --uninstall
 expect_exit 64 "keeper: --uninstall without --keeper exits 64"
 expect_err_has 'usage' "keeper: --uninstall without --keeper prints a usage line"
+
+# 43. install.sh --keeper on a linked worktree (规格 #197 票 #200): the schedule
+# would point at a keeper script the worktree's removal deletes, so install and
+# uninstall are both refused with exit 2 and sent to the main checkout, without
+# writing a plist or calling launchctl. --json is not read-only and is refused
+# too; the --check forms only report and are exempt.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+BEFORE=$(snap_writes)
+run_install "$LINKED" --keeper --json
+expect_exit 2 "keeper (linked worktree): the install is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): the refusal is exactly one line on stderr"
+expect_err_has '主 checkout' "keeper (linked worktree): the refusal names the main checkout"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree): the refusal gives the main-checkout install command"
+expect_err_has '--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）' "keeper (linked worktree): the refusal says --keeper ignores the owner-only flag"
+expect_refused_run "keeper (linked worktree)" "install --json" launchctl "$KEEPER_PLIST" plist
+run_install "$LINKED" --keeper
+expect_exit 2 "keeper (linked worktree): a plain --keeper is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): a plain --keeper's refusal is exactly one line"
+expect_err_has '主 checkout' "keeper (linked worktree): a plain --keeper's refusal names the main checkout"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree): a plain --keeper's refusal gives the main-checkout install command"
+expect_refused_run "keeper (linked worktree)" install launchctl "$KEEPER_PLIST" plist
+run_install "$LINKED" --keeper --uninstall --json
+expect_exit 2 "keeper (linked worktree): the uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): the uninstall refusal is exactly one line"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree): the refusal gives the main-checkout uninstall command"
+expect_refused_run "keeper (linked worktree)" "uninstall --json" launchctl "$KEEPER_PLIST" plist
+run_install "$LINKED" --keeper --uninstall
+expect_exit 2 "keeper (linked worktree): a plain --keeper --uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (linked worktree): a plain uninstall's refusal is exactly one line"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree): a plain uninstall's refusal gives the main-checkout uninstall command"
+expect_refused_run "keeper (linked worktree)" uninstall launchctl "$KEEPER_PLIST" plist
+# The read-only forms are exempt: they report and write nothing.
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked worktree): --keeper --check --json only reports (exit 1, plist missing)"
+expect_json "keeper (linked worktree): --keeper --check --json reports the missing keeper" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").changed === false'
+run_install "$LINKED" --keeper --check
+expect_exit 1 "keeper (linked worktree): --keeper --check only reports (exit 1, plist missing)"
+expect_out_has 'keeper' "keeper (linked worktree): --keeper --check still prints the keeper row"
+run_install "$LINKED" --keeper --uninstall --check --json
+# Not refused (that would be 2): exit 1 is the other, still-uninstalled segments
+# drifting on a bare scratch checkout, while the keeper row below is "ok".
+expect_exit 1 "keeper (linked worktree): --keeper --uninstall --check --json only reports (not refused)"
+expect_json "keeper (linked worktree): --keeper --uninstall --check --json reports not installed" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok"'
+if [ "$(scheduler_calls launchctl)" -eq 0 ]; then
+  record PASS "keeper (linked worktree): the refusal and the --check forms call launchctl not at all"
+else
+  record FAIL "keeper (linked worktree): the refusal and the --check forms call launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 300)"
+fi
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "keeper (linked worktree): a refused run and the --check forms touch no skill link, settings or launcher"
+else
+  record FAIL "keeper (linked worktree): a refused run and the --check forms touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 43b. A detached HEAD is a third refusal condition (规格 #199 票 #205), read
+# through real git: on the scratch main checkout `git checkout --detach` then
+# --keeper, --keeper --uninstall and --keeper --json are refused with exit 2
+# before anything is written (this reverses what 票 #200 asserted: a detached
+# main checkout used to install); a checkout on a branch other than main is
+# refused the same way; on a linked worktree the same detach still leaves
+# --git-dir and --git-common-dir apart, so the linked-worktree wording answers
+# first and --keeper stays refused.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+BEFORE=$(snap_writes)
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b keeper-non-main
+run_install "$REPO" --keeper --json
+expect_exit 2 "keeper (non-main main checkout): the install is refused with exit 2"
+expect_err_lines 1 "keeper (non-main main checkout): the refusal is exactly one line on stderr"
+expect_err_has '不在 main 分支上' "keeper (non-main main checkout): the refusal names the reason"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper" "keeper (non-main main checkout): the refusal first switches back to main, then gives the install command"
+expect_refused_run "keeper (non-main main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
+run_install "$REPO" --keeper --uninstall
+expect_exit 2 "keeper (non-main main checkout): the uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (non-main main checkout): the uninstall refusal is exactly one line"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper --uninstall" "keeper (non-main main checkout): the uninstall refusal first switches back to main, then gives the uninstall command"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO" --keeper --json
+expect_exit 2 "keeper (detached main checkout): the install is refused with exit 2"
+expect_err_lines 1 "keeper (detached main checkout): the refusal is exactly one line on stderr"
+expect_err_has 'detached HEAD' "keeper (detached main checkout): the refusal names the reason"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper" "keeper (detached main checkout): the refusal first switches back to main, then gives the install command"
+expect_refused_run "keeper (detached main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
+run_install "$REPO" --keeper --uninstall --json
+expect_exit 2 "keeper (detached main checkout): the uninstall is refused with exit 2"
+expect_err_lines 1 "keeper (detached main checkout): the uninstall refusal is exactly one line"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper --uninstall" "keeper (detached main checkout): the uninstall refusal first switches back to main, then gives the uninstall command"
+run_install "$REPO" --keeper
+expect_exit 2 "keeper (detached main checkout): a plain --keeper is refused with exit 2"
+expect_err_lines 1 "keeper (detached main checkout): a plain --keeper's refusal is exactly one line"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-detached
+git -C "$LINKED" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$LINKED" --keeper
+expect_exit 2 "keeper (detached linked worktree): the install is still refused"
+expect_err_lines 1 "keeper (detached linked worktree): the refusal is exactly one line on stderr"
+expect_err_has 'linked worktree' "keeper (detached linked worktree): the linked-worktree reason answers first"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (detached linked worktree): the refusal gives the main-checkout install command"
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "keeper (non-main and detached main checkout): a refused run touches no skill link, settings or launcher"
+else
+  record FAIL "keeper (non-main and detached main checkout): a refused run touches no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 43c. The three-condition guard on the ordinary install (规格 #199 票 #205):
+# a linked worktree, a checkout off main and a detached HEAD are refused with
+# exit 2 before anything is written, for a plain run and for --json alone
+# (--json is not read-only). The one-line stderr names the reason, the main
+# checkout's install command and the owner-only escape hatch; stdout carries no
+# JSON, no scheduler is called, and no skill link, settings file or launcher
+# appears.
+new_case
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b guard-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+BEFORE=$(snap_writes)
+run_install "$LINKED" --json
+expect_exit 2 "guard (linked worktree): --json alone is refused with exit 2"
+expect_err_lines 1 "guard (linked worktree): the refusal is exactly one line on stderr"
+expect_err_has 'linked worktree' "guard (linked worktree): stderr names the reason"
+expect_err_has "\"$REPO/install.sh\"" "guard (linked worktree): stderr gives the main checkout's install command"
+expect_err_has '--allow-worktree 仅 owner 可传、代理不得传' "guard (linked worktree): stderr gives the owner-only escape hatch"
+expect_refused_run "guard (linked worktree)" "install --json" launchctl "$CASE_SKILLS" skills
+run_install "$LINKED"
+expect_exit 2 "guard (linked worktree): a plain install is refused with exit 2"
+expect_err_lines 1 "guard (linked worktree): a plain install's refusal is exactly one line"
+expect_err_has 'linked worktree' "guard (linked worktree): a plain install's stderr names the reason"
+expect_refused_run "guard (linked worktree)" install launchctl "$CASE_SKILLS" skills
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b guard-non-main
+run_install "$REPO" --json
+expect_exit 2 "guard (non-main main checkout): the install is refused with exit 2"
+expect_err_lines 1 "guard (non-main main checkout): the refusal is exactly one line on stderr"
+expect_err_has '不在 main 分支上' "guard (non-main main checkout): stderr names the reason"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (non-main main checkout): stderr first switches back to main, then gives the install command"
+expect_refused_run "guard (non-main main checkout)" "install --json" launchctl "$CASE_SKILLS" skills
+run_install "$REPO"
+expect_exit 2 "guard (non-main main checkout): a plain install is refused with exit 2"
+expect_err_lines 1 "guard (non-main main checkout): a plain install's refusal is exactly one line"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO"
+expect_exit 2 "guard (detached main checkout): the install is refused with exit 2"
+expect_err_lines 1 "guard (detached main checkout): the refusal is exactly one line on stderr"
+expect_err_has 'detached HEAD' "guard (detached main checkout): stderr names the reason"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (detached main checkout): stderr first switches back to main, then gives the install command"
+expect_refused_run "guard (detached main checkout)" install launchctl "$CASE_SKILLS" skills
+run_install "$REPO" --json
+expect_exit 2 "guard (detached main checkout): --json alone is refused with exit 2"
+expect_err_lines 1 "guard (detached main checkout): a --json refusal is exactly one line"
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "guard: the refused runs touch no skill link, settings or launcher"
+else
+  record FAIL "guard: the refused runs touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 43d. --allow-worktree is the owner-only escape hatch of the ordinary install:
+# from a linked worktree, from a checkout off main and from a detached HEAD the
+# install goes through and every link points into that checkout. The keeper never
+# reads the flag: --keeper --allow-worktree from any of the three is still
+# refused with exit 2 and writes nothing (the linked-worktree refusal is checked
+# against a full snap_writes snapshot -- skills, settings, launchers -- 规格 #199
+# 审查 round 1 测试空缺).
+new_case
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b escape-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$LINKED" --allow-worktree --json
+expect_exit 0 "--allow-worktree: a linked-worktree install exits 0"
+expect_json "--allow-worktree: the main checkout reported is the linked worktree" 'out.mainCheckout === process.env.CASE_DIR + "/linked" && out.checks.filter(c => c.group === "skills").every(c => c.target.startsWith(process.env.CASE_DIR + "/linked"))'
+expect_link "$CASE_SKILLS/find-next" "$LINKED/find-next" "--allow-worktree: the find-next link points into the linked worktree"
+expect_link "$CASE_SKILLS/implement-spec-split" "$LINKED" "--allow-worktree: the root link points into the linked worktree"
+# The keeper still refuses the flag from the linked worktree; a full snapshot of
+# every write surface stays identical.
+BEFORE=$(snap_writes)
+run_install "$LINKED" --keeper --allow-worktree
+expect_exit 2 "--allow-worktree does not rescue --keeper from a linked worktree"
+expect_err_lines 1 "--allow-worktree --keeper: the linked-worktree refusal is exactly one line"
+expect_err_has 'linked worktree' "--allow-worktree --keeper: stderr names the linked worktree"
+expect_err_has '--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）' "--allow-worktree --keeper: stderr says --keeper ignores the flag"
+expect_refused_run "--allow-worktree --keeper" install launchctl "$KEEPER_PLIST" plist
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "--allow-worktree --keeper: a refused run touches no skill link, settings or launcher"
+else
+  record FAIL "--allow-worktree --keeper: a refused run touches no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+# The ordinary install also goes through off main and detached (unchanged), and
+# the keeper still refuses the flag under both conditions.
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b escape-non-main
+run_install "$REPO" --allow-worktree --json
+expect_exit 0 "--allow-worktree: a non-main checkout's install exits 0"
+expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "--allow-worktree: the non-main install relinks into that checkout"
+run_install "$REPO" --keeper --allow-worktree
+expect_exit 2 "--allow-worktree does not rescue --keeper from a non-main checkout"
+expect_err_lines 1 "--allow-worktree --keeper (non-main): the refusal is exactly one line"
+expect_err_has '不在 main 分支上' "--allow-worktree --keeper (non-main): stderr names the reason"
+expect_refused_run "--allow-worktree --keeper (non-main)" install launchctl "$KEEPER_PLIST" plist
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO" --allow-worktree --json
+expect_exit 0 "--allow-worktree: a detached checkout's install exits 0"
+run_install "$REPO" --keeper --allow-worktree
+expect_exit 2 "--allow-worktree does not rescue --keeper from a detached checkout"
+expect_err_lines 1 "--allow-worktree --keeper (detached): the refusal is exactly one line"
+expect_err_has 'detached HEAD' "--allow-worktree --keeper (detached): stderr names the reason"
+expect_refused_run "--allow-worktree --keeper (detached)" install launchctl "$KEEPER_PLIST" plist
+
+# 43e. --check and --check --json are read-only and exempt: from a linked
+# worktree, a checkout off main and a detached HEAD they report normally and
+# change nothing (no new links, no settings, no launcher).
+new_case
+make_repo "$CASE_DIR/repo" find-next
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b check-linked
+BEFORE=$(snap_writes)
+run_install "$LINKED" --check --json
+expect_exit 1 "--check --json (linked worktree): reports instead of refusing"
+expect_json "--check --json (linked worktree): the missing links are reported, nothing changed" 'out.mode === "check" && out.checks.length === 2 && out.summary.changed === 0 && out.checks.every(c => c.status === "missing")'
+run_install "$LINKED" --check
+expect_exit 1 "--check (linked worktree): reports instead of refusing"
+expect_out_has '缺链' "--check (linked worktree): the report names a missing link"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b check-non-main
+run_install "$REPO" --check --json
+expect_exit 1 "--check --json (non-main main checkout): reports instead of refusing"
+expect_json "--check --json (non-main main checkout): reports in check mode" 'out.mode === "check" && out.summary.changed === 0'
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO" --check --json
+expect_exit 1 "--check --json (detached main checkout): reports instead of refusing"
+expect_json "--check --json (detached main checkout): reports in check mode" 'out.mode === "check" && out.summary.changed === 0'
+if [ "$(snap_writes)" = "$BEFORE" ]; then
+  record PASS "--check forms: the exempt reads touch no skill link, settings or launcher"
+else
+  record FAIL "--check forms: the exempt reads touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$(snap_writes)" | head -c 600 | tr '\n' '|')"
+fi
+
+# 43f. Following the way-out the guard prints from a non-main checkout really
+# works (规格 #199 审查 round 1 取舍 1A): switch that checkout back to main, then
+# rerun the same install there. The refusal names `git -C "<dir>" switch main &&
+# bash "<dir>/install.sh"` -- a command a person can run as printed -- and after
+# the switch the rerun exits 0 and links into the checkout. The detached
+# checkout's way-out is the same step.
+new_case
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b follow-non-main
+run_install "$REPO" --json
+expect_exit 2 "follow the way-out (non-main): the install is first refused"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "follow the way-out (non-main): stderr prints the switch-then-install command"
+git -C "$REPO" -c core.hooksPath=/dev/null switch -q main
+run_install "$REPO" --json
+expect_exit 0 "follow the way-out (non-main): after switching to main the install exits 0"
+expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "follow the way-out (non-main): the install links into the checkout"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO" --json
+expect_exit 2 "follow the way-out (detached): the install is first refused"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "follow the way-out (detached): stderr prints the switch-then-install command"
+git -C "$REPO" -c core.hooksPath=/dev/null switch -q main
+run_install "$REPO" --json
+expect_exit 0 "follow the way-out (detached): after switching to main the install exits 0"
+
+# 43g. A git failure that is not a detached HEAD (规格 #199 审查 round 1 正确性 2):
+# platform_install_guard_reason used to report any `git symbolic-ref` failure as
+# detached-head, mixing a detached HEAD (exit 1) with git errors (a lock, dubious
+# ownership, exit 128). Only exit 1 is detached; any other failure names no branch
+# and falls back to "may write". With a git whose symbolic-ref fails on a checkout
+# that is otherwise on main, the install must go through (exit 0), not be refused
+# as a detached HEAD.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+fake_git_symbolic_ref_error
+run_install "$REPO" --json
+expect_exit 0 "git symbolic-ref failure: the install is not refused (a git error is not a detached HEAD)"
+if grep -Fq 'detached HEAD' "$CASE_DIR/install.err"; then
+  record FAIL "git symbolic-ref failure: stderr does not report a detached HEAD" "$(tr '\n' '|' < "$CASE_DIR/install.err" | head -c 300)"
+else
+  record PASS "git symbolic-ref failure: stderr does not report a detached HEAD"
+fi
+
+# 44. The same guard on Windows (a fake uname): a linked worktree's --keeper and
+# --keeper --uninstall are refused with exit 2 and never call schtasks; the
+# --check form only reports (its one schtasks /Query is the read-only status
+# probe, so no /Create or /Delete happens).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+BEFORE=$(snap_writes)
+run_install "$LINKED" --keeper --json
+expect_exit 2 "keeper (linked worktree, Windows): the install is refused with exit 2"
+expect_err_has '主 checkout' "keeper (linked worktree, Windows): the refusal names the main checkout"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree, Windows): the refusal gives the main-checkout install command"
+expect_refused_run "keeper (linked worktree, Windows)" "install --json" schtasks "$KEEPER_TASK" task
+run_install "$LINKED" --keeper
+expect_exit 2 "keeper (linked worktree, Windows): a plain --keeper is refused with exit 2"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (linked worktree, Windows): a plain --keeper's refusal gives the main-checkout install command"
+expect_refused_run "keeper (linked worktree, Windows)" install schtasks "$KEEPER_TASK" task
+run_install "$LINKED" --keeper --uninstall --json
+expect_exit 2 "keeper (linked worktree, Windows): the uninstall is refused with exit 2"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree, Windows): the refusal gives the main-checkout uninstall command"
+expect_refused_run "keeper (linked worktree, Windows)" "uninstall --json" schtasks "$KEEPER_TASK" task
+run_install "$LINKED" --keeper --uninstall
+expect_exit 2 "keeper (linked worktree, Windows): a plain --keeper --uninstall is refused with exit 2"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (linked worktree, Windows): a plain uninstall's refusal gives the main-checkout uninstall command"
+expect_refused_run "keeper (linked worktree, Windows)" uninstall schtasks "$KEEPER_TASK" task
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked worktree, Windows): --keeper --check --json only reports (exit 1, task missing)"
+expect_json "keeper (linked worktree, Windows): --keeper --check --json reports the missing keeper" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing"'
+# 「零调用」在 Windows 上按「不写任务」判定：--check 要报告任务现状，就必须调一次
+# 只读的 `schtasks /Query`，所以这里断言的是没有 /Create、没有 /Delete 这两个写
+# 调用（规格 #197 拍板修复 取舍 2A）。
+if [ "$(scheduler_count schtasks '/Create')" -eq 0 ] && [ "$(scheduler_count schtasks '/Delete')" -eq 0 ]; then
+  record PASS "keeper (linked worktree, Windows): the --check form creates and deletes nothing"
+else
+  record FAIL "keeper (linked worktree, Windows): the --check form creates and deletes nothing" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 300)"
+fi
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "keeper (linked worktree, Windows): a refused run and --check touch no skill link, settings or launcher"
+else
+  record FAIL "keeper (linked worktree, Windows): a refused run and --check touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 44b. macOS: a main checkout that already installed keeper. A --check from a
+# linked worktree reports it in place (PASS, not stale) because the comparison
+# uses the main checkout's scripts/keeper.sh; with the plist gone, the hint
+# points at the main checkout, whose command the guard would accept (规格 #197
+# 审查取舍项 5、6).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-check-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (linked --check, macOS): the main checkout installs the keeper"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, macOS): the check only reports (other rows drift)"
+expect_json "keeper (linked --check, macOS): a main-checkout keeper is in place, not stale" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS"'
+rm -f "$KEEPER_PLIST"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, macOS): a missing keeper is a FAIL exit"
+expect_json "keeper (linked --check, macOS): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("\"" + process.env.REPO + "/install.sh\" --keeper") && !out.checks.find(c => c.group === "keeper").hint.includes(process.env.CASE_DIR + "/linked/install.sh")'
+
+# 44c. Windows: the same main-checkout comparison for the scheduled task
+# (规格 #197 审查取舍项 5、6).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-check-win
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (linked --check, Windows): the main checkout installs the keeper"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, Windows): the check only reports (other rows drift)"
+expect_json "keeper (linked --check, Windows): a main-checkout keeper is in place, not stale" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS"'
+rm -f "$KEEPER_TASK"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, Windows): a missing keeper is a FAIL exit"
+expect_json "keeper (linked --check, Windows): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("\"" + process.env.REPO + "/install.sh\" --keeper") && !out.checks.find(c => c.group === "keeper").hint.includes(process.env.CASE_DIR + "/linked/install.sh")'
+
+# 45. An independent clone (a full .git of its own, not a linked worktree) is
+# unaffected: --keeper installs and uninstalls there as before.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+git -c core.hooksPath=/dev/null clone -q "$REPO" "$CASE_DIR/clone"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$CASE_DIR/clone" --keeper --json
+expect_exit 0 "keeper (independent clone): the install exits 0"
+expect_json "keeper (independent clone): the keeper is created for the clone" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.CASE_DIR + "/clone/scripts/keeper.sh"'
+if [ -f "$KEEPER_PLIST" ]; then
+  record PASS "keeper (independent clone): the plist is written"
+else
+  record FAIL "keeper (independent clone): the plist is written"
+fi
+expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (independent clone): launchctl bootstraps the plist"
+run_install "$CASE_DIR/clone" --keeper --uninstall --json
+expect_exit 0 "keeper (independent clone): the uninstall exits 0"
+expect_json "keeper (independent clone): the uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed"'
+if [ -e "$KEEPER_PLIST" ]; then
+  record FAIL "keeper (independent clone): the uninstall removes the plist file"
+else
+  record PASS "keeper (independent clone): the uninstall removes the plist file"
+fi
+
+# 47. A linked worktree of a bare repository: the main checkout cannot be
+# derived, so the refusal falls back to the literal command and names no
+# nonexistent `<bare>.git/install.sh` (规格 #197 审查取舍项 2).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+git clone -q --bare "$REPO" "$CASE_DIR/bare.git"
+git -C "$CASE_DIR/bare.git" branch keeper-bare main
+git -C "$CASE_DIR/bare.git" -c core.hooksPath=/dev/null worktree add -q "$CASE_DIR/linked" keeper-bare
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$CASE_DIR/linked" --keeper
+expect_exit 2 "keeper (bare worktree): the install is refused with exit 2"
+expect_err_has '在主 checkout 里运行 ./install.sh --keeper' "keeper (bare worktree): the refusal falls back to the literal command"
+if grep -Fq "$CASE_DIR/bare.git/install.sh" "$CASE_DIR/install.err"; then
+  record FAIL "keeper (bare worktree): the refusal names no nonexistent bare-repo path"
+else
+  record PASS "keeper (bare worktree): the refusal names no nonexistent bare-repo path"
+fi
+
+# 48. A main checkout with --separate-git-dir and a linked worktree: the common
+# dir does not end in `.git`, so the refusal falls back to the literal command
+# (规格 #197 审查取舍项 2).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+git -c core.hooksPath=/dev/null clone -q --separate-git-dir "$CASE_DIR/gitdir" "$REPO" "$CASE_DIR/sep"
+git -C "$CASE_DIR/sep" -c core.hooksPath=/dev/null worktree add -q "$CASE_DIR/linked" -b keeper-sep
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+run_install "$CASE_DIR/linked" --keeper
+expect_exit 2 "keeper (separate git dir): the install is refused with exit 2"
+expect_err_has '在主 checkout 里运行 ./install.sh --keeper' "keeper (separate git dir): the refusal falls back to the literal command"
+if grep -Fq "$CASE_DIR/gitdir/install.sh" "$CASE_DIR/install.err"; then
+  record FAIL "keeper (separate git dir): the refusal names no nonexistent git-dir path"
+else
+  record PASS "keeper (separate git dir): the refusal names no nonexistent git-dir path"
+fi
+
+# 49. A checkout that is not a linked worktree but whose .git is a symlink to
+# another clone's .git. --keeper must write this checkout's keeper.sh, not the
+# other checkout's, and a second run must see its own plist as in place; before
+# 审查三轮 Standards 1 the plist pointed into the other clone and every run
+# reported "updated" (规格 #197 审查三轮 Standards 1).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, macOS): the install exits 0"
+expect_json "keeper (gitlink checkout, macOS): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+expect_file_has "$KEEPER_PLIST" "<string>$REPO/scripts/keeper.sh</string>" "keeper (gitlink checkout, macOS): the plist runs this checkout's keeper"
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$KEEPER_PLIST"; then
+  record FAIL "keeper (gitlink checkout, macOS): the plist does not point into the other checkout"
+else
+  record PASS "keeper (gitlink checkout, macOS): the plist does not point into the other checkout"
+fi
+KEEPER_BOOTSTRAPS=$(scheduler_count launchctl bootstrap)
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, macOS): a second install exits 0"
+expect_json "keeper (gitlink checkout, macOS): a second install sees its own plist in place" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS" ]; then
+  record PASS "keeper (gitlink checkout, macOS): a second install does not bootstrap again"
+else
+  record FAIL "keeper (gitlink checkout, macOS): a second install does not bootstrap again" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+# 拍板 A（规格 #197 拍板修复）：gitlink checkout 上的 --check 必须把刚装好的
+# keeper 报成 ok 并点名本 checkout，绝不能是软链指向的另一份 clone。这正是
+# 拍板 A 之前会失败的断言：当时比较的是 $MAIN_CHECKOUT/scripts/keeper.sh，
+# 于是报 stale，提示也把操作者引向另一份 checkout。
+KEEPER_BOOTSTRAPS_CHECK=$(scheduler_count launchctl bootstrap)
+run_install "$REPO" --keeper --check --json
+expect_exit 0 "keeper (gitlink checkout, macOS): --check on the installed keeper exits 0"
+expect_json "keeper (gitlink checkout, macOS): --check reports the keeper in place and names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, macOS): --check names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, macOS): --check names no other checkout"
+fi
+if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS_CHECK" ]; then
+  record PASS "keeper (gitlink checkout, macOS): --check does not bootstrap"
+else
+  record FAIL "keeper (gitlink checkout, macOS): --check does not bootstrap" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+
+# 49b. The same gitlink layout, but with the keeper not installed: --check is
+# the path that actually prints the hint (an ok row prints none), so here the
+# hint must be `bash "<this checkout>/install.sh" --keeper` -- never the other
+# clone's install.sh. This puts the "hint names no other checkout" assertion on
+# a scenario that really prints a hint (规格 #197 复审 Spec 3).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+run_install "$REPO" --keeper --check --json
+expect_exit 1 "keeper (gitlink checkout, macOS): --check on a missing keeper exits 1"
+expect_json "keeper (gitlink checkout, macOS): the missing keeper is reported and its hint names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("bash \"" + process.env.REPO + "/install.sh\" --keeper")'
+if grep -Fq -- "$MAIN_CHECKOUT/install.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, macOS): the missing keeper's hint names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, macOS): the missing keeper's hint names no other checkout"
+fi
+
+# 50. The same layout on Windows: the status probe compares this checkout's
+# script, so an installed task is "ok" and is not re-created on every run (the
+# old code compared the other checkout's path, saw "other" and ran /Create
+# each time) (规格 #197 审查三轮 Standards 1).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, Windows): the install exits 0"
+expect_json "keeper (gitlink checkout, Windows): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+expect_file_has "$KEEPER_TASK" "$REPO/scripts/keeper.sh" "keeper (gitlink checkout, Windows): the task runs this checkout's keeper"
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$KEEPER_TASK"; then
+  record FAIL "keeper (gitlink checkout, Windows): the task does not point into the other checkout"
+else
+  record PASS "keeper (gitlink checkout, Windows): the task does not point into the other checkout"
+fi
+KEEPER_CREATES=$(scheduler_count schtasks '/Create')
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, Windows): a second install exits 0"
+expect_json "keeper (gitlink checkout, Windows): a second install sees its own task in place" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
+  record PASS "keeper (gitlink checkout, Windows): a second install does not re-create the task"
+else
+  record FAIL "keeper (gitlink checkout, Windows): a second install does not re-create the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+# 拍板 A 的 Windows 侧（规格 #197 拍板修复）：--check 的状态探测同样比较本
+# checkout 的脚本，于是计划任务报 ok 并点名本 checkout。
+KEEPER_CREATES_CHECK=$(scheduler_count schtasks '/Create')
+run_install "$REPO" --keeper --check --json
+expect_exit 0 "keeper (gitlink checkout, Windows): --check on the installed task exits 0"
+expect_json "keeper (gitlink checkout, Windows): --check reports the task in place and names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, Windows): --check names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, Windows): --check names no other checkout"
+fi
+if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES_CHECK" ]; then
+  record PASS "keeper (gitlink checkout, Windows): --check does not create the task"
+else
+  record FAIL "keeper (gitlink checkout, Windows): --check does not create the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
+fi
+
+# 50b. The Windows side of the same missing-keeper check: the hint names this
+# checkout's install.sh, never the other clone's (规格 #197 复审 Spec 3).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+run_install "$REPO" --keeper --check --json
+expect_exit 1 "keeper (gitlink checkout, Windows): --check on a missing task exits 1"
+expect_json "keeper (gitlink checkout, Windows): the missing task is reported and its hint names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("bash \"" + process.env.REPO + "/install.sh\" --keeper")'
+if grep -Fq -- "$MAIN_CHECKOUT/install.sh" "$CASE_DIR/install.out"; then
+  record FAIL "keeper (gitlink checkout, Windows): the missing task's hint names no other checkout"
+else
+  record PASS "keeper (gitlink checkout, Windows): the missing task's hint names no other checkout"
+fi
 
 # MAINTAINING registers the test in its self-test list.
 if grep -Fq 'bash scripts/test-install.sh' "$MAINTAINING"; then
