@@ -150,9 +150,10 @@ make_issue() { # data-dir n key=value...
 bash "$RELEASE" --print-tests "$ROOT" > "$WORK/tests.txt"
 TEST_COUNT=$(wc -l < "$WORK/tests.txt" | tr -d ' ')
 
-# release.sh's two exceptions are literal command strings (V1_TEST, FLAKY_TEST):
-# if test-all.sh ever respells either, the flash skip and the rerun would go
-# quiet with nothing failing. Require both verbatim in the printed list (票 #112).
+# test-all.sh's two exceptions are literal command strings (V1_TEST, FLAKY_TEST):
+# if the list ever respells either, the flash skip and the rerun would go quiet
+# with nothing failing. Require both verbatim in the printed list (票 #112; the
+# exceptions now live in test-all.sh, 票 #196).
 for expected_exception in 'bash scripts/selftest-codex.sh --only V1' 'bash scripts/test-design-session.sh'; do
   if grep -Fxq -- "$expected_exception" "$WORK/tests.txt"; then
     record PASS "the list carries release.sh's exception verbatim: ${expected_exception}"
@@ -243,7 +244,7 @@ commit_base() {
 
 # make_repo <name> [<release-tests file>] — a local bare origin and a clone
 # whose base commit carries the stubs, the annotated tag v0.4.0 and, when a path
-# is given, a .release-tests copied from it (by default the 32 stub commands, so
+# is given, a .release-tests copied from it (by default the 38 stub commands, so
 # the existing scenarios run the same stubs through the managed-repository
 # branch); sets ORIGIN and CLONE. `none` is the sentinel make_repo_without_tests
 # passes, not a mode other callers use.
@@ -276,12 +277,14 @@ make_repo_without_tests() {
 # lib-git.sh and lib-labels.sh — and the other five arrive through them:
 # completion-report.sh → grill-status.sh and claim.sh; pipeline-status.sh →
 # pid-start.sh and lib-orca.sh (it sources lib-labels.sh too); claim.sh →
-# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. test-all.sh is executed by
-# release.sh for the self-test list and lib-platform.sh is sourced by both (the
-# one place the Python interpreter name and the platform rules live, 票 #112),
-# so the clone needs those copies too. Add every new source of any of these
-# scripts here too, or scenarios 19–22 go red without saying why.
-HERE_CLOSURE='release.sh test-all.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh lib-platform.sh'
+# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. lib-platform.sh is sourced by
+# release.sh (the one place the Python interpreter name and the platform rules
+# live, 票 #112), so the clone needs that copy too. test-all.sh is not copied:
+# make_skill_repo installs a stub of it (below) so the skill branch's local
+# fallback is observable without running the real list. Add every new source of
+# any of these scripts here too, or the skill-repo scenarios go red without
+# saying why.
+HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh lib-platform.sh'
 
 make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
   local name=$1 path
@@ -290,6 +293,7 @@ make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
   for path in $HERE_CLOSURE; do
     cp -p "$ROOT/scripts/$path" "$CLONE/scripts/$path"
   done
+  write_test_all_stub
   # The release gate reads its list from test-all.sh. These two rewrites are for
   # the S1 scenarios: a list that errors, and one that exits clean with nothing
   # in it; neither may release (票 #112).
@@ -299,6 +303,31 @@ make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
   esac
   install_stubs "$CLONE"
   commit_base 'base: release.sh closure and test stubs'
+}
+
+# A test-all stub for the skill-repository fixtures: `--print-tests` prints the
+# real 38-command list; any other invocation is the local fallback, recording its
+# argv and whether TEST_ALL_LIST_FILE was unset (release.sh must drop it), then
+# exiting RELEASE_TEST_ALL_EXIT. That makes "the fallback ran test-all.sh -j and
+# its exit code is the gate" observable without running the real suites (票 #196).
+write_test_all_stub() {
+  cat > "$CLONE/scripts/test-all.sh" <<STUB
+#!/usr/bin/env bash
+if [ "\${1:-}" = --print-tests ]; then
+  cat "$WORK/tests.txt"
+  exit 0
+fi
+[ -n "\${RELEASE_TEST_ALL_ARG_LOG:-}" ] && printf 'test-all:%s\n' "\$*" >> "\$RELEASE_TEST_ALL_ARG_LOG"
+[ -n "\${RELEASE_TEST_ALL_ENV_LOG:-}" ] && printf 'TEST_ALL_LIST_FILE=%s DELEGATE_GUARD_DISABLE=%s\n' "\${TEST_ALL_LIST_FILE:-unset}" "\${DELEGATE_GUARD_DISABLE:-unset}" >> "\$RELEASE_TEST_ALL_ENV_LOG"
+if [ "\${RELEASE_TEST_ALL_EXIT:-0}" -ne 0 ]; then
+  echo "test-all stub: simulated failure"
+  echo "test-all stub: second context line"
+  exit "\$RELEASE_TEST_ALL_EXIT"
+fi
+echo "test-all stub: ok"
+exit 0
+STUB
+  chmod +x "$CLONE/scripts/test-all.sh"
 }
 
 post_commits() { # clone messages...
@@ -330,6 +359,18 @@ run_release_as() { # script out stderr -- args...
       RELEASE_STUB_FAIL_ONCE="${STUB_FAIL_ONCE:-}" \
       RELEASE_STUB_ONCE_MARKER="${STUB_ONCE_MARKER:-}" \
       RELEASE_STUB_PUSH="${STUB_PUSH:-}" \
+      FAKE_GH_CALL_LOG="${GH_CALL_LOG:-}" \
+      FAKE_GH_RUN_LIST_FAIL="${GH_RUN_LIST_FAIL:-}" \
+      FAKE_GH_RUN_MISSING="${GH_RUN_MISSING:-}" \
+      FAKE_GH_RUN_VIEW_FAIL="${GH_RUN_VIEW_FAIL:-}" \
+      FAKE_GH_CI_DIR="${GH_CI_DIR:-}" \
+      FAKE_GH_RUN_ID="${GH_RUN_ID:-}" \
+      FAKE_GH_RUN_URL="${GH_RUN_URL:-}" \
+      RELEASE_TEST_ALL_EXIT="${TEST_ALL_EXIT:-0}" \
+      RELEASE_TEST_ALL_ARG_LOG="${TEST_ALL_ARG_LOG:-}" \
+      RELEASE_TEST_ALL_ENV_LOG="${TEST_ALL_ENV_LOG:-}" \
+      ISS_RELEASE_CI_POLL_SECONDS="${CI_POLL_SECONDS:-}" \
+      ISS_RELEASE_CI_TIMEOUT_SECONDS="${CI_TIMEOUT_SECONDS:-}" \
         bash "$script" "$@"
   ) > "$out" 2> "$err"
   RUN_EXIT=$?
@@ -795,76 +836,299 @@ expect_exit 1 '--print-tests for an effectively empty list exits 1'
 expect_count 0 '--print-tests prints nothing on stdout for an effectively empty list' "$WORK/s18p.out"
 expect_has '没有 .release-tests，release.sh 不知道发布前跑什么自测' '--print-tests says why on stderr for an effectively empty list' "$WORK/s18p.err"
 
-# The skill's own repository, recognized by real path. Scenarios 19–21 use the
-# clone directly, so they run on every platform, Windows included — they are the
-# two release exceptions and must really be covered there (票 #112). Only
-# scenario 22 needs a directory link, made with platform_link_dir; only it SKIPs,
-# and only when that cannot make one.
-# Scenario 19: in a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own)
-# the codex V1 entry is skipped with a line saying so — codex-worker.sh refuses
-# to start a worker there, V1 would fail wholesale — and the other entries run
-# in their order; the release goes through (review r2, 取舍 1 = B).
+# The skill's own repository, recognized by real path, first asks CI for a
+# clearance (票 #196): required jobs self-tests (ubuntu-latest) and
+# self-tests (macos-latest); Windows is reported beside them and never required.
+# Without a clearance — a required job failed, was cancelled or is missing, no
+# run was found, a gh call failed, or a wait timed out — the release falls back
+# to `test-all.sh -j` and takes its exit code as the gate. The fake gh answers
+# `gh run list` / `gh run view` from $GH_CI_DIR: its jobs-N file answers the
+# N-th `run view`, so a queued run turning green is two rounds with
+# CI_POLL_SECONDS=1. These scenarios use the clone directly, so they run on
+# every platform, Windows included. Only scenario 22 needs a directory link,
+# made with platform_link_dir; only it SKIPs, and only when that cannot make one.
+U='self-tests (ubuntu-latest)'
+M='self-tests (macos-latest)'
+W='self-tests (windows-latest)'
+
+reset_ci_env() {
+  GH_CALL_LOG= GH_RUN_LIST_FAIL= GH_RUN_MISSING= GH_RUN_VIEW_FAIL=
+  GH_CI_DIR= GH_RUN_ID= GH_RUN_URL=
+  TEST_ALL_EXIT= TEST_ALL_ARG_LOG= TEST_ALL_ENV_LOG=
+  CI_POLL_SECONDS= CI_TIMEOUT_SECONDS=
+}
+
+ci_reset() { # dir → point GH_CI_DIR at a fresh call counter
+  GH_CI_DIR=$1
+  mkdir -p "$GH_CI_DIR"
+  : > "$GH_CI_DIR/calls"
+}
+
+ci_jobs() { # dir round triple("name|status|conclusion")...
+  local dir=$1 round=$2 triple name rest status conclusion
+  shift 2
+  : > "$dir/jobs-$round"
+  for triple in "$@"; do
+    name=${triple%%|*}
+    rest=${triple#*|}
+    status=${rest%%|*}
+    conclusion=${rest#*|}
+    printf '%s\t%s\t%s\n' "$name" "$status" "$conclusion" >> "$dir/jobs-$round"
+  done
+}
+
+# Scenario 19: both required jobs succeeded on the release commit → a clearance,
+# the local list is not run, the run is named, Windows is a reference line only.
 make_skill_repo o
 post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
-STUB_LOG=$WORK/stub-o.log
-: > "$STUB_LOG"
-FLASH_ORCHESTRATOR=1
+STUB_LOG=
+reset_ci_env
+GH_CALL_LOG=$WORK/calls-o.log; : > "$GH_CALL_LOG"
+TEST_ALL_ARG_LOG=$WORK/testall-o.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o"
+ci_jobs "$WORK/ci-o" 1 "$U|completed|success" "$M|completed|success" "$W|completed|success"
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s19.out" "$WORK/s19.err" "$CLONE"
-FLASH_ORCHESTRATOR=
-expect_exit 0 'a flash session releases past the skipped V1 entry'
-expect_not_has 'scripts/selftest-codex.sh' 'the V1 entry did not run in a flash session' "$STUB_LOG"
-expect_count "$((TEST_COUNT - 1))" 'every other self-test ran in a flash session' "$STUB_LOG"
-grep -v '^scripts/selftest-codex.sh$' "$WORK/expected-order.txt" > "$WORK/expected-order-flash.txt"
-if cmp -s "$WORK/expected-order-flash.txt" "$STUB_LOG"; then
-  record PASS 'the other self-tests kept their order in a flash session'
-else
-  record FAIL 'the other self-tests kept their order in a flash session' "log $STUB_LOG vs $WORK/expected-order-flash.txt"
-fi
-expect_has '跳过：bash scripts/selftest-codex.sh --only V1' 'the skipped entry is named' "$WORK/s19.out"
-expect_has "自测 ${TEST_COUNT} 项：$((TEST_COUNT - 1)) 项全部通过，1 项在 flash 会话里跳过" 'the summary line counts the skip' "$WORK/s19.out"
-expect_not_has "自测 ${TEST_COUNT} 项全部通过" 'a flash session does not claim every entry ran' "$WORK/s19.out"
-expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through in a flash session'
+expect_exit 0 'a CI clearance releases the skill repository'
+expect_has 'CI 放行：https://ci.example/runs/4242' 'the clearance names the run' "$WORK/s19.out"
+expect_has 'Windows 参考：completed / success（不挡发版）' 'the Windows reference line is shown' "$WORK/s19.out"
+expect_not_has '退回本机' 'a clearance does not fall back to the local run' "$WORK/s19.out"
+expect_count 0 'a clearance runs no local test-all' "$TEST_ALL_ARG_LOG"
+expect_has 'run list' 'the clearance asked gh run list' "$GH_CALL_LOG"
+expect_has 'run view' 'the clearance read the run jobs' "$GH_CALL_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the clearance released the tag'
+reset_ci_env
 
-# Scenario 20: test-design-session.sh fails once — the flap MAINTAINING 第 62 条
-# records — and is rerun once as it stands; the rerun passes, both results are
-# shown and the release goes through (review r2, 取舍 2 = ii).
-make_skill_repo p
+# Scenario 19b: a managed repository never asks CI — .release-tests is its gate.
+make_repo o2
 post_commits "$CLONE" 'post one'
-STUB_LOG=$WORK/stub-p.log
-: > "$STUB_LOG"
-STUB_FAIL_ONCE=scripts/test-design-session.sh
-STUB_ONCE_MARKER=$WORK/once-p.marker
-run_release_as "$CLONE/scripts/release.sh" "$WORK/s20.out" "$WORK/s20.err" "$CLONE"
-STUB_FAIL_ONCE=
-expect_exit 0 'a flaky suite that passes on its rerun does not block'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s20.out"
-expect_has 'stub: simulated first-run failure in scripts/test-design-session.sh' "the first run's output tail is shown" "$WORK/s20.out"
-expect_has '原样重跑一次' 'the rerun names the record it relies on' "$WORK/s20.out"
-expect_has '重跑通过：bash scripts/test-design-session.sh（退出码 0）' 'the rerun result is shown' "$WORK/s20.out"
-expect_has 'stub: scripts/test-design-session.sh' "the rerun's output tail is shown" "$WORK/s20.out"
-expect_count "$((TEST_COUNT + 1))" 'the flaky suite ran twice, every other entry once' "$STUB_LOG"
-expect_has "自测 ${TEST_COUNT} 项全部通过" 'the summary still counts every entry once' "$WORK/s20.out"
-expect_has '✅ 已发布 v0.4.1' 'the release went through after the rerun passed' "$WORK/s20.out"
-expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag reached the remote after the rerun passed'
+GH_DATA=$GH_A
+reset_ci_env
+GH_CALL_LOG=$WORK/calls-o2.log; : > "$GH_CALL_LOG"
+run_release "$WORK/s19b.out" "$WORK/s19b.err" "$CLONE"
+expect_exit 0 'a managed repository still releases through .release-tests'
+expect_count 0 'a managed repository never asks CI for a clearance' "$GH_CALL_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the managed release tagged the remote'
+reset_ci_env
 
-# Scenario 21: the same suite fails twice → blocked like any other failure,
-# both results shown, nothing after it run.
-make_skill_repo q
+# Scenario 19c: --local-tests does not query CI; it runs test-all.sh -j with
+# TEST_ALL_LIST_FILE unset and DELEGATE_GUARD_DISABLE dropped.
+make_skill_repo o3
 post_commits "$CLONE" 'post one'
-STUB_LOG=$WORK/stub-q.log
-: > "$STUB_LOG"
-STUB_FAIL=scripts/test-design-session.sh
-run_release_as "$CLONE/scripts/release.sh" "$WORK/s21.out" "$WORK/s21.err" "$CLONE"
-STUB_FAIL=
-expect_exit 1 'a flaky suite that fails twice blocks the release'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/s21.out"
-expect_has '重跑仍失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/s21.out"
-expect_has '自测失败：bash scripts/test-design-session.sh（退出码 1）' 'the second failure is the blocking reason' "$WORK/s21.out"
-expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s21.out"
-expect_count 19 'the suite ran twice and nothing after it ran' "$STUB_LOG"
-expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a second failure'
-expect_has "自测 18/${TEST_COUNT} 重跑：bash scripts/test-design-session.sh" 'the rerun is announced on stderr' "$WORK/s21.err"
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+GH_CALL_LOG=$WORK/calls-o3.log; : > "$GH_CALL_LOG"
+TEST_ALL_ARG_LOG=$WORK/testall-o3.log; : > "$TEST_ALL_ARG_LOG"
+TEST_ALL_ENV_LOG=$WORK/testall-o3.env; : > "$TEST_ALL_ENV_LOG"
+ci_reset "$WORK/ci-o3"
+ci_jobs "$WORK/ci-o3" 1 "$U|completed|success" "$M|completed|success"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19c.out" "$WORK/s19c.err" "$CLONE" --local-tests
+expect_exit 0 '--local-tests releases without a clearance'
+expect_count 0 '--local-tests does not call gh run list' "$GH_CALL_LOG"
+expect_has '本机自测：--local-tests 指定，不查 CI' '--local-tests says it skipped CI' "$WORK/s19c.out"
+expect_has 'test-all:-j' '--local-tests runs test-all.sh with -j' "$TEST_ALL_ARG_LOG"
+expect_has 'TEST_ALL_LIST_FILE=unset DELEGATE_GUARD_DISABLE=unset' \
+  'the local run drops TEST_ALL_LIST_FILE and DELEGATE_GUARD_DISABLE' "$TEST_ALL_ENV_LOG"
+expect_has '本机自测通过（test-all.sh -j）' 'a passing local run is reported' "$WORK/s19c.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the local-tests release tagged the remote'
+reset_ci_env
+
+# Scenario 19d: --dry-run reports the clearance and tags nothing.
+make_skill_repo o4
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o4.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o4"
+ci_jobs "$WORK/ci-o4" 1 "$U|completed|success" "$M|completed|success" "$W|completed|success"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19d.out" "$WORK/s19d.err" "$CLONE" --dry-run
+expect_exit 0 'a dry-run with a clearance exits zero'
+expect_has 'CI 放行：https://ci.example/runs/4242' 'a dry-run reports the clearance' "$WORK/s19d.out"
+expect_has '👉 会发布 v0.4.1（--dry-run' 'a dry-run names the version it would release' "$WORK/s19d.out"
+expect_count 0 'a dry-run with a clearance runs no local test-all' "$TEST_ALL_ARG_LOG"
+expect_tag_absent "$CLONE" v0.4.1 'a dry-run with a clearance tags nothing locally'
+expect_tag_absent "$ORIGIN" v0.4.1 'a dry-run with a clearance pushes nothing'
+reset_ci_env
+
+# Scenario 19e: Windows failed but both required jobs succeeded → still clear,
+# with the Windows result on its own reference line.
+make_skill_repo o5
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+ci_reset "$WORK/ci-o5"
+ci_jobs "$WORK/ci-o5" 1 "$U|completed|success" "$M|completed|success" "$W|completed|failure"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19e.out" "$WORK/s19e.err" "$CLONE"
+expect_exit 0 'a Windows failure does not block a clearance'
+expect_has 'CI 放行：https://ci.example/runs/4242' 'the clearance is still reported' "$WORK/s19e.out"
+expect_has 'Windows 参考：completed / failure（不挡发版）' 'the Windows failure is a reference line' "$WORK/s19e.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag went through past a Windows failure'
+reset_ci_env
+
+# Scenario 19f: the Windows job is missing → still clear, reference says so.
+make_skill_repo o6
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+ci_reset "$WORK/ci-o6"
+ci_jobs "$WORK/ci-o6" 1 "$U|completed|success" "$M|completed|success"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19f.out" "$WORK/s19f.err" "$CLONE"
+expect_exit 0 'a missing Windows job does not block a clearance'
+expect_has 'Windows 参考：没有 self-tests (windows-latest) 这个 job（不挡发版）' \
+  'a missing Windows job is a reference line' "$WORK/s19f.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the tag went through without a Windows job'
+reset_ci_env
+
+# Scenario 19g: macOS is in progress on the first look and succeeds on the
+# second → the release polls and then clears.
+make_skill_repo o7
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o7.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o7"
+ci_jobs "$WORK/ci-o7" 1 "$U|completed|success" "$M|in_progress|"
+ci_jobs "$WORK/ci-o7" 2 "$U|completed|success" "$M|completed|success"
+CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=10
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19g.out" "$WORK/s19g.err" "$CLONE"
+expect_exit 0 'a queued run that turns green releases'
+expect_has 'CI 放行：https://ci.example/runs/4242' 'the polled clearance names the run' "$WORK/s19g.out"
+expect_has 'CI 还在跑' 'the poll is announced on stderr' "$WORK/s19g.err"
+expect_count 0 'a polled clearance runs no local test-all' "$TEST_ALL_ARG_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the polled clearance tagged the remote'
+reset_ci_env
+
+# Scenario 19h: the run stays in progress past the timeout → fall back to the
+# local run, named as a timeout, which then releases.
+make_skill_repo o8
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o8.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o8"
+ci_jobs "$WORK/ci-o8" 1 "$U|completed|success" "$M|in_progress|"
+CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=2
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19h.out" "$WORK/s19h.err" "$CLONE"
+expect_exit 0 'a timed-out wait falls back and releases'
+expect_has '退回本机自测：等待 CI 超时（2 秒）' 'the timeout fallback is named with its reason' "$WORK/s19h.out"
+expect_has 'test-all:-j' 'the timeout fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the fallback released after a timeout'
+reset_ci_env
+
+# Scenario 19i: a required job failed → fall back immediately, named.
+make_skill_repo o9
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o9.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o9"
+ci_jobs "$WORK/ci-o9" 1 "$U|completed|failure" "$M|completed|success"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19i.out" "$WORK/s19i.err" "$CLONE"
+expect_exit 0 'a failed required job falls back and releases'
+expect_has '退回本机自测：必需 job 未成功：self-tests (ubuntu-latest)（failure）' \
+  'the failed required job is named' "$WORK/s19i.out"
+expect_has 'test-all:-j' 'the failed-job fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the failed-job fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19j: a required job was cancelled → fall back immediately, named.
+make_skill_repo o10
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+ci_reset "$WORK/ci-o10"
+ci_jobs "$WORK/ci-o10" 1 "$U|completed|success" "$M|completed|cancelled"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19j.out" "$WORK/s19j.err" "$CLONE"
+expect_exit 0 'a cancelled required job falls back and releases'
+expect_has '退回本机自测：必需 job 未成功：self-tests (macos-latest)（cancelled）' \
+  'the cancelled required job is named' "$WORK/s19j.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the cancelled-job fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19k: a required job is missing from the run → fall back, named.
+make_skill_repo o11
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+ci_reset "$WORK/ci-o11"
+ci_jobs "$WORK/ci-o11" 1 "$M|completed|success"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19k.out" "$WORK/s19k.err" "$CLONE"
+expect_exit 0 'a missing required job falls back and releases'
+expect_has '退回本机自测：必需 job 缺失：self-tests (ubuntu-latest)' \
+  'the missing required job is named' "$WORK/s19k.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the missing-job fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19l: no run at all on the release commit → fall back, named.
+make_skill_repo o12
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+GH_RUN_MISSING=1
+TEST_ALL_ARG_LOG=$WORK/testall-o12.log; : > "$TEST_ALL_ARG_LOG"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19l.out" "$WORK/s19l.err" "$CLONE"
+expect_exit 0 'a missing CI run falls back and releases'
+expect_has '退回本机自测：找不到 test.yml 在' 'the missing run is named' "$WORK/s19l.out"
+expect_has 'test-all:-j' 'the missing-run fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the missing-run fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19m: gh run list errors → fall back, named as a gh error.
+make_skill_repo o13
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+GH_RUN_LIST_FAIL=1
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19m.out" "$WORK/s19m.err" "$CLONE"
+expect_exit 0 'a gh run list error falls back and releases'
+expect_has '退回本机自测：gh 调用失败' 'the gh run list error is named' "$WORK/s19m.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the gh-error fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19n: gh run view errors → fall back, named as a gh error.
+make_skill_repo o14
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+GH_RUN_VIEW_FAIL=1
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19n.out" "$WORK/s19n.err" "$CLONE"
+expect_exit 0 'a gh run view error falls back and releases'
+expect_has '退回本机自测：gh 调用失败（gh run view' 'the gh run view error is named' "$WORK/s19n.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the view-error fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19o: the fallback local run fails → its exit code blocks the release
+# and its output tail is shown; no tag is written.
+make_skill_repo o15
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_EXIT=1
+ci_reset "$WORK/ci-o15"
+ci_jobs "$WORK/ci-o15" 1 "$U|completed|failure" "$M|completed|success"
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19o.out" "$WORK/s19o.err" "$CLONE"
+expect_exit 1 'a failing local fallback blocks the release'
+expect_has '本机自测失败（test-all.sh -j 退出码 1）' 'the local failure is named with its exit code' "$WORK/s19o.out"
+expect_has 'test-all stub: simulated failure' "the local failure's output tail is shown" "$WORK/s19o.out"
+expect_has '本机自测失败：scripts/test-all.sh -j（退出码 1）' 'the local failure is a blocking reason' "$WORK/s19o.out"
+expect_has '会发布的版本：v0.4.1' 'the blocked path still reports the version' "$WORK/s19o.out"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a failing local fallback'
+reset_ci_env
 
   # Scenario 22 (⑤): this skill's repository reached through a directory link,
   # with no .release-tests — the real-path comparison must still recognize it.
@@ -876,6 +1140,10 @@ expect_has "自测 18/${TEST_COUNT} 重跑：bash scripts/test-design-session.sh
   make_skill_repo r
   post_commits "$CLONE" 'post one'
   GH_DATA=$GH_A
+  STUB_LOG=
+  reset_ci_env
+  ci_reset "$WORK/ci-r"
+  ci_jobs "$WORK/ci-r" 1 "$U|completed|success" "$M|completed|success" "$W|completed|success"
   SKILL_LINK=$WORK/skill-link-r
   if platform_link_dir "$CLONE" "$SKILL_LINK" 2>/dev/null; then
     run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22p.out" "$WORK/s22p.err" --print-tests "$CLONE"
@@ -897,6 +1165,7 @@ post_commits "$CLONE" 'post one'
 GH_DATA=$GH_A
 STUB_LOG=$WORK/stub-s.log
 : > "$STUB_LOG"
+reset_ci_env
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s24a.out" "$WORK/s24a.err" "$CLONE"
 expect_exit 1 'a failing test-all --print-tests blocks the release'
 expect_has '自测清单取不到' 'the failed list is named as the blocking reason' "$WORK/s24a.out"
@@ -907,6 +1176,7 @@ make_skill_repo u empty-list
 post_commits "$CLONE" 'post one'
 STUB_LOG=$WORK/stub-u.log
 : > "$STUB_LOG"
+reset_ci_env
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s24b.out" "$WORK/s24b.err" "$CLONE"
 expect_exit 1 'an empty test-all list blocks the release'
 expect_has '自测清单为空' 'the empty list is named as the blocking reason' "$WORK/s24b.out"
@@ -914,20 +1184,25 @@ expect_count 0 'no stub ran for an empty self-test list' "$STUB_LOG"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed for an empty list'
 
 # Scenario 24c: TEST_ALL_LIST_FILE is test-test-all.sh's seam, not the release
-# gate's: a leftover value must not swap the list. With it pointing at a
-# comments-only file the release runs the real list and goes through.
+# gate's: a leftover value must not swap the list. With the CI unavailable the
+# release falls back to `test-all.sh -j`, and the call must carry the list
+# unset (the local run drops the seam) and go through.
 printf '# nothing here\n\n' > "$WORK/comment-only.list"
 make_skill_repo v
 post_commits "$CLONE" 'post one'
-STUB_LOG=$WORK/stub-v.log
-: > "$STUB_LOG"
+STUB_LOG=
+reset_ci_env
+GH_RUN_LIST_FAIL=1
+TEST_ALL_ARG_LOG=$WORK/testall-v.log; : > "$TEST_ALL_ARG_LOG"
+TEST_ALL_ENV_LOG=$WORK/testall-v.env; : > "$TEST_ALL_ENV_LOG"
 export TEST_ALL_LIST_FILE=$WORK/comment-only.list
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s24c.out" "$WORK/s24c.err" "$CLONE"
 unset TEST_ALL_LIST_FILE
 expect_exit 0 'a leftover TEST_ALL_LIST_FILE does not block or shrink the release gate'
-expect_has "自测 ${TEST_COUNT} 项全部通过" 'the release ran the real list despite the leftover seam' "$WORK/s24c.out"
-expect_count "$TEST_COUNT" 'every listed self-test ran despite the leftover seam' "$STUB_LOG"
+expect_has 'test-all:-j' 'the fallback still runs test-all.sh with -j past the leftover seam' "$TEST_ALL_ARG_LOG"
+expect_has 'TEST_ALL_LIST_FILE=unset' 'the fallback drops the leftover TEST_ALL_LIST_FILE' "$TEST_ALL_ENV_LOG"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the release went through with the leftover seam'
+reset_ci_env
 
 # Scenario 23 (⑥): --print-tests resolves the repository first, so in a
 # non-git directory it is the usual usage error (exit 64) and prints no list.

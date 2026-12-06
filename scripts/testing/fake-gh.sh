@@ -73,6 +73,66 @@ fi
 
 : "${CR_GH_DATA:?CR_GH_DATA is required}"
 GH_REPO=${CR_GH_REPO:-example/repo}
+
+# ---- CI clearance (票 #196) --------------------------------------------------
+# release.sh asks `gh run list` for the latest push run of test.yml on a commit
+# and `gh run view` for that run's jobs. The test proves the judgement by the
+# argv it sees and the fixtures here:
+#   FAKE_GH_CALL_LOG                appended `run list` / `run view` per call.
+#   FAKE_GH_RUN_LIST_FAIL=1         `gh run list` exits 1 (a gh error).
+#   FAKE_GH_RUN_MISSING=1           `gh run list` exits 0 with nothing (no run).
+#   FAKE_GH_RUN_ID/URL/STATUS/...   the run the list reports.
+#   FAKE_GH_RUN_VIEW_FAIL=1         `gh run view` exits 1 (a gh error).
+#   FAKE_GH_CI_DIR                  holds jobs-N (name<TAB>status<TAB>conclusion)
+#                                   and a `calls` counter: the N-th `run view`
+#                                   reads jobs-N (falling back to jobs, then to
+#                                   both required jobs as success). That is how a
+#                                   queued/in_progress run is made to turn green.
+# Both `run list` and `run view` ignore the argv beyond the subcommand and the
+# --jq program: whatever release.sh asks, the answer is the fixture's TSV.
+if [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
+  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf 'run list\n' >> "$FAKE_GH_CALL_LOG"
+  if [ "${FAKE_GH_RUN_LIST_FAIL:-0}" = 1 ]; then
+    printf 'fake gh: run list failed\n' >&2
+    exit 1
+  fi
+  if [ "${FAKE_GH_RUN_MISSING:-0}" = 1 ]; then
+    exit 0
+  fi
+  printf '%s\t%s\t%s\t%s\n' \
+    "${FAKE_GH_RUN_ID:-4242}" "${FAKE_GH_RUN_STATUS:-completed}" \
+    "${FAKE_GH_RUN_CONCLUSION:-success}" "${FAKE_GH_RUN_URL:-https://ci.example/runs/4242}"
+  exit 0
+fi
+if [ "${1:-}" = run ] && [ "${2:-}" = view ]; then
+  [ -n "${FAKE_GH_CALL_LOG:-}" ] && printf 'run view\n' >> "$FAKE_GH_CALL_LOG"
+  if [ "${FAKE_GH_RUN_VIEW_FAIL:-0}" = 1 ]; then
+    printf 'fake gh: run view failed\n' >&2
+    exit 1
+  fi
+  if [ -n "${FAKE_GH_CI_DIR:-}" ]; then
+    calls=0
+    [ -f "$FAKE_GH_CI_DIR/calls" ] && calls=$(cat "$FAKE_GH_CI_DIR/calls")
+    calls=$((calls + 1))
+    printf '%s' "$calls" > "$FAKE_GH_CI_DIR/calls"
+    # The N-th view reads jobs-N, and a view past the last fixture repeats the
+    # last one (a run that stays in progress answers the same every poll).
+    jobs_round=$calls
+    while [ "$jobs_round" -ge 1 ] && [ ! -f "$FAKE_GH_CI_DIR/jobs-$jobs_round" ]; do
+      jobs_round=$((jobs_round - 1))
+    done
+    jobs_file=$FAKE_GH_CI_DIR/jobs-$jobs_round
+    [ -f "$jobs_file" ] || jobs_file=$FAKE_GH_CI_DIR/jobs
+    if [ -f "$jobs_file" ]; then
+      cat "$jobs_file"
+      exit 0
+    fi
+  fi
+  printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
+  printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
+  exit 0
+fi
+
 issue_file() { printf '%s/issue-%s.env' "$CR_GH_DATA" "$1"; }
 issue_var() {
   local file value

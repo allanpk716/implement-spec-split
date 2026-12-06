@@ -22,28 +22,32 @@
 #      read since #81. Open issues that are `ready-for-human`, `needs-info`,
 #      `needs-triage`, `wontfix` or unlabelled (pending) do not block; they
 #      are listed.
-#   5. The self-tests pass, run from the repository root (`--print-tests` lists
-#      them, in order); the first failure is reported with the tail of its
-#      output. Which list depends on the repository, by real path: this skill's
-#      own repository — the one whose root equals the directory above this
-#      script, symlinked paths such as ~/.claude/skills/implement-spec-split
-#      included — runs the self-tests of MAINTAINING「自测」; any other managed
-#      repository runs the commands in `.release-tests` at its root (one per
-#      line, `#` lines (leading whitespace allowed) and blank lines skipped,
-#      split on whitespace without a shell, in file order, the first failure
-#      stopping). A managed repository whose file is missing, unreadable or
-#      empty after that filter is blocked before the self-tests and named; the
-#      release never guesses what to run.
-#      In the skill's own list selftest-codex.sh runs its V1 level only: L1 and
-#      V3 spend GLM tokens and V2 needs the codex binary. Two exceptions, both
-#      said in the output and both for the skill's own list only: in a flash
-#      session (FLASH_ORCHESTRATOR=1, the Supervisor's own) that V1 entry is
-#      skipped — codex-worker.sh refuses to start a worker there without
-#      WORKER_ALLOW_FLASH=1; the skip is kept as a regression guard (V1 stays
-#      covered by the full self-test outside flash; MAINTAINING
-#      第 66 条 (e)); test-design-session.sh, whose attach case is known to
-#      flap under load (MAINTAINING 第 62 条), is rerun once as it stands when
-#      it fails, both results printed, a second failure blocking like any other.
+#   5. The self-tests pass. In this skill's own repository — the one whose root
+#      equals the directory above this script, symlinked paths such as
+#      ~/.claude/skills/implement-spec-split included — the gate first looks for
+#      a CI clearance (GLOSSARY, ADR 0006): `gh run list` for the latest
+#      `test.yml` push run on the commit about to be tagged, then each required
+#      job's conclusion read from `gh run view` — `self-tests (ubuntu-latest)`
+#      and `self-tests (macos-latest)`. Both success clears the gate and skips
+#      the local run, saying 「CI 放行：<run>」; Windows is a reference line only
+#      and never blocks. A required job still queued or in progress is polled
+#      (`ISS_RELEASE_CI_POLL_SECONDS`, default 30 seconds, up to
+#      `ISS_RELEASE_CI_TIMEOUT_SECONDS`, default 1800 seconds); a failure, a
+#      cancel, a missing job or run, a `gh` error or a timeout falls back to the
+#      local run, saying why. `--local-tests` skips the CI query. The local run
+#      is `bash scripts/test-all.sh -j` from the repository root (with
+#      TEST_ALL_LIST_FILE dropped and DELEGATE_GUARD_DISABLE stripped), and its
+#      exit code is the gate; a failure is reported with the tail of its
+#      output, and an unreadable or empty `--print-tests` list blocks before
+#      either path (票 #112). V1 runs at its token-free level and
+#      test-design-session.sh is rerun once inside `test-all.sh`, not here
+#      (MAINTAINING 第 66 条). `--print-tests` lists the local commands in
+#      order. Any other managed repository runs the commands in `.release-tests`
+#      at its root (one per line, `#` lines (leading whitespace allowed) and
+#      blank lines skipped, split on whitespace without a shell, in file order,
+#      the first failure stopping); a missing, unreadable or empty one blocks
+#      before the self-tests and is named, and a managed repository never asks
+#      CI.
 #      The tests run without DELEGATE_GUARD_DISABLE: the claude-glm launcher
 #      exports it, and with it delegate-guard allows every write, so its own
 #      test would fail for the environment alone (scripts/test-doctor.sh drops
@@ -51,20 +55,20 @@
 #   6. `completion-report.sh --next-version` names the version (its minor /
 #      patch rule, the one the release advice uses), and no such tag exists.
 #
-# The self-tests take a while, so before the tag is written origin is fetched
-# once more: a default branch that moved meanwhile (or a local one, or a tree
-# that went dirty, or a tag of that name that appeared) blocks the release
-# instead of tagging a commit that is no longer what was checked.
+# The self-tests (or the CI wait) take a while, so before the tag is written
+# origin is fetched once more: a default branch that moved meanwhile (or a local
+# one, or a tree that went dirty, or a tag of that name that appeared) blocks the
+# release instead of tagging a commit that is no longer what was checked.
 #
 # Then it writes an annotated tag at origin/<default branch> — `vX.Y.Z：<one
 # line>`, the Specs merged on the first-parent line since the previous tag
 # with their issue titles — and pushes that one tag. No GitHub Release, no
 # install.sh, no deployment. When the push fails the tag just written is
-# deleted again and the exit is non-zero; nothing is retried (the single rerun
-# of test-design-session.sh above excepted). --dry-run goes through every check
-# including the self-tests, reports the version it would release and every
-# reason that blocks — the version and the tag message also on a blocked path,
-# when they can be computed — and tags nothing.
+# deleted again and the exit is non-zero; nothing is retried. --dry-run goes
+# through every check including the CI clearance or the self-tests, reports the
+# version it would release and every reason that blocks — the version and the
+# tag message also on a blocked path, when they can be computed — and tags
+# nothing.
 #
 # Exit: 0 released, or nothing to release; 1 blocked or push failed; 64 usage.
 
@@ -88,31 +92,35 @@ source "$HERE/lib-platform.sh"
 
 usage() {
   cat <<'USAGE'
-Usage: release.sh [<repo dir>] [--dry-run]
+Usage: release.sh [<repo dir>] [--dry-run] [--local-tests]
        release.sh [<repo dir>] --print-tests
 
 Tag the repository's next release once nothing is open: no open Spec, no open
 `ready-for-agent` issue without a hold label, no active claim; a clean checkout
 on the default branch equal to origin; commits past the latest tag; the
-self-tests green; the version by completion-report.sh's rule. The self-tests
-come from this skill's own repository (the directory above this script, by real
-path — a symlinked path counts) as MAINTAINING「自测」, or from any other managed
-repository as `.release-tests` at its root (one command per line, `#` lines
+self-tests green; the version by completion-report.sh's rule. In this skill's
+own repository (the directory above this script, by real path — a symlinked
+path counts) the self-test gate first trusts a CI clearance: when the required
+`test.yml` jobs `self-tests (ubuntu-latest)` and `self-tests (macos-latest)`
+succeeded on the commit about to be tagged the local run is skipped and the run
+is named; a run still queued or in progress is polled
+(ISS_RELEASE_CI_POLL_SECONDS, default 30; ISS_RELEASE_CI_TIMEOUT_SECONDS,
+default 1800); a failed, cancelled or missing job, no run at all, a gh error or
+a timeout falls back to the local run and says why. Windows is a reference line
+only. The local run is `bash scripts/test-all.sh -j`. Any other managed
+repository runs `.release-tests` at its root (one command per line, `#` lines
 (leading whitespace allowed) and blank lines skipped, split on whitespace
 without a shell, in file order, first failure stopping; missing or empty blocks
-and is named). Writes one annotated tag and pushes it — no GitHub Release, no
-install, no deployment. A failed push deletes the local tag again. Two self-test
-exceptions, both for this skill's own list only and each said in the output: in
-a flash session (FLASH_ORCHESTRATOR=1) the codex V1 entry is skipped and the
-rest run; when test-design-session.sh fails it is rerun once, and only a second
-failure blocks. --dry-run reports the
+and is named) and never asks CI. Writes one annotated tag and pushes it — no
+GitHub Release, no install, no deployment. A failed push deletes the local tag
+again. --local-tests skips the CI query and runs locally. --dry-run reports the
 version and every blocking reason (the version and tag message on a blocked
-path too, when computable) and tags nothing. --print-tests lists the self-test
-commands this repository's run would execute, one per line, in order (the
-skill's MAINTAINING「自测」list, or the managed repository's `.release-tests`;
-with a missing or empty one it prints nothing on stdout, says why on stderr and
-exits 1). Exit 0 released or nothing to release, 1 blocked or push failed,
-64 usage.
+path too, when computable), including the CI clearance decision, and tags
+nothing. --print-tests lists the local self-test commands this repository's run
+would execute, one per line, in order (the skill's MAINTAINING「自测」list, or
+the managed repository's `.release-tests`; with a missing or empty one it prints
+nothing on stdout, says why on stderr and exits 1). Exit 0 released or nothing
+to release, 1 blocked or push failed, 64 usage.
 USAGE
 }
 
@@ -131,30 +139,39 @@ say() {
 }
 
 # The self-tests of MAINTAINING「自测」 live in scripts/test-all.sh (票 #112), the
-# one list MAINTAINING carries; this script reads them from there and runs each
-# itself, so the list is maintained in one place and scripts/test-release.sh
-# still compares this script's --print-tests output with that section entry by
-# entry. The list is the branch for this skill's own repository only; a managed
-# repository runs its .release-tests instead (see the branch after REPO_ROOT
-# below).
+# one list MAINTAINING carries; this script reads them from there for
+# --print-tests and the empty-list check, and delegates the local run to that
+# same script with `-j` (票 #196). The list is the branch for this skill's own
+# repository only; a managed repository runs its .release-tests instead (see the
+# branch after REPO_ROOT below). The flash skip and the design-session rerun now
+# live in test-all.sh, not here.
 TEST_ALL=$HERE/test-all.sh
-V1_TEST='bash scripts/selftest-codex.sh --only V1'
-# MAINTAINING 第 62 条 records this suite's attach case flapping under load
-# (four assertions) and passing on a rerun; below it alone is rerun once.
-FLAKY_TEST='bash scripts/test-design-session.sh'
 
 # The skill's self-test commands, one per line, in order: the list
-# scripts/test-all.sh owns. --print-tests and the run below both go through it,
-# so the two can never drift apart. TEST_ALL_LIST_FILE is test-test-all.sh's
-# seam; it is dropped here so a leftover value cannot swap the release gate's
-# list for a smaller one (票 #112). A list that cannot be read is not an empty
-# list: the caller checks the exit code and blocks.
+# scripts/test-all.sh owns. --print-tests and the empty-list check go through
+# it. TEST_ALL_LIST_FILE is test-test-all.sh's seam; it is dropped here so a
+# leftover value cannot swap the release gate's list for a smaller one (票
+# #112). A list that cannot be read is not an empty list: the caller checks the
+# exit code and blocks.
 skill_tests() {
   ( unset TEST_ALL_LIST_FILE; bash "$TEST_ALL" --print-tests )
 }
 
+# CI clearance (票 #196): the required jobs on the commit about to be tagged.
+# Named as test.yml's matrix spells them; Windows is reported but never required
+# (ADR 0006). Both env overrides exist for tests to cover waiting and timing out
+# in seconds rather than minutes.
+REQUIRED_JOBS=('self-tests (ubuntu-latest)' 'self-tests (macos-latest)')
+WINDOWS_JOB='self-tests (windows-latest)'
+CI_POLL_SECONDS=${ISS_RELEASE_CI_POLL_SECONDS:-30}
+case "$CI_POLL_SECONDS" in ''|*[!0-9]*) CI_POLL_SECONDS=30 ;; esac
+[ "$CI_POLL_SECONDS" -ge 1 ] 2>/dev/null || CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=${ISS_RELEASE_CI_TIMEOUT_SECONDS:-1800}
+case "$CI_TIMEOUT_SECONDS" in ''|*[!0-9]*) CI_TIMEOUT_SECONDS=1800 ;; esac
+
 DRY_RUN=false
 PRINT_TESTS=false
+LOCAL_TESTS=false
 REPO_ARG=
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -164,6 +181,10 @@ while [ $# -gt 0 ]; do
       ;;
     --dry-run)
       DRY_RUN=true
+      shift
+      ;;
+    --local-tests)
+      LOCAL_TESTS=true
       shift
       ;;
     --print-tests)
@@ -282,6 +303,144 @@ in_list() { # needle items...
     [ "$item" = "$needle" ] && return 0
   done
   return 1
+}
+
+# ------------------------------------------------------- CI clearance (票 #196)
+
+# One field of a job line from `gh run view`: 2 = status, 3 = conclusion. The
+# required jobs are read one by one on purpose (User Story 21): a run's overall
+# conclusion turns red when Windows fails, but the clearance still holds.
+ci_job_field() { # job-name field
+  printf '%s\n' "$CI_JOBS_TSV" | awk -F'\t' -v name="$1" -v field="$2" '$1 == name { print $field; exit }'
+}
+
+ci_windows_reference() {
+  local status conclusion
+  status=$(ci_job_field "$WINDOWS_JOB" 2)
+  conclusion=$(ci_job_field "$WINDOWS_JOB" 3)
+  if [ -z "$status" ] && [ -z "$conclusion" ]; then
+    printf '%s' 'Windows 参考：没有 self-tests (windows-latest) 这个 job（不挡发版）'
+  else
+    printf 'Windows 参考：%s / %s（不挡发版）' "${status:-?}" "${conclusion:-?}"
+  fi
+}
+
+# Reads $CI_JOBS_TSV and sets CI_JOBS_STATE (clear|waiting|failed) and
+# CI_JOBS_REASON. A failed or missing required job wins over a still-running
+# one: the answer is a fallback either way, and the failure is the reason.
+ci_evaluate_jobs() {
+  local job status conclusion
+  CI_JOBS_STATE=clear
+  CI_JOBS_REASON=
+  for job in "${REQUIRED_JOBS[@]}"; do
+    status=$(ci_job_field "$job" 2)
+    conclusion=$(ci_job_field "$job" 3)
+    if [ -z "$status" ] && [ -z "$conclusion" ]; then
+      CI_JOBS_STATE=failed
+      CI_JOBS_REASON="必需 job 缺失：${job}"
+      return 0
+    fi
+    if [ "$status" != completed ]; then
+      [ "$CI_JOBS_STATE" = failed ] || CI_JOBS_STATE=waiting
+      continue
+    fi
+    if [ "$conclusion" != success ]; then
+      CI_JOBS_STATE=failed
+      CI_JOBS_REASON="必需 job 未成功：${job}（${conclusion:-无结论}）"
+      return 0
+    fi
+  done
+}
+
+ci_fetch_jobs() {
+  CI_JOBS_TSV=$( cd "$REPO_ROOT" && gh run view "$CI_RUN_ID" --json jobs --jq '.jobs[] | [.name, .status, .conclusion] | @tsv' 2>/dev/null ) || return 1
+  return 0
+}
+
+# The whole judgement. Sets CI_DECISION to clear (both required jobs succeeded),
+# fallback (with CI_FALLBACK_REASON) or local (--local-tests), and
+# CI_WINDOWS_REFERENCE for the pass line. Only test.yml's push run on
+# $RELEASE_SHA counts; the latest one is taken. `gh` is never asked with
+# --exit-status: a failed or cancelled run still has its JSON to classify.
+run_ci_clearance() {
+  local run_line now deadline
+  CI_DECISION=
+  CI_FALLBACK_REASON=
+  CI_WINDOWS_REFERENCE=
+  CI_JOBS_STATE=
+  CI_JOBS_REASON=
+  CI_RUN_ID=
+  CI_RUN_URL=
+  if [ "$LOCAL_TESTS" = true ]; then
+    CI_DECISION=local
+    return 0
+  fi
+  if ! run_line=$( cd "$REPO_ROOT" && gh run list --workflow test.yml --branch "$DEFAULT_BRANCH" --commit "$RELEASE_SHA" --event push --limit 1 --json databaseId,status,conclusion,url --jq 'if length == 0 then empty else .[0] | [.databaseId, .status, .conclusion, .url] | @tsv end' 2>/dev/null ); then
+    CI_DECISION=fallback
+    CI_FALLBACK_REASON='gh 调用失败（gh run list 出错）'
+    return 0
+  fi
+  if [ -z "$run_line" ]; then
+    CI_DECISION=fallback
+    CI_FALLBACK_REASON="找不到 test.yml 在 ${RELEASE_SHA} 上的 push 运行"
+    return 0
+  fi
+  IFS=$'\t' read -r CI_RUN_ID CI_RUN_STATUS CI_RUN_CONCLUSION CI_RUN_URL <<EOF
+$run_line
+EOF
+  if [ -z "$CI_RUN_ID" ]; then
+    CI_DECISION=fallback
+    CI_FALLBACK_REASON="找不到 test.yml 在 ${RELEASE_SHA} 上的 push 运行"
+    return 0
+  fi
+  deadline=$(( $(date +%s) + CI_TIMEOUT_SECONDS ))
+  while :; do
+    if ! ci_fetch_jobs; then
+      CI_DECISION=fallback
+      CI_FALLBACK_REASON="gh 调用失败（gh run view ${CI_RUN_ID} 出错）"
+      return 0
+    fi
+    CI_WINDOWS_REFERENCE=$(ci_windows_reference)
+    ci_evaluate_jobs
+    case "$CI_JOBS_STATE" in
+      clear)
+        CI_DECISION=clear
+        return 0
+        ;;
+      failed)
+        CI_DECISION=fallback
+        CI_FALLBACK_REASON=$CI_JOBS_REASON
+        return 0
+        ;;
+    esac
+    now=$(date +%s)
+    if [ "$now" -ge "$deadline" ]; then
+      CI_DECISION=fallback
+      CI_FALLBACK_REASON="等待 CI 超时（${CI_TIMEOUT_SECONDS} 秒）"
+      return 0
+    fi
+    printf 'release.sh: CI 还在跑（run %s 的必需 job），%s 秒后再查\n' "$CI_RUN_ID" "$CI_POLL_SECONDS" >&2
+    sleep "$CI_POLL_SECONDS"
+  done
+}
+
+# The fallback local run: test-all.sh -j, its exit code the gate. TEST_ALL_LIST_FILE
+# is dropped (test-test-all.sh's seam) and DELEGATE_GUARD_DISABLE stripped (the
+# claude-glm launcher exports it) exactly as the list check above does.
+run_local_tests() {
+  local log rc=0
+  log=$(mktemp "${TMPDIR:-/tmp}/implement-spec-split-release-local.XXXXXX")
+  printf 'release.sh: 本机自测：bash scripts/test-all.sh -j\n' >&2
+  ( cd "$REPO_ROOT" && unset TEST_ALL_LIST_FILE; env -u DELEGATE_GUARD_DISABLE bash scripts/test-all.sh -j ) > "$log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    say "   本机自测失败（test-all.sh -j 退出码 ${rc}），输出末尾："
+    tail -n 15 "$log" | sed 's/^/      /'
+    block "本机自测失败：scripts/test-all.sh -j（退出码 ${rc}）"
+    print_reasons
+    print_notes
+    exit 1
+  fi
+  say '   本机自测通过（test-all.sh -j）'
 }
 
 # ------------------------------------------------------------- git state
@@ -576,14 +735,16 @@ fi
 
 # ---------------------------------------------------------------- tests
 
-# The list this run follows and where it comes from, said in the header line:
-# the skill's MAINTAINING「自测」 entries (read from scripts/test-all.sh, which
-# owns them), or a managed repository's .release-tests.
+# Other blockers are gone. In this skill's own repository the self-test list is
+# checked first — an unreadable or empty list is a missing gate and blocks (票
+# #112) — then the gate asks CI for a clearance. With a clearance the local run
+# is skipped; otherwise it falls back to test-all.sh -j and says why. A managed
+# repository keeps its .release-tests loop and never asks CI.
 if [ "$IS_SKILL_REPO" = true ]; then
   ACTIVE_TESTS=()
   # Take the list and check how it went: a test-all.sh that errors, or prints
   # nothing, must block the release as a missing gate — an empty ACTIVE_TESTS
-  # would otherwise run nothing and let the release through (票 #112).
+  # would otherwise be a gate that runs nothing (票 #112).
   skill_tests_out=
   skill_tests_rc=0
   skill_tests_out=$(skill_tests) || skill_tests_rc=$?
@@ -598,112 +759,83 @@ if [ "$IS_SKILL_REPO" = true ]; then
       block "自测清单为空：scripts/test-all.sh --print-tests 没有列出任何测试，发布门不运行空清单（票 #112）"
     fi
   fi
-  TEST_SOURCE='MAINTAINING「自测」（scripts/test-all.sh）'
-  APPLY_EXCEPTIONS=true
+  if [ "${#REASONS[@]}" -gt 0 ]; then
+    print_reasons
+    print_notes
+    exit 1
+  fi
+
+  # The CI clearance decides whether the local list runs at all (票 #196).
+  run_ci_clearance
+  case "$CI_DECISION" in
+    clear)
+      say "   CI 放行：${CI_RUN_URL:-$CI_RUN_ID}"
+      say "   ${CI_WINDOWS_REFERENCE}"
+      ;;
+    local)
+      say '   本机自测：--local-tests 指定，不查 CI'
+      run_local_tests
+      ;;
+    *)
+      say "   退回本机自测：${CI_FALLBACK_REASON}"
+      run_local_tests
+      ;;
+  esac
 else
+  # A managed repository's .release-tests: in file order, first failure stopping,
+  # with neither the flash skip nor the design-session rerun — those belong to
+  # the skill's own list and now live in test-all.sh. CI is never asked.
   ACTIVE_TESTS=(${MANAGED_TESTS[@]+"${MANAGED_TESTS[@]}"})
   TEST_SOURCE='仓库根的 .release-tests'
-  APPLY_EXCEPTIONS=false
-fi
-if [ "${#REASONS[@]}" -gt 0 ]; then
-  print_reasons
-  print_notes
-  exit 1
-fi
-# Created only now that the list is known: a run that stops because the list
-# could not be taken leaves no empty log directory behind (票 #112).
-TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
-say "   自测 ${#ACTIVE_TESTS[@]} 项（${TEST_SOURCE}；日志在 ${TEST_LOG_DIR}；要跑十几分钟，进度见 stderr）"
-# In a flash session (FLASH_ORCHESTRATOR=1, the Supervisor's own) codex-worker.sh
-# refuses to start a worker without WORKER_ALLOW_FLASH=1 (scripts/codex-worker.sh),
-# so V1 -- which drives the wrapper directly -- cannot run there. That one entry
-# is skipped with a line saying so, and only that one (MAINTAINING 第 66 条 (e));
-# CI and the non-flash full run cover V1. Selftest's V1 obeys the same guard and
-# does not drop the variable. Letting V1 run here with WORKER_ALLOW_FLASH=1 would
-# loosen that guardrail — recorded there as 未执行的放宽项, not taken.
-FLASH_SESSION=false
-[ "${FLASH_ORCHESTRATOR:-}" = 1 ] && FLASH_SESSION=true
-# The claude-glm launcher exports DELEGATE_GUARD_DISABLE=1, with which
-# delegate-guard allows every write and its own test fails for that reason
-# alone (scripts/test-doctor.sh drops it the same way): off for the tests.
-run_test() { # log-file command... → the command's exit code, its output in the log
-  local log=$1 rc=0
-  shift
-  ( cd "$REPO_ROOT" && env -u DELEGATE_GUARD_DISABLE "$@" ) > "$log" 2>&1 || rc=$?
-  return "$rc"
-}
-test_index=0
-failed_test=
-failed_log=
-failed_rc=0
-failed_retry_shown=false
-SKIPPED_TESTS=()
-for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
-  test_index=$((test_index + 1))
-  log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").log
-  rc=0
-  printf 'release.sh: 自测 %d/%d：%s\n' "$test_index" "${#ACTIVE_TESTS[@]}" "$cmd" >&2
-  # The two exceptions hold for this skill's own list only: a managed
-  # repository's .release-tests runs in file order, first failure stopping, with
-  # neither the flash skip nor the rerun.
-  if [ "$APPLY_EXCEPTIONS" = true ] && [ "$FLASH_SESSION" = true ] && [ "$cmd" = "$V1_TEST" ]; then
-    SKIPPED_TESTS+=("$cmd")
-    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 跳过：${cmd}——当前是 flash 会话（FLASH_ORCHESTRATOR=1），codex-worker.sh 在 flash 下不起 worker，守卫语义以它的拒跑为准，这条跳过保留为回归防护；V1 由 flash 之外的全量自测覆盖（MAINTAINING 第 66 条 (e)）"
-    continue
-  fi
-  # `python3 …` runs as `python …` where that is the only name (Windows Git
-  # Bash); the printed command keeps the list's spelling (票 #112).
-  cmd_to_run=$(platform_python_command "$cmd")
-  run_test "$log" $cmd_to_run || rc=$?
-  if [ "$APPLY_EXCEPTIONS" = true ] && [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
-    # MAINTAINING 第 62 条: under load this suite's attach case flaps on four
-    # assertions and passes on a rerun. It alone is rerun once, as it stands;
-    # both results are printed and a second failure blocks like any other.
-    say "   自测 ${test_index}/${#ACTIVE_TESTS[@]} 第一次失败（退出码 ${rc}）：${cmd}，输出末尾："
-    tail -n 15 "$log" | sed 's/^/      /'
-    say "   ${cmd} 是第 62 条记过抖动的套件，原样重跑一次"
-    retry_log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").retry.log
-    printf 'release.sh: 自测 %d/%d 重跑：%s\n' "$test_index" "${#ACTIVE_TESTS[@]}" "$cmd" >&2
+  # Created only now that the list is known: a run that stops because the list
+  # could not be taken leaves no empty log directory behind (票 #112).
+  TEST_LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/implement-spec-split-release.XXXXXX")
+  say "   自测 ${#ACTIVE_TESTS[@]} 项（${TEST_SOURCE}；日志在 ${TEST_LOG_DIR}；执行见 stderr）"
+  # The claude-glm launcher exports DELEGATE_GUARD_DISABLE=1, with which
+  # delegate-guard allows every write and its own test fails for that reason
+  # alone (scripts/test-doctor.sh drops it the same way): off for the tests.
+  run_test() { # log-file command... → the command's exit code, its output in the log
+    local log=$1 rc=0
+    shift
+    ( cd "$REPO_ROOT" && env -u DELEGATE_GUARD_DISABLE "$@" ) > "$log" 2>&1 || rc=$?
+    return "$rc"
+  }
+  test_index=0
+  failed_test=
+  failed_log=
+  failed_rc=0
+  for cmd in ${ACTIVE_TESTS[@]+"${ACTIVE_TESTS[@]}"}; do
+    test_index=$((test_index + 1))
+    log=$TEST_LOG_DIR/$(printf '%02d' "$test_index").log
     rc=0
-    run_test "$retry_log" $cmd_to_run || rc=$?
-    if [ "$rc" -eq 0 ]; then
-      say "   重跑通过：${cmd}（退出码 0），输出末尾："
-    else
-      say "   重跑仍失败：${cmd}（退出码 ${rc}），输出末尾："
+    printf 'release.sh: 自测 %d/%d：%s\n' "$test_index" "${#ACTIVE_TESTS[@]}" "$cmd" >&2
+    # `python3 …` runs as `python …` where that is the only name (Windows Git
+    # Bash); the printed command keeps the list's spelling (票 #112).
+    cmd_to_run=$(platform_python_command "$cmd")
+    run_test "$log" $cmd_to_run || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      failed_test=$cmd
+      failed_log=$log
+      failed_rc=$rc
+      break
     fi
-    tail -n 15 "$retry_log" | sed 's/^/      /'
-    log=$retry_log
-    failed_retry_shown=true
-  fi
-  if [ "$rc" -ne 0 ]; then
-    failed_test=$cmd
-    failed_log=$log
-    failed_rc=$rc
-    break
-  fi
-done
-if [ -n "$failed_test" ]; then
-  if [ "$failed_retry_shown" = true ]; then
-    say "   自测失败：${failed_test}（退出码 ${failed_rc}；两次运行的输出末尾见上，完整日志在 ${TEST_LOG_DIR}）"
-  else
+  done
+  if [ -n "$failed_test" ]; then
     say "   自测失败：${failed_test}（退出码 ${failed_rc}；完整输出见 ${failed_log}），输出末尾："
     tail -n 15 "$failed_log" | sed 's/^/      /'
+    block "自测失败：${failed_test}（退出码 ${failed_rc}）"
+    print_reasons
+    print_notes
+    exit 1
   fi
-  block "自测失败：${failed_test}（退出码 ${failed_rc}）"
-  print_reasons
-  print_notes
-  exit 1
-fi
-if [ "${#SKIPPED_TESTS[@]}" -gt 0 ]; then
-  say "   自测 ${#ACTIVE_TESTS[@]} 项：$(( ${#ACTIVE_TESTS[@]} - ${#SKIPPED_TESTS[@]} )) 项全部通过，${#SKIPPED_TESTS[@]} 项在 flash 会话里跳过（$(join_by '；' "${SKIPPED_TESTS[@]}")）"
-else
   say "   自测 ${#ACTIVE_TESTS[@]} 项全部通过"
 fi
 
 # ----------------------------------------------------------------- tag
 
-# The self-tests take a while: make sure origin/<default branch> is still the
-# commit that was checked (and local still equals it) before tagging it.
+# The self-tests (or the CI wait) take a while: make sure origin/<default
+# branch> is still the commit that was checked (and local still equals it)
+# before tagging it.
 if ! git -C "$REPO_ROOT" fetch --tags origin >/dev/null 2>&1; then
   block '自测之后 git fetch --tags origin 失败，无法确认 origin 的状态'
 else
