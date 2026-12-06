@@ -223,10 +223,11 @@ if [ "$KEEPER_MODE" -eq 1 ]; then
   KEEPER_MAIN=$(platform_main_checkout "$SCRIPT_DIR") || KEEPER_MAIN=
   # The one spelling of the rerun command, shared with doctor.sh (规格 #197 审查
   # 三轮 Standards 2): it names the main checkout when that can be told, else the
-  # literal relative command. The main checkout is passed in so the git layout is
-  # read once, not three times (规格 #197 拍板修复 Standards 4).
-  KEEPER_RERUN_INSTALL=$(platform_keeper_rerun_cmd "$SCRIPT_DIR" install "$KEEPER_MAIN")
-  KEEPER_RERUN_UNINSTALL=$(platform_keeper_rerun_cmd "$SCRIPT_DIR" uninstall "$KEEPER_MAIN")
+  # literal relative command. The main checkout (or empty when it cannot be
+  # told) is passed in so the git layout is read once, not three times
+  # (规格 #197 拍板修复 Standards 4、复审收尾 Standards 2).
+  KEEPER_RERUN_INSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" install)
+  KEEPER_RERUN_UNINSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" uninstall)
 fi
 
 # --keeper writes a per-user launchd plist / scheduled task that runs this
@@ -1385,7 +1386,11 @@ keeper_segment() {
   fi
   [ "$KEEPER_MODE" -eq 1 ] || return 0
   if [ -z "${HOME:-}" ]; then
-    add_row keeper FAIL error 0 keeper "" "" "$script" "HOME 未设，不知道 keeper 的 plist 该放哪；设 HOME 再运行 ${KEEPER_RERUN_INSTALL}" ""
+    if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
+      add_row keeper FAIL error 0 keeper "" "" "$script" "HOME 未设，不知道 keeper 的 plist 该放哪；设 HOME 再运行 ${KEEPER_RERUN_UNINSTALL}" ""
+    else
+      add_row keeper FAIL error 0 keeper "" "" "$script" "HOME 未设，不知道 keeper 的 plist 该放哪；设 HOME 再运行 ${KEEPER_RERUN_INSTALL}" ""
+    fi
     return
   fi
   if [ ! -f "$script" ]; then

@@ -52,16 +52,20 @@
 #      that is not a linked worktree is itself a checkout -- an independent
 #      clone, a plain checkout, or a gitlink layout whose `.git` points at
 #      another clone's `.git` -- so its physical toplevel is the answer, never
-#      the repository `.git` happens to point at. Nothing for a linked worktree
-#      whose main cannot be told -- a bare repository, --separate-git-dir, a
-#      common dir without the `.git` suffix -- or a git failure (票 #200、#201、
-#      规格 #197 拍板 A).
+#      the repository `.git` happens to point at; that toplevel must look like a
+#      checkout too (its install.sh is there), so a copy living as a plain
+#      subdirectory of another git repository answers nothing rather than the
+#      enclosing repository's root. Nothing for a linked worktree whose main
+#      cannot be told -- a bare repository, --separate-git-dir, a common dir
+#      without the `.git` suffix -- or a git failure (票 #200、#201、规格 #197
+#      拍板 A、复审收尾).
 #  16. platform_keeper_rerun_cmd: the keeper rerun command, built on item 15 --
 #      `bash "<main>/install.sh" --keeper[ --uninstall]` when the main checkout
 #      can be told, the literal `./install.sh --keeper[ --uninstall]` otherwise.
-#      A caller that already holds item 15 passes it in so the git question is
-#      asked once. install.sh's refusal and --check hints and doctor.sh's keeper
-#      hints all print this one spelling (规格 #197).
+#      A caller passes item 15's answer (or the empty string when it cannot be
+#      told) so the git question is asked once. install.sh's refusal and --check
+#      hints and doctor.sh's keeper hints all print this one spelling (规格
+#      #197).
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -137,18 +141,23 @@ platform_is_linked_worktree() { # <dir>
 # is printed. A directory that is not a linked worktree is itself a checkout --
 # an independent clone, a plain checkout, or a gitlink layout whose .git points
 # at another clone's .git -- so its physical toplevel is the answer, never the
-# repository that .git happens to point at. A linked worktree whose main cannot
-# be told (a bare repository, --separate-git-dir's common dir, which does not end
-# in `.git` at all, or a git failure) answers nothing (exit 1); so does a
-# directory git cannot answer for. The caller then falls back to a literal "run
-# it in the main checkout" instruction rather than a path that does not exist
-# (票 #200、#201、规格 #197 拍板 A).
+# repository that .git happens to point at; that toplevel must look like a
+# checkout too (its install.sh is there), so a copy living as a plain
+# subdirectory of another git repository answers nothing rather than the
+# enclosing repository's root. A linked worktree whose main cannot be told (a
+# bare repository, --separate-git-dir's common dir, which does not end in `.git`
+# at all, or a git failure) answers nothing (exit 1); so does a directory git
+# cannot answer for. The caller then falls back to a literal "run it in the main
+# checkout" instruction rather than a path that does not exist (票 #200、#201、
+# 规格 #197 拍板 A、复审收尾).
 platform_main_checkout() { # <dir>
   local dir=${1:-} common main top
   [ -n "$dir" ] || return 1
   if ! platform_is_linked_worktree "$dir"; then
     top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 1
-    platform_physicalize "$dir" "$top" || return 1
+    top=$(platform_physicalize "$dir" "$top") || return 1
+    [ -f "$top/install.sh" ] || return 1
+    printf '%s' "$top"
     return 0
   fi
   common=$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null) || return 1
@@ -163,31 +172,24 @@ platform_main_checkout() { # <dir>
   printf '%s' "$main"
 }
 
-# platform_keeper_rerun_cmd <dir> <install|uninstall> [main]: the command that
-# installs or removes the keeper. <main> is platform_main_checkout's answer,
-# passed in by a caller that already holds it so the git question is asked once
-# (规格 #197 拍板修复 Standards 4); with two arguments the function derives it
-# itself. When <main> is non-empty the command is
+# platform_keeper_rerun_cmd <main> <install|uninstall>: the command that installs
+# or removes the keeper, built on platform_main_checkout's answer <main>, passed
+# in by the caller so the git question is asked once (规格 #197 拍板修复
+# Standards 4). When <main> is non-empty the command is
 # `bash "<main>/install.sh" --keeper[ --uninstall]` -- the `bash` so it runs even
 # when install.sh is not executable, the quotes so a path with a space still
-# runs -- and the literal `./install.sh --keeper[ --uninstall]` otherwise, to run
-# in the main checkout. install.sh's linked-worktree refusal and its --check hints
-# and doctor.sh's keeper hints all print this one spelling (规格 #197 审查三轮
-# Standards 2、拍板修复 Standards 4).
-platform_keeper_rerun_cmd() { # <dir> <install|uninstall> [main]
-  local dir=${1:-} action=${2:-} main
+# runs -- and the literal `./install.sh --keeper[ --uninstall]` otherwise (the
+# main checkout cannot be told), to run in the main checkout. install.sh's
+# linked-worktree refusal and its --check hints and doctor.sh's keeper hints all
+# print this one spelling (规格 #197 审查三轮 Standards 2、拍板修复 Standards 4、
+# 复审收尾 Standards 2).
+platform_keeper_rerun_cmd() { # <main> <install|uninstall>
+  local main=${1-} action=${2:-}
   case "$action" in
     install) action='--keeper' ;;
     uninstall) action='--keeper --uninstall' ;;
     *) return 1 ;;
   esac
-  if [ $# -ge 3 ]; then
-    main=${3-}
-  elif main=$(platform_main_checkout "$dir"); then
-    :
-  else
-    main=
-  fi
   if [ -n "$main" ]; then
     printf 'bash "%s/install.sh" %s' "$main" "$action"
   else

@@ -415,15 +415,16 @@ keeper_script_from_task_xml() {
 # 共用一套；linked worktree 推不出主 checkout（bare 仓库、--separate-git-dir、
 # git 失败）时留空，不是 linked worktree 时就是本 checkout。重跑命令由同一文件
 # 的 platform_keeper_rerun_cmd 给出（规格 #197 审查三轮 Standards 2），和
-# install.sh 的护栏、--check 提示是同一写法；主 checkout 已经算过就传进去，
-# git 只问一次（规格 #197 拍板修复 Standards 4）。这些只在 macOS / Windows 的
+# install.sh 的护栏、--check 提示是同一写法；主 checkout（或推不出时的空串）
+# 作为参数传进去，git 只问一次（规格 #197 拍板修复 Standards 4、复审收尾
+# Standards 2）。这些只在 macOS / Windows 的
 # keeper 分支里用得到，别的平台不跑这些 git（同条）。install JSON 里的
 # mainCheckout 在 linked worktree 里指向 worktree 本身，不能当依据。
 KEEPER_PLATFORM=$(platform_name)
 case "$KEEPER_PLATFORM" in
   macos|windows)
     KEEPER_MAIN=$(platform_main_checkout "$SKILL_DIR") || KEEPER_MAIN=
-    KEEPER_RERUN_CMD=$(platform_keeper_rerun_cmd "$SKILL_DIR" install "$KEEPER_MAIN")
+    KEEPER_RERUN_CMD=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" install)
     # 提示统一一种口径：主 checkout 能算出来时命令里已经是它的绝对路径，算不出来
     # 时退回字面命令；正文与标题写同一条命令、同一个前缀（规格 #197 拍板修复
     # Standards 5）。
