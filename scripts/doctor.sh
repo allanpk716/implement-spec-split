@@ -412,27 +412,33 @@ keeper_script_from_task_xml() {
 
 # 从物理化的 git-common-dir 推主 checkout。推导收在 scripts/lib-platform.sh
 # 的 platform_main_checkout（规格 #197 审查取舍项 2），和 install.sh 的护栏
-# 共用一套；推不出（bare 仓库、--separate-git-dir、git 失败）时留空。
-# 重跑命令由同一文件的 platform_keeper_rerun_cmd 给出（规格 #197 审查三轮
-# Standards 2），和 install.sh 的护栏、--check 提示是同一写法。install JSON 里
-# 的 mainCheckout 在 linked worktree 里指向 worktree 本身，不能当依据。
-KEEPER_MAIN=$(platform_main_checkout "$SKILL_DIR") || KEEPER_MAIN=
-KEEPER_RERUN_CMD=$(platform_keeper_rerun_cmd "$SKILL_DIR" install)
-if [ -n "$KEEPER_MAIN" ]; then
-  KEEPER_REINSTALL_HINT_ZH="在主 checkout 重装 keeper：$KEEPER_RERUN_CMD"
-  KEEPER_REINSTALL_HINT_EN="Reinstall keeper from the main checkout: $KEEPER_RERUN_CMD"
-else
-  KEEPER_REINSTALL_HINT_ZH="在主 checkout 里运行 $KEEPER_RERUN_CMD"
-  KEEPER_REINSTALL_HINT_EN="Run $KEEPER_RERUN_CMD in the main checkout"
-fi
-KEEPER_MISSING_HINT_ZH="在主 checkout 里运行 ${KEEPER_RERUN_CMD}（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）"
-KEEPER_MISSING_HINT_EN="Run ${KEEPER_RERUN_CMD} in the main checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+# 共用一套；linked worktree 推不出主 checkout（bare 仓库、--separate-git-dir、
+# git 失败）时留空，不是 linked worktree 时就是本 checkout。重跑命令由同一文件
+# 的 platform_keeper_rerun_cmd 给出（规格 #197 审查三轮 Standards 2），和
+# install.sh 的护栏、--check 提示是同一写法；主 checkout 已经算过就传进去，
+# git 只问一次（规格 #197 拍板修复 Standards 4）。这些只在 macOS / Windows 的
+# keeper 分支里用得到，别的平台不跑这些 git（同条）。install JSON 里的
+# mainCheckout 在 linked worktree 里指向 worktree 本身，不能当依据。
+KEEPER_PLATFORM=$(platform_name)
+case "$KEEPER_PLATFORM" in
+  macos|windows)
+    KEEPER_MAIN=$(platform_main_checkout "$SKILL_DIR") || KEEPER_MAIN=
+    KEEPER_RERUN_CMD=$(platform_keeper_rerun_cmd "$SKILL_DIR" install "$KEEPER_MAIN")
+    # 提示统一一种口径：主 checkout 能算出来时命令里已经是它的绝对路径，算不出来
+    # 时退回字面命令；正文与标题写同一条命令、同一个前缀（规格 #197 拍板修复
+    # Standards 5）。
+    KEEPER_REINSTALL_HINT_ZH="在主 checkout 里运行 ${KEEPER_RERUN_CMD}"
+    KEEPER_REINSTALL_HINT_EN="Run ${KEEPER_RERUN_CMD} in the main checkout"
+    KEEPER_MISSING_HINT_ZH="在主 checkout 里运行 ${KEEPER_RERUN_CMD}（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）"
+    KEEPER_MISSING_HINT_EN="Run ${KEEPER_RERUN_CMD} in the main checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+    ;;
+esac
 KEEPER_UNREADABLE_ZH="无法核对 keeper 登记的脚本路径"
 KEEPER_UNREADABLE_EN="cannot verify the script path registered by keeper"
 KEEPER_MISSING_SCRIPT_ZH="keeper 定时任务登记的脚本不存在："
 KEEPER_MISSING_SCRIPT_EN="keeper's scheduled task points at a missing script: "
 
-case "$(platform_name)" in
+case "$KEEPER_PLATFORM" in
   macos)
     keeper_plist=$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
     if [ -f "$keeper_plist" ]; then
@@ -446,7 +452,7 @@ case "$(platform_name)" in
         add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
       fi
     else
-      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
+      add basic WARN "无人值守落地建议装 keeper：${KEEPER_RERUN_CMD}" "For unattended landing, install keeper: ${KEEPER_RERUN_CMD}" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
     fi
     ;;
   windows)
@@ -457,13 +463,11 @@ case "$(platform_name)" in
         if [ -f "$keeper_script" ]; then
           add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
         elif printf '%s' "$keeper_script" | LC_ALL=C grep -q '[^ -~]'; then
-          # A non-ASCII path that does not exist is not reliably a missing
-          # script: GBK double-byte characters are also valid UTF-8 two-byte
-          # sequences, so `[ -f ]` can fail for the wrong reason (the decode and
-          # code-page facts are at keeper_script_from_task_xml above). A false
-          # FAIL hurts more than a missed one, so this degrades to the
-          # unreadable WARN with the reinstall hint; only a pure-ASCII path that
-          # is gone stays a FAIL (规格 #197 审查取舍项 1A).
+          # 注册路径里的非 ASCII 字符不能当作「脚本真的没了」：GBK 的两个字节也
+          # 可能是合法的 UTF-8 两字节序列，`[ -f ]` 失败的原因未必是文件不存在
+          # （解码与代码页的细节见上面 keeper_script_from_task_xml）。误报 FAIL
+          # 比漏报更伤，所以这里降级成「无法核对」的 WARN 并给出重装提示；只有
+          # 纯 ASCII 路径确实消失才留作 FAIL（规格 #197 审查取舍项 1A）。
           add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
         else
           add basic FAIL "${KEEPER_MISSING_SCRIPT_ZH}${keeper_script}" "${KEEPER_MISSING_SCRIPT_EN}${keeper_script}" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
@@ -472,7 +476,7 @@ case "$(platform_name)" in
         add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
       fi
     else
-      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
+      add basic WARN "无人值守落地建议装 keeper：${KEEPER_RERUN_CMD}" "For unattended landing, install keeper: ${KEEPER_RERUN_CMD}" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
     fi
     ;;
   *)
