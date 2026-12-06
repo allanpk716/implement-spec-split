@@ -85,11 +85,15 @@ GH_REPO=${CR_GH_REPO:-example/repo}
 #   FAKE_GH_RUN_MISSING=1           `gh run list` exits 0 with nothing (no run).
 #   FAKE_GH_RUN_ID/URL/STATUS/...   the run the list reports.
 #   FAKE_GH_RUN_VIEW_FAIL=1         `gh run view` exits 1 (a gh error).
-#   FAKE_GH_CI_DIR                  holds jobs-N (name<TAB>status<TAB>conclusion)
-#                                   and a `calls` counter: the N-th `run view`
-#                                   reads jobs-N (falling back to jobs, then to
-#                                   both required jobs as success). That is how a
-#                                   queued/in_progress run is made to turn green.
+#   FAKE_GH_CI_DIR                  holds jobs-N (name<TAB>status<TAB>conclusion),
+#                                   optional status-N (the run status on the N-th
+#                                   view), and a `calls` counter: the N-th `run
+#                                   view` reads status-N / jobs-N (each falling
+#                                   back to status / jobs, then to a completed run
+#                                   with both required jobs as success). That is
+#                                   how a queued/in_progress run is made to turn
+#                                   green, and how a run that completes while a
+#                                   required job stays missing is made visible.
 # The answer ignores the argv beyond the subcommand and the --jq program —
 # whatever release.sh asks, the fixture's TSV comes back — but the call log
 # records the whole argv, so a test can prove what release.sh asked for.
@@ -118,19 +122,33 @@ if [ "${1:-}" = run ] && [ "${2:-}" = view ]; then
     [ -f "$FAKE_GH_CI_DIR/calls" ] && calls=$(cat "$FAKE_GH_CI_DIR/calls")
     calls=$((calls + 1))
     printf '%s' "$calls" > "$FAKE_GH_CI_DIR/calls"
-    # The N-th view reads jobs-N, and a view past the last fixture repeats the
-    # last one (a run that stays in progress answers the same every poll).
+    # The N-th view reads status-N / jobs-N, and a view past the last fixture
+    # repeats the last one (a run that stays in progress answers the same every
+    # poll).
     jobs_round=$calls
     while [ "$jobs_round" -ge 1 ] && [ ! -f "$FAKE_GH_CI_DIR/jobs-$jobs_round" ]; do
       jobs_round=$((jobs_round - 1))
     done
+    # release.sh reads the run status and the jobs from the same view (票 #193
+    # 審查 Standards 1): the first line is the status, the rest are the jobs.
+    status_file=$FAKE_GH_CI_DIR/status-$jobs_round
+    [ -f "$status_file" ] || status_file=$FAKE_GH_CI_DIR/status
+    if [ -f "$status_file" ]; then
+      cat "$status_file"
+    else
+      printf '%s\n' "${FAKE_GH_RUN_STATUS:-completed}"
+    fi
     jobs_file=$FAKE_GH_CI_DIR/jobs-$jobs_round
     [ -f "$jobs_file" ] || jobs_file=$FAKE_GH_CI_DIR/jobs
     if [ -f "$jobs_file" ]; then
       cat "$jobs_file"
       exit 0
     fi
+    printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
+    printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
+    exit 0
   fi
+  printf '%s\n' "${FAKE_GH_RUN_STATUS:-completed}"
   printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
   printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
   exit 0

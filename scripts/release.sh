@@ -155,7 +155,7 @@ TEST_ALL=$HERE/test-all.sh
 # #112). A list that cannot be read is not an empty list: the caller checks the
 # exit code and blocks.
 skill_tests() {
-  ( unset TEST_ALL_LIST_FILE; bash "$TEST_ALL" --print-tests )
+  ( cd "$REPO_ROOT" && unset TEST_ALL_LIST_FILE; bash "$TEST_ALL" --print-tests )
 }
 
 # CI clearance (票 #196): the required jobs on the commit about to be tagged.
@@ -326,11 +326,15 @@ ci_windows_reference() {
   fi
 }
 
-# Reads $CI_JOBS_TSV and sets CI_JOBS_STATE (clear|waiting|failed) and
-# CI_JOBS_REASON. A failed required job wins over a still-running one: the
-# answer is a fallback either way, and the failure is the reason. A missing job
-# is a fallback only once the run has completed; an unfinished run may not have
-# expanded its matrix yet, so it is still waiting (票 #193 审查 Spec (c)2).
+# Reads $CI_JOBS_TSV and $CI_RUN_STATUS and sets CI_JOBS_STATE
+# (clear|waiting|failed) and CI_JOBS_REASON. A failed required job wins over a
+# still-running one: the answer is a fallback either way, and the failure is the
+# reason. A missing job is a fallback only once the run has completed; an
+# unfinished run may not have expanded its matrix yet, so it is still waiting
+# (票 #193 审查 Spec (c)2). Only `queued` / `in_progress` jobs wait; any other
+# unfinished job status (waiting, pending, requested, …) falls back at once
+# with its name, the closed set the Spec wrote (票 #193 审查 Spec 闭集, 取舍 3
+# 选 A).
 ci_evaluate_jobs() {
   local job status conclusion
   CI_JOBS_STATE=clear
@@ -350,20 +354,45 @@ ci_evaluate_jobs() {
       CI_JOBS_REASON="必需 job 缺失：${job}"
       return 0
     fi
-    if [ "$status" != completed ]; then
-      [ "$CI_JOBS_STATE" = failed ] || CI_JOBS_STATE=waiting
-      continue
-    fi
-    if [ "$conclusion" != success ]; then
-      CI_JOBS_STATE=failed
-      CI_JOBS_REASON="必需 job 未成功：${job}（${conclusion:-无结论}）"
-      return 0
-    fi
+    case "$status" in
+      completed)
+        if [ "$conclusion" != success ]; then
+          CI_JOBS_STATE=failed
+          CI_JOBS_REASON="必需 job 未成功：${job}（${conclusion:-无结论}）"
+          return 0
+        fi
+        ;;
+      queued|in_progress)
+        [ "$CI_JOBS_STATE" = failed ] || CI_JOBS_STATE=waiting
+        ;;
+      *)
+        # Not the closed waiting set: stop polling and fall back, named.
+        CI_JOBS_STATE=failed
+        CI_JOBS_REASON="必需 job 处于非等待状态：${job}（${status}），只等 queued / in_progress"
+        return 0
+        ;;
+    esac
   done
 }
 
+# Reads the run's status and jobs together, so the poll refreshes the run status
+# too: a run that finished while its required job stayed missing must fall back
+# for the missing job rather than wait out the timeout on a stale in_progress
+# (票 #193 审查 Standards 1). The first output line is the run status; the rest
+# are the jobs, name<TAB>status<TAB>conclusion.
 ci_fetch_jobs() {
-  CI_JOBS_TSV=$( cd "$REPO_ROOT" && gh run view "$CI_RUN_ID" --json jobs --jq '.jobs[] | [.name, .status, .conclusion] | @tsv' 2>/dev/null ) || return 1
+  local out
+  out=$( cd "$REPO_ROOT" && gh run view "$CI_RUN_ID" --json status,jobs --jq '(.status), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) || return 1
+  case "$out" in
+    *$'\n'*)
+      CI_RUN_STATUS=${out%%$'\n'*}
+      CI_JOBS_TSV=${out#*$'\n'}
+      ;;
+    *)
+      CI_RUN_STATUS=$out
+      CI_JOBS_TSV=
+      ;;
+  esac
   return 0
 }
 
@@ -381,7 +410,6 @@ run_ci_clearance() {
   CI_JOBS_REASON=
   CI_RUN_ID=
   CI_RUN_STATUS=
-  CI_RUN_CONCLUSION=
   CI_RUN_URL=
   if [ "$LOCAL_TESTS" = true ]; then
     CI_DECISION=local
@@ -402,7 +430,6 @@ run_ci_clearance() {
   # collapse and shift the URL into the conclusion (票 #193 审查 Standards 1).
   CI_RUN_ID=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $1 }')
   CI_RUN_STATUS=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $2 }')
-  CI_RUN_CONCLUSION=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $3 }')
   CI_RUN_URL=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $4 }')
   if [ -z "$CI_RUN_ID" ]; then
     CI_DECISION=fallback
@@ -440,13 +467,14 @@ run_ci_clearance() {
   done
 }
 
-# The failure context in test-all.sh's own output: its FAIL result lines and
-# each "第一次失败" block with up to 15 lines of the captured tail that follows.
-# A whole-output tail would be mostly the late PASS lines, losing the early
-# failing suite (票 #193 审查 Standards 3, 取舍 2 选 A).
+# The failure context in test-all.sh's own output: its FAIL result lines, each
+# "第一次失败" block with up to 15 lines of the captured tail that follows, and a
+# "重跑仍失败" line with the rerun's tail — the second failure is the one that
+# actually blocks the release, so its tail must be relayed too (票 #193 审查
+# Standards 2, 取舍 2 选 A).
 test_all_failure_summary() { # log-file
   awk '
-    /^\[[0-9]+\/[0-9]+\] (FAIL  |第一次失败)/ { print; n = 0; capture = 1; next }
+    /^\[[0-9]+\/[0-9]+\] (FAIL  |第一次失败|重跑仍失败)/ { print; n = 0; capture = 1; next }
     capture {
       if ($0 ~ /^\[[0-9]+\/[0-9]+\] /) { capture = 0; next }
       if (n < 15) { print; n++ }
@@ -460,10 +488,13 @@ test_all_failure_summary() { # log-file
 # failure prints test-all.sh's own FAIL lines and first-failure tails plus the
 # log path, so the local run's real failure is visible in the release output.
 run_local_tests() {
-  local log rc=0 summary
+  local log rc=0 summary skip_lines
   log=$(mktemp "${TMPDIR:-/tmp}/implement-spec-split-release-local.XXXXXX")
   printf 'release.sh: 本机自测：bash scripts/test-all.sh -j\n' >&2
-  ( cd "$REPO_ROOT" && { unset TEST_ALL_LIST_FILE; env -u DELEGATE_GUARD_DISABLE bash scripts/test-all.sh -j; } ) > "$log" 2>&1 || rc=$?
+  # Same call shape as skill_tests() above: the absolute $TEST_ALL, run from the
+  # repository root, with TEST_ALL_LIST_FILE dropped and DELEGATE_GUARD_DISABLE
+  # stripped.
+  ( cd "$REPO_ROOT" && { unset TEST_ALL_LIST_FILE; env -u DELEGATE_GUARD_DISABLE bash "$TEST_ALL" -j; } ) > "$log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
     say "   本机自测失败（test-all.sh -j 退出码 ${rc}），test-all.sh 日志：${log}"
     summary=$(test_all_failure_summary "$log")
@@ -478,6 +509,14 @@ run_local_tests() {
     exit 1
   fi
   say '   本机自测通过（test-all.sh -j）'
+  # A passing run still relays the flash-skip line and the platform SKIP lines
+  # from the log: GLOSSARY's Release entry promises that a flash session says
+  # why the codex V1 entry was skipped, and that visibility must not vanish just
+  # because the run passed (票 #193 审查 Spec a1).
+  skip_lines=$(grep -aE 'SKIP|项跳过' "$log" 2>/dev/null || true)
+  if [ -n "$skip_lines" ]; then
+    printf '%s\n' "$skip_lines" | sed 's/^/      /'
+  fi
 }
 
 # ------------------------------------------------------------- git state

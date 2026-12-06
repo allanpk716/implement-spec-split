@@ -319,11 +319,21 @@ if [ "\${1:-}" = --print-tests ]; then
 fi
 [ -n "\${RELEASE_TEST_ALL_ARG_LOG:-}" ] && printf 'test-all:%s\n' "\$*" >> "\$RELEASE_TEST_ALL_ARG_LOG"
 [ -n "\${RELEASE_TEST_ALL_ENV_LOG:-}" ] && printf 'TEST_ALL_LIST_FILE=%s DELEGATE_GUARD_DISABLE=%s\n' "\${TEST_ALL_LIST_FILE:-unset}" "\${DELEGATE_GUARD_DISABLE:-unset}" >> "\$RELEASE_TEST_ALL_ENV_LOG"
+if [ "\${RELEASE_TEST_ALL_RERUN:-0}" = 1 ]; then
+  echo "[18/38] 第一次失败（退出码 1）：bash scripts/test-design-session.sh，输出末尾："
+  echo "        first attempt: flap marker"
+  echo "[18/38] 重跑仍失败  bash scripts/test-design-session.sh（退出码 1）"
+  echo "        retry failure: still-broken marker"
+fi
 if [ "\${RELEASE_TEST_ALL_EXIT:-0}" -ne 0 ]; then
   echo "[3/38] FAIL  bash scripts/test-early.sh（退出码 \${RELEASE_TEST_ALL_EXIT}）"
   echo "        test-all stub: simulated failure"
   echo "        test-all stub: second context line"
   exit "\$RELEASE_TEST_ALL_EXIT"
+fi
+if [ "\${RELEASE_TEST_ALL_SKIP:-0}" = 1 ]; then
+  echo "[26/38] SKIP  bash scripts/selftest-codex.sh --only V1（flash 会话：stub skip reason）"
+  echo "test-all.sh: 自测 38 项：37 项通过，1 项跳过"
 fi
 echo "test-all stub: ok"
 exit 0
@@ -370,6 +380,8 @@ run_release_as() { # script out stderr -- args...
       FAKE_GH_RUN_STATUS="${GH_RUN_STATUS:-}" \
       FAKE_GH_RUN_CONCLUSION="${GH_RUN_CONCLUSION:-}" \
       RELEASE_TEST_ALL_EXIT="${TEST_ALL_EXIT:-0}" \
+      RELEASE_TEST_ALL_RERUN="${TEST_ALL_RERUN:-0}" \
+      RELEASE_TEST_ALL_SKIP="${TEST_ALL_SKIP:-0}" \
       RELEASE_TEST_ALL_ARG_LOG="${TEST_ALL_ARG_LOG:-}" \
       RELEASE_TEST_ALL_ENV_LOG="${TEST_ALL_ENV_LOG:-}" \
       ISS_RELEASE_CI_POLL_SECONDS="${CI_POLL_SECONDS:-}" \
@@ -857,7 +869,7 @@ W='self-tests (windows-latest)'
 reset_ci_env() {
   GH_CALL_LOG= GH_RUN_LIST_FAIL= GH_RUN_MISSING= GH_RUN_VIEW_FAIL=
   GH_CI_DIR= GH_RUN_ID= GH_RUN_URL= GH_RUN_STATUS= GH_RUN_CONCLUSION=
-  TEST_ALL_EXIT= TEST_ALL_ARG_LOG= TEST_ALL_ENV_LOG=
+  TEST_ALL_EXIT= TEST_ALL_RERUN= TEST_ALL_SKIP= TEST_ALL_ARG_LOG= TEST_ALL_ENV_LOG=
   CI_POLL_SECONDS= CI_TIMEOUT_SECONDS=
 }
 
@@ -1176,6 +1188,136 @@ expect_has 'CI 放行：https://ci.example/runs/4242' \
 expect_not_has '退回本机' 'a not-yet-expanded run does not fall back' "$WORK/s19p.out"
 expect_count 0 'a polled clearance runs no local test-all' "$TEST_ALL_ARG_LOG"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the polled clearance tagged the remote'
+reset_ci_env
+
+# Scenario 19q: the run finishes while a required job stays missing → fall back
+# at once for the missing job, not wait out the timeout on a stale in_progress
+# run status. The poll refreshes the run status along with the jobs (票 #193 审查
+# Standards 1).
+make_skill_repo o17
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o17.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o17"
+: > "$WORK/ci-o17/jobs-1"
+printf 'in_progress\n' > "$WORK/ci-o17/status-1"
+printf 'completed\n' > "$WORK/ci-o17/status-2"
+ci_jobs "$WORK/ci-o17" 2 "$M|completed|success"
+CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=10
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19q.out" "$WORK/s19q.err" "$CLONE"
+expect_exit 0 'a run that completes with a missing job falls back and releases'
+expect_has '退回本机自测：必需 job 缺失：self-tests (ubuntu-latest)' \
+  'the finished run falls back on the missing job' "$WORK/s19q.out"
+expect_not_has '等待 CI 超时' 'the refreshed run status avoids a stale timeout wait' "$WORK/s19q.out"
+expect_has 'test-all:-j' 'the missing-job fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the missing-job fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19r: test-all.sh's rerun still failing → its second failure tail is
+# relayed too; that tail is what actually blocked the release (票 #193 审查
+# Standards 2).
+make_skill_repo o18
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_EXIT=1
+TEST_ALL_RERUN=1
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19r.out" "$WORK/s19r.err" "$CLONE" --local-tests
+expect_exit 1 'a local run whose rerun still fails blocks the release'
+expect_has '重跑仍失败  bash scripts/test-design-session.sh（退出码 1）' \
+  'the rerun failure line is relayed' "$WORK/s19r.out"
+expect_has 'retry failure: still-broken marker' \
+  'the rerun failure tail is relayed' "$WORK/s19r.out"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after a rerun that still failed'
+reset_ci_env
+
+# Scenario 19s: a passing local run still relays the flash-skip line and the
+# skip count from the log — the visibility GLOSSARY's Release entry promises
+# (票 #193 审查 Spec a1).
+make_skill_repo o19
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_SKIP=1
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19s.out" "$WORK/s19s.err" "$CLONE" --local-tests
+expect_exit 0 'a passing local run with a skipped entry releases'
+expect_has '本机自测通过（test-all.sh -j）' 'the passing local run is reported' "$WORK/s19s.out"
+expect_has 'SKIP  bash scripts/selftest-codex.sh --only V1' \
+  'a passing local run relays the flash skip line' "$WORK/s19s.out"
+expect_has '1 项跳过' 'a passing local run relays the skip count' "$WORK/s19s.out"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the passing local run tagged the remote'
+reset_ci_env
+
+# Scenario 19t: --dry-run waits for CI and then takes the clearance; the same
+# wait rules apply as on a real release, and nothing is tagged (票 #193 审查 Spec
+# a2).
+make_skill_repo o20
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o20.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o20"
+ci_jobs "$WORK/ci-o20" 1 "$U|completed|success" "$M|in_progress|"
+ci_jobs "$WORK/ci-o20" 2 "$U|completed|success" "$M|completed|success"
+CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=10
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19t.out" "$WORK/s19t.err" "$CLONE" --dry-run
+expect_exit 0 'a dry-run that waits for CI then clears exits zero'
+expect_has 'CI 放行：https://ci.example/runs/4242' 'the dry-run polled into a clearance' "$WORK/s19t.out"
+expect_has 'CI 还在跑' 'the dry-run announces the CI poll' "$WORK/s19t.err"
+expect_has '👉 会发布 v0.4.1（--dry-run' 'the dry-run names the version it would release' "$WORK/s19t.out"
+expect_count 0 'a dry-run clearance runs no local test-all' "$TEST_ALL_ARG_LOG"
+expect_tag_absent "$CLONE" v0.4.1 'a dry-run clearance tags nothing locally'
+expect_tag_absent "$ORIGIN" v0.4.1 'a dry-run clearance pushes nothing'
+reset_ci_env
+
+# Scenario 19u: --dry-run waits for CI, times out and falls back to the local
+# run; when that passes the dry-run still tags nothing (票 #193 审查 Spec a2).
+make_skill_repo o21
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o21.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o21"
+ci_jobs "$WORK/ci-o21" 1 "$U|completed|success" "$M|in_progress|"
+CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=2
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19u.out" "$WORK/s19u.err" "$CLONE" --dry-run
+expect_exit 0 'a dry-run that times out and falls back exits zero when the local run passes'
+expect_has '退回本机自测：等待 CI 超时（2 秒）' 'the dry-run names the timeout fallback' "$WORK/s19u.out"
+expect_has 'test-all:-j' 'the dry-run timeout fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
+expect_has '👉 会发布 v0.4.1（--dry-run' 'the dry-run names the version after its fallback' "$WORK/s19u.out"
+expect_tag_absent "$CLONE" v0.4.1 'a dry-run fallback tags nothing locally'
+expect_tag_absent "$ORIGIN" v0.4.1 'a dry-run fallback pushes nothing'
+reset_ci_env
+
+# Scenario 19v: a required job in a status outside the waiting set (waiting,
+# pending, requested, …) falls back at once, named — the poll does not spin to
+# the timeout (票 #193 审查 Spec 闭集, 取舍 3 选 A).
+make_skill_repo o22
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+TEST_ALL_ARG_LOG=$WORK/testall-o22.log; : > "$TEST_ALL_ARG_LOG"
+ci_reset "$WORK/ci-o22"
+ci_jobs "$WORK/ci-o22" 1 "$U|waiting|" "$M|completed|success"
+CI_POLL_SECONDS=1
+CI_TIMEOUT_SECONDS=10
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19v.out" "$WORK/s19v.err" "$CLONE"
+expect_exit 0 'a job outside the waiting set falls back and releases'
+expect_has '退回本机自测：必需 job 处于非等待状态：self-tests (ubuntu-latest)（waiting）' \
+  'the unexpected job status is named' "$WORK/s19v.out"
+expect_not_has '等待 CI 超时' 'an unexpected job status does not spin to the timeout' "$WORK/s19v.out"
+expect_has 'test-all:-j' 'the unexpected-status fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the unexpected-status fallback tagged the remote'
 reset_ci_env
 
   # Scenario 22 (⑤): this skill's repository reached through a directory link,
