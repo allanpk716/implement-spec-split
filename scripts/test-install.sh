@@ -121,8 +121,11 @@ make_repo() { # dir [sub-skill...]
   done
   git -c init.defaultBranch=main -C "$dir" init -q
   git -C "$dir" add -A
-  # Explicit identity: never depend on the machine's git identity being set.
+  # Explicit identity and signing/hook switches: never depend on the machine's
+  # git config -- a global commit.gpgsign without an agent, or a core.hooksPath
+  # running the user's hooks, would fail the commit and redden every case after.
   git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.invalid' \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null \
     commit -q -m 'fixture: initial checkout'
   REPO=$(cd "$dir" && pwd -P)
 }
