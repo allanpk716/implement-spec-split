@@ -130,6 +130,21 @@ make_repo() { # dir [sub-skill...]
   REPO=$(cd "$dir" && pwd -P)
 }
 
+# make_gitlink_checkout <main> <dir>: a full checkout of <main> whose `.git` is
+# a symlink to <main>/.git. It is not a linked worktree (git-dir and
+# git-common-dir name the same physical directory) yet platform_main_checkout
+# names <main>, so the main checkout and REPO_ROOT differ -- the layout where
+# the old code wrote the other checkout's keeper (规格 #197 审查三轮 Standards 1).
+# The clone supplies a complete work tree; its own .git is moved aside so the
+# symlink can take its place. Sets REPO to <dir>'s physical path.
+make_gitlink_checkout() { # main dir
+  local main=$1 dir=$2
+  git clone -q "$main" "$dir"
+  mv "$dir/.git" "$dir/.git.own"
+  ln -s "$main/.git" "$dir/.git"
+  REPO=$(cd "$dir" && pwd -P)
+}
+
 # A fake uname on PATH answering -s with the given string, as Git Bash would.
 fake_uname() { # string
   cat > "$CASE_BIN/uname" <<EOF
@@ -2325,6 +2340,73 @@ if grep -Fq "$CASE_DIR/gitdir/install.sh" "$CASE_DIR/install.err"; then
   record FAIL "keeper (separate git dir): the refusal names no nonexistent git-dir path"
 else
   record PASS "keeper (separate git dir): the refusal names no nonexistent git-dir path"
+fi
+
+# 49. A checkout that is not a linked worktree but whose .git is a symlink to
+# another clone's .git: platform_main_checkout names that other checkout while
+# REPO_ROOT is this one. --keeper must write this checkout's keeper.sh, not the
+# other checkout's, and a second run must see its own plist as in place; before
+# 审查三轮 Standards 1 the plist pointed into the other clone and every run
+# reported "updated" (规格 #197 审查三轮 Standards 1).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, macOS): the install exits 0"
+expect_json "keeper (gitlink checkout, macOS): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+expect_file_has "$KEEPER_PLIST" "<string>$REPO/scripts/keeper.sh</string>" "keeper (gitlink checkout, macOS): the plist runs this checkout's keeper"
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$KEEPER_PLIST"; then
+  record FAIL "keeper (gitlink checkout, macOS): the plist does not point into the other checkout"
+else
+  record PASS "keeper (gitlink checkout, macOS): the plist does not point into the other checkout"
+fi
+KEEPER_BOOTSTRAPS=$(scheduler_count launchctl bootstrap)
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, macOS): a second install exits 0"
+expect_json "keeper (gitlink checkout, macOS): a second install sees its own plist in place" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS" ]; then
+  record PASS "keeper (gitlink checkout, macOS): a second install does not bootstrap again"
+else
+  record FAIL "keeper (gitlink checkout, macOS): a second install does not bootstrap again" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
+fi
+
+# 50. The same layout on Windows: the status probe compares this checkout's
+# script, so an installed task is "ok" and is not re-created on every run (the
+# old code compared the other checkout's path, saw "other" and ran /Create
+# each time) (规格 #197 审查三轮 Standards 1).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/main"
+MAIN_CHECKOUT=$REPO
+make_gitlink_checkout "$MAIN_CHECKOUT" "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, Windows): the install exits 0"
+expect_json "keeper (gitlink checkout, Windows): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+expect_file_has "$KEEPER_TASK" "$REPO/scripts/keeper.sh" "keeper (gitlink checkout, Windows): the task runs this checkout's keeper"
+if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$KEEPER_TASK"; then
+  record FAIL "keeper (gitlink checkout, Windows): the task does not point into the other checkout"
+else
+  record PASS "keeper (gitlink checkout, Windows): the task does not point into the other checkout"
+fi
+KEEPER_CREATES=$(scheduler_count schtasks '/Create')
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (gitlink checkout, Windows): a second install exits 0"
+expect_json "keeper (gitlink checkout, Windows): a second install sees its own task in place" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
+if [ "$(scheduler_count schtasks '/Create')" = "$KEEPER_CREATES" ]; then
+  record PASS "keeper (gitlink checkout, Windows): a second install does not re-create the task"
+else
+  record FAIL "keeper (gitlink checkout, Windows): a second install does not re-create the task" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 400)"
 fi
 
 # MAINTAINING registers the test in its self-test list.

@@ -977,9 +977,17 @@ expect_none FAIL "a missing keeper is no FAIL"
 expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a missing keeper is a WARN with the exact advice"
 # The hint names the main checkout's rerun command, spelled `bash "<main>/install.sh"
 # --keeper` when the main checkout can be told (the literal form only otherwise).
-# This case has no fake git, so the derivation reads the real checkout the tests
-# run from; compute the same value the way doctor does.
-KEEPER_MISSING_MAIN=$(platform_main_checkout "$ROOT" || true)
+# This case has no fake git, so the expected main checkout is computed from git
+# directly -- the parent of `rev-parse --path-format=absolute --git-common-dir` --
+# rather than by calling the function under test, which would make the assertion
+# true even if that derivation broke and always answered nothing (规格 #197 审查
+# 三轮 Standards 3).
+KEEPER_MISSING_MAIN=
+if KEEPER_MISSING_COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  case "$KEEPER_MISSING_COMMON" in
+    */.git) KEEPER_MISSING_MAIN=$(cd "${KEEPER_MISSING_COMMON%/.git}" 2>/dev/null && pwd -P) ;;
+  esac
+fi
 if [ -n "$KEEPER_MISSING_MAIN" ]; then
   expect_hint WARN "bash \"$KEEPER_MISSING_MAIN/install.sh\" --keeper" "the missing keeper's hint is the install command in the main checkout"
 else
