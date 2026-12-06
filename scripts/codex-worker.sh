@@ -98,28 +98,27 @@
 # result event becomes result.md and result_file keeps its codex contract; an ok turn whose
 # final text is empty still creates an empty result.md so result_file never dangles. A
 # failed or timed-out attempt writes no result.md, and an idle timeout salvages a final
-# reply the same way. --add-dir is never passed to claude (no read-only caller sends one;
-# the launcher takes only the argv built in build_claude_args). status.json and resume.json
-# carry a `harness` key (codex or claude), and a
-# Resume restores it. The claude path classifies failures with the same exit codes as codex
-# (auth 2; rate limit or quota, including 429, 4; other network and 5xx errors 4; Time
-# limit 5; stalled 7; read-only violation 8; usage 64), reading network errors from
-# claude's result events and from the stderr it writes; the text rules live in
-# lib-claude-exit.sh, shared with opus-review.sh.
+# reply the same way. --add-dir exits 64 on the claude path (the launcher takes only the
+# argv build_claude_args builds, and no read-only caller sends one yet). status.json and
+# resume.json carry a `harness` key (codex or claude) that a Resume restores. The claude
+# path classifies failures with the same exit codes as codex (auth 2; rate limit or quota,
+# including 429, 4; other network and 5xx errors 4; Time limit 5; stalled 7; read-only
+# violation 8; usage 64), reading network errors from claude's result events and from the
+# last line of the stderr it writes; the text rules live in lib-claude-exit.sh, shared with
+# opus-review.sh.
 #
 # Run-dir files: brief.md; prompt-<attempt>.md (the finite stdin prompt, F8);
 # attempt-<attempt>.jsonl; on the claude path attempt-<attempt>.claude.jsonl holds the raw
 # claude stream-json before normalization, attempt-<attempt>.claude.err its stderr, and
 # attempt-<attempt>.claude.cmds.json the tool_use id -> command map; accumulated
-# events.jsonl; stderr.log;
-# resume.json; status.json; queued while slot-waiting; result.md (codex -o output, the
-# claude final result text, or a salvaged final agent_message); fingerprint-start.json
-# and fingerprint-end.json in read-only mode (the first-segment baseline and each segment's
-# final fingerprint); pid (this wrapper's Windows pid and Windows start ticks, or its POSIX
-# pid and process start identity, so progress.sh cannot mistake a recycled pid for this
-# worker); watch.json (live
-# watchdog state); and an empty sessions/ (a legacy slot of the retired pi worker's
-# run-dir layout, 规格 #26; codex's authoritative rollout stays under its home directory).
+# events.jsonl; stderr.log; resume.json; status.json; queued while slot-waiting; result.md
+# (codex -o output, the claude final result text, or a salvaged final agent_message);
+# fingerprint-start.json and fingerprint-end.json in read-only mode (the first-segment
+# baseline and each segment's final fingerprint); pid (this wrapper's Windows pid and
+# Windows start ticks, or its POSIX pid and process start identity, so progress.sh cannot
+# mistake a recycled pid for this worker); watch.json (live watchdog state); and an empty
+# sessions/ (a legacy slot of the retired pi worker's run-dir layout, 规格 #26; codex's
+# authoritative rollout stays under its home directory).
 #
 # Exit codes: 0 ok | 2 auth | 3 quota (documented for contract compatibility; codex
 # event classification never distinguishes quota from 429) | 4 transient, retries used
@@ -127,13 +126,11 @@
 # not Resumable | 8 read-only violation | 64 bad usage. status.json's attempts and
 # duration_s cover only the current segment; segments increases once per Resume;
 # new_commits counts from the first segment's base_head; result_file is set for ok and for
-# a stalled attempt whose final agent_message was salvaged. status.json and resume.json
-# also carry a `harness` key (codex or claude); every other key keeps its shape. In
-# read-only mode status.json
+# a stalled attempt whose final agent_message was salvaged. In read-only mode status.json
 # also has read_only, read_only_violation, and sorted changed_paths (capped at 50 entries
-# plus a "<+N more>" marker; "<HEAD>" when
-# HEAD changed). A violation changes only ok to violation/exit 8; timeout, stalled, error,
-# and other statuses keep their existing exit codes while still recording the violation.
+# plus a "<+N more>" marker; "<HEAD>" when HEAD changed). A violation changes only ok to
+# violation/exit 8; timeout, stalled, error, and other statuses keep their existing exit
+# codes while still recording the violation.
 #
 # Salvage applies only when the last progress event is a completed agent_message and no
 # command_execution remains in flight (#391). Otherwise an Idle timeout is a plain stall.
@@ -469,7 +466,15 @@ classify() {
   case "$cls" in
     claude-failed|claude-text)
       if [ "$cls" = claude-text ]; then local kind=claude-text; else local kind=claude-failed; fi
-      class=$(printf '%s' "$msg" | claude_exit_class_worker)
+      # A claude-text run has no result event: classify the last non-empty stderr line
+      # only (the display field), the contract docs/codex-backend.md states. Sending the
+      # whole stderr would let a stack frame such as file.js:512:7 read as a 5xx or a bare
+      # "network" turn an ordinary failure into a transient retry.
+      if [ "$kind" = claude-text ]; then
+        class=$(printf '%s' "$display" | claude_exit_class_worker)
+      else
+        class=$(printf '%s' "$msg" | claude_exit_class_worker)
+      fi
       case "$class" in quota) class=transient ;; esac
       if [ "$class" = error ]; then
         cls=error
@@ -491,7 +496,11 @@ RETRY_PROMPT="The previous attempt was interrupted by an API error. Continue the
 RESUME_PROMPT="You were paused because you reached the time limit. If the Brief allows commits, first commit the work that is done and passes its tests; if it says not to commit, keep everything uncommitted. Then continue the remaining work. If you still cannot finish, list the unfinished acceptance criteria in your final report."
 READ_ONLY_PROMPT="本任务只读。不要修改、新建或删除任何文件；不要执行 git commit、git stash、git checkout 或 git reset；只运行查看、搜索和已有测试这类命令。请把结论写在最终回复里。"
 READ_ONLY_RESUME_PROMPT="你因为到达时间上限被暂停。请继续完成调查，不要修改任何文件；如果仍然无法完成，请按 Brief 要求的报告格式给出目前的结论，并写明还没有确认的部分。"
-EFFICIENCY_PROMPT="效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，可以并行发起多个独立的勘察；如果当前环境提供子代理一类的工具，就用它们各自负责一块，每次给清楚范围和要回报的内容，等全部完成再继续。修改文件、git 操作只由你自己做，不交给并行勘察。任务很小时不要这样做。"
+# The efficiency preamble is chosen by harness: the codex path keeps the wording measured
+# on 530 sessions (spawn_agent / explorer subagents); claude has a different subagent tool
+# and no measured wording, so it gets a neutral one.
+EFFICIENCY_PROMPT_CODEX="效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，用 spawn_agent 开 explorer 子代理并行勘察：每个子代理给清楚范围和要回报的内容，等它们都完成再继续。修改文件、git 操作只由你自己做，不交给子代理。任务很小时不要开子代理。"
+EFFICIENCY_PROMPT_CLAUDE="效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，可以并行发起多个独立的勘察；如果当前环境提供子代理一类的工具，就用它们各自负责一块，每次给清楚范围和要回报的内容，等全部完成再继续。修改文件、git 操作只由你自己做，不交给并行勘察。任务很小时不要这样做。"
 
 winpid_alive() { PID_W="$1" node -e 'try{process.kill(+process.env.PID_W,0);process.exit(0)}catch{process.exit(1)}'; }
 
@@ -786,15 +795,19 @@ append_mcp_overrides() {
 }
 
 # The argv of the claude path: the routed launcher headless with the routed model and
-# effort, read-only tool rules, and the --mcp three states. The model goes through
-# lib-model-arg.sh's model_arg, the same [1m] rule stage-route.sh's --launch uses. Bash is
-# allowed on purpose (research needs gh, rg and git log); the
-# workspace fingerprint and exit 8 are the backstop for anything Bash writes.
+# effort, read-only tool rules, and the --mcp three states. --add-dir is a usage error
+# here (exit 64): this argv has no slot for it yet. The model goes through lib-model-arg.sh's
+# model_arg, the same [1m] rule stage-route.sh's --launch uses. Bash is allowed on purpose
+# (research needs gh, rg and git log); the workspace fingerprint and exit 8 are the backstop
+# for anything Bash writes.
 CLAUDE_ARGS=()
 CLAUDE_BIN=""
 CLAUDE_ATTEMPT_STDERR=""
 build_claude_args() {
   CLAUDE_BIN="$ROUTE_PROFILE"
+  if [ "${#ADD_DIRS[@]}" -gt 0 ]; then
+    die "--add-dir is not supported on the claude (research) path yet: the launcher takes only the argv build_claude_args builds; a follow-up ticket will add it"
+  fi
   command -v "$CLAUDE_BIN" >/dev/null ||
     die "claude launcher not found on PATH: $CLAUDE_BIN (route profile ${ROUTE_PROFILE}); not starting claude"
   CLAUDE_ARGS=(-p --model "$(model_arg "$ROUTE_PROFILE" "$MODEL")" --effort "$THINKING"
@@ -1531,7 +1544,8 @@ while :; do
     else
       : > "$PROMPT_FILE"
       if $READ_ONLY; then printf '%s\n\n' "$READ_ONLY_PROMPT" >> "$PROMPT_FILE"; fi
-      printf '%s\n\n' "$EFFICIENCY_PROMPT" >> "$PROMPT_FILE"
+      if running_claude; then printf '%s\n\n' "$EFFICIENCY_PROMPT_CLAUDE" >> "$PROMPT_FILE"
+      else printf '%s\n\n' "$EFFICIENCY_PROMPT_CODEX" >> "$PROMPT_FILE"; fi
       for s in ${SKILLS[@]+"${SKILLS[@]}"}; do printf 'Before starting, read %s/SKILL.md and follow it.\n\n' "$(winpath "$s")" >> "$PROMPT_FILE"; done
       printf '运行目录：%s\n' "$RUN_DIR" >> "$PROMPT_FILE"
       cat "$RUN_DIR/brief.md" >> "$PROMPT_FILE"

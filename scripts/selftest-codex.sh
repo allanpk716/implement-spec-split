@@ -262,7 +262,7 @@ EOF
   check "MCP unknown error lists services" bash -c "grep -q 'available MCP services: alpha, beta-two, gamma, unsafe service' '$ROOT/mcp-unknown.err'"
   check "MCP prompt has efficiency preamble before Brief" node -e '
     const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8");
-    const efficiency = "效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，可以并行发起多个独立的勘察；如果当前环境提供子代理一类的工具，就用它们各自负责一块，每次给清楚范围和要回报的内容，等全部完成再继续。修改文件、git 操作只由你自己做，不交给并行勘察。任务很小时不要这样做。";
+    const efficiency = "效率要求：互相独立的查看、搜索、测试命令放在同一轮里并行调用，不要一次只读一个文件。需要摸清几个互不依赖的模块、或跑几组互不相干的检查时，用 spawn_agent 开 explorer 子代理并行勘察：每个子代理给清楚范围和要回报的内容，等它们都完成再继续。修改文件、git 操作只由你自己做，不交给子代理。任务很小时不要开子代理。";
     const at = p.indexOf(efficiency), brief = p.indexOf("Say hello.");
     process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
   ' "$ROOT/mcp-default-run/prompt-1.md"
@@ -376,6 +376,26 @@ EOF
   check "resume argv order and thread are valid" test $? -eq 0
   check "default resume prompt omits efficiency preamble" bash -c "! grep -q '^效率要求：' '$ROOT/time-run/prompt-2.md'"
   check "default resume prompt omits run dir" bash -c "! grep -q '^运行目录：' '$ROOT/time-run/prompt-2.md'"
+
+  # harness (规格 #198): the codex path records it; a state file from before the key (no
+  # harness) resumes as codex; an unknown value is a usage error, not a silent fallback.
+  check "codex status records harness codex" test "$(json "$ROOT/ok-run/status.json" harness)" = codex
+  check "codex resume.json records harness codex" test "$(json "$ROOT/ok-run/resume.json" harness)" = codex
+  FAKE_CODEX_SCENARIO=busy-forever "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/harness-missing-run" \
+    --model "$MODEL" --retries 0 --time-limit 6 --idle-timeout 20 >/dev/null
+  HM_SETUP=$?; check "missing-harness setup times out (got $HM_SETUP)" test "$HM_SETUP" -eq 5
+  node -e 'const fs=require("fs"),p=process.argv[1],s=JSON.parse(fs.readFileSync(p,"utf8"));delete s.harness;fs.writeFileSync(p,JSON.stringify(s,null,2)+"\n")' "$ROOT/harness-missing-run/resume.json"
+  FAKE_CODEX_SCENARIO=ok FAKE_CODEX_ARGS_LOG="$ROOT/harness-missing-resume-args.jsonl" \
+    "$WORKER" --resume --run-dir "$ROOT/harness-missing-run" --retries 0 --time-limit 30 --idle-timeout 20 >/dev/null
+  HM_RESUME=$?; check "missing harness resumes as codex (got $HM_RESUME)" test "$HM_RESUME" -eq 0
+  check "missing harness resume runs codex" test -s "$ROOT/harness-missing-resume-args.jsonl"
+  check "missing harness resume status records codex" test "$(json "$ROOT/harness-missing-run/status.json" harness)" = codex
+  node -e 'const fs=require("fs"),p=process.argv[1],s=JSON.parse(fs.readFileSync(p,"utf8"));s.harness="bogus";fs.writeFileSync(p,JSON.stringify(s,null,2)+"\n")' "$ROOT/harness-missing-run/resume.json"
+  FAKE_CODEX_ARGS_LOG="$ROOT/harness-invalid-args.jsonl" \
+    "$WORKER" --resume --run-dir "$ROOT/harness-missing-run" --retries 0 --time-limit 30 --idle-timeout 20 >/dev/null 2>"$ROOT/harness-invalid.err"
+  HM_INVALID=$?; check "invalid harness exits 64 (got $HM_INVALID)" test "$HM_INVALID" -eq 64
+  check "invalid harness names the closed set" grep -q 'harness must be codex or claude' "$ROOT/harness-invalid.err"
+  check "invalid harness does not start codex" bash -c "! test -e '$ROOT/harness-invalid-args.jsonl'"
 
   FAKE_CODEX_SCENARIO=busy-forever "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/mcp-resume-run" \
     --model "$MODEL" --retries 0 --time-limit 6 --idle-timeout 20 --mcp beta-two >/dev/null
@@ -934,6 +954,10 @@ else if (scenario === "mixed-auth-timeout") { init(); fail("unexpected status 40
 else if (scenario === "ok-empty") { init(); finish(""); }
 else if (scenario === "result-429") { init(); fail("API Error: 429 Too Many Requests"); process.exit(1); }
 else if (scenario === "network-stderr") { init(); console.error("API Error: Connection error (ECONNRESET) while contacting the API"); process.exit(1); }
+// Multi-line stderr: the earlier lines name a network error and a 5xx, the last line
+// names no failure class. Only the last line may classify (docs/codex-backend.md), so
+// this is an ordinary error (6), not a transient retry.
+else if (scenario === "multiline-stderr-plain-last") { init(); console.error("API Error: 503 Service Unavailable"); console.error("connection reset while reading the response"); console.error("claude: could not start the project"); process.exit(1); }
 else if (scenario === "retry-then-ok") { init(); if (count <= 2) { fail("API Error: 429 Too Many Requests"); process.exit(1); } okBody(); }
 else if (scenario === "silent") { init(); setInterval(() => {}, 1000); }
 else if (scenario === "answered-not-completed") { init(); say("final answer", "msg_final"); setInterval(() => {}, 1000); }
@@ -1064,6 +1088,10 @@ EOF
   # C1: the prompt arrives on stdin, not argv (claude's variadic options had been eating it).
   check "claude receives the prompt on stdin" cprompt_has claude-ok '本任务只读'
   check "claude prompt is not an argv element" bash -c "! grep -q '本任务只读' '$CLAUDE_DIR/claude-ok.claude-args.jsonl'"
+  # The preamble is per harness: the claude path keeps the neutral wording, the codex
+  # path keeps the measured spawn_agent wording (see the MCP preamble check above).
+  check "claude prompt uses the harness-neutral efficiency preamble" cprompt_has claude-ok '如果当前环境提供子代理一类的工具'
+  check "claude prompt omits the codex-only spawn_agent wording" bash -c "! grep -q 'spawn_agent' '$CLAUDE_DIR/claude-ok.claude-prompt.jsonl'"
 
   # implementation (no --read-only) stays on codex even when the fake table answers a
   # claude-type profile: the fake claude must never be called.
@@ -1141,6 +1169,13 @@ EOF
   check "claude named --mcp does not start claude" bash -c "! test -e '$CLAUDE_DIR/claude-mcp-named.claude-args.jsonl'"
   check "claude named --mcp names the follow-up ticket" grep -q 'follow-up ticket' "$CLAUDE_DIR/claude-mcp-named.err"
 
+  # --add-dir is not silently dropped on the claude path: like a named --mcp it is a
+  # usage error (exit 64), because build_claude_args has no slot to pass it.
+  claude_run claude-add-dir ok claude-clean-repo --time-limit 60 --idle-timeout 20 --add-dir "$ROOT/claude-clean-repo"
+  check "claude --add-dir exits 64 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 64
+  check "claude --add-dir does not start claude" bash -c "! test -e '$CLAUDE_DIR/claude-add-dir.claude-args.jsonl'"
+  check "claude --add-dir names the unsupported flag" grep -q -- '--add-dir is not supported' "$CLAUDE_DIR/claude-add-dir.err"
+
   # --- claude Resume and failure/retry classification (规格 #198 票 #203) ---
   # A --resume continues the same claude session: the wrapper passes claude's
   # --resume <session-id>, keeps the first segment's model/effort/profile, read-only
@@ -1213,6 +1248,12 @@ EOF
   claude_run claude-network network-stderr claude-clean-repo --time-limit 60 --idle-timeout 20
   check "claude network error on stderr exits transient (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 4
   check "claude network error status is transient" status_is "$CLAUDE_DIR/claude-network" transient
+  # Multi-line stderr classifies by its last non-empty line only: earlier network / 5xx
+  # lines must not turn a plain launch failure into a transient retry.
+  claude_run claude-multiline-stderr multiline-stderr-plain-last claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude multi-line stderr with a plain last line exits error (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 6
+  check "claude multi-line stderr with a plain last line is not transient" status_is "$CLAUDE_DIR/claude-multiline-stderr" error
+  check "claude multi-line stderr keeps the last line as the reason" grep -q 'could not start the project' "$CLAUDE_DIR/claude-multiline-stderr/status.json"
   claude_run claude-429 result-429 claude-clean-repo --time-limit 60 --idle-timeout 20
   check "claude 429 result error exits transient (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 4
   check "claude 429 result error status is transient" status_is "$CLAUDE_DIR/claude-429" transient

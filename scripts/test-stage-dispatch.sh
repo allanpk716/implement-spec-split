@@ -2240,6 +2240,9 @@ expect_json high 'the research sidecar names the research route effort' "$RESEAR
 expect_json "$BIN/fake-codex-worker" 'the research sidecar names the executor' "$RESEARCH" script
 expect_json 0 'the research sidecar records the exit code' "$RESEARCH" exit_code
 expect_json "$RUN_DIR/research-41/result.md" 'the research sidecar records the report path' "$RESEARCH" report_path
+# The fake worker's status.json has no harness key, so stage-dispatch must not invent one
+# (the module records the harness only when the worker's status.json carries it).
+expect_file_without '"harness"' 'a sidecar omits harness when the worker did not record one' "$RESEARCH"
 expect_file_has '本次派发路由：调研起草（research）：codex-glm / glm-5.3 / high' 'the research route is reported on stderr' "$RUN_STDERR"
 if [ -s "$ORCA_LOG" ]; then
   record FAIL 'a headless dispatch calls no Orca' "log=$(cat "$ORCA_LOG")"
