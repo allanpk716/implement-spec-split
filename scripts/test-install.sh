@@ -172,6 +172,27 @@ EOF
   chmod +x "$CASE_BIN/uname"
 }
 
+# fake_git_symbolic_ref_error: a git on PATH that fails `symbolic-ref` with exit
+# 128 (a lock, dubious ownership, ...) and delegates every other call to the real
+# git. A git failure names no branch, so it must not be reported as a detached
+# HEAD (规格 #199 审查 round 1 正确性 2). Create it after make_repo -- the fixture
+# setup needs the real git, install.sh reads this one.
+fake_git_symbolic_ref_error() {
+  local real_git
+  real_git=$(command -v git)
+  cat > "$CASE_BIN/git" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+  if [ "\$a" = symbolic-ref ]; then
+    printf 'fatal: cannot lock ref: simulated git failure\n' >&2
+    exit 128
+  fi
+done
+exec '$real_git' "\$@"
+EOF
+  chmod +x "$CASE_BIN/git"
+}
+
 # fake_junction_tools: the fake cmd.exe and powershell.exe the Windows cases
 # put on PATH. Nothing on disk becomes a junction (a scratch test cannot make a
 # real one); the two fakes keep them in $FAKE_STATE_DIR/junctions, one
@@ -2371,6 +2392,27 @@ expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "foll
 git -C "$REPO" -c core.hooksPath=/dev/null switch -q main
 run_install "$REPO" --json
 expect_exit 0 "follow the way-out (detached): after switching to main the install exits 0"
+
+# 43g. A git failure that is not a detached HEAD (规格 #199 审查 round 1 正确性 2):
+# platform_install_guard_reason used to report any `git symbolic-ref` failure as
+# detached-head, mixing a detached HEAD (exit 1) with git errors (a lock, dubious
+# ownership, exit 128). Only exit 1 is detached; any other failure names no branch
+# and falls back to "may write". With a git whose symbolic-ref fails on a checkout
+# that is otherwise on main, the install must go through (exit 0), not be refused
+# as a detached HEAD.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+fake_git_symbolic_ref_error
+run_install "$REPO" --json
+expect_exit 0 "git symbolic-ref failure: the install is not refused (a git error is not a detached HEAD)"
+if grep -Fq 'detached HEAD' "$CASE_DIR/install.err"; then
+  record FAIL "git symbolic-ref failure: stderr does not report a detached HEAD" "$(tr '\n' '|' < "$CASE_DIR/install.err" | head -c 300)"
+else
+  record PASS "git symbolic-ref failure: stderr does not report a detached HEAD"
+fi
 
 # 44. The same guard on Windows (a fake uname): a linked worktree's --keeper and
 # --keeper --uninstall are refused with exit 2 and never call schtasks; the

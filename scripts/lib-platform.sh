@@ -79,7 +79,9 @@
 #      place and name the hit -- `linked-worktree` (item 14, unchanged),
 #      `detached-head`, `non-main-branch` -- so the ordinary-install guard and
 #      the --keeper guard ask the same question and disagree on nothing
-#      (规格 #199 票 #205).
+#      (规格 #199 票 #205). Only `symbolic-ref`'s exit 1 is a detached HEAD; any
+#      other git failure names no branch and falls back to "may write", like
+#      item 14's git-cannot-answer fallback (规格 #199 审查 round 1 正确性 2).
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -252,21 +254,28 @@ platform_install_rerun_cmd() { # <main> [reason]
 # `non-main-branch` (the branch is not literally `main`, this repository's
 # default) -- and prints nothing, returning 1, when it may. The three conditions
 # settle here so the ordinary-install guard and the --keeper guard ask the same
-# question and name the same hit (规格 #199 票 #205). A directory git cannot
-# answer for answers `detached-head`: install.sh has already proven it is a git
-# checkout before it asks, so this only ever falls back on such a checkout.
+# question and name the same hit (规格 #199 票 #205). `git symbolic-ref -q` exits
+# 1 exactly when HEAD names no branch -- a detached HEAD; any other failure (a
+# lock, dubious ownership, ...) exits 128 and says nothing about the branch, so,
+# matching platform_is_linked_worktree's "git cannot answer -> fall back" rule
+# (install.sh has already proven this is a git checkout), it falls back to "may
+# write" rather than misreport a detached HEAD; no new refusal category is added
+# (规格 #199 审查 round 1 正确性 2).
 platform_install_guard_reason() { # <dir>
-  local dir=${1:-} branch
+  local dir=${1:-} branch= status=0
   [ -n "$dir" ] || return 1
   if platform_is_linked_worktree "$dir"; then
     printf 'linked-worktree'
     return 0
   fi
-  branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null) || branch=
-  if [ -z "$branch" ]; then
+  branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null)
+  status=$?
+  if [ "$status" -eq 1 ]; then
     printf 'detached-head'
     return 0
   fi
+  # 0 names a branch; anything else is a git failure that names none -- may write.
+  [ "$status" -eq 0 ] || return 1
   if [ "$branch" != main ]; then
     printf 'non-main-branch'
     return 0
