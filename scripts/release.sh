@@ -37,9 +37,10 @@
 #      local run, saying why. `--local-tests` skips the CI query. The local run
 #      is `bash scripts/test-all.sh -j` from the repository root (with
 #      TEST_ALL_LIST_FILE dropped and DELEGATE_GUARD_DISABLE stripped), and its
-#      exit code is the gate; a failure is reported with the tail of its
-#      output, and an unreadable or empty `--print-tests` list blocks before
-#      either path (票 #112). V1 runs at its token-free level and
+#      exit code is the gate; a failure is reported with test-all.sh's FAIL
+#      lines and first-failure tails plus the log path, and an unreadable or
+#      empty `--print-tests` list blocks before either path (票 #112). V1 runs
+#      at its token-free level and
 #      test-design-session.sh is rerun once inside `test-all.sh`, not here
 #      (MAINTAINING 第 66 条). `--print-tests` lists the local commands in
 #      order. Any other managed repository runs the commands in `.release-tests`
@@ -326,8 +327,10 @@ ci_windows_reference() {
 }
 
 # Reads $CI_JOBS_TSV and sets CI_JOBS_STATE (clear|waiting|failed) and
-# CI_JOBS_REASON. A failed or missing required job wins over a still-running
-# one: the answer is a fallback either way, and the failure is the reason.
+# CI_JOBS_REASON. A failed required job wins over a still-running one: the
+# answer is a fallback either way, and the failure is the reason. A missing job
+# is a fallback only once the run has completed; an unfinished run may not have
+# expanded its matrix yet, so it is still waiting (票 #193 审查 Spec (c)2).
 ci_evaluate_jobs() {
   local job status conclusion
   CI_JOBS_STATE=clear
@@ -336,6 +339,13 @@ ci_evaluate_jobs() {
     status=$(ci_job_field "$job" 2)
     conclusion=$(ci_job_field "$job" 3)
     if [ -z "$status" ] && [ -z "$conclusion" ]; then
+      # A run that has not completed may not have expanded its matrix yet, so a
+      # missing required job is still waiting; only a completed run with a
+      # missing job is a fallback (票 #193 审查 Spec (c)2).
+      if [ "$CI_RUN_STATUS" != completed ]; then
+        [ "$CI_JOBS_STATE" = failed ] || CI_JOBS_STATE=waiting
+        continue
+      fi
       CI_JOBS_STATE=failed
       CI_JOBS_REASON="必需 job 缺失：${job}"
       return 0
@@ -370,6 +380,8 @@ run_ci_clearance() {
   CI_JOBS_STATE=
   CI_JOBS_REASON=
   CI_RUN_ID=
+  CI_RUN_STATUS=
+  CI_RUN_CONCLUSION=
   CI_RUN_URL=
   if [ "$LOCAL_TESTS" = true ]; then
     CI_DECISION=local
@@ -385,9 +397,13 @@ run_ci_clearance() {
     CI_FALLBACK_REASON="找不到 test.yml 在 ${RELEASE_SHA} 上的 push 运行"
     return 0
   fi
-  IFS=$'\t' read -r CI_RUN_ID CI_RUN_STATUS CI_RUN_CONCLUSION CI_RUN_URL <<EOF
-$run_line
-EOF
+  # Fields are taken by position, not with `read` on a tab IFS: tab is an IFS
+  # whitespace character, so an empty conclusion (a run still in progress) would
+  # collapse and shift the URL into the conclusion (票 #193 审查 Standards 1).
+  CI_RUN_ID=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $1 }')
+  CI_RUN_STATUS=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $2 }')
+  CI_RUN_CONCLUSION=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $3 }')
+  CI_RUN_URL=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $4 }')
   if [ -z "$CI_RUN_ID" ]; then
     CI_DECISION=fallback
     CI_FALLBACK_REASON="找不到 test.yml 在 ${RELEASE_SHA} 上的 push 运行"
@@ -424,17 +440,38 @@ EOF
   done
 }
 
+# The failure context in test-all.sh's own output: its FAIL result lines and
+# each "第一次失败" block with up to 15 lines of the captured tail that follows.
+# A whole-output tail would be mostly the late PASS lines, losing the early
+# failing suite (票 #193 审查 Standards 3, 取舍 2 选 A).
+test_all_failure_summary() { # log-file
+  awk '
+    /^\[[0-9]+\/[0-9]+\] (FAIL  |第一次失败)/ { print; n = 0; capture = 1; next }
+    capture {
+      if ($0 ~ /^\[[0-9]+\/[0-9]+\] /) { capture = 0; next }
+      if (n < 15) { print; n++ }
+    }
+  ' "$1"
+}
+
 # The fallback local run: test-all.sh -j, its exit code the gate. TEST_ALL_LIST_FILE
 # is dropped (test-test-all.sh's seam) and DELEGATE_GUARD_DISABLE stripped (the
-# claude-glm launcher exports it) exactly as the list check above does.
+# claude-glm launcher exports it) exactly as the list check above does. A
+# failure prints test-all.sh's own FAIL lines and first-failure tails plus the
+# log path, so the local run's real failure is visible in the release output.
 run_local_tests() {
-  local log rc=0
+  local log rc=0 summary
   log=$(mktemp "${TMPDIR:-/tmp}/implement-spec-split-release-local.XXXXXX")
   printf 'release.sh: 本机自测：bash scripts/test-all.sh -j\n' >&2
-  ( cd "$REPO_ROOT" && unset TEST_ALL_LIST_FILE; env -u DELEGATE_GUARD_DISABLE bash scripts/test-all.sh -j ) > "$log" 2>&1 || rc=$?
+  ( cd "$REPO_ROOT" && { unset TEST_ALL_LIST_FILE; env -u DELEGATE_GUARD_DISABLE bash scripts/test-all.sh -j; } ) > "$log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ]; then
-    say "   本机自测失败（test-all.sh -j 退出码 ${rc}），输出末尾："
-    tail -n 15 "$log" | sed 's/^/      /'
+    say "   本机自测失败（test-all.sh -j 退出码 ${rc}），test-all.sh 日志：${log}"
+    summary=$(test_all_failure_summary "$log")
+    if [ -n "$summary" ]; then
+      printf '%s\n' "$summary" | sed 's/^/      /'
+    else
+      tail -n 15 "$log" | sed 's/^/      /'
+    fi
     block "本机自测失败：scripts/test-all.sh -j（退出码 ${rc}）"
     print_reasons
     print_notes
@@ -778,6 +815,10 @@ if [ "$IS_SKILL_REPO" = true ]; then
       ;;
     *)
       say "   退回本机自测：${CI_FALLBACK_REASON}"
+      # Windows is a reference line on this path too: it never decides the
+      # gate, but a reader should see its conclusion either way (票 #193 审查
+      # Spec (c)3).
+      [ -z "$CI_WINDOWS_REFERENCE" ] || say "   ${CI_WINDOWS_REFERENCE}"
       run_local_tests
       ;;
   esac
