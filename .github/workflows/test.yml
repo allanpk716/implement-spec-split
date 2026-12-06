@@ -19,7 +19,10 @@ jobs:
   test:
     name: self-tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Windows Git Bash runs the suite far slower than macOS/Linux (58m21s on
+    # 77ba06e, right at the old 60-minute cap; later runs were cancelled mid-way
+    # at 32/38). The cap is only a runaway guard, not the expected duration.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
