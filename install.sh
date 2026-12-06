@@ -17,13 +17,19 @@
 # 不看链接文字：README 里经 ~/.claude/skills/implement-spec-split/<name> 写的链
 # 解析到同一目录，同样算就位。
 #
-# 用法：./install.sh [--check] [--json] [--help] [--keeper [--uninstall]]
+# 用法：./install.sh [--check] [--json] [--allow-worktree] [--help] [--keeper [--uninstall]]
 #   （-h 等同 --help；与未知参数时打印的 usage 行同一个写法）
 #   默认    安装：建缺的链、改指错的链、删悬空链、补不满足的 tighten 项，每处修改
-#           打印一行；重复运行零修改
+#           打印一行；重复运行零修改。任意不带 --check 的运行在写任何全局状态前先
+#           判定运行脚本的 checkout：linked worktree、当前不在 main 分支、detached
+#           HEAD 三者任一命中即以退出码 2 拒绝（规格 #199 票 #205），一行 stderr
+#           写明命中原因、从主 checkout 运行的出路命令与 --allow-worktree 的定位
 #   --check 只报告不改（各段都是：不写文件、不建备份）；退出码 0 = 全部就位，1 = 还有
 #           未就位的
 #   --json  只输出一个 JSON 对象，形状沿用 scripts/doctor.sh（checks 数组 + summary）
+#   --allow-worktree  仅 owner 可传、代理不得传：只跳过默认安装段的上面这份 checkout
+#           判定（linked worktree / 非 main / detached HEAD）；--keeper 不认它，带
+#           --keeper 从 linked worktree 跑即使带旗标也拒绝
 #   --keeper  选装 keeper（规格 #104 票 #111）：macOS 在本用户下写一份 launchd plist
 #           （~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist，
 #           Label 不含作者名，StartInterval 600），Windows 用 schtasks 建每 10 分钟
@@ -35,7 +41,9 @@
 # 退出码：0 全部就位；1 仍有未就位的（另一份 clone 的真实目录、建链失败、Windows 上
 #   建不出 junction 时的手工步骤、--check 下不满足的 tighten 项、未执行的放宽项、
 #   settings.json 解析不了、改后校验不过）；2 跑不起来，按脚本里的先后顺序：缺命令（node、git）、定位不到
-#   脚本所在目录、不在 git checkout 里、HOME 未设（也没设 ISS_SKILLS_DIR /
+#   脚本所在目录、不在 git checkout 里、运行脚本的 checkout 不是可写入的主 checkout
+#   （linked worktree、不在 main 分支、detached HEAD；--check 只读豁免）、
+#   HOME 未设（也没设 ISS_SKILLS_DIR /
 #   ISS_CLAUDE_SETTINGS / CLAUDE_CONFIG_DIR）、期望项清单读不了或不是 JSON 数组、
 #   建不出临时目录（mktemp -d）、建不出技能目录、仓库里没有跟踪的 SKILL.md；
 #   64 用法错误。
@@ -119,12 +127,14 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 CHECK_MODE=0
 JSON_MODE=0
+ALLOW_WORKTREE=0
 KEEPER_MODE=0
 KEEPER_UNINSTALL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK_MODE=1; shift ;;
     --json) JSON_MODE=1; shift ;;
+    --allow-worktree) ALLOW_WORKTREE=1; shift ;;
     --keeper) KEEPER_MODE=1; shift ;;
     --uninstall) KEEPER_UNINSTALL=1; shift ;;
     -h|--help)
@@ -136,6 +146,11 @@ Options:
                backup, no plist, no scheduled task). Exit 1 when anything is
                not in place.
   --json       Output one JSON object only
+  --allow-worktree
+               Owner-only escape hatch: run the ordinary install from a checkout
+               that is not the main one (a linked worktree, a checkout off main,
+               or a detached HEAD). Only the owner may pass it; agents must not.
+               It never applies to --keeper.
   --keeper     Also install the keeper (规格 #104 票 #111): a per-user launchd
                plist on macOS (~/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist,
                every 10 minutes) or a per-user scheduled task on Windows
@@ -146,6 +161,11 @@ Options:
                the plist; schtasks /Delete). Removing an absent one changes
                nothing.
   -h, --help   Show this help
+
+Without --check the install writes global state, so it refuses (exit 2) to run
+from a linked worktree, from a checkout that is not on `main`, or from a
+detached HEAD, and prints the main checkout's command to run there instead. The
+read-only --check forms are exempt; --json alone is not.
 
 For every directory git tracks with a SKILL.md (the root skill and the
 sub-skills), makes ~/.claude/skills/<name> a symlink to that directory in the
@@ -189,12 +209,12 @@ Exit codes: 0 all in place; 1 something is not in place; 2 could not run;
 EOF
       exit 0
       ;;
-    *) echo "unknown argument: $1" >&2; echo "usage: ./install.sh [--check] [--json] [--help] [--keeper [--uninstall]]" >&2; exit 64 ;;
+    *) echo "unknown argument: $1" >&2; echo "usage: ./install.sh [--check] [--json] [--allow-worktree] [--help] [--keeper [--uninstall]]" >&2; exit 64 ;;
   esac
 done
 if [ "$KEEPER_UNINSTALL" -eq 1 ] && [ "$KEEPER_MODE" -eq 0 ]; then
   echo "--uninstall goes with --keeper: ./install.sh --keeper --uninstall" >&2
-  echo "usage: ./install.sh [--check] [--json] [--help] [--keeper [--uninstall]]" >&2
+  echo "usage: ./install.sh [--check] [--json] [--allow-worktree] [--help] [--keeper [--uninstall]]" >&2
   exit 64
 fi
 
@@ -210,52 +230,82 @@ REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 . "$SCRIPT_DIR/scripts/lib-platform.sh" || { echo "cannot load scripts/lib-platform.sh" >&2; exit 2; }
 
 # The main checkout this repository belongs to, when it can be told (规格 #197
-# 审查取舍项 2、4、5). platform_main_checkout answers for a linked worktree's
-# main checkout and for this checkout itself otherwise; only a linked worktree
-# whose main cannot be told (a bare repository, --separate-git-dir, git's
-# failure) leaves it empty, and every caller below then falls back to the
-# literal checkout. Only --keeper runs need it, so the ordinary install does not
-# call git for it.
+# 审查取舍项 2、4、5; 规格 #199 票 #205). platform_main_checkout answers for a
+# linked worktree's main checkout and for this checkout itself otherwise; only a
+# linked worktree whose main cannot be told (a bare repository,
+# --separate-git-dir, git's failure) leaves it empty, and every caller below then
+# falls back to the literal checkout. Both guards and --check's keeper hints need
+# it, so it is asked once here for every run that gets this far -- the read-only
+# --check included.
 KEEPER_MAIN=
 KEEPER_RERUN_INSTALL=
 KEEPER_RERUN_UNINSTALL=
-if [ "$KEEPER_MODE" -eq 1 ]; then
-  KEEPER_MAIN=$(platform_main_checkout "$SCRIPT_DIR") || KEEPER_MAIN=
-  # The one spelling of the rerun command, shared with doctor.sh (规格 #197 审查
-  # 三轮 Standards 2): it names the main checkout when that can be told, else the
-  # literal relative command. The main checkout (or empty when it cannot be
-  # told) is passed in so the git layout is read once, not three times
-  # (规格 #197 拍板修复 Standards 4、复审收尾 Standards 2).
-  KEEPER_RERUN_INSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" install)
-  KEEPER_RERUN_UNINSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" uninstall)
-fi
+KEEPER_MAIN=$(platform_main_checkout "$SCRIPT_DIR") || KEEPER_MAIN=
+# The one spelling of the keeper rerun command, shared with doctor.sh (规格 #197
+# 审查三轮 Standards 2): it names the main checkout when that can be told, else
+# the literal relative command. The main checkout (or empty when it cannot be
+# told) is passed in so the git layout is read once, not four times (规格 #197
+# 拍板修复 Standards 4、复审收尾 Standards 2). These are the --check hints' plain
+# spelling; the refusals below ask the same functions for a reason-aware command
+# (规格 #199 审查 round 1 取舍 1A).
+KEEPER_RERUN_INSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" install)
+KEEPER_RERUN_UNINSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" uninstall)
 
-# --keeper writes a per-user launchd plist / scheduled task that runs this
-# checkout's scripts/keeper.sh (票 #184、#200). A linked worktree is temporary:
-# once it is removed the schedule still points at a script that is gone and the
-# keeper stops silently, which doctor cannot notice. So the segments that write
-# a schedule -- --keeper and --keeper --uninstall -- refuse to run from a linked
-# worktree and send the operator to the main checkout's same command. The
-# read-only --check forms write nothing and stay exempt; --json is not read-only,
-# so it is refused too. platform_is_linked_worktree judges it the git way and
-# ignores branch/detached HEAD. This runs before TMP_ROOT and before the skills,
-# settings and launcher segments, so a refused run touches nothing and calls no
-# launchctl / schtasks. Exit 2 is the script's "could not run".
-if [ "$KEEPER_MODE" -eq 1 ] && [ "$CHECK_MODE" -eq 0 ]; then
-  if platform_is_linked_worktree "$SCRIPT_DIR"; then
+# Without --check this script writes global state -- skill links, settings.json,
+# the launchers, and with --keeper a per-user schedule that runs this checkout's
+# scripts/keeper.sh (票 #184、#200；规格 #199 票 #205). None of that may point at
+# a checkout that is temporary or off the line, so every writing run first judges
+# the checkout the script lives in through platform_install_guard_reason, the one
+# place the three conditions settle: a linked worktree, a checkout that is not on
+# `main`, or a detached HEAD is refused with exit 2 and given a way out -- the
+# main checkout's command, or, for a non-main / detached checkout where that is
+# this checkout itself, `git -C "<dir>" switch main && bash "<dir>/install.sh"…`
+# so following it actually works (规格 #199 审查 round 1 取舍 1A). The read-only
+# --check forms write nothing and stay exempt; --json alone is not read-only, so
+# it is refused too. --allow-worktree is the owner's escape hatch for the ordinary
+# install only; --keeper never reads it (a schedule pointing into a temporary
+# worktree has no use). Every keeper refusal names the owner-only flag; the
+# linked-worktree one keeps the install/uninstall wording and rerun prefix it had
+# (规格 #197), the non-main and detached ones use the three-condition wording.
+# This runs before TMP_ROOT and before the skills, settings and launcher segments,
+# so a refused run touches nothing and calls no launchctl / schtasks. Exit 2 is
+# the script's "could not run".
+GUARD_REASON=
+if [ "$CHECK_MODE" -eq 0 ]; then
+  GUARD_REASON=$(platform_install_guard_reason "$SCRIPT_DIR") || GUARD_REASON=
+fi
+if [ -n "$GUARD_REASON" ]; then
+  case "$GUARD_REASON" in
+    linked-worktree) guard_why='运行脚本的 checkout 是 linked worktree' ;;
+    non-main-branch) guard_why='运行脚本的 checkout 不在 main 分支上' ;;
+    detached-head) guard_why='运行脚本的 checkout 是 detached HEAD' ;;
+    *) guard_why='运行脚本的 checkout 不是主 checkout' ;;
+  esac
+  if [ "$KEEPER_MODE" -eq 1 ]; then
     if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
       verb='卸载'
-      rerun=$KEEPER_RERUN_UNINSTALL
+      keeper_action=uninstall
       why='定时任务属于主 checkout'
     else
       verb='安装'
-      rerun=$KEEPER_RERUN_INSTALL
+      keeper_action=install
       why='定时任务会指向这份工作区里将被删除的 scripts/keeper.sh'
     fi
     # The rerun command comes from platform_keeper_rerun_cmd, the same function
     # doctor.sh's hints use, so the spelling is the one the main checkout's guard
-    # accepts (规格 #197 审查三轮 Standards 2).
-    echo "不能从 linked worktree ${verb} keeper：${why}；在主 checkout 里运行 ${rerun}" >&2
+    # accepts (规格 #197 审查三轮 Standards 2); the guard reason makes a non-main /
+    # detached refusal first switch back to main (规格 #199 审查 round 1 取舍 1A).
+    rerun=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" "$keeper_action" "$GUARD_REASON")
+    if [ "$GUARD_REASON" = linked-worktree ]; then
+      echo "不能从 linked worktree ${verb} keeper：${why}；在主 checkout 里运行 ${rerun}；--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）" >&2
+    else
+      echo "不能${verb} keeper：${guard_why}，定时任务属于主 checkout；在主 checkout 里运行 ${rerun}；--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）" >&2
+    fi
+    exit 2
+  fi
+  if [ "$ALLOW_WORKTREE" -eq 0 ]; then
+    rerun=$(platform_install_rerun_cmd "$KEEPER_MAIN" "$GUARD_REASON")
+    echo "不能跑 install.sh：${guard_why}；在主 checkout 里运行 ${rerun}；--allow-worktree 仅 owner 可传、代理不得传（只跳过默认安装段的判定）" >&2
     exit 2
   fi
 fi

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Shared platform library: the one place that knows this repository may run on
 # Windows through Git Bash (ADR 0005), and the one place the git-layout
-# questions live -- whether a directory is a linked worktree and which main
-# checkout it belongs to (items 14-15 below). Those two are platform-independent
-# but must answer the same way for install.sh's guard and doctor.sh's hint, so
-# they share this file too. Scripts under scripts/ and the top-level install.sh
-# source it instead of testing `uname` or re-deriving the layout themselves.
+# questions live -- whether a directory is a linked worktree, which main
+# checkout it belongs to, and whether install.sh may write from it (items 14-18
+# below). Those questions are platform-independent but must answer the same way
+# for install.sh's guard and doctor.sh's hint, so they share this file too.
+# Scripts under scripts/ and the top-level install.sh source it instead of
+# testing `uname` or re-deriving the layout themselves.
 #
 # The answers, each kept here so the same question gets the same answer
 # everywhere:
@@ -65,7 +66,23 @@
 #      A caller passes item 15's answer (or the empty string when it cannot be
 #      told) so the git question is asked once. install.sh's refusal and --check
 #      hints and doctor.sh's keeper hints all print this one spelling (规格
-#      #197).
+#      #197). The `plain` action spells the ordinary install command the same
+#      way (`bash "<main>/install.sh"` / `./install.sh`), item 17. An optional
+#      third argument (item 18's reason) prefixed with `git -C "<main>" switch
+#      main && ` for `non-main-branch` / `detached-head`, whose main checkout is
+#      this checkout itself, still off main / detached (规格 #199 审查 round 1).
+#  17. platform_install_rerun_cmd: the ordinary install command (no --keeper),
+#      built on item 16's `plain` action, the way out install.sh prints when it
+#      refuses a checkout it may not write from (规格 #199 票 #205). It passes
+#      item 16's optional reason through (规格 #199 审查 round 1 取舍 1A).
+#  18. platform_install_guard_reason: whether install.sh may treat a directory
+#      as the main checkout it writes from. The three conditions settle in one
+#      place and name the hit -- `linked-worktree` (item 14, unchanged),
+#      `detached-head`, `non-main-branch` -- so the ordinary-install guard and
+#      the --keeper guard ask the same question and disagree on nothing
+#      (规格 #199 票 #205). Only `symbolic-ref`'s exit 1 is a detached HEAD; any
+#      other git failure names no branch and falls back to "may write", like
+#      item 14's git-cannot-answer fallback (规格 #199 审查 round 1 正确性 2).
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -172,29 +189,99 @@ platform_main_checkout() { # <dir>
   printf '%s' "$main"
 }
 
-# platform_keeper_rerun_cmd <main> <install|uninstall>: the command that installs
-# or removes the keeper, built on platform_main_checkout's answer <main>, passed
-# in by the caller so the git question is asked once (规格 #197 拍板修复
-# Standards 4). When <main> is non-empty the command is
-# `bash "<main>/install.sh" --keeper[ --uninstall]` -- the `bash` so it runs even
-# when install.sh is not executable, the quotes so a path with a space still
-# runs -- and the literal `./install.sh --keeper[ --uninstall]` otherwise (the
-# main checkout cannot be told), to run in the main checkout. install.sh's
-# linked-worktree refusal and its --check hints and doctor.sh's keeper hints all
-# print this one spelling (规格 #197 审查三轮 Standards 2、拍板修复 Standards 4、
-# 复审收尾 Standards 2).
-platform_keeper_rerun_cmd() { # <main> <install|uninstall>
-  local main=${1-} action=${2:-}
+# platform_keeper_rerun_cmd <main> <install|uninstall|plain> [reason]: the command
+# that installs or removes the keeper, or the ordinary install (`plain`), built on
+# platform_main_checkout's answer <main>, passed in by the caller so the git
+# question is asked once (规格 #197 拍板修复 Standards 4). When <main> is
+# non-empty the command is `bash "<main>/install.sh"[ --keeper[ --uninstall]]`
+# -- the `bash` so it runs even when install.sh is not executable, the quotes so
+# a path with a space still runs -- and the literal `./install.sh[ --keeper[
+# --uninstall]]` otherwise (the main checkout cannot be told), to run in the main
+# checkout. install.sh's linked-worktree refusal and its --check hints and
+# doctor.sh's keeper hints all print this one spelling (规格 #197 审查三轮
+# Standards 2、拍板修复 Standards 4、复审收尾 Standards 2); the `plain` action,
+# added for the three-condition guard's way out, keeps the ordinary install
+# command spelled in the same place (规格 #199 票 #205).
+# The optional <reason> is platform_install_guard_reason's hit: for
+# `non-main-branch` and `detached-head` item 15's answer is this checkout itself,
+# still off `main` / detached, so running its install.sh there would be refused
+# the same way -- the command is prefixed with `git -C "<main>" switch main && `
+# so following it actually works (规格 #199 审查 round 1 取舍 1A). A linked
+# worktree names another checkout, already the place to run, so its reason adds
+# nothing. When <main> is empty there is no directory to switch, so the literal
+# command stands.
+platform_keeper_rerun_cmd() { # <main> <install|uninstall|plain> [reason]
+  local main=${1-} action=${2:-} reason=${3-} sub= cmd
   case "$action" in
-    install) action='--keeper' ;;
-    uninstall) action='--keeper --uninstall' ;;
+    install) sub=' --keeper' ;;
+    uninstall) sub=' --keeper --uninstall' ;;
+    plain) sub= ;;
     *) return 1 ;;
   esac
   if [ -n "$main" ]; then
-    printf 'bash "%s/install.sh" %s' "$main" "$action"
+    cmd="bash \"$main/install.sh\"$sub"
   else
-    printf './install.sh %s' "$action"
+    cmd="./install.sh$sub"
   fi
+  case "$reason" in
+    non-main-branch|detached-head)
+      if [ -n "$main" ]; then
+        printf 'git -C "%s" switch main && %s' "$main" "$cmd"
+      else
+        printf '%s' "$cmd"
+      fi
+      ;;
+    *)
+      printf '%s' "$cmd"
+      ;;
+  esac
+}
+
+# platform_install_rerun_cmd <main> [reason]: the ordinary install command (no
+# --keeper), built on platform_keeper_rerun_cmd's `plain` action so the way out
+# install.sh prints when it refuses a checkout uses the one spelling every other
+# hint uses (规格 #199 票 #205). <main> is platform_main_checkout's answer, or
+# empty when it cannot be told; <reason> is passed through so a non-main /
+# detached checkout's way out first switches back to main (规格 #199 审查 round 1
+# 取舍 1A).
+platform_install_rerun_cmd() { # <main> [reason]
+  platform_keeper_rerun_cmd "${1-}" plain "${2-}"
+}
+
+# platform_install_guard_reason <dir>: prints the one reason install.sh may not
+# write while running from <dir> and returns 0 -- `linked-worktree` (the
+# git-dir/git-common-dir judgment of item 14, reused unchanged: branch and HEAD
+# are never consulted there), `detached-head` (git names no branch) or
+# `non-main-branch` (the branch is not literally `main`, this repository's
+# default) -- and prints nothing, returning 1, when it may. The three conditions
+# settle here so the ordinary-install guard and the --keeper guard ask the same
+# question and name the same hit (规格 #199 票 #205). `git symbolic-ref -q` exits
+# 1 exactly when HEAD names no branch -- a detached HEAD; any other failure (a
+# lock, dubious ownership, ...) exits 128 and says nothing about the branch, so,
+# matching platform_is_linked_worktree's "git cannot answer -> fall back" rule
+# (install.sh has already proven this is a git checkout), it falls back to "may
+# write" rather than misreport a detached HEAD; no new refusal category is added
+# (规格 #199 审查 round 1 正确性 2).
+platform_install_guard_reason() { # <dir>
+  local dir=${1:-} branch= status=0
+  [ -n "$dir" ] || return 1
+  if platform_is_linked_worktree "$dir"; then
+    printf 'linked-worktree'
+    return 0
+  fi
+  branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null)
+  status=$?
+  if [ "$status" -eq 1 ]; then
+    printf 'detached-head'
+    return 0
+  fi
+  # 0 names a branch; anything else is a git failure that names none -- may write.
+  [ "$status" -eq 0 ] || return 1
+  if [ "$branch" != main ]; then
+    printf 'non-main-branch'
+    return 0
+  fi
+  return 1
 }
 
 # platform_native_path <path>: prints the path as a non-MSYS program reads it.
