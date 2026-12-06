@@ -377,6 +377,26 @@ EOF
   check "default resume prompt omits efficiency preamble" bash -c "! grep -q '^效率要求：' '$ROOT/time-run/prompt-2.md'"
   check "default resume prompt omits run dir" bash -c "! grep -q '^运行目录：' '$ROOT/time-run/prompt-2.md'"
 
+  # harness (规格 #198): the codex path records it; a state file from before the key (no
+  # harness) resumes as codex; an unknown value is a usage error, not a silent fallback.
+  check "codex status records harness codex" test "$(json "$ROOT/ok-run/status.json" harness)" = codex
+  check "codex resume.json records harness codex" test "$(json "$ROOT/ok-run/resume.json" harness)" = codex
+  FAKE_CODEX_SCENARIO=busy-forever "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/harness-missing-run" \
+    --model "$MODEL" --retries 0 --time-limit 6 --idle-timeout 20 >/dev/null
+  HM_SETUP=$?; check "missing-harness setup times out (got $HM_SETUP)" test "$HM_SETUP" -eq 5
+  node -e 'const fs=require("fs"),p=process.argv[1],s=JSON.parse(fs.readFileSync(p,"utf8"));delete s.harness;fs.writeFileSync(p,JSON.stringify(s,null,2)+"\n")' "$ROOT/harness-missing-run/resume.json"
+  FAKE_CODEX_SCENARIO=ok FAKE_CODEX_ARGS_LOG="$ROOT/harness-missing-resume-args.jsonl" \
+    "$WORKER" --resume --run-dir "$ROOT/harness-missing-run" --retries 0 --time-limit 30 --idle-timeout 20 >/dev/null
+  HM_RESUME=$?; check "missing harness resumes as codex (got $HM_RESUME)" test "$HM_RESUME" -eq 0
+  check "missing harness resume runs codex" test -s "$ROOT/harness-missing-resume-args.jsonl"
+  check "missing harness resume status records codex" test "$(json "$ROOT/harness-missing-run/status.json" harness)" = codex
+  node -e 'const fs=require("fs"),p=process.argv[1],s=JSON.parse(fs.readFileSync(p,"utf8"));s.harness="bogus";fs.writeFileSync(p,JSON.stringify(s,null,2)+"\n")' "$ROOT/harness-missing-run/resume.json"
+  FAKE_CODEX_ARGS_LOG="$ROOT/harness-invalid-args.jsonl" \
+    "$WORKER" --resume --run-dir "$ROOT/harness-missing-run" --retries 0 --time-limit 30 --idle-timeout 20 >/dev/null 2>"$ROOT/harness-invalid.err"
+  HM_INVALID=$?; check "invalid harness exits 64 (got $HM_INVALID)" test "$HM_INVALID" -eq 64
+  check "invalid harness names the closed set" grep -q 'harness must be codex or claude' "$ROOT/harness-invalid.err"
+  check "invalid harness does not start codex" bash -c "! test -e '$ROOT/harness-invalid-args.jsonl'"
+
   FAKE_CODEX_SCENARIO=busy-forever "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$ROOT/mcp-resume-run" \
     --model "$MODEL" --retries 0 --time-limit 6 --idle-timeout 20 --mcp beta-two >/dev/null
   MR=$?; check "MCP resume setup times out (got $MR)" test "$MR" -eq 5
@@ -874,6 +894,423 @@ EOF
   # The codex-glm path is untouched: the cases above still run on the custom provider.
   check "a codex-glm route keeps model_provider=custom" ran_has override model_provider=custom
   check "a codex-glm route has no deepseek provider argument" bash -c "! grep -q 'model_providers.deepseek' '$ROUTE_DIR/override.args.jsonl'"
+
+  # --- claude-type headless research path (规格 #198 票 #202) ---
+  # A fresh --read-only dispatch whose route profile is claude-type (claude, claude-glm,
+  # claude-flash; not claude-deepseek) runs the claude launcher headless instead of
+  # mapping the route back to codex. The fake stage-route answers the dispatch's own
+  # table; it defers to the real script for the default route (/dev/null), so the
+  # default stays the real one. The fake claude-glm speaks the claude stream-json shape
+  # the worker normalizes into thread./turn./item. events.
+  CLAUDE_DIR="$ROUTE_DIR/claude"; mkdir -p "$CLAUDE_DIR/bin"
+  cat > "$CLAUDE_DIR/bin/fake-claude.js" <<'CLAUDEEOF'
+#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2);
+if (process.env.FAKE_CLAUDE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, JSON.stringify(args) + "\n");
+if (process.env.FAKE_CLAUDE_LAUNCHER_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LAUNCHER_LOG, String(process.env.CLAUDE_FAKE_LAUNCHER || "") + "\n");
+// The prompt is the stdin file, never an argv element (规格 #198). Reading it here
+// makes a regression to argv fail loudly: argv cannot reach this check.
+const prompt = fs.readFileSync(0, "utf8");
+if (process.env.FAKE_CLAUDE_PROMPT_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_PROMPT_LOG, JSON.stringify(prompt) + "\n");
+if (!prompt) { console.error("fake claude: no prompt on stdin"); process.exit(2); }
+// The official claude profile must arrive with the inherited ANTHROPIC_* settings
+// cleared; record what is still set so the test can tell (规格 #198).
+if (process.env.FAKE_CLAUDE_ENV_LOG) {
+  const still = Object.keys(process.env)
+    .filter(k => /^ANTHROPIC_|^CLAUDE_CODE_SUBAGENT_MODEL/.test(k) || k === "FLASH_ORCHESTRATOR")
+    .sort();
+  fs.appendFileSync(process.env.FAKE_CLAUDE_ENV_LOG, still.join(",") + "\n");
+}
+let count = 0;
+if (process.env.FAKE_CLAUDE_COUNTER) {
+  try { count = +fs.readFileSync(process.env.FAKE_CLAUDE_COUNTER, "utf8") || 0; } catch {}
+  count++; fs.writeFileSync(process.env.FAKE_CLAUDE_COUNTER, String(count));
+}
+// A --resume continues the same claude session: the wrapper passes --resume <id> and the
+// fake answers with that id in its init event, so the same session never forks.
+const resumeAt = args.findIndex(a => a === "-r" || a === "--resume");
+const resumeId = resumeAt >= 0 ? String(args[resumeAt + 1] || "") : "";
+const scenario = process.env.FAKE_CLAUDE_SCENARIO || "ok";
+const sid = resumeId || ("claude-sess-" + process.pid + "-" + Date.now());
+const emit = e => process.stdout.write(JSON.stringify(e) + "\n");
+const init = () => emit({type: "system", subtype: "init", session_id: sid, tools: ["Bash", "Read", "Grep", "Glob"]});
+const say = (text, id) => emit({type: "assistant", session_id: sid, message: {id: id || ("msg_" + process.pid), role: "assistant", content: [{type: "text", text: text}]}});
+const tool = (id, name, input) => emit({type: "assistant", session_id: sid, message: {id: id + "_m", role: "assistant", content: [{type: "tool_use", id: id, name: name, input: input}]}});
+const toolResult = (id, content, isError) => emit({type: "user", session_id: sid, message: {role: "user", content: [{type: "tool_result", tool_use_id: id, content: content, is_error: !!isError}]}});
+const finish = text => emit({type: "result", subtype: "success", is_error: false, result: text, session_id: sid, usage: {input_tokens: 100, output_tokens: 10}});
+const fail = message => emit({type: "result", subtype: "error", is_error: true, result: message, session_id: sid});
+const mutate = kind => {
+  if (kind === "untracked") fs.writeFileSync("untracked.txt", "untracked\n");
+  else fs.appendFileSync("tracked.txt", "changed by fake claude\n");
+};
+const okBody = () => { tool("toolu_1", "Bash", {command: "npm test"}); toolResult("toolu_1", "ok", false); say("done", "msg_done"); finish("done"); };
+const okRun = () => { init(); okBody(); };
+if (scenario === "ok" || scenario === "read-only-clean") okRun();
+else if (scenario === "read-only-untracked") { mutate("untracked"); okRun(); }
+else if (scenario === "read-only-tracked") { mutate("tracked"); okRun(); }
+else if (scenario === "auth") { init(); fail("unexpected status 401 Unauthorized"); process.exit(1); }
+else if (scenario === "mixed-auth-timeout") { init(); fail("unexpected status 401 Unauthorized; request timed out"); process.exit(1); }
+else if (scenario === "ok-empty") { init(); finish(""); }
+else if (scenario === "result-429") { init(); fail("API Error: 429 Too Many Requests"); process.exit(1); }
+else if (scenario === "network-stderr") { init(); console.error("API Error: Connection error (ECONNRESET) while contacting the API"); process.exit(1); }
+// Multi-line stderr: the earlier lines name a network error and a 5xx, the last line
+// names no failure class. Only the last line may classify (docs/codex-backend.md), so
+// this is an ordinary error (6), not a transient retry.
+else if (scenario === "multiline-stderr-plain-last") { init(); console.error("API Error: 503 Service Unavailable"); console.error("connection reset while reading the response"); console.error("claude: could not start the project"); process.exit(1); }
+else if (scenario === "retry-then-ok") { init(); if (count <= 2) { fail("API Error: 429 Too Many Requests"); process.exit(1); } okBody(); }
+else if (scenario === "silent") { init(); setInterval(() => {}, 1000); }
+else if (scenario === "answered-not-completed") { init(); say("final answer", "msg_final"); setInterval(() => {}, 1000); }
+else if (scenario === "busy-forever") { init(); let n = 0; setInterval(() => { n += 1; emit({type: "assistant", session_id: sid, message: {id: "msg_b" + n, role: "assistant", content: [{type: "text", text: "working " + n}]}}); }, 300); }
+else { console.error("unknown FAKE_CLAUDE_SCENARIO: " + scenario); process.exit(2); }
+CLAUDEEOF
+  for cb in claude claude-glm; do
+    printf '#!/usr/bin/env bash\nCLAUDE_FAKE_LAUNCHER=%s exec node "$(dirname "$0")/fake-claude.js" "$@"\n' "$cb" > "$CLAUDE_DIR/bin/$cb"
+    chmod +x "$CLAUDE_DIR/bin/$cb"
+  done
+  # claude-flash is faithful to launchers/claude-launcher.sh: flash.env sets bypass=1, so
+  # it appends --dangerously-skip-permissions when the caller did not already pass it. The
+  # V1 case then checks the wrapper's --disallowedTools still reaches the launcher's argv.
+  cat > "$CLAUDE_DIR/bin/claude-flash" <<'FLASHEOF'
+#!/usr/bin/env bash
+has=
+for a in "$@"; do if [ "$a" = --dangerously-skip-permissions ]; then has=1; fi; done
+if [ -n "$has" ]; then
+  CLAUDE_FAKE_LAUNCHER=claude-flash exec node "$(dirname "$0")/fake-claude.js" "$@"
+fi
+CLAUDE_FAKE_LAUNCHER=claude-flash exec node "$(dirname "$0")/fake-claude.js" "$@" --dangerously-skip-permissions
+FLASHEOF
+  chmod +x "$CLAUDE_DIR/bin/claude-flash"
+  CLAUDE_FAKE_ROUTE="$CLAUDE_DIR/fake-stage-route.sh"
+  cat > "$CLAUDE_FAKE_ROUTE" <<EOF
+#!/usr/bin/env bash
+case "\$ISS_STAGE_ROUTE_FILE" in /dev/null) exec "$HERE/stage-route.sh" "\$@" ;; esac
+[ -e "\$ISS_STAGE_ROUTE_FILE" ] || exec "$HERE/stage-route.sh" "\$@"
+case "\${FAKE_ROUTE_MODE:-}" in
+  claude-research) case "\$3" in profile) echo claude-glm ;; model) echo glm-5.3 ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+  claude-flash) case "\$3" in profile) echo claude-flash ;; model) echo glm-5.3-flash ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+  claude-opus) case "\$3" in profile) echo claude ;; model) echo opus ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+  claude-deepseek) case "\$3" in profile) echo claude-deepseek ;; model) echo deepseek-flash ;; effort) echo high ;; until) : ;; esac; exit 0 ;;
+esac
+exec "$HERE/stage-route.sh" "\$@"
+EOF
+  chmod +x "$CLAUDE_FAKE_ROUTE"
+  CLAUDE_ROUTE_TABLE="$CLAUDE_DIR/stage-route"
+  printf 'research=claude-glm/glm-5.3/high\n' > "$CLAUDE_ROUTE_TABLE"
+  CLAUDE_RUN_ENV=()
+  claude_run() {
+    # <name> <scenario> <repo> [wrapper args...]; CLAUDE_RUN_ENV passes extra env.
+    local name="$1" scenario="$2" repo="$3"; shift 3
+    env PATH="$CLAUDE_DIR/bin:$PATH" \
+      ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+      CODEX_WORKER_HOME="$CODEX_WORKER_HOME" \
+      CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" \
+      FAKE_ROUTE_MODE="${FAKE_ROUTE_MODE:-claude-research}" \
+      FAKE_CLAUDE_SCENARIO="$scenario" \
+      FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/$name.claude-args.jsonl" \
+      FAKE_CLAUDE_LAUNCHER_LOG="$CLAUDE_DIR/$name.launcher" \
+      FAKE_CLAUDE_PROMPT_LOG="$CLAUDE_DIR/$name.claude-prompt.jsonl" \
+      FAKE_CLAUDE_ENV_LOG="$CLAUDE_DIR/$name.claude-env.log" \
+      FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/$name.claude-counter" \
+      FAKE_CODEX_SCENARIO=ok \
+      FAKE_CODEX_ARGS_LOG="$CLAUDE_DIR/$name.codex-args.jsonl" \
+      ${CLAUDE_RUN_ENV[@]+"${CLAUDE_RUN_ENV[@]}"} \
+      "$WORKER" --cwd "$ROOT/$repo" --brief "$BRIEF" --run-dir "$CLAUDE_DIR/$name" \
+        --retries 0 --read-only "$@" >/dev/null 2>"$CLAUDE_DIR/$name.err"
+    CLAUDE_EXIT=$?
+  }
+  carg() {
+    node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8").trim().split(/\r?\n/).pop());const i=a.indexOf(process.argv[2]);process.stdout.write(i<0?"<none>":a[i+1])' \
+      "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-args.jsonl")" "$2"
+  }
+  chas() {
+    node -e 'const a=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8").trim().split(/\r?\n/).pop());process.exit(a.includes(process.argv[2])?0:1)' \
+      "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-args.jsonl")" "$2"
+  }
+  clauncher() { cat "$CLAUDE_DIR/$1.launcher" 2>/dev/null; }
+  # The prompt the fake read from stdin on its latest invocation; C1 moved it off argv.
+  cprompt_has() {
+    node -e '
+      const fs = require("fs");
+      const rows = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/);
+      const prompt = JSON.parse(rows[rows.length - 1]);
+      process.exit(String(prompt).includes(process.argv[2]) ? 0 : 1);
+    ' "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-prompt.jsonl")" "$2"
+  }
+  # The inherited ANTHROPIC_*/CLAUDE_CODE_SUBAGENT_MODEL variables the fake still saw.
+  cenv_still() { cat "$CLAUDE_DIR/$1.claude-env.log" 2>/dev/null; }
+  claude_resume() {
+    # <name> <scenario> [wrapper args...]: --resume the run dir a prior claude_run made.
+    local name="$1" scenario="$2"; shift 2
+    env PATH="$CLAUDE_DIR/bin:$PATH" \
+      ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+      CODEX_WORKER_HOME="$CODEX_WORKER_HOME" \
+      CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" \
+      FAKE_ROUTE_MODE="${FAKE_ROUTE_MODE:-claude-research}" \
+      FAKE_CLAUDE_SCENARIO="$scenario" \
+      FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/$name.claude-args.jsonl" \
+      FAKE_CLAUDE_LAUNCHER_LOG="$CLAUDE_DIR/$name.launcher" \
+      FAKE_CLAUDE_PROMPT_LOG="$CLAUDE_DIR/$name.claude-prompt.jsonl" \
+      FAKE_CLAUDE_ENV_LOG="$CLAUDE_DIR/$name.claude-env.log" \
+      FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/$name.claude-counter" \
+      ${CLAUDE_RUN_ENV[@]+"${CLAUDE_RUN_ENV[@]}"} \
+      "$WORKER" --resume --run-dir "$CLAUDE_DIR/$name" --retries 0 --time-limit 30 --idle-timeout 20 "$@" \
+        >/dev/null 2>"$CLAUDE_DIR/$name.err"
+    CLAUDE_EXIT=$?
+  }
+
+  new_readonly_repo claude-clean-repo
+  new_readonly_repo claude-untracked-repo
+  new_readonly_repo claude-tracked-repo
+
+  claude_run claude-ok ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude research clean run exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude research runs the claude-glm launcher" test "$(clauncher claude-ok)" = claude-glm
+  check "claude research never starts codex" bash -c "! test -e '$CLAUDE_DIR/claude-ok.codex-args.jsonl'"
+  check "claude receives -p (headless print mode)" chas claude-ok -p
+  check "claude receives the routed model with the glm [1m] suffix" test "$(carg claude-ok --model)" = 'glm-5.3[1m]'
+  check "claude receives the routed thinking effort" test "$(carg claude-ok --effort)" = high
+  check "claude status records harness claude" test "$(json "$CLAUDE_DIR/claude-ok/status.json" harness)" = claude
+  check "claude status records the routed model, profile and thinking" test "$(json "$CLAUDE_DIR/claude-ok/status.json" model)" = glm-5.3 -a "$(json "$CLAUDE_DIR/claude-ok/status.json" profile)" = claude-glm -a "$(json "$CLAUDE_DIR/claude-ok/status.json" thinking)" = high
+  check "claude resume.json records harness claude" test "$(json "$CLAUDE_DIR/claude-ok/resume.json" harness)" = claude
+  check "claude status session id is recorded" test "$(json "$CLAUDE_DIR/claude-ok/status.json" session_id)" != ""
+  check "claude status result_file points at result.md" bash -c "node -e 'const s=JSON.parse(require(\"fs\").readFileSync(process.argv[1],\"utf8\"));process.exit(typeof s.result_file===\"string\" && s.result_file.endsWith(\"/result.md\")?0:1)' \"\$(cygpath -m '$CLAUDE_DIR/claude-ok/status.json' 2>/dev/null || echo '$CLAUDE_DIR/claude-ok/status.json')\""
+  check "claude result.md holds the final reply" grep -q '^done$' "$CLAUDE_DIR/claude-ok/result.md"
+  check "claude progress reports finished ok" bash -c "'$PROGRESS' '$CLAUDE_DIR/claude-ok' | grep -q '^state: finished: ok'"
+  check "claude progress shows the normalized command" bash -c "'$PROGRESS' '$CLAUDE_DIR/claude-ok' | grep -q 'npm test'"
+  check "claude read-only forbids Edit" chas claude-ok Edit
+  check "claude read-only forbids Write" chas claude-ok Write
+  check "claude read-only forbids NotebookEdit" chas claude-ok NotebookEdit
+  check "claude read-only keeps general Bash allowed" chas claude-ok Bash
+  check "claude headless permission prompts are denied" test "$(carg claude-ok --permission-prompts)" = none
+  check "claude MCP is off by default with strict config" chas claude-ok --strict-mcp-config
+  check "claude MCP default passes an empty config" test "$(carg claude-ok --mcp-config)" = '{"mcpServers":{}}'
+  # C1: the prompt arrives on stdin, not argv (claude's variadic options had been eating it).
+  check "claude receives the prompt on stdin" cprompt_has claude-ok '本任务只读'
+  check "claude prompt is not an argv element" bash -c "! grep -q '本任务只读' '$CLAUDE_DIR/claude-ok.claude-args.jsonl'"
+  # The preamble is per harness: the claude path keeps the neutral wording, the codex
+  # path keeps the measured spawn_agent wording (see the MCP preamble check above).
+  check "claude prompt uses the harness-neutral efficiency preamble" cprompt_has claude-ok '如果当前环境提供子代理一类的工具'
+  check "claude prompt omits the codex-only spawn_agent wording" bash -c "! grep -q 'spawn_agent' '$CLAUDE_DIR/claude-ok.claude-prompt.jsonl'"
+
+  # implementation (no --read-only) stays on codex even when the fake table answers a
+  # claude-type profile: the fake claude must never be called.
+  env PATH="$CLAUDE_DIR/bin:$PATH" ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+    CODEX_WORKER_HOME="$CODEX_WORKER_HOME" CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" FAKE_ROUTE_MODE=claude-research \
+    FAKE_CLAUDE_SCENARIO=ok FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/claude-impl.claude-args.jsonl" \
+    FAKE_CODEX_SCENARIO=ok FAKE_CODEX_ARGS_LOG="$CLAUDE_DIR/claude-impl.codex-args.jsonl" \
+    "$WORKER" --cwd "$ROOT/claude-clean-repo" --brief "$BRIEF" --run-dir "$CLAUDE_DIR/claude-impl" \
+      --retries 0 --time-limit 60 --idle-timeout 20 >/dev/null 2>"$CLAUDE_DIR/claude-impl.err"
+  IMPL_EXIT=$?
+  check "implementation with a claude-type route still runs codex (got $IMPL_EXIT)" bash -c "test $IMPL_EXIT -eq 0 && test -s '$CLAUDE_DIR/claude-impl.codex-args.jsonl' && ! test -e '$CLAUDE_DIR/claude-impl.claude-args.jsonl'"
+
+  # claude-deepseek research keeps the existing mapping to codex-deepseek.
+  FAKE_ROUTE_MODE=claude-deepseek
+  CLAUDE_RUN_ENV=(DEEPSEEK_API_KEY=selftest-deepseek-key)
+  claude_run claude-deepseek ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude-deepseek research exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude-deepseek research still runs codex-deepseek" bash -c "test -s '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl' && ! test -e '$CLAUDE_DIR/claude-deepseek.claude-args.jsonl' && grep -q 'model_provider=deepseek' '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl' && grep -q 'deepseek-flash' '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl'"
+  CLAUDE_RUN_ENV=(); FAKE_ROUTE_MODE=
+
+  # The claude (official) profile carries no [1m] suffix, runs the claude launcher, and
+  # must not inherit a GLM-driven session's ANTHROPIC_*/subagent settings (规格 #198;
+  # opus-review.sh clears the same set through lib-claude-exit.sh).
+  FAKE_ROUTE_MODE=claude-opus
+  CLAUDE_RUN_ENV=(ANTHROPIC_BASE_URL=https://glm-proxy.invalid/v1 ANTHROPIC_AUTH_TOKEN=fake-glm-token \
+    ANTHROPIC_API_KEY=fake-glm-key ANTHROPIC_MODEL=glm-5.4 ANTHROPIC_DEFAULT_OPUS_MODEL=glm-5.4 \
+    ANTHROPIC_DEFAULT_SONNET_MODEL=glm-5.3-flash ANTHROPIC_DEFAULT_HAIKU_MODEL=glm-5.3-flash \
+    ANTHROPIC_DEFAULT_AGENT_MODEL=glm-5.4 CLAUDE_CODE_SUBAGENT_MODEL=glm-5.4 \
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 FLASH_ORCHESTRATOR=)
+  claude_run claude-opus ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude profile research runs the claude launcher (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0 -a "$(clauncher claude-opus)" = claude
+  check "claude profile passes opus without the glm suffix" test "$(carg claude-opus --model)" = opus
+  check "claude profile clears inherited ANTHROPIC and subagent settings" test -z "$(cenv_still claude-opus)"
+  CLAUDE_RUN_ENV=(); FAKE_ROUTE_MODE=
+
+  # Read-only is a hard constraint: a clean run exits 0; a workspace change exits 8,
+  # marks read_only_violation and lists the path.
+  claude_run claude-untracked read-only-untracked claude-untracked-repo --time-limit 60 --idle-timeout 20
+  check "claude read-only untracked change exits 8 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 8
+  check "claude read-only untracked status is violation" status_is "$CLAUDE_DIR/claude-untracked" violation
+  check "claude read-only untracked path reported" changed_has "$CLAUDE_DIR/claude-untracked" untracked.txt
+  claude_run claude-tracked read-only-tracked claude-tracked-repo --time-limit 60 --idle-timeout 20
+  check "claude read-only tracked change exits 8 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 8
+  check "claude read-only tracked path reported" changed_has "$CLAUDE_DIR/claude-tracked" tracked.txt
+
+  # Event-stream compatibility: claude progress counts drive idle/time-limit, and a
+  # normal busy claude is not mistaken for a stall.
+  claude_run claude-silent silent claude-clean-repo --time-limit 60 --idle-timeout 2
+  check "claude silent run stalls on idle (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 7
+  check "claude silent run status is stalled" status_is "$CLAUDE_DIR/claude-silent" stalled
+  check "claude silent stall says no claude progress" grep -q 'no claude progress' "$CLAUDE_DIR/claude-silent/status.json"
+  check "claude unsalvaged stall leaves no result.md" test ! -e "$CLAUDE_DIR/claude-silent/result.md"
+  claude_run claude-busy busy-forever claude-clean-repo --time-limit 5 --idle-timeout 2
+  check "claude progress keeps a busy run alive to Time limit (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 5
+  check "claude busy run status is timeout" status_is "$CLAUDE_DIR/claude-busy" timeout
+  check "claude timeout says claude did not finish" grep -q 'claude did not finish' "$CLAUDE_DIR/claude-busy/status.json"
+  check "claude timed-out attempt leaves no result.md" test ! -e "$CLAUDE_DIR/claude-busy/result.md"
+  claude_run claude-salvage answered-not-completed claude-clean-repo --time-limit 60 --idle-timeout 2
+  check "claude idle salvage keeps exit 7 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 7
+  check "claude idle salvage saved the final reply" grep -q 'final answer' "$CLAUDE_DIR/claude-salvage/result.md"
+  check "claude idle salvage records the salvaged status" bash -c "grep -q 'already gave a final reply' '$CLAUDE_DIR/claude-salvage/status.json'"
+  claude_run claude-auth auth claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude result error classifies as auth (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 2
+  check "claude auth status" status_is "$CLAUDE_DIR/claude-auth" auth
+  # C2: a failed attempt writes no result.md, so it cannot be mistaken for a report.
+  check "claude auth failure leaves no result.md" test ! -e "$CLAUDE_DIR/claude-auth/result.md"
+  check "claude auth status result_file is null" test "$(json "$CLAUDE_DIR/claude-auth/status.json" result_file)" = null
+
+  # --mcp three states on the claude path.
+  claude_run claude-mcp-all ok claude-clean-repo --time-limit 60 --idle-timeout 20 --mcp all
+  check "claude --mcp all exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude --mcp all passes no strict config" bash -c "test $CLAUDE_EXIT -eq 0 && ! grep -q 'strict-mcp-config' '$CLAUDE_DIR/claude-mcp-all.claude-args.jsonl' && ! grep -q 'mcp-config' '$CLAUDE_DIR/claude-mcp-all.claude-args.jsonl'"
+  claude_run claude-mcp-named ok claude-clean-repo --time-limit 60 --idle-timeout 20 --mcp alpha
+  check "claude named --mcp exits 64 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 64
+  check "claude named --mcp does not start claude" bash -c "! test -e '$CLAUDE_DIR/claude-mcp-named.claude-args.jsonl'"
+  check "claude named --mcp names the follow-up ticket" grep -q 'follow-up ticket' "$CLAUDE_DIR/claude-mcp-named.err"
+
+  # --add-dir is not silently dropped on the claude path: like a named --mcp it is a
+  # usage error (exit 64), because build_claude_args has no slot to pass it.
+  claude_run claude-add-dir ok claude-clean-repo --time-limit 60 --idle-timeout 20 --add-dir "$ROOT/claude-clean-repo"
+  check "claude --add-dir exits 64 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 64
+  check "claude --add-dir does not start claude" bash -c "! test -e '$CLAUDE_DIR/claude-add-dir.claude-args.jsonl'"
+  check "claude --add-dir names the unsupported flag" grep -q -- '--add-dir is not supported' "$CLAUDE_DIR/claude-add-dir.err"
+
+  # --- claude Resume and failure/retry classification (规格 #198 票 #203) ---
+  # A --resume continues the same claude session: the wrapper passes claude's
+  # --resume <session-id>, keeps the first segment's model/effort/profile, read-only
+  # baseline and MCP selection, and continues attempt numbering and new_commits.
+  new_readonly_repo claude-resume-repo
+  claude_run claude-resume busy-forever claude-resume-repo --time-limit 5 --idle-timeout 20
+  CLAUDE_FIRST_EXIT=$CLAUDE_EXIT
+  CLAUDE_OLD_SESSION=$(json "$CLAUDE_DIR/claude-resume/status.json" session_id)
+  CLAUDE_FIRST_BASE_HEAD=$(json "$CLAUDE_DIR/claude-resume/resume.json" base_head)
+  check "claude first segment times out (got $CLAUDE_FIRST_EXIT)" test "$CLAUDE_FIRST_EXIT" -eq 5
+  check "claude first segment saved a claude session" test -n "$CLAUDE_OLD_SESSION"
+  check "claude first segment saved harness, model, effort and profile" test "$(json "$CLAUDE_DIR/claude-resume/resume.json" harness)" = claude -a "$(json "$CLAUDE_DIR/claude-resume/resume.json" model)" = glm-5.3 -a "$(json "$CLAUDE_DIR/claude-resume/resume.json" thinking)" = high -a "$(json "$CLAUDE_DIR/claude-resume/resume.json" profile)" = claude-glm
+  check "claude first segment saved the read-only baseline" test -s "$CLAUDE_DIR/claude-resume/fingerprint-start.json"
+
+  claude_resume claude-resume ok
+  check "claude resume exit code (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude resume continues the same session" test "$(json "$CLAUDE_DIR/claude-resume/status.json" session_id)" = "$CLAUDE_OLD_SESSION"
+  check "claude resume passes --resume with the saved session id" test "$(carg claude-resume --resume)" = "$CLAUDE_OLD_SESSION"
+  check "claude resume never starts codex" bash -c "! test -e '$CLAUDE_DIR/claude-resume.codex-args.jsonl'"
+  check "claude resume keeps harness claude" test "$(json "$CLAUDE_DIR/claude-resume/status.json" harness)" = claude
+  check "claude resume keeps the first segment's model with the [1m] suffix" test "$(carg claude-resume --model)" = 'glm-5.3[1m]'
+  check "claude resume keeps the first segment's effort" test "$(carg claude-resume --effort)" = high
+  check "claude resume records the first segment's model and profile" test "$(json "$CLAUDE_DIR/claude-resume/status.json" model)" = glm-5.3 -a "$(json "$CLAUDE_DIR/claude-resume/status.json" profile)" = claude-glm -a "$(json "$CLAUDE_DIR/claude-resume/status.json" thinking)" = high
+  check "claude resume increases segments to two" test "$(json "$CLAUDE_DIR/claude-resume/status.json" segments)" -eq 2
+  check "claude resume continues the segment attempt count" test "$(json "$CLAUDE_DIR/claude-resume/status.json" attempts)" -eq 1
+  check "claude resume continues the global attempt count" test "$(json "$CLAUDE_DIR/claude-resume/resume.json" attempts)" -eq 2
+  check "claude resume keeps the first segment's base_head" test "$(json "$CLAUDE_DIR/claude-resume/resume.json" base_head)" = "$CLAUDE_FIRST_BASE_HEAD"
+  check "claude resume counts new commits from the first base_head" test "$(json "$CLAUDE_DIR/claude-resume/status.json" new_commits)" -eq 0
+  check "claude resume reuses the default MCP-off selection" chas claude-resume --strict-mcp-config
+  check "claude resume prompt keeps the read-only instruction" bash -c "grep -q '本任务只读' '$CLAUDE_DIR/claude-resume/prompt-2.md' && grep -q '继续完成调查' '$CLAUDE_DIR/claude-resume/prompt-2.md'"
+  check "claude resume receives the resume prompt on stdin" cprompt_has claude-resume '继续完成调查'
+  check "claude resume result.md holds the resumed reply" grep -q '^done$' "$CLAUDE_DIR/claude-resume/result.md"
+
+  # An --mcp all selection is saved and reused by the Resume: the resumed invocation carries
+  # no --strict-mcp-config.
+  new_readonly_repo claude-resume-mcp-repo
+  claude_run claude-resume-mcp busy-forever claude-resume-mcp-repo --time-limit 5 --idle-timeout 20 --mcp all
+  check "claude mcp-all resume setup times out (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 5
+  check "claude mcp-all selection is saved" test "$(json "$CLAUDE_DIR/claude-resume-mcp/resume.json" mcp)" = all
+  claude_resume claude-resume-mcp ok
+  check "claude mcp-all resume exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude mcp-all resume reuses --mcp all (no strict config)" node -e '
+    const fs = require("fs");
+    const a = JSON.parse(fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/).pop());
+    process.exit(a.includes("--strict-mcp-config") ? 1 : 0);
+  ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-resume-mcp.claude-args.jsonl")"
+
+  # A Resume rejects the same fresh-run-only arguments on the claude path.
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --model glm-5.4 >/dev/null 2>&1
+  check "claude resume rejects --model" test $? -eq 64
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --thinking low >/dev/null 2>&1
+  check "claude resume rejects --thinking" test $? -eq 64
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --read-only >/dev/null 2>&1
+  check "claude resume rejects --read-only" test $? -eq 64
+  "$WORKER" --resume --run-dir "$CLAUDE_DIR/claude-resume" --mcp alpha >/dev/null 2>&1
+  check "claude resume rejects --mcp" test $? -eq 64
+
+  # Read-only is still a hard constraint after a Resume: a workspace change on the
+  # resumed segment exits 8, marks read_only_violation and lists the path.
+  new_readonly_repo claude-resume-ro-repo
+  claude_run claude-resume-ro busy-forever claude-resume-ro-repo --time-limit 5 --idle-timeout 20
+  check "claude read-only resume setup times out (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 5
+  claude_resume claude-resume-ro read-only-tracked
+  check "claude read-only resume violation exits 8 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 8
+  check "claude read-only resume status is violation" status_is "$CLAUDE_DIR/claude-resume-ro" violation
+  check "claude read-only resume reports the changed path" changed_has "$CLAUDE_DIR/claude-resume-ro" tracked.txt
+
+  # Failure classification matches the codex exit-code table: a network error on stderr
+  # (no result event) and a 429 result error are both transient (exit 4).
+  claude_run claude-network network-stderr claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude network error on stderr exits transient (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 4
+  check "claude network error status is transient" status_is "$CLAUDE_DIR/claude-network" transient
+  # Multi-line stderr classifies by its last non-empty line only: earlier network / 5xx
+  # lines must not turn a plain launch failure into a transient retry.
+  claude_run claude-multiline-stderr multiline-stderr-plain-last claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude multi-line stderr with a plain last line exits error (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 6
+  check "claude multi-line stderr with a plain last line is not transient" status_is "$CLAUDE_DIR/claude-multiline-stderr" error
+  check "claude multi-line stderr keeps the last line as the reason" grep -q 'could not start the project' "$CLAUDE_DIR/claude-multiline-stderr/status.json"
+  claude_run claude-429 result-429 claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude 429 result error exits transient (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 4
+  check "claude 429 result error status is transient" status_is "$CLAUDE_DIR/claude-429" transient
+  # A message naming both an auth failure and a timeout keeps this path's order (auth,
+  # then quota, then transient): auth wins, matching the path before the shared library.
+  claude_run claude-mixed-auth-timeout mixed-auth-timeout claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude auth plus timeout stays auth (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 2
+  check "claude auth plus timeout status is auth" status_is "$CLAUDE_DIR/claude-mixed-auth-timeout" auth
+
+  # An ok turn whose final text is empty still creates result.md, so result_file names a
+  # real file (the same shape as codex's -o on an ok turn).
+  claude_run claude-ok-empty ok-empty claude-clean-repo --time-limit 60 --idle-timeout 20
+  check "claude ok with empty text exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude ok with empty text creates result.md" test -f "$CLAUDE_DIR/claude-ok-empty/result.md"
+  CLAUDE_EMPTY_RESULT=$(json "$CLAUDE_DIR/claude-ok-empty/status.json" result_file)
+  check "claude ok with empty text keeps result_file on disk" test -n "$CLAUDE_EMPTY_RESULT" -a "$CLAUDE_EMPTY_RESULT" != null -a -f "$CLAUDE_EMPTY_RESULT"
+
+  # claude-flash's launcher adds --dangerously-skip-permissions (flash.env bypass=1). The
+  # wrapper must still pass --disallowedTools, so read-only keeps its tool ban on this
+  # launcher's argv. Whether the real CLI honors the ban under bypass is ticket #187.
+  FAKE_ROUTE_MODE=claude-flash
+  claude_run claude-flash-bypass ok claude-clean-repo --time-limit 60 --idle-timeout 20
+  FAKE_ROUTE_MODE=claude-research
+  check "claude-flash bypass run exits 0 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0
+  check "claude-flash launcher appended bypass" chas claude-flash-bypass --dangerously-skip-permissions
+  check "claude-flash bypass still gets the disallowed tools" node -e '
+    const fs = require("fs");
+    const rows = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/);
+    const a = JSON.parse(rows[rows.length - 1]);
+    const i = a.indexOf("--disallowedTools");
+    const want = ["Edit", "Write", "NotebookEdit", "MultiEdit"];
+    process.exit(i >= 0 && JSON.stringify(a.slice(i + 1, i + 1 + want.length)) === JSON.stringify(want) ? 0 : 1);
+  ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-flash-bypass.claude-args.jsonl")"
+
+  # Retry: transient errors are retried up to --retries, attempt counts advance, and
+  # each retry resumes the session the first attempt created.
+  env PATH="$CLAUDE_DIR/bin:$PATH" ISS_STAGE_ROUTE_FILE="$CLAUDE_ROUTE_TABLE" \
+    CODEX_WORKER_HOME="$CODEX_WORKER_HOME" CODEX_WORKER_STAGE_ROUTE="$CLAUDE_FAKE_ROUTE" FAKE_ROUTE_MODE=claude-research \
+    FAKE_CLAUDE_SCENARIO=retry-then-ok FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/claude-retry.claude-args.jsonl" \
+    FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/claude-retry.claude-counter" \
+    "$WORKER" --cwd "$ROOT/claude-clean-repo" --brief "$BRIEF" --run-dir "$CLAUDE_DIR/claude-retry" \
+      --retries 2 --retry-wait 1 --time-limit 120 --idle-timeout 20 --read-only >/dev/null 2>"$CLAUDE_DIR/claude-retry.err"
+  CLRETRY=$?
+  check "claude transient retry succeeds (got $CLRETRY)" test "$CLRETRY" -eq 0
+  check "claude retry counts three attempts" test "$(json "$CLAUDE_DIR/claude-retry/status.json" attempts)" -eq 3
+  check "claude retry resumes the same session on every retry" node -e '
+    const fs = require("fs");
+    const rows = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/).map(JSON.parse);
+    const st = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+    if (rows.length < 3) process.exit(1);
+    if (rows[0].includes("--resume") || rows[0].includes("-r")) process.exit(1);
+    const second = rows[1].indexOf("--resume"), third = rows[2].indexOf("--resume");
+    if (second < 0 || third < 0) process.exit(1);
+    const id = rows[1][second + 1];
+    if (!id || rows[2][third + 1] !== id) process.exit(1);
+    if (st.session_id !== id) process.exit(1);
+  ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry.claude-args.jsonl")" "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry/status.json")"
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
   check "every existing V1 case ran codex on \$MODEL ($MODEL)" node -e '

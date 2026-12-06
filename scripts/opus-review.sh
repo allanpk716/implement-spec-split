@@ -139,6 +139,8 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib-platform.sh
 . "$HERE/lib-platform.sh"
+# shellcheck source=lib-claude-exit.sh
+. "$HERE/lib-claude-exit.sh"
 
 ORIG_PWD=$(pwd -P)
 
@@ -844,14 +846,7 @@ build_prompt "$REVIEWER_LINE"
 run_claude() {
   local prompt=$1
   (
-    unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_MODEL \
-      CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_SUBAGENT_MODEL_FORCE FLASH_ORCHESTRATOR
-    local name rest
-    while IFS='=' read -r name rest; do
-      if [[ "$name" =~ ^ANTHROPIC_DEFAULT_[A-Za-z0-9_]+_MODEL$ ]]; then
-        unset "$name"
-      fi
-    done < <(env)
+    claude_clean_anthropic_env
     cd "$CWD" || exit 6
     # A GLM launcher sets its own GLM mappings on top of this clean
     # environment, exactly as it does for a session the user starts by hand.
@@ -924,23 +919,25 @@ show_claude_error() {
 }
 
 classify_claude_exit() {
-  local out=$1 err=$2
-  if grep -Eqi '(^|[^[:alnum:]])(529|503)([^[:alnum:]]|$)|overloaded|connection (error|refused|reset)|network error|ENOTFOUND|ECONNREFUSED|ETIMEDOUT' \
-      "$out" "$err" 2>/dev/null; then
-    show_claude_error "transient service or network unavailable" "$out" "$err"
-    return 4
-  elif grep -Eqi '(^|[^[:alnum:]])(429|402)([^[:alnum:]]|$)|usage limit|quota|rate limit|too many requests' \
-      "$out" "$err" 2>/dev/null; then
-    show_claude_error "quota exhausted or rate limited" "$out" "$err"
-    return 3
-  elif grep -Eqi '(^|[^[:alnum:]])(401|403)([^[:alnum:]]|$)|authenticat|unauthori[sz]ed|invalid api key|api key|login required|not logged in' \
-      "$out" "$err" 2>/dev/null; then
-    show_claude_error "authentication failed" "$out" "$err"
-    return 2
-  else
-    show_claude_error "claude failed" "$out" "$err"
-    return 6
-  fi
+  local out=$1 err=$2 cls
+  # The text rules live in lib-claude-exit.sh, shared with codex-worker.sh; this is the
+  # review-order group, unchanged from this script's own old checks. The exit-code table
+  # stays this script's own: quota is 3 here, while codex-worker maps it to 4.
+  cls=$( { cat "$out" 2>/dev/null; printf '\n'; cat "$err" 2>/dev/null; } | claude_exit_class_review )
+  case "$cls" in
+    transient)
+      show_claude_error "transient service or network unavailable" "$out" "$err"
+      return 4 ;;
+    quota)
+      show_claude_error "quota exhausted or rate limited" "$out" "$err"
+      return 3 ;;
+    auth)
+      show_claude_error "authentication failed" "$out" "$err"
+      return 2 ;;
+    *)
+      show_claude_error "claude failed" "$out" "$err"
+      return 6 ;;
+  esac
 }
 
 # One claude pass into OUT_FILE (stderr in ERR_FILE). Returns the exit code the

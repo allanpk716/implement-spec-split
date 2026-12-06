@@ -185,7 +185,8 @@
 # brief|input, kind (review, diagnosis), cwd,
 # report_path (the executor's report once it ran), exit_code, finished_at;
 # after a wait: worker_done {outcome, report_path, message_id, received_at};
-# after a reading: actual_model (see verify); after a release: released_at
+# research only: harness (codex or claude, as the worker's status.json reported; absent
+# when that cannot be read); after a reading: actual_model (see verify); after a release: released_at
 # (and worker_done.report_path naming the copy, when the report had to be
 # taken out of the worktree). A sidecar without dispatch_id is a dispatch that
 # did not complete; it names whatever was created so the caller can clean up.
@@ -795,7 +796,7 @@ run_headless() { # stage sidecar dispatch_dir brief input kind out cwd timeout [
   # Everything the executor needs comes in as an argument, the MCP selection
   # of a research dispatch included; nothing is read from the caller's scope.
   local stage=$1 sidecar=$2 dispatch_dir=$3 brief=$4 input=$5 kind=$6 out=$7 cwd=$8 timeout=$9
-  local script= report= exit_code= timeout_args=() mcp_args=("${@:10}")
+  local script= report= exit_code= harness= timeout_args=() mcp_args=("${@:10}")
   [ -z "$timeout" ] || timeout_args=(--timeout "$timeout")
   case "$stage" in
     research)
@@ -822,11 +823,17 @@ run_headless() { # stage sidecar dispatch_dir brief input kind out cwd timeout [
     research)
       report=$(json_get "$dispatch_dir/status.json" result_file 2>/dev/null) || report=
       [ -n "$report" ] || [ ! -f "$dispatch_dir/result.md" ] || report=$dispatch_dir/result.md
+      # The harness that actually ran (codex or claude) is only in the worker's
+      # status.json; the dispatch records it as the worker said, and records
+      # nothing when it cannot be read rather than guess.
+      harness=$(json_get "$dispatch_dir/status.json" harness 2>/dev/null) || harness=
       ;;
     *) report=$out ;;
   esac
   [ -z "$report" ] || [ -f "$report" ] || report=
   json_set "$sidecar" "exit_code=@json:$exit_code" "report_path=$report" "finished_at=$(now_iso)" ||
+    die 6 "could not write the sidecar $sidecar"
+  [ -z "$harness" ] || json_set "$sidecar" "harness=$harness" ||
     die 6 "could not write the sidecar $sidecar"
   [ -z "$report" ] || printf '%s\n' "$report"
   return "$exit_code"
