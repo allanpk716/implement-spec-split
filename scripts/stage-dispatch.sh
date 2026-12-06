@@ -185,7 +185,8 @@
 # brief|input, kind (review, diagnosis), cwd,
 # report_path (the executor's report once it ran), exit_code, finished_at;
 # after a wait: worker_done {outcome, report_path, message_id, received_at};
-# after a reading: actual_model (see verify); after a release: released_at
+# research only: harness (codex or claude, as the worker's status.json reported; absent
+# when that cannot be read); after a reading: actual_model (see verify); after a release: released_at
 # (and worker_done.report_path naming the copy, when the report had to be
 # taken out of the worktree). A sidecar without dispatch_id is a dispatch that
 # did not complete; it names whatever was created so the caller can clean up.
