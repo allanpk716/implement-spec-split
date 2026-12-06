@@ -1744,6 +1744,19 @@ without '各派一个实现者 worker 执行它的整节步骤' 'find-next step 
 has '每张 task 票各派一个 worker 执行它的整节步骤' 'find-next step 3 dispatches one worker per task ticket' "$FIND_NEXT"
 without '运维步骤由主会话派实现者执行' 'brief-task does not call the codex-worker.sh worker an implementer' "$TASK_TEMPLATE"
 has '运维步骤由主会话派 worker 执行：`codex-worker.sh` 不带 `--read-only`' 'brief-task names codex-worker.sh as the worker of the ops steps' "$TASK_TEMPLATE"
+# 规格 #199 票 #206: the ops worker of a find-next run installs this skill from
+# the main checkout, not the integration workspace (install.sh refuses a linked
+# worktree / non-main checkout unless the owner passes --allow-worktree, which a
+# dispatched worker must not use). Both the SKILL.md dispatch paragraph and the
+# brief-task writer say it; neither document may teach the flag.
+has '运维票装本技能从主 checkout 跑 install.sh，不从集成工作区跑' \
+  'find-next step 3 tells the ops worker to install this skill from the main checkout' "$FIND_NEXT"
+has '运维票装本技能从主 checkout 跑 install.sh，不从集成工作区跑' \
+  'brief-task tells the ops-step writer to install this skill from the main checkout' "$TASK_TEMPLATE"
+without '--allow-worktree' \
+  'find-next SKILL.md does not teach the owner-only worktree escape hatch' "$FIND_NEXT"
+without '--allow-worktree' \
+  'brief-task does not teach the owner-only worktree escape hatch' "$TASK_TEMPLATE"
 # 规格 #151 Implementation Decisions「拆票规则」: a task ticket whose
 # acceptance needs the owner (phone/real device, a physical action) is marked
 # ready-for-human as a whole or has its human acceptance split into a
