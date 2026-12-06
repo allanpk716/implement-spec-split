@@ -359,8 +359,8 @@ keeper_script_from_plist() {
 # <Arguments> 里 basename 为 keeper.sh 的 token（XML 实体解码、按引号拆 token）。
 # 没有 <Arguments>、实体解码失败或找不到 keeper.sh 都以退出码 1 表示解析失败。
 # 退出码 2 专门表示「<Arguments> 不是合法的 UTF-8」：中文 Windows 的 schtasks
-# 可能输出控制台代码页（GBK）而不是声明的 UTF-8，调用方把 1 和 2 都落到同一个
-# WARN「无法核对」，但 2 不假装路径不存在（规格 #197 审查取舍项 3 结论 D）。
+# 可能输出控制台代码页（GBK）而不是 XML 头声明的 UTF-16，调用方把 1 和 2 都落到
+# 同一个 WARN「无法核对」，但 2 不假装路径不存在（规格 #197 审查取舍项 3 结论 D）。
 keeper_script_from_task_xml() {
   node -e "$(keeper_decode_js)"'
     // Collect every chunk as a Buffer first: `data += chunk` decodes each chunk
@@ -406,15 +406,21 @@ keeper_script_from_task_xml() {
 # git 失败）时留空，重装提示退回字面写法。install JSON 里的 mainCheckout 在
 # linked worktree 里指向 worktree 本身，不能当依据。
 KEEPER_MAIN=$(platform_main_checkout "$SKILL_DIR") || KEEPER_MAIN=
+# The rerun command is spelled one way everywhere: `bash "<main>/install.sh"
+# --keeper`, the `bash` so it works even when install.sh is not executable and
+# the quotes so a path with a space still runs. When the main checkout cannot be
+# told, both hints fall back to the literal relative command.
 if [ -n "$KEEPER_MAIN" ]; then
-  KEEPER_REINSTALL_HINT_ZH="在主 checkout 重装 keeper：bash \"$KEEPER_MAIN/install.sh\" --keeper"
-  KEEPER_REINSTALL_HINT_EN="Reinstall keeper from the main checkout: bash \"$KEEPER_MAIN/install.sh\" --keeper"
+  KEEPER_RERUN_CMD="bash \"$KEEPER_MAIN/install.sh\" --keeper"
+  KEEPER_REINSTALL_HINT_ZH="在主 checkout 重装 keeper：$KEEPER_RERUN_CMD"
+  KEEPER_REINSTALL_HINT_EN="Reinstall keeper from the main checkout: $KEEPER_RERUN_CMD"
 else
+  KEEPER_RERUN_CMD="./install.sh --keeper"
   KEEPER_REINSTALL_HINT_ZH="在主 checkout 里运行 ./install.sh --keeper"
   KEEPER_REINSTALL_HINT_EN="Run ./install.sh --keeper in the main checkout"
 fi
-KEEPER_MISSING_HINT_ZH="在主 checkout 里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）"
-KEEPER_MISSING_HINT_EN="Run ./install.sh --keeper in the main checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+KEEPER_MISSING_HINT_ZH="在主 checkout 里运行 ${KEEPER_RERUN_CMD}（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）"
+KEEPER_MISSING_HINT_EN="Run ${KEEPER_RERUN_CMD} in the main checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
 KEEPER_UNREADABLE_ZH="无法核对 keeper 登记的脚本路径"
 KEEPER_UNREADABLE_EN="cannot verify the script path registered by keeper"
 KEEPER_MISSING_SCRIPT_ZH="keeper 定时任务登记的脚本不存在："
@@ -444,6 +450,15 @@ case "$(platform_name)" in
         keeper_script=$(platform_msys_path "$keeper_native")
         if [ -f "$keeper_script" ]; then
           add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
+        elif printf '%s' "$keeper_script" | LC_ALL=C grep -q '[^ -~]'; then
+          # A non-ASCII path that does not exist is not reliably a missing
+          # script: GBK double-byte characters (lead 0xC0-0xDF, trail
+          # 0x80-0xBF) are also valid UTF-8 two-byte sequences, so strict
+          # decoding "succeeds" on a garbled path and `[ -f ]` fails for the
+          # wrong reason. A false FAIL hurts more than a missed one, so this
+          # degrades to the unreadable WARN with the reinstall hint; only a
+          # pure-ASCII path that is gone stays a FAIL (规格 #197 审查取舍项 1A).
+          add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
         else
           add basic FAIL "${KEEPER_MISSING_SCRIPT_ZH}${keeper_script}" "${KEEPER_MISSING_SCRIPT_EN}${keeper_script}" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
         fi

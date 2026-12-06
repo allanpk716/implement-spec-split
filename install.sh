@@ -233,20 +233,24 @@ fi
 if [ "$KEEPER_MODE" -eq 1 ] && [ "$CHECK_MODE" -eq 0 ]; then
   if platform_is_linked_worktree "$SCRIPT_DIR"; then
     if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
-      if [ -n "$KEEPER_MAIN" ]; then
-        echo "不能从 linked worktree 卸载 keeper：定时任务属于主 checkout；请从主 checkout 运行同一卸载命令：" >&2
-        echo "  \"$KEEPER_MAIN/install.sh\" --keeper --uninstall" >&2
-      else
-        echo "不能从 linked worktree 卸载 keeper：定时任务属于主 checkout；在主 checkout 里运行 ./install.sh --keeper --uninstall" >&2
-      fi
+      verb='卸载'
+      subcmd='--keeper --uninstall'
+      why='定时任务属于主 checkout'
     else
-      if [ -n "$KEEPER_MAIN" ]; then
-        echo "不能从 linked worktree 安装 keeper：定时任务会指向这份工作区里将被删除的 scripts/keeper.sh；请从主 checkout 运行：" >&2
-        echo "  \"$KEEPER_MAIN/install.sh\" --keeper" >&2
-      else
-        echo "不能从 linked worktree 安装 keeper：定时任务会指向这份工作区里将被删除的 scripts/keeper.sh；在主 checkout 里运行 ./install.sh --keeper" >&2
-      fi
+      verb='安装'
+      subcmd='--keeper'
+      why='定时任务会指向这份工作区里将被删除的 scripts/keeper.sh'
     fi
+    # The rerun command is spelled one way everywhere (`bash "<main>/install.sh"
+    # …`): the `bash` so it runs even when install.sh is not executable, the
+    # quotes so a path with a space still runs. It names the main checkout when
+    # that can be told, else the literal relative command (规格 #197).
+    if [ -n "$KEEPER_MAIN" ]; then
+      rerun="bash \"$KEEPER_MAIN/install.sh\" $subcmd"
+    else
+      rerun="./install.sh $subcmd"
+    fi
+    echo "不能从 linked worktree ${verb} keeper：${why}；在主 checkout 里运行 ${rerun}" >&2
     exit 2
   fi
 fi
@@ -1246,108 +1250,119 @@ keeper_task_state() {
 
 # keeper_macos <script> <plist>
 keeper_macos() {
-  local script=$1 plist=$2 dir text state
+  local script=$1 plist=$2 dir text state target
+  # The row's target names what was compared: in --check that is the main
+  # checkout's keeper.sh (KEEPER_EXPECTED) when there is one, not this
+  # worktree-local path, so the reported path matches the comparison baseline
+  # (规格 #197 审查二轮 Standards 8).
+  target=$script
+  [ "$CHECK_MODE" -eq 1 ] && target=$KEEPER_EXPECTED
   dir=$(dirname -- "$plist")
   text=$TMP_ROOT/keeper.plist
   keeper_plist "$KEEPER_EXPECTED" "${PATH:-}" > "$text"
   if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
     if [ ! -f "$plist" ]; then
-      add_row keeper PASS ok 0 keeper "$dir" "$plist" "$script" "keeper 未安装（已是未安装状态）：${plist}" ""
+      add_row keeper PASS ok 0 keeper "$dir" "$plist" "$target" "keeper 未安装（已是未安装状态）：${plist}" ""
       return
     fi
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add_row keeper FAIL installed 0 keeper "$dir" "$plist" "$script" "keeper 已安装（--check 只报告，不卸载）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
+      add_row keeper FAIL installed 0 keeper "$dir" "$plist" "$target" "keeper 已安装（--check 只报告，不卸载）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
       return
     fi
     if command -v launchctl >/dev/null 2>&1; then
       launchctl bootout "gui/$(id -u)/$KEEPER_LABEL" 2>"$ERR" || true
     fi
     if rm -f "$plist" 2>"$ERR"; then
-      add_row keeper PASS removed 1 keeper "$dir" "$plist" "$script" "keeper 已卸载：${plist}" ""
+      add_row keeper PASS removed 1 keeper "$dir" "$plist" "$target" "keeper 已卸载：${plist}" ""
     else
-      add_row keeper FAIL error 0 keeper "$dir" "$plist" "$script" "keeper 卸载失败：$(tr '\n' ' ' < "$ERR")" ""
+      add_row keeper FAIL error 0 keeper "$dir" "$plist" "$target" "keeper 卸载失败：$(tr '\n' ' ' < "$ERR")" ""
     fi
     return
   fi
   if [ -f "$plist" ] && cmp -s "$text" "$plist"; then
-    add_row keeper PASS ok 0 keeper "$dir" "$plist" "$script" "keeper 已就位：${plist}" ""
+    add_row keeper PASS ok 0 keeper "$dir" "$plist" "$target" "keeper 已就位：${plist}" ""
     return
   fi
   if [ -f "$plist" ]; then state=other; else state=absent; fi
   if [ "$CHECK_MODE" -eq 1 ]; then
     if [ "$state" = absent ]; then
-      add_row keeper FAIL missing 0 keeper "$dir" "$plist" "$script" "keeper 未安装：缺 ${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
+      add_row keeper FAIL missing 0 keeper "$dir" "$plist" "$target" "keeper 未安装：缺 ${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
     else
-      add_row keeper FAIL stale 0 keeper "$dir" "$plist" "$script" "keeper 与仓库不一致（--check 不写）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
+      add_row keeper FAIL stale 0 keeper "$dir" "$plist" "$target" "keeper 与仓库不一致（--check 不写）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
     fi
     return
   fi
   if ! command -v launchctl >/dev/null 2>&1; then
-    add_row keeper FAIL error 0 keeper "$dir" "$plist" "$script" "找不到 launchctl，装不了 keeper（${plist}）" ""
+    add_row keeper FAIL error 0 keeper "$dir" "$plist" "$target" "找不到 launchctl，装不了 keeper（${plist}）" ""
     return
   fi
   if ! mkdir -p "$dir" 2>"$ERR" || ! cp "$text" "$plist.iss-install-$$" 2>"$ERR" || ! mv -f "$plist.iss-install-$$" "$plist" 2>"$ERR"; then
     rm -f "$plist.iss-install-$$"
-    add_row keeper FAIL error 0 keeper "$dir" "$plist" "$script" "keeper 安装失败，写不了 ${plist}：$(tr '\n' ' ' < "$ERR")" ""
+    add_row keeper FAIL error 0 keeper "$dir" "$plist" "$target" "keeper 安装失败，写不了 ${plist}：$(tr '\n' ' ' < "$ERR")" ""
     return
   fi
   launchctl bootout "gui/$(id -u)/$KEEPER_LABEL" >/dev/null 2>&1 || true
   if launchctl bootstrap "gui/$(id -u)" "$plist" 2>"$ERR"; then
     if [ "$state" = absent ]; then
-      add_row keeper PASS created 1 keeper "$dir" "$plist" "$script" "keeper 已安装：每 10 分钟运行 ${script} --once（${plist}）" "$plist"
+      add_row keeper PASS created 1 keeper "$dir" "$plist" "$target" "keeper 已安装：每 10 分钟运行 ${script} --once（${plist}）" "$plist"
     else
-      add_row keeper PASS updated 1 keeper "$dir" "$plist" "$script" "keeper 已更新指向本 checkout：${plist}" "$plist"
+      add_row keeper PASS updated 1 keeper "$dir" "$plist" "$target" "keeper 已更新指向本 checkout：${plist}" "$plist"
     fi
   else
-    add_row keeper FAIL error 1 keeper "$dir" "$plist" "$script" "keeper 的 plist 已写，但 launchctl bootstrap 失败：$(tr '\n' ' ' < "$ERR")" "手工运行 launchctl bootstrap gui/$(id -u) \"$plist\""
+    add_row keeper FAIL error 1 keeper "$dir" "$plist" "$target" "keeper 的 plist 已写，但 launchctl bootstrap 失败：$(tr '\n' ' ' < "$ERR")" "手工运行 launchctl bootstrap gui/$(id -u) \"$plist\""
   fi
 }
 
 # keeper_windows <script>
 keeper_windows() {
-  local script=$1 task=schtasks:$KEEPER_LABEL tr state
+  local script=$1 task=schtasks:$KEEPER_LABEL tr state target
+  # See keeper_macos: --check reports the comparison baseline as the target, so
+  # a linked worktree's check names the main checkout's keeper.sh it compared
+  # (规格 #197 审查二轮 Standards 8).
+  target=$script
+  [ "$CHECK_MODE" -eq 1 ] && target=$KEEPER_EXPECTED
   tr=$(keeper_task_command "$script")
   state=$(keeper_task_state "$KEEPER_EXPECTED")
   if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
     if [ "$state" = absent ]; then
-      add_row keeper PASS ok 0 keeper "" "$task" "$script" "keeper 未安装（已是未安装状态）：计划任务 ${KEEPER_LABEL}" ""
+      add_row keeper PASS ok 0 keeper "" "$task" "$target" "keeper 未安装（已是未安装状态）：计划任务 ${KEEPER_LABEL}" ""
       return
     fi
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add_row keeper FAIL installed 0 keeper "" "$task" "$script" "keeper 已安装（--check 只报告，不卸载）：计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
+      add_row keeper FAIL installed 0 keeper "" "$task" "$target" "keeper 已安装（--check 只报告，不卸载）：计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
       return
     fi
     if run_schtasks /Delete /TN "$KEEPER_LABEL" /F >/dev/null 2>"$ERR"; then
-      add_row keeper PASS removed 1 keeper "" "$task" "$script" "keeper 已卸载：计划任务 ${KEEPER_LABEL}" ""
+      add_row keeper PASS removed 1 keeper "" "$task" "$target" "keeper 已卸载：计划任务 ${KEEPER_LABEL}" ""
     else
-      add_row keeper FAIL error 0 keeper "" "$task" "$script" "keeper 卸载失败：$(tr '\n' ' ' < "$ERR")" ""
+      add_row keeper FAIL error 0 keeper "" "$task" "$target" "keeper 卸载失败：$(tr '\n' ' ' < "$ERR")" ""
     fi
     return
   fi
   if [ "$state" = ok ]; then
-    add_row keeper PASS ok 0 keeper "" "$task" "$script" "keeper 已就位：计划任务 ${KEEPER_LABEL}" ""
+    add_row keeper PASS ok 0 keeper "" "$task" "$target" "keeper 已就位：计划任务 ${KEEPER_LABEL}" ""
     return
   fi
   if [ "$CHECK_MODE" -eq 1 ]; then
     if [ "$state" = absent ]; then
-      add_row keeper FAIL missing 0 keeper "" "$task" "$script" "keeper 未安装：没有计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
+      add_row keeper FAIL missing 0 keeper "" "$task" "$target" "keeper 未安装：没有计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
     else
-      add_row keeper FAIL stale 0 keeper "" "$task" "$script" "keeper 的计划任务与仓库不一致（--check 不写）：${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
+      add_row keeper FAIL stale 0 keeper "" "$task" "$target" "keeper 的计划任务与仓库不一致（--check 不写）：${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
     fi
     return
   fi
   if ! command -v schtasks >/dev/null 2>&1; then
-    add_row keeper FAIL error 0 keeper "" "$task" "$script" "找不到 schtasks，装不了 keeper" ""
+    add_row keeper FAIL error 0 keeper "" "$task" "$target" "找不到 schtasks，装不了 keeper" ""
     return
   fi
   if run_schtasks /Create /SC MINUTE /MO 10 /TN "$KEEPER_LABEL" /TR "$tr" /F >/dev/null 2>"$ERR"; then
     if [ "$state" = absent ]; then
-      add_row keeper PASS created 1 keeper "" "$task" "$script" "keeper 已安装：计划任务每 10 分钟运行 ${script} --once（${KEEPER_LABEL}）" "$task"
+      add_row keeper PASS created 1 keeper "" "$task" "$target" "keeper 已安装：计划任务每 10 分钟运行 ${script} --once（${KEEPER_LABEL}）" "$task"
     else
-      add_row keeper PASS updated 1 keeper "" "$task" "$script" "keeper 已更新指向本 checkout：计划任务 ${KEEPER_LABEL}" "$task"
+      add_row keeper PASS updated 1 keeper "" "$task" "$target" "keeper 已更新指向本 checkout：计划任务 ${KEEPER_LABEL}" "$task"
     fi
   else
-    add_row keeper FAIL error 0 keeper "" "$task" "$script" "keeper 的计划任务建不出来：$(tr '\n' ' ' < "$ERR")" ""
+    add_row keeper FAIL error 0 keeper "" "$task" "$target" "keeper 的计划任务建不出来：$(tr '\n' ' ' < "$ERR")" ""
   fi
 }
 

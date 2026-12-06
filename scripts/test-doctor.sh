@@ -168,7 +168,7 @@ keeper_main_fixture() {
 make_checkout() { # dir
   local dir=$1 f
   mkdir -p "$dir"
-  git -C "$ROOT" ls-files | while IFS= read -r f; do
+  git -C "$ROOT" -c core.quotePath=false ls-files | while IFS= read -r f; do
     [ -n "$f" ] || continue
     mkdir -p "$dir/$(dirname "$f")"
     cp "$ROOT/$f" "$dir/$f"
@@ -975,7 +975,16 @@ run_doctor --json
 expect_exit 0 "without keeper there is no FAIL exit"
 expect_none FAIL "a missing keeper is no FAIL"
 expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a missing keeper is a WARN with the exact advice"
-expect_hint WARN "在主 checkout 里运行 ./install.sh --keeper" "the missing keeper's hint is the install command in the main checkout"
+# The hint names the main checkout's rerun command, spelled `bash "<main>/install.sh"
+# --keeper` when the main checkout can be told (the literal form only otherwise).
+# This case has no fake git, so the derivation reads the real checkout the tests
+# run from; compute the same value the way doctor does.
+KEEPER_MISSING_MAIN=$(platform_main_checkout "$ROOT" || true)
+if [ -n "$KEEPER_MISSING_MAIN" ]; then
+  expect_hint WARN "bash \"$KEEPER_MISSING_MAIN/install.sh\" --keeper" "the missing keeper's hint is the install command in the main checkout"
+else
+  expect_hint WARN "在主 checkout 里运行 ./install.sh --keeper" "the missing keeper's hint is the install command in the main checkout"
+fi
 
 # 29b. macOS, the launchd plist in place and its script intact.
 new_case
@@ -1028,20 +1037,37 @@ expect_without FAIL "keeper 定时任务登记的脚本不存在" "Windows: unde
 expect_without PASS "keeper 定时任务已安装" "Windows: undecodable Arguments is not a false PASS"
 
 # 29c3. Windows, <Arguments> is valid UTF-8 with a Chinese path but the script is
-# gone: strict UTF-8 decoding succeeds, so the row stays a FAIL. This proves
-# the strict check does not degrade every non-ASCII path as option B would
-# (规格 #197 审查取舍项 3 结论 D).
+# gone. That path is non-ASCII, so by 1A it is not reliably "missing" (a GBK path
+# decodes the same way): the row is the WARN, never a false FAIL or a false PASS
+# (规格 #197 审查取舍项 1A).
 new_case
 fake_uname MINGW64_NT-10.0-19045
 keeper_main_fixture
 fake_cygpath 'C:\case\中文\scripts\keeper.sh' "$CASE_DIR/中文/scripts/keeper.sh"
 write_keeper_task '"C:/Program Files/Git/bin/bash.exe" "C:\case\中文\scripts\keeper.sh" --once'
 run_doctor --json
-expect_exit 1 "Windows: a valid UTF-8 Chinese path to a deleted script fails doctor"
-expect_has FAIL "keeper 定时任务登记的脚本不存在" "Windows: a valid UTF-8 Chinese path is still checked for existence"
-expect_has FAIL "$CASE_DIR/中文/scripts/keeper.sh" "Windows: the FAIL names the missing Chinese path"
-expect_without WARN "无法核对 keeper 登记的脚本路径" "Windows: a valid UTF-8 Chinese path is decoded, not called unreadable"
-expect_without PASS "keeper 定时任务已安装" "Windows: a missing Chinese path is not a false PASS"
+expect_exit 0 "Windows: a valid UTF-8 Chinese path to a deleted script is a WARN exit"
+expect_has WARN "无法核对 keeper 登记的脚本路径" "Windows: a non-ASCII path that is gone cannot be called missing"
+expect_without FAIL "keeper 定时任务登记的脚本不存在" "Windows: a non-ASCII path that is gone is not a FAIL"
+expect_hint WARN "$KEEPER_MAIN/install.sh" "Windows: a non-ASCII path that is gone still gives the reinstall hint"
+expect_without PASS "keeper 定时任务已安装" "Windows: a non-ASCII path that is gone is not a false PASS"
+
+# 29c4. Windows, <Arguments> carries GBK bytes that happen to be valid UTF-8
+# two-byte sequences (lead 0xC0-0xDF, trail 0x80-0xBF): strict decoding
+# "succeeds" on a garbled non-ASCII path that does not exist. This is the false
+# FAIL 1A removes -- the row is the WARN, never a missing-script FAIL
+# (规格 #197 审查取舍项 1A).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+keeper_main_fixture
+GBK_AS_UTF8=$(printf '\xd1\xa7\xcf\xb0')
+fake_cygpath "C:\\case\\${GBK_AS_UTF8}\\scripts\\keeper.sh" "$CASE_DIR/乱码/scripts/keeper.sh"
+write_keeper_task "\"C:/Program Files/Git/bin/bash.exe\" \"C:\\case\\${GBK_AS_UTF8}\\scripts\\keeper.sh\" --once"
+run_doctor --json
+expect_exit 0 "Windows: GBK bytes that decode as UTF-8 are a WARN exit"
+expect_has WARN "无法核对 keeper 登记的脚本路径" "Windows: a garbled non-ASCII path cannot be verified"
+expect_without FAIL "keeper 定时任务登记的脚本不存在" "Windows: a garbled non-ASCII path is not a false FAIL"
+expect_without PASS "keeper 定时任务已安装" "Windows: a garbled non-ASCII path is not a false PASS"
 
 # 29d. Linux: no keeper mechanism, so doctor reports it as unsupported (INFO)
 # and never asks for an install that does not exist there.
