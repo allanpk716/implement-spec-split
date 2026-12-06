@@ -373,6 +373,33 @@ expect_scheduler_call() { # tool n text name
   fi
 }
 
+# expect_refused_run <prefix> <verb> <scheduler> <artifact> <noun>: a refused
+# --keeper run writes nothing -- stdout is empty, no schedule file appears at
+# <artifact> -- and calls <scheduler> not at all. <prefix> names the case, <verb>
+# the action (install, install --json, uninstall ...) and <noun> the schedule
+# file (plist / task).
+expect_refused_run() { # prefix verb scheduler artifact noun
+  local prefix=$1 verb=$2 scheduler=$3 artifact=$4 noun=$5 label
+  label="$prefix: a refused $verb prints nothing on stdout"
+  if [ -s "$CASE_DIR/install.out" ]; then
+    record FAIL "$label" "$(head -c 200 "$CASE_DIR/install.out")"
+  else
+    record PASS "$label"
+  fi
+  label="$prefix: a refused $verb writes no $noun"
+  if [ -e "$artifact" ]; then
+    record FAIL "$label"
+  else
+    record PASS "$label"
+  fi
+  label="$prefix: a refused $verb calls $scheduler not at all"
+  if [ "$(scheduler_calls "$scheduler")" -eq 0 ]; then
+    record PASS "$label"
+  else
+    record FAIL "$label" "$(tr '\n' '|' < "$CASE_DIR/$scheduler.log" | head -c 300)"
+  fi
+}
+
 # run_install <checkout> [args...]: runs <checkout>/install.sh with the scratch
 # HOME, ISS_SKILLS_DIR and ISS_CLAUDE_SETTINGS, CLAUDE_CONFIG_DIR unset so that
 # nothing can fall back to a real one; stdout in install.out, stderr in
@@ -2078,34 +2105,20 @@ run_install "$LINKED" --keeper --json
 expect_exit 2 "keeper (linked worktree): the install is refused with exit 2"
 expect_err_has '主 checkout' "keeper (linked worktree): the refusal names the main checkout"
 expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree): the refusal gives the main-checkout install command"
-if [ -s "$CASE_DIR/install.out" ]; then
-  record FAIL "keeper (linked worktree): a refused --json prints no JSON" "$(head -c 200 "$CASE_DIR/install.out")"
-else
-  record PASS "keeper (linked worktree): a refused --json prints no JSON"
-fi
-if [ -e "$KEEPER_PLIST" ]; then
-  record FAIL "keeper (linked worktree): a refused install writes no plist"
-else
-  record PASS "keeper (linked worktree): a refused install writes no plist"
-fi
-if [ "$(scheduler_calls launchctl)" -eq 0 ]; then
-  record PASS "keeper (linked worktree): a refused install calls launchctl not at all"
-else
-  record FAIL "keeper (linked worktree): a refused install calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 300)"
-fi
+expect_refused_run "keeper (linked worktree)" "install --json" launchctl "$KEEPER_PLIST" plist
+run_install "$LINKED" --keeper
+expect_exit 2 "keeper (linked worktree): a plain --keeper is refused with exit 2"
+expect_err_has '主 checkout' "keeper (linked worktree): a plain --keeper's refusal names the main checkout"
+expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree): a plain --keeper's refusal gives the main-checkout install command"
+expect_refused_run "keeper (linked worktree)" install launchctl "$KEEPER_PLIST" plist
 run_install "$LINKED" --keeper --uninstall --json
 expect_exit 2 "keeper (linked worktree): the uninstall is refused with exit 2"
 expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree): the refusal gives the main-checkout uninstall command"
-if [ -s "$CASE_DIR/install.out" ]; then
-  record FAIL "keeper (linked worktree): a refused --uninstall --json prints no JSON" "$(head -c 200 "$CASE_DIR/install.out")"
-else
-  record PASS "keeper (linked worktree): a refused --uninstall --json prints no JSON"
-fi
-if [ -e "$KEEPER_PLIST" ]; then
-  record FAIL "keeper (linked worktree): a refused uninstall writes no plist"
-else
-  record PASS "keeper (linked worktree): a refused uninstall writes no plist"
-fi
+expect_refused_run "keeper (linked worktree)" "uninstall --json" launchctl "$KEEPER_PLIST" plist
+run_install "$LINKED" --keeper --uninstall
+expect_exit 2 "keeper (linked worktree): a plain --keeper --uninstall is refused with exit 2"
+expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree): a plain uninstall's refusal gives the main-checkout uninstall command"
+expect_refused_run "keeper (linked worktree)" uninstall launchctl "$KEEPER_PLIST" plist
 # The read-only forms are exempt: they report and write nothing.
 run_install "$LINKED" --keeper --check --json
 expect_exit 1 "keeper (linked worktree): --keeper --check --json only reports (exit 1, plist missing)"
@@ -2130,6 +2143,30 @@ else
   record FAIL "keeper (linked worktree): a refused run and the --check forms touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
 fi
 
+# 43b. A detached HEAD is not a linked worktree (规格 #197 票 #200), read through
+# real git: on the scratch main checkout `git checkout --detach` then --keeper
+# installs and uninstalls as before; on a linked worktree the same detach still
+# leaves --git-dir and --git-common-dir apart, so --keeper stays refused.
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+git -C "$REPO" checkout -q --detach
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (detached main checkout): the install is not refused"
+expect_json "keeper (detached main checkout): the keeper is created" 'out.checks.find(c => c.group === "keeper").status === "created"'
+run_install "$REPO" --keeper --uninstall --json
+expect_exit 0 "keeper (detached main checkout): the uninstall is not refused"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" worktree add -q "$LINKED" -b keeper-detached
+git -C "$LINKED" checkout -q --detach
+run_install "$LINKED" --keeper
+expect_exit 2 "keeper (detached linked worktree): the install is still refused"
+expect_err_has "$REPO/install.sh --keeper" "keeper (detached linked worktree): the refusal gives the main-checkout install command"
+
 # 44. The same guard on Windows (a fake uname): a linked worktree's --keeper and
 # --keeper --uninstall are refused with exit 2 and never call schtasks; the
 # --check form only reports (its one schtasks /Query is the read-only status
@@ -2149,29 +2186,19 @@ run_install "$LINKED" --keeper --json
 expect_exit 2 "keeper (linked worktree, Windows): the install is refused with exit 2"
 expect_err_has '主 checkout' "keeper (linked worktree, Windows): the refusal names the main checkout"
 expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree, Windows): the refusal gives the main-checkout install command"
-if [ -s "$CASE_DIR/install.out" ]; then
-  record FAIL "keeper (linked worktree, Windows): a refused --json prints no JSON" "$(head -c 200 "$CASE_DIR/install.out")"
-else
-  record PASS "keeper (linked worktree, Windows): a refused --json prints no JSON"
-fi
-if [ -e "$KEEPER_TASK" ]; then
-  record FAIL "keeper (linked worktree, Windows): a refused install writes no task"
-else
-  record PASS "keeper (linked worktree, Windows): a refused install writes no task"
-fi
-if [ "$(scheduler_calls schtasks)" -eq 0 ]; then
-  record PASS "keeper (linked worktree, Windows): a refused install calls schtasks not at all"
-else
-  record FAIL "keeper (linked worktree, Windows): a refused install calls schtasks not at all" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 300)"
-fi
+expect_refused_run "keeper (linked worktree, Windows)" "install --json" schtasks "$KEEPER_TASK" task
+run_install "$LINKED" --keeper
+expect_exit 2 "keeper (linked worktree, Windows): a plain --keeper is refused with exit 2"
+expect_err_has "$REPO/install.sh --keeper" "keeper (linked worktree, Windows): a plain --keeper's refusal gives the main-checkout install command"
+expect_refused_run "keeper (linked worktree, Windows)" install schtasks "$KEEPER_TASK" task
 run_install "$LINKED" --keeper --uninstall --json
 expect_exit 2 "keeper (linked worktree, Windows): the uninstall is refused with exit 2"
 expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree, Windows): the refusal gives the main-checkout uninstall command"
-if [ "$(scheduler_calls schtasks)" -eq 0 ]; then
-  record PASS "keeper (linked worktree, Windows): a refused uninstall calls schtasks not at all"
-else
-  record FAIL "keeper (linked worktree, Windows): a refused uninstall calls schtasks not at all" "$(tr '\n' '|' < "$CASE_DIR/schtasks.log" | head -c 300)"
-fi
+expect_refused_run "keeper (linked worktree, Windows)" "uninstall --json" schtasks "$KEEPER_TASK" task
+run_install "$LINKED" --keeper --uninstall
+expect_exit 2 "keeper (linked worktree, Windows): a plain --keeper --uninstall is refused with exit 2"
+expect_err_has "$REPO/install.sh --keeper --uninstall" "keeper (linked worktree, Windows): a plain uninstall's refusal gives the main-checkout uninstall command"
+expect_refused_run "keeper (linked worktree, Windows)" uninstall schtasks "$KEEPER_TASK" task
 run_install "$LINKED" --keeper --check --json
 expect_exit 1 "keeper (linked worktree, Windows): --keeper --check --json only reports (exit 1, task missing)"
 expect_json "keeper (linked worktree, Windows): --keeper --check --json reports the missing keeper" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing"'
