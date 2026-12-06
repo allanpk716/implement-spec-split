@@ -2313,19 +2313,19 @@ expect_err_lines 1 "guard (linked worktree): the refusal is exactly one line on 
 expect_err_has 'linked worktree' "guard (linked worktree): stderr names the reason"
 expect_err_has "\"$REPO/install.sh\"" "guard (linked worktree): stderr gives the main checkout's install command"
 expect_err_has '--allow-worktree 仅 owner 可传、代理不得传' "guard (linked worktree): stderr gives the owner-only escape hatch"
-expect_refused_run "guard (linked worktree)" "install --json" launchctl "" json
+expect_refused_run "guard (linked worktree)" "install --json" launchctl "$CASE_SKILLS" skills
 run_install "$LINKED"
 expect_exit 2 "guard (linked worktree): a plain install is refused with exit 2"
 expect_err_lines 1 "guard (linked worktree): a plain install's refusal is exactly one line"
 expect_err_has 'linked worktree' "guard (linked worktree): a plain install's stderr names the reason"
-expect_refused_run "guard (linked worktree)" install launchctl "" json
+expect_refused_run "guard (linked worktree)" install launchctl "$CASE_SKILLS" skills
 git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b guard-non-main
 run_install "$REPO" --json
 expect_exit 2 "guard (non-main main checkout): the install is refused with exit 2"
 expect_err_lines 1 "guard (non-main main checkout): the refusal is exactly one line on stderr"
 expect_err_has '不在 main 分支上' "guard (non-main main checkout): stderr names the reason"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (non-main main checkout): stderr first switches back to main, then gives the install command"
-expect_refused_run "guard (non-main main checkout)" "install --json" launchctl "" json
+expect_refused_run "guard (non-main main checkout)" "install --json" launchctl "$CASE_SKILLS" skills
 run_install "$REPO"
 expect_exit 2 "guard (non-main main checkout): a plain install is refused with exit 2"
 expect_err_lines 1 "guard (non-main main checkout): a plain install's refusal is exactly one line"
@@ -2335,7 +2335,7 @@ expect_exit 2 "guard (detached main checkout): the install is refused with exit 
 expect_err_lines 1 "guard (detached main checkout): the refusal is exactly one line on stderr"
 expect_err_has 'detached HEAD' "guard (detached main checkout): stderr names the reason"
 expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (detached main checkout): stderr first switches back to main, then gives the install command"
-expect_refused_run "guard (detached main checkout)" install launchctl "" json
+expect_refused_run "guard (detached main checkout)" install launchctl "$CASE_SKILLS" skills
 run_install "$REPO" --json
 expect_exit 2 "guard (detached main checkout): --json alone is refused with exit 2"
 expect_err_lines 1 "guard (detached main checkout): a --json refusal is exactly one line"
