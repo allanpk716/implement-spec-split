@@ -72,9 +72,13 @@ jobs:
             cores=$(nproc 2>/dev/null || true)
           elif command -v getconf >/dev/null 2>&1; then
             cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)
-          else
+          elif command -v sysctl >/dev/null 2>&1; then
             cores=$(sysctl -n hw.ncpu 2>/dev/null || true)
           fi
+          # The fallback 2 is deliberate (not 1 as in test-all.sh): macOS runners
+          # have 3 vCPU, so test-all.sh's half-the-cores default would be 1 and
+          # CI would not speed up; at least 2 keeps the parallel path exercised
+          # (票 #193 审查 Spec 取舍 3 选 A).
           case "$cores" in ''|*[!0-9]*) cores=2 ;; esac
           [ "$cores" -ge 2 ] || cores=2
           bash scripts/test-all.sh -j "$cores"
