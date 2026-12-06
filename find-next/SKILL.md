@@ -208,7 +208,7 @@ flash 模式下，本节所有原本由主会话审读或复核的结论都按�
      --run-dir <运行目录>/task-<票号>/ops --time-limit 2400 --idle-timeout 600
    ```
 
-   Brief 由我按该节写：允许改的文件/对象、可执行的操作、每步的动作与预期证据，以及**原文照抄**的护栏，只允许改 Brief 写明的范围。执行方式写「经 ssh-manager 执行」的步骤必传 `--mcp ssh-manager`（实现者先 `mcp__ssh-manager__list_servers` 拿真实 `server_id`，不凭记忆猜 host）。实现者要越出护栏或验收达不到时只报告、不硬推；结果（预期证据、远端或本机改了什么、怎么回滚）写回该 task 票的 Resolution。该步标了放宽项的不执行、只记录（写进该 task 票的 Resolution 与收尾的「未执行的放宽项」），不替用户决定放宽。
+   Brief 由我按该节写：允许改的文件/对象、可执行的操作、每步的动作与预期证据，以及**原文照抄**的护栏，只允许改 Brief 写明的范围。运维票装本技能从主 checkout 跑 install.sh，不从集成工作区跑。执行方式写「经 ssh-manager 执行」的步骤必传 `--mcp ssh-manager`（实现者先 `mcp__ssh-manager__list_servers` 拿真实 `server_id`，不凭记忆猜 host）。实现者要越出护栏或验收达不到时只报告、不硬推；结果（预期证据、远端或本机改了什么、怎么回滚）写回该 task 票的 Resolution。该步标了放宽项的不执行、只记录（写进该 task 票的 Resolution 与收尾的「未执行的放宽项」），不替用户决定放宽。
    `--worker agent` 时所有新 worker 都按本节开头的同构做法开子代理；task / prototype / 运维步骤的子代理同样只能执行 Brief 写明的范围。
 
 4. **散票分流（worker 只读给建议；等待时机直接写回票面）**：处理「散票」段里 open、未搁置且不带 `wontfix` 的票；bug、needs-triage 等都进入。带地图号/实现票号/规格号参数时，只有参数直接指向某张散票才处理它；来源地图或相关规格的编号不自动带入散票。
