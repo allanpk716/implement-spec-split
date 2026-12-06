@@ -65,8 +65,10 @@ expect_not_has() { # text name file
   fi
 }
 
-run_all() { # outfile errfile
-  TEST_ALL_LIST_FILE="${TEST_ALL_LIST_FILE:-}" bash "$ALL" > "$1" 2> "$2"
+run_all() { # outfile errfile [extra args...]
+  local out=$1 err=$2
+  shift 2
+  TEST_ALL_LIST_FILE="${TEST_ALL_LIST_FILE:-}" bash "$ALL" "$@" > "$out" 2> "$err"
   RUN_EXIT=$?
 }
 
@@ -256,6 +258,106 @@ expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.
 expect_has '重跑仍失败  bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/flaky2.out"
 expect_has 'FAIL  bash scripts/test-design-session.sh（退出码 1）' 'the entry is reported as FAIL after the second failure' "$WORK/flaky2.out"
 expect_has 'TEST_ALL_FAILED=1' 'the twice-failing entry counts as one failure' "$WORK/flaky2.out"
+
+# --- 票 #194: -j parallelism, the serial group and ordered output ------------
+
+# An invalid -j value is a usage error (exit 64), never a silent default.
+for bad_j in 0 -1 abc; do
+  bash "$ALL" -j "$bad_j" > "$WORK/badj.out" 2> "$WORK/badj.err"
+  RUN_EXIT=$?
+  if [ "$RUN_EXIT" -eq 64 ]; then
+    record PASS "an invalid -j value exits 64: $bad_j"
+  else
+    record FAIL "an invalid -j value exits 64: $bad_j" "exit=$RUN_EXIT"
+  fi
+done
+
+# A run with no -j reports a default parallelism of at least 1 (User Story 10).
+TEST_ALL_LIST_FILE=$WORK/pass.list run_all "$WORK/jdefault.out" "$WORK/jdefault.err"
+expect_exit 0 'a run with no -j uses the default parallelism'
+if grep -Eq '并行度 [1-9][0-9]*' "$WORK/jdefault.out"; then
+  record PASS 'the default parallelism is at least 1'
+else
+  record FAIL 'the default parallelism is at least 1' "$(grep -o '并行度 [0-9]*' "$WORK/jdefault.out")"
+fi
+
+# -j N is honored, the failure tail survives, and the results stay in list order.
+TEST_ALL_LIST_FILE=$WORK/mixed.list run_all "$WORK/j3.out" "$WORK/j3.err" -j 3
+expect_exit 1 'a -j run with a failing entry exits nonzero'
+expect_has '并行度 3' 'the -j value is reported in the run header' "$WORK/j3.out"
+expect_has 'failure marker: boom' 'a -j run still shows the failing tail' "$WORK/j3.out"
+expect_has 'TEST_ALL_FAILED=1' 'a -j run still reports the failure count' "$WORK/j3.out"
+grep -E '^\[[0-9]+/[0-9]+\] (PASS|FAIL)  ' "$WORK/j3.out" |
+  sed -E -e 's/^\[[0-9]+\/[0-9]+\] (PASS|FAIL)  //' -e 's/（退出码 [0-9]+）$//' > "$WORK/j3.order"
+if cmp -s "$WORK/j3.order" "$WORK/mixed.list"; then
+  record PASS 'a -j run prints its results in list order'
+else
+  record FAIL 'a -j run prints its results in list order' "$(tr '\n' '|' < "$WORK/j3.order")"
+fi
+
+# Two failing suites run together would interleave if their output were
+# streamed; captured per suite and printed in list order, each tail is one
+# contiguous block (票 #194).
+cat > "$WORK/noisy-a.sh" <<'EOF'
+#!/usr/bin/env bash
+for i in 1 2 3; do echo "AAA$i"; sleep 0.05; done
+echo "noisy-a marker: a-boom"
+exit 4
+EOF
+cat > "$WORK/noisy-b.sh" <<'EOF'
+#!/usr/bin/env bash
+for i in 1 2 3; do echo "BBB$i"; sleep 0.05; done
+echo "noisy-b marker: b-boom"
+exit 5
+EOF
+chmod +x "$WORK/noisy-a.sh" "$WORK/noisy-b.sh"
+printf 'bash %s/noisy-a.sh\nbash %s/noisy-b.sh\n' "$WORK" "$WORK" > "$WORK/noisy.list"
+TEST_ALL_LIST_FILE=$WORK/noisy.list run_all "$WORK/noisy.out" "$WORK/noisy.err" -j 2
+expect_exit 1 'two failing parallel suites exit nonzero'
+expect_has 'noisy-a marker: a-boom' "the first suite's tail is shown" "$WORK/noisy.out"
+expect_has 'noisy-b marker: b-boom' "the second suite's tail is shown" "$WORK/noisy.out"
+got_order=$(grep -E 'AAA[0-9]|BBB[0-9]' "$WORK/noisy.out" | sed 's/^ *//' | tr '\n' ' ')
+if [ "$got_order" = 'AAA1 AAA2 AAA3 BBB1 BBB2 BBB3 ' ]; then
+  record PASS 'parallel suite output does not interleave: each tail is contiguous and in list order'
+else
+  record FAIL 'parallel suite output does not interleave: each tail is contiguous and in list order' "$got_order"
+fi
+
+# An empty list is still an error under -j (票 #194).
+TEST_ALL_LIST_FILE=$WORK/empty.list run_all "$WORK/empty-j.out" "$WORK/empty-j.err" -j 2
+expect_exit 1 'an empty list with -j still exits nonzero'
+expect_has '自测清单为空' 'an empty list with -j names the empty list' "$WORK/empty-j.err"
+
+# The serial group starts only after every parallel entry has finished. The
+# serial entry (the exact design-session command, recognized as serial) fails
+# unless the slow parallel stand-in has already dropped its marker, so a run
+# that started the serial group alongside parallelism turns red (票 #194).
+SERIAL_MARKER=$WORK/serial.marker
+cat > "$WORK/slow-parallel.sh" <<'EOF'
+#!/usr/bin/env bash
+sleep 0.3
+: > "${SERIAL_MARKER:?}"
+echo "slow parallel finished"
+exit 0
+EOF
+chmod +x "$WORK/slow-parallel.sh"
+cat > "$MINI/scripts/test-design-session.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ ! -e "${SERIAL_MARKER:?}" ]; then
+  echo "serial entry started before the parallel entry finished"
+  exit 1
+fi
+echo "serial entry started after the parallel entry finished"
+exit 0
+EOF
+chmod +x "$MINI/scripts/test-design-session.sh"
+printf 'bash scripts/test-design-session.sh\nbash %s/slow-parallel.sh\n' "$WORK" > "$WORK/serial.list"
+SERIAL_MARKER=$SERIAL_MARKER TEST_ALL_LIST_FILE=$WORK/serial.list \
+  bash "$MINI/scripts/test-all.sh" -j 2 > "$WORK/serial.out" 2> "$WORK/serial.err"
+RUN_EXIT=$?
+expect_exit 0 'the serial group starts after every parallel entry finished'
+expect_has 'PASS  bash scripts/test-design-session.sh' 'the serial entry passes once the parallel entry is done' "$WORK/serial.out"
+expect_not_has 'serial entry started before' 'the serial entry never starts before the parallel entry ends' "$WORK/serial.out"
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'TEST_ALL_TEST_COUNT=%d\n' "$PASSED"
