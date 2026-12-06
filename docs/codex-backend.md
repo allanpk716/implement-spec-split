@@ -127,7 +127,7 @@
 
     `status.json` 与 `resume.json` 另有可选键 `harness`（`codex` | `claude`，规格 #198）：`codex` 是本文件描述的 codex 路径，`claude` 是下面这条新的「claude 型 research 路径」。其余键的形状不变，`progress.sh` 与 `stage-dispatch.sh` 照常读得通。claude 路径的 run dir 多三个文件：`attempt-<n>.claude.jsonl`（原始 claude stream-json，归一化成同样的 `attempt-<n>.jsonl` 后再给下游读）、`attempt-<n>.claude.err`（该 attempt 的 stderr，失败分类从这里取最后一行）、`attempt-<n>.claude.cmds.json`（tool_use id 到命令的映射，供跨轮增量翻译）；prompt 仍写 `prompt-<n>.md`，但经 stdin 喂给 claude，不进 argv（claude 的可变长选项会吞掉它，且 Windows argv 有长度上限）。`result.md`、`events.jsonl`、`watch.json`、`pid`、`status.json`、`resume.json` 的路径与形状与 codex 路径一致。
 
-    **claude 型 research 路径（规格 #198，仅 `--read-only` 且路由档案为 claude 型）。** 照旧的约束：外部契约（`status.json` 字段、`--resume`、退出码表、`result.md` 时机——ok 回合写、失败/超时/未 salvage 不写）、Idle timeout 只认归一化后的 `thread.`/`turn.`/`item.` 进展、`stalled` 与 `timeout` 的语义、只读指纹与退出码 8 的兜底、`--mcp` 三态中的「默认关、`all` 放开、指名子集拒绝」。不同的约束：不启动 codex，所以不需要 PATH 上的 codex，也不探测 codex provider 端点、不读 worker home（无 worker home 的告警只在 codex 路径出现）；模型与思考强度由 claude 启动器按路由表参数接收（`-p --model <model>[1m] --effort <effort> --output-format stream-json --verbose`）；Resume 用 claude 自己的会话存储，wrapper 不查会话文件，交给 CLI 在 `--resume <id>` 找不到时报错（假设未真跑核实，归票 #187）；`--add-dir` 不传给 claude；失败分类用同一张退出码表，但文本规则走 `scripts/lib-claude-exit.sh` 里 codex-worker 那一组（auth 优先），与 opus-review 的窄集分开。
+    **claude 型 research 路径（规格 #198，仅 `--read-only` 且路由档案为 claude 型）。** 照旧的约束：外部契约（`status.json` 字段、`--resume`、退出码表、`result.md` 时机——ok 回合写、失败/超时/未 salvage 不写）、Idle timeout 只认归一化后的 `thread.`/`turn.`/`item.` 进展、`stalled` 与 `timeout` 的语义、只读指纹与退出码 8 的兜底、`--mcp` 三态中的「默认关、`all` 放开、指名子集拒绝」。不同的约束：不启动 codex，所以不需要 PATH 上的 codex，也不探测 codex provider 端点、不读 worker home 的配置、不发缺 home 的告警（worker home 的解析仍会执行）；模型与思考强度由 claude 启动器按路由表参数接收（`-p --model <model>[1m] --effort <effort> --output-format stream-json --verbose`）；Resume 用 claude 自己的会话存储，wrapper 不查会话文件，交给 CLI 在 `--resume <id>` 找不到时报错（假设未真跑核实，归票 #187）；`--add-dir` 在 claude 路径退出 64（暂不支持，与指名 `--mcp` 一致）；失败分类用同一张退出码表，但文本规则走 `scripts/lib-claude-exit.sh` 里 codex-worker 那一组（auth 优先），与 opus-review 的窄集分开。
 11. **Preflight：** 目标按优先级取自 `CODEX_WORKER_PREFLIGHT=off`（或旧别名 `CODEX_WORKER_SKIP_PREFLIGHT=1`）、显式 `<host>:<port>`、`CODEX_WORKER_BASE_URL`、`config.toml` 的 `[model_providers.custom].base_url`。从 URL 推导时 http/https 缺省端口为 80/443，且只探测本地回环地址；远程端点跳过探测并交给 codex 自己报错。没有配置也跳过。端口不通时报本地代理未监听，再跑 L1（让模型回一个词）。
 12. **测试钩子：** `CODEX_WORKER_CODEX` 可以换成假的 codex 可执行文件，`CODEX_WORKER_BASE_URL` 可以把 provider 指向假服务器。
 13. **挽救"答完了却不收尾"的情况**（插件 #391）。触发条件：Idle timeout 触发时，已经出现过 `agent_message` 而没有 `turn.completed`。处理：
@@ -192,6 +192,12 @@
 | 路由 `codex-deepseek/deepseek-flash/low`（假 codex，设 `DEEPSEEK_API_KEY`） | 退出 0；codex argv 含 `model_provider=deepseek`、`model_providers.deepseek.stream_idle_timeout_ms=120000`、`model_providers.deepseek.stream_max_retries=2`、`-m deepseek-flash`、`model_reasoning_effort=low`，不含 `model_provider=custom`；`status.json` 的 profile 是 `codex-deepseek` |
 | 路由 `codex-deepseek/deepseek-flash/low` 但未设 `DEEPSEEK_API_KEY` | 退出 64，不启动 codex；错误点名 `DEEPSEEK_API_KEY` |
 | 路由 `codex-deepseek/opus/high`（假 stage-route 应答） | 退出 64，不启动 codex；错误点名 `codex-deepseek` 档案和模型 `opus` |
+| claude 型 research 路由（假 `stage-route.sh` 答 `claude-glm`，PATH 上放假 `claude-glm`） | 退出 0；假 claude 收到 `-p`、路由模型带 `[1m]` 后缀、`--effort`、`--permission-prompts none`、只读 `--allowedTools` / `--disallowedTools`；prompt 经 stdin 送达、不出现在 argv；`status.json` / `resume.json` 的 `harness` 是 `claude`；codex 从未启动 |
+| 同上，`--read-only` 改已跟踪 / 新建未跟踪文件 | 退出 8，`changed_paths` 报对应路径；`status.json` 的 `read_only_violation` 为 true |
+| 同上，对 Time limit 的段 `--resume` | 假 claude 收到 `--resume <第一段的 session id>`；`segments` = 2、`attempts` / `new_commits` 延续、沿用第一段的模型 / 强度 / profile / 只读基线 |
+| 同上，`turn.failed` 401 / 429 / 多行 stderr | 分别退出 2 / 4；多行 stderr 只按最后一行非空行分类，最后一行无类别词时退出 6（前文的 `network` / 5xx 字样不影响） |
+| 同上，`--mcp all` / 指名 `--mcp` / `--add-dir` | `all` 不传 `--strict-mcp-config`；指名 `--mcp` 与 `--add-dir` 都退出 64 且不启动 claude |
+| 同上，claude-flash（假启动器按 `flash.env` 的 `bypass=1` 追加 `--dangerously-skip-permissions`） | argv 仍带 `--disallowedTools Edit Write NotebookEdit MultiEdit` |
 
 ### V2 真 codex + 假服务器（不花 GLM）
 用 `CODEX_WORKER_BASE_URL` 指向 `mock.js`，覆盖第一节 F1、F3、F4、F6：

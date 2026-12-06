@@ -731,6 +731,6 @@
 - #45 探针的恢复路径最后一环（没有终端身份的进程自建协调终端、`run-create --from <它的 handle>` 之后，带 `--from` 直接发 `worker-start`）未实测——第四轮 §8 如实记录；直接调用被拒 `no_active_sender_terminal`、没有副作用那一半已验证（第 63 条）。
 - `subagent-guard` 注册后在真实 flash 规格会话里的端到端验证：第五轮 §6.3 本机 `~/.claude/settings.json` 未注册它，`Agent(general-purpose)` 直接放行，hook 只在手工喂载荷上验证过拒绝理由；注册决策归票 #92。
 
-- 规格 #198 的 claude 型 research 路径有两条 CLI 行为假设没有真跑核实（归票 #187）：带 `--resume <id>` 时会话丢失会报错退出，而不是静默新开一个新会话；带 `--resume` 时 prompt 仍从 stdin 读。wrapper 在 claude 路径跳过了自己的会话文件检查，并会采纳 CLI 报出的任何新 id，测试里的假件只证明了 argv 形状；「恢复一个已删除的会话」也在 #187 真跑清单里。
+- 规格 #198 的 claude 型 research 路径有两条 CLI 行为假设没有真跑核实（归票 #187）：带 `--resume <id>` 时会话丢失会报错退出，而不是静默新开一个新会话；带 `--resume` 时 prompt 仍从 stdin 读。wrapper 在 claude 路径跳过了自己的会话文件检查，并会采纳 CLI 报出的任何新 id，测试里的假件只证明了 argv 形状；「恢复一个已删除的会话」也在 #187 真跑清单里。同一条路径还有几条口径没有真跑核实，都等 #187 真跑取证后再决定要不要改代码：stalled / transient 的归类（端点不可达、流半开、以及长静默期间没有顶层事件时，claude 路径只看 Idle timeout 就归 `stalled`，与 codex 的 waiting / 流空闲看门狗不等价）；`--mcp all` 下 `mcp__*` 工具是否真的可调（`--allowedTools` 白名单未含 `mcp__*`，`--permission-prompts none` 会拒绝白名单外的工具，所以目前可能只是加载了 MCP）；子代理是否继承 `--disallowedTools`；claude-flash 的 bypass（`--dangerously-skip-permissions`）下 `--disallowedTools` 的只读禁令是否仍生效。
 
 验证过的项目从这里删掉，发现的新问题补到"设计要点"里。
