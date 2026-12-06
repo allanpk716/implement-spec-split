@@ -2300,7 +2300,6 @@ fi
 # that worktree. The keeper never reads the flag: --keeper --allow-worktree from
 # the same worktree is still refused with exit 2 and writes nothing.
 new_case
-fake_uname Darwin
 fake_launchctl
 make_repo "$CASE_DIR/repo" find-next
 LINKED=$CASE_DIR/linked
