@@ -238,17 +238,16 @@ REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 # it, so it is asked once here for every run that gets this far -- the read-only
 # --check included.
 KEEPER_MAIN=
-INSTALL_RERUN=
 KEEPER_RERUN_INSTALL=
 KEEPER_RERUN_UNINSTALL=
 KEEPER_MAIN=$(platform_main_checkout "$SCRIPT_DIR") || KEEPER_MAIN=
-# The one spelling of the rerun command, shared with doctor.sh (规格 #197 审查
-# 三轮 Standards 2): it names the main checkout when that can be told, else the
-# literal relative command. The main checkout (or empty when it cannot be told)
-# is passed in so the git layout is read once, not four times (规格 #197 拍板修复
-# Standards 4、复审收尾 Standards 2). The ordinary install's way out uses the
-# same function's `plain` action (规格 #199 票 #205).
-INSTALL_RERUN=$(platform_install_rerun_cmd "$KEEPER_MAIN")
+# The one spelling of the keeper rerun command, shared with doctor.sh (规格 #197
+# 审查三轮 Standards 2): it names the main checkout when that can be told, else
+# the literal relative command. The main checkout (or empty when it cannot be
+# told) is passed in so the git layout is read once, not four times (规格 #197
+# 拍板修复 Standards 4、复审收尾 Standards 2). These are the --check hints' plain
+# spelling; the refusals below ask the same functions for a reason-aware command
+# (规格 #199 审查 round 1 取舍 1A).
 KEEPER_RERUN_INSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" install)
 KEEPER_RERUN_UNINSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" uninstall)
 
@@ -258,16 +257,19 @@ KEEPER_RERUN_UNINSTALL=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" uninstall)
 # a checkout that is temporary or off the line, so every writing run first judges
 # the checkout the script lives in through platform_install_guard_reason, the one
 # place the three conditions settle: a linked worktree, a checkout that is not on
-# `main`, or a detached HEAD is refused with exit 2 and sent to the main
-# checkout's command. The read-only --check forms write nothing and stay exempt;
-# --json alone is not read-only, so it is refused too. --allow-worktree is the
-# owner's escape hatch for the ordinary install only; --keeper never reads it
-# (a schedule pointing into a temporary worktree has no use). A linked worktree's
-# keeper refusal keeps the install/uninstall wording and rerun command it had
-# (规格 #197); the non-main and detached keeper refusals use the three-condition
-# wording. This runs before TMP_ROOT and before the skills, settings and launcher
-# segments, so a refused run touches nothing and calls no launchctl / schtasks.
-# Exit 2 is the script's "could not run".
+# `main`, or a detached HEAD is refused with exit 2 and given a way out -- the
+# main checkout's command, or, for a non-main / detached checkout where that is
+# this checkout itself, `git -C "<dir>" switch main && bash "<dir>/install.sh"…`
+# so following it actually works (规格 #199 审查 round 1 取舍 1A). The read-only
+# --check forms write nothing and stay exempt; --json alone is not read-only, so
+# it is refused too. --allow-worktree is the owner's escape hatch for the ordinary
+# install only; --keeper never reads it (a schedule pointing into a temporary
+# worktree has no use). Every keeper refusal names the owner-only flag; the
+# linked-worktree one keeps the install/uninstall wording and rerun prefix it had
+# (规格 #197), the non-main and detached ones use the three-condition wording.
+# This runs before TMP_ROOT and before the skills, settings and launcher segments,
+# so a refused run touches nothing and calls no launchctl / schtasks. Exit 2 is
+# the script's "could not run".
 GUARD_REASON=
 if [ "$CHECK_MODE" -eq 0 ]; then
   GUARD_REASON=$(platform_install_guard_reason "$SCRIPT_DIR") || GUARD_REASON=
@@ -282,20 +284,19 @@ if [ -n "$GUARD_REASON" ]; then
   if [ "$KEEPER_MODE" -eq 1 ]; then
     if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
       verb='卸载'
-      rerun=$KEEPER_RERUN_UNINSTALL
+      keeper_action=uninstall
+      why='定时任务属于主 checkout'
     else
       verb='安装'
-      rerun=$KEEPER_RERUN_INSTALL
+      keeper_action=install
+      why='定时任务会指向这份工作区里将被删除的 scripts/keeper.sh'
     fi
+    # The rerun command comes from platform_keeper_rerun_cmd, the same function
+    # doctor.sh's hints use, so the spelling is the one the main checkout's guard
+    # accepts (规格 #197 审查三轮 Standards 2); the guard reason makes a non-main /
+    # detached refusal first switch back to main (规格 #199 审查 round 1 取舍 1A).
+    rerun=$(platform_keeper_rerun_cmd "$KEEPER_MAIN" "$keeper_action" "$GUARD_REASON")
     if [ "$GUARD_REASON" = linked-worktree ]; then
-      if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
-        why='定时任务属于主 checkout'
-      else
-        why='定时任务会指向这份工作区里将被删除的 scripts/keeper.sh'
-      fi
-      # The rerun command comes from platform_keeper_rerun_cmd, the same function
-      # doctor.sh's hints use, so the spelling is the one the main checkout's guard
-      # accepts (规格 #197 审查三轮 Standards 2).
       echo "不能从 linked worktree ${verb} keeper：${why}；在主 checkout 里运行 ${rerun}" >&2
     else
       echo "不能${verb} keeper：${guard_why}，定时任务属于主 checkout；在主 checkout 里运行 ${rerun}；--allow-worktree 仅 owner 可传、代理不得传（--keeper 不认该旗标）" >&2
@@ -303,7 +304,8 @@ if [ -n "$GUARD_REASON" ]; then
     exit 2
   fi
   if [ "$ALLOW_WORKTREE" -eq 0 ]; then
-    echo "不能跑 install.sh：${guard_why}；在主 checkout 里运行 ${INSTALL_RERUN}；--allow-worktree 仅 owner 可传、代理不得传（只跳过默认安装段的判定）" >&2
+    rerun=$(platform_install_rerun_cmd "$KEEPER_MAIN" "$GUARD_REASON")
+    echo "不能跑 install.sh：${guard_why}；在主 checkout 里运行 ${rerun}；--allow-worktree 仅 owner 可传、代理不得传（只跳过默认安装段的判定）" >&2
     exit 2
   fi
 fi

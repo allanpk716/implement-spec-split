@@ -66,10 +66,14 @@
 #      told) so the git question is asked once. install.sh's refusal and --check
 #      hints and doctor.sh's keeper hints all print this one spelling (规格
 #      #197). The `plain` action spells the ordinary install command the same
-#      way (`bash "<main>/install.sh"` / `./install.sh`), item 17.
+#      way (`bash "<main>/install.sh"` / `./install.sh`), item 17. An optional
+#      third argument (item 18's reason) prefixed with `git -C "<main>" switch
+#      main && ` for `non-main-branch` / `detached-head`, whose main checkout is
+#      this checkout itself, still off main / detached (规格 #199 审查 round 1).
 #  17. platform_install_rerun_cmd: the ordinary install command (no --keeper),
 #      built on item 16's `plain` action, the way out install.sh prints when it
-#      refuses a checkout it may not write from (规格 #199 票 #205).
+#      refuses a checkout it may not write from (规格 #199 票 #205). It passes
+#      item 16's optional reason through (规格 #199 审查 round 1 取舍 1A).
 #  18. platform_install_guard_reason: whether install.sh may treat a directory
 #      as the main checkout it writes from. The three conditions settle in one
 #      place and name the hit -- `linked-worktree` (item 14, unchanged),
@@ -182,8 +186,8 @@ platform_main_checkout() { # <dir>
   printf '%s' "$main"
 }
 
-# platform_keeper_rerun_cmd <main> <install|uninstall|plain>: the command that
-# installs or removes the keeper, or the ordinary install (`plain`), built on
+# platform_keeper_rerun_cmd <main> <install|uninstall|plain> [reason]: the command
+# that installs or removes the keeper, or the ordinary install (`plain`), built on
 # platform_main_checkout's answer <main>, passed in by the caller so the git
 # question is asked once (规格 #197 拍板修复 Standards 4). When <main> is
 # non-empty the command is `bash "<main>/install.sh"[ --keeper[ --uninstall]]`
@@ -195,8 +199,16 @@ platform_main_checkout() { # <dir>
 # Standards 2、拍板修复 Standards 4、复审收尾 Standards 2); the `plain` action,
 # added for the three-condition guard's way out, keeps the ordinary install
 # command spelled in the same place (规格 #199 票 #205).
-platform_keeper_rerun_cmd() { # <main> <install|uninstall|plain>
-  local main=${1-} action=${2:-} sub=
+# The optional <reason> is platform_install_guard_reason's hit: for
+# `non-main-branch` and `detached-head` item 15's answer is this checkout itself,
+# still off `main` / detached, so running its install.sh there would be refused
+# the same way -- the command is prefixed with `git -C "<main>" switch main && `
+# so following it actually works (规格 #199 审查 round 1 取舍 1A). A linked
+# worktree names another checkout, already the place to run, so its reason adds
+# nothing. When <main> is empty there is no directory to switch, so the literal
+# command stands.
+platform_keeper_rerun_cmd() { # <main> <install|uninstall|plain> [reason]
+  local main=${1-} action=${2:-} reason=${3-} sub= cmd
   case "$action" in
     install) sub=' --keeper' ;;
     uninstall) sub=' --keeper --uninstall' ;;
@@ -204,19 +216,33 @@ platform_keeper_rerun_cmd() { # <main> <install|uninstall|plain>
     *) return 1 ;;
   esac
   if [ -n "$main" ]; then
-    printf 'bash "%s/install.sh"%s' "$main" "$sub"
+    cmd="bash \"$main/install.sh\"$sub"
   else
-    printf './install.sh%s' "$sub"
+    cmd="./install.sh$sub"
   fi
+  case "$reason" in
+    non-main-branch|detached-head)
+      if [ -n "$main" ]; then
+        printf 'git -C "%s" switch main && %s' "$main" "$cmd"
+      else
+        printf '%s' "$cmd"
+      fi
+      ;;
+    *)
+      printf '%s' "$cmd"
+      ;;
+  esac
 }
 
-# platform_install_rerun_cmd <main>: the ordinary install command (no --keeper),
-# built on platform_keeper_rerun_cmd's `plain` action so the way out install.sh
-# prints when it refuses a checkout uses the one spelling every other hint uses
-# (规格 #199 票 #205). <main> is platform_main_checkout's answer, or empty when
-# it cannot be told.
-platform_install_rerun_cmd() { # <main>
-  platform_keeper_rerun_cmd "${1-}" plain
+# platform_install_rerun_cmd <main> [reason]: the ordinary install command (no
+# --keeper), built on platform_keeper_rerun_cmd's `plain` action so the way out
+# install.sh prints when it refuses a checkout uses the one spelling every other
+# hint uses (规格 #199 票 #205). <main> is platform_main_checkout's answer, or
+# empty when it cannot be told; <reason> is passed through so a non-main /
+# detached checkout's way out first switches back to main (规格 #199 审查 round 1
+# 取舍 1A).
+platform_install_rerun_cmd() { # <main> [reason]
+  platform_keeper_rerun_cmd "${1-}" plain "${2-}"
 }
 
 # platform_install_guard_reason <dir>: prints the one reason install.sh may not

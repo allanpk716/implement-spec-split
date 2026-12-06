@@ -2218,20 +2218,20 @@ git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b keeper-non-main
 run_install "$REPO" --keeper --json
 expect_exit 2 "keeper (non-main main checkout): the install is refused with exit 2"
 expect_err_has '不在 main 分支上' "keeper (non-main main checkout): the refusal names the reason"
-expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (non-main main checkout): the refusal gives the main-checkout install command"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper" "keeper (non-main main checkout): the refusal first switches back to main, then gives the install command"
 expect_refused_run "keeper (non-main main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$REPO" --keeper --uninstall
 expect_exit 2 "keeper (non-main main checkout): the uninstall is refused with exit 2"
-expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (non-main main checkout): the uninstall refusal gives the uninstall command"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper --uninstall" "keeper (non-main main checkout): the uninstall refusal first switches back to main, then gives the uninstall command"
 git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$REPO" --keeper --json
 expect_exit 2 "keeper (detached main checkout): the install is refused with exit 2"
 expect_err_has 'detached HEAD' "keeper (detached main checkout): the refusal names the reason"
-expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (detached main checkout): the refusal gives the main-checkout install command"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper" "keeper (detached main checkout): the refusal first switches back to main, then gives the install command"
 expect_refused_run "keeper (detached main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$REPO" --keeper --uninstall --json
 expect_exit 2 "keeper (detached main checkout): the uninstall is refused with exit 2"
-expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (detached main checkout): the uninstall refusal gives the uninstall command"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\" --keeper --uninstall" "keeper (detached main checkout): the uninstall refusal first switches back to main, then gives the uninstall command"
 run_install "$REPO" --keeper
 expect_exit 2 "keeper (detached main checkout): a plain --keeper is refused with exit 2"
 LINKED=$CASE_DIR/linked
@@ -2276,7 +2276,7 @@ git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b guard-non-main
 run_install "$REPO" --json
 expect_exit 2 "guard (non-main main checkout): the install is refused with exit 2"
 expect_err_has '不在 main 分支上' "guard (non-main main checkout): stderr names the reason"
-expect_err_has "\"$REPO/install.sh\"" "guard (non-main main checkout): stderr gives the install command"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (non-main main checkout): stderr first switches back to main, then gives the install command"
 expect_refused_run "guard (non-main main checkout)" "install --json" launchctl "" json
 run_install "$REPO"
 expect_exit 2 "guard (non-main main checkout): a plain install is refused with exit 2"
@@ -2284,7 +2284,7 @@ git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$REPO"
 expect_exit 2 "guard (detached main checkout): the install is refused with exit 2"
 expect_err_has 'detached HEAD' "guard (detached main checkout): stderr names the reason"
-expect_err_has "\"$REPO/install.sh\"" "guard (detached main checkout): stderr gives the install command"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "guard (detached main checkout): stderr first switches back to main, then gives the install command"
 expect_refused_run "guard (detached main checkout)" install launchctl "" json
 run_install "$REPO" --json
 expect_exit 2 "guard (detached main checkout): --json alone is refused with exit 2"
@@ -2344,6 +2344,32 @@ if [ "$(snap_writes)" = "$BEFORE" ]; then
 else
   record FAIL "--check forms: the exempt reads touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$(snap_writes)" | head -c 600 | tr '\n' '|')"
 fi
+
+# 43f. Following the way-out the guard prints from a non-main checkout really
+# works (规格 #199 审查 round 1 取舍 1A): switch that checkout back to main, then
+# rerun the same install there. The refusal names `git -C "<dir>" switch main &&
+# bash "<dir>/install.sh"` -- a command a person can run as printed -- and after
+# the switch the rerun exits 0 and links into the checkout. The detached
+# checkout's way-out is the same step.
+new_case
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b follow-non-main
+run_install "$REPO" --json
+expect_exit 2 "follow the way-out (non-main): the install is first refused"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "follow the way-out (non-main): stderr prints the switch-then-install command"
+git -C "$REPO" -c core.hooksPath=/dev/null switch -q main
+run_install "$REPO" --json
+expect_exit 0 "follow the way-out (non-main): after switching to main the install exits 0"
+expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "follow the way-out (non-main): the install links into the checkout"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO" --json
+expect_exit 2 "follow the way-out (detached): the install is first refused"
+expect_err_has "git -C \"$REPO\" switch main && bash \"$REPO/install.sh\"" "follow the way-out (detached): stderr prints the switch-then-install command"
+git -C "$REPO" -c core.hooksPath=/dev/null switch -q main
+run_install "$REPO" --json
+expect_exit 0 "follow the way-out (detached): after switching to main the install exits 0"
 
 # 44. The same guard on Windows (a fake uname): a linked worktree's --keeper and
 # --keeper --uninstall are refused with exit 2 and never call schtasks; the
