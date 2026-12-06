@@ -220,7 +220,10 @@ expect_not_has '原样重跑' 'only the recorded flaky suite is rerun' "$WORK/mi
 # The rerun exception itself, exercised against a scratch copy of the entry
 # point with a flaky stub at the one path it reruns (so the real design-session
 # suite never runs here). First run fails, rerun passes → the entry passes and
-# both results are shown (票 #112).
+# both results are shown. Explicitly run under both -j 1 (the one-at-a-time
+# path) and -j 2 (the serial group after a parallel phase), so the result does
+# not depend on the machine's default parallelism (票 #112, 票 #193 审查 Spec
+# (a)).
 MINI=$WORK/mini
 mkdir -p "$MINI/scripts"
 cp "$ALL" "$MINI/scripts/test-all.sh"
@@ -238,26 +241,37 @@ exit 0
 EOF
 chmod +x "$MINI/scripts/test-design-session.sh"
 printf 'bash scripts/test-design-session.sh\n' > "$WORK/flaky.list"
-STUB_ONCE_MARKER=$WORK/flaky.marker TEST_ALL_LIST_FILE=$WORK/flaky.list \
-  bash "$MINI/scripts/test-all.sh" > "$WORK/flaky.out" 2> "$WORK/flaky.err"
-RUN_EXIT=$?
-expect_exit 0 'a flaky suite that passes on its rerun exits zero'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown' "$WORK/flaky.out"
-expect_has 'stub: first-run failure' "the first run's output tail is shown" "$WORK/flaky.out"
-expect_has '重跑通过  bash scripts/test-design-session.sh' 'the rerun result is shown' "$WORK/flaky.out"
-expect_has 'stub: rerun pass' "the rerun's output tail is shown" "$WORK/flaky.out"
-expect_has 'TEST_ALL_COUNT=1' 'the rerun-passing entry counts as one pass' "$WORK/flaky.out"
+for flaky_jobs in 1 2; do
+  STUB_ONCE_MARKER=$WORK/flaky-j$flaky_jobs.marker TEST_ALL_LIST_FILE=$WORK/flaky.list \
+    bash "$MINI/scripts/test-all.sh" -j "$flaky_jobs" > "$WORK/flaky-j$flaky_jobs.out" 2> "$WORK/flaky-j$flaky_jobs.err"
+  RUN_EXIT=$?
+  expect_exit 0 "a flaky suite that passes on its rerun exits zero (-j $flaky_jobs)"
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' "the first failure is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has 'stub: first-run failure' "the first run's output tail is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has '重跑通过  bash scripts/test-design-session.sh' "the rerun result is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has 'stub: rerun pass' "the rerun's output tail is shown (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  expect_has 'TEST_ALL_COUNT=1' "the rerun-passing entry counts as one pass (-j $flaky_jobs)" "$WORK/flaky-j$flaky_jobs.out"
+  rerun_count=$(grep -c '重跑：bash scripts/test-design-session.sh' "$WORK/flaky-j$flaky_jobs.err" 2>/dev/null || true)
+  if [ "$rerun_count" = 1 ]; then
+    record PASS "the flaky suite is rerun exactly once (-j $flaky_jobs)"
+  else
+    record FAIL "the flaky suite is rerun exactly once (-j $flaky_jobs)" "rerun lines=$rerun_count"
+  fi
+done
 
 # The same suite fails twice → the entry fails like any other, both results are
-# shown and the exit code is nonzero (票 #112).
-STUB_FAIL=1 TEST_ALL_LIST_FILE=$WORK/flaky.list \
-  bash "$MINI/scripts/test-all.sh" > "$WORK/flaky2.out" 2> "$WORK/flaky2.err"
-RUN_EXIT=$?
-expect_exit 1 'a flaky suite that fails twice exits nonzero'
-expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' 'the first failure is shown on a second failure too' "$WORK/flaky2.out"
-expect_has '重跑仍失败  bash scripts/test-design-session.sh（退出码 1）' 'the second failure is shown' "$WORK/flaky2.out"
-expect_has 'FAIL  bash scripts/test-design-session.sh（退出码 1）' 'the entry is reported as FAIL after the second failure' "$WORK/flaky2.out"
-expect_has 'TEST_ALL_FAILED=1' 'the twice-failing entry counts as one failure' "$WORK/flaky2.out"
+# shown and the exit code is nonzero, under both run paths (票 #112, 票 #193 审查
+# Spec (a)).
+for flaky_jobs in 1 2; do
+  STUB_FAIL=1 TEST_ALL_LIST_FILE=$WORK/flaky.list \
+    bash "$MINI/scripts/test-all.sh" -j "$flaky_jobs" > "$WORK/flaky2-j$flaky_jobs.out" 2> "$WORK/flaky2-j$flaky_jobs.err"
+  RUN_EXIT=$?
+  expect_exit 1 "a flaky suite that fails twice exits nonzero (-j $flaky_jobs)"
+  expect_has '第一次失败（退出码 1）：bash scripts/test-design-session.sh' "the first failure is shown on a second failure too (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+  expect_has '重跑仍失败  bash scripts/test-design-session.sh（退出码 1）' "the second failure is shown (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+  expect_has 'FAIL  bash scripts/test-design-session.sh（退出码 1）' "the entry is reported as FAIL after the second failure (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+  expect_has 'TEST_ALL_FAILED=1' "the twice-failing entry counts as one failure (-j $flaky_jobs)" "$WORK/flaky2-j$flaky_jobs.out"
+done
 
 # --- 票 #194: -j parallelism, the serial group and ordered output ------------
 
@@ -392,6 +406,46 @@ else
   record FAIL '-j 1 merged stdout+stderr keeps progress then result per entry' "$(head -n 8 "$WORK/j1-merged.diff" | tr '\n' '|')"
 fi
 
+# A flaky entry that fails once and passes its rerun keeps the pre-#194 order
+# on a merged stdout+stderr too: the first-failure block and tail, then the
+# rerun line, then the rerun result and tail. Only the log directory is
+# normalized; timing is never compared (票 #193 审查 Spec (c)1).
+cat > "$MINI/scripts/test-design-session.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ ! -e "${STUB_ONCE_MARKER:?}" ]; then
+  : > "$STUB_ONCE_MARKER"
+  echo "stub: first-run failure"
+  exit 1
+fi
+echo "stub: rerun pass"
+exit 0
+EOF
+chmod +x "$MINI/scripts/test-design-session.sh"
+STUB_ONCE_MARKER=$WORK/j1-flaky.marker TEST_ALL_LIST_FILE=$WORK/flaky.list \
+  bash "$MINI/scripts/test-all.sh" -j 1 > "$WORK/j1-flaky.log" 2>&1
+RUN_EXIT=$?
+expect_exit 0 '-j 1 with a flaky suite that passes on its rerun exits zero'
+sed -E -e 's#（日志在 [^；]+；#（日志在 <LOG>；#' -e 's#^Scratch retained: .*#Scratch retained: <LOG>#' \
+  "$WORK/j1-flaky.log" > "$WORK/j1-flaky.norm"
+cat > "$WORK/j1-flaky.expected" <<EOF
+test-all.sh: 自测 1 项（日志在 <LOG>；逐项串行跑，全量要跑十几分钟）
+test-all.sh: 自测 1/1：bash scripts/test-design-session.sh
+[1/1] 第一次失败（退出码 1）：bash scripts/test-design-session.sh，输出末尾：
+        stub: first-run failure
+test-all.sh: 自测 1/1 重跑：bash scripts/test-design-session.sh（第 62 条记过抖动的套件，原样重跑一次）
+[1/1] 重跑通过  bash scripts/test-design-session.sh
+        stub: rerun pass
+[1/1] PASS  bash scripts/test-design-session.sh
+test-all.sh: 自测 1 项全部通过
+TEST_ALL_COUNT=1
+Scratch retained: <LOG>
+EOF
+if diff -u "$WORK/j1-flaky.expected" "$WORK/j1-flaky.norm" > "$WORK/j1-flaky.diff" 2>&1; then
+  record PASS '-j 1 rerun output matches the previous one-at-a-time order'
+else
+  record FAIL '-j 1 rerun output matches the previous one-at-a-time order' "$(head -n 8 "$WORK/j1-flaky.diff" | tr '\n' '|')"
+fi
+
 # -j 1 does not move the serial group behind a parallel phase: the serial
 # command comes first here, so a two-phase run would announce entry 2 before
 # entry 1 (票 #193 审查 Spec (c)1).
@@ -415,6 +469,25 @@ if diff -u "$WORK/j1-serial.err.expected" "$WORK/j1-serial.err" > "$WORK/j1-seri
 else
   record FAIL '-j 1 keeps the serial group in list order' "$(head -n 5 "$WORK/j1-serial.err.diff" | tr '\n' '|')"
 fi
+
+# A list whose parallel segment is empty (only serial entries) or whose serial
+# segment is empty (only parallel entries) must not run an empty extra entry:
+# the loop's command substitution leaves one blank line, which used to read as
+# index 0 and print a bogus `自测 0/N：` progress line (and run `env` with no
+# command, writing the whole environment into a retained log) (票 #193 审查
+# Standards 1).
+printf 'bash scripts/test-design-session.sh\n' > "$WORK/serial-only.list"
+TEST_ALL_LIST_FILE=$WORK/serial-only.list bash "$MINI/scripts/test-all.sh" -j 2 \
+  > "$WORK/serial-only.out" 2> "$WORK/serial-only.err"
+RUN_EXIT=$?
+expect_exit 0 'a list of only serial entries runs and exits zero'
+expect_not_has '自测 0/' 'an empty parallel segment never prints a zero-index progress line' "$WORK/serial-only.err"
+printf 'bash %s/pass.sh\n' "$WORK" > "$WORK/parallel-only.list"
+TEST_ALL_LIST_FILE=$WORK/parallel-only.list bash "$MINI/scripts/test-all.sh" -j 2 \
+  > "$WORK/parallel-only.out" 2> "$WORK/parallel-only.err"
+RUN_EXIT=$?
+expect_exit 0 'a list of only parallel entries runs and exits zero'
+expect_not_has '自测 0/' 'an empty serial segment never prints a zero-index progress line' "$WORK/parallel-only.err"
 
 # An empty list is still an error under -j (票 #194).
 TEST_ALL_LIST_FILE=$WORK/empty.list run_all "$WORK/empty-j.out" "$WORK/empty-j.err" -j 2

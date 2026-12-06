@@ -189,6 +189,15 @@ order.
 USAGE
 }
 
+# One usage error for every way `-j` can name a value that is not a positive
+# integer (票 #193 审查 Standards 5): the three sites below only decide whether
+# the next token is a value and whether it parses.
+jobs_value_error() { # <value>
+  printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
+  usage >&2
+  exit 64
+}
+
 PRINT_TESTS=false
 JOBS=''
 while [ $# -gt 0 ]; do
@@ -204,8 +213,7 @@ while [ $# -gt 0 ]; do
       if [ $# -gt 0 ]; then
         case "$1" in
           -[0-9]*)
-            printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
-            usage >&2; exit 64
+            jobs_value_error "$1"
             ;;
           -*)
             : # another option, e.g. --print-tests: bare -j takes the default
@@ -213,14 +221,12 @@ while [ $# -gt 0 ]; do
           *)
             case "$1" in
               ''|*[!0-9]*)
-                printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
-                usage >&2; exit 64 ;;
+                jobs_value_error "$1" ;;
             esac
             if [ "$1" -ge 1 ] 2>/dev/null; then
               JOBS=$1
             else
-              printf 'test-all.sh: -j 的取值必须是正整数：%s\n' "$1" >&2
-              usage >&2; exit 64
+              jobs_value_error "$1"
             fi
             shift
             ;;
@@ -280,9 +286,12 @@ run_suite() { # <index> <command>
   cmd_to_run=$(platform_python_command "$cmd")
   rc=0
   # `exec` makes the subshell become the suite itself, so $! is the suite's own
-  # pid: the exit trap below can kill a still-running suite by that pid and
-  # leaves no orphan behind (票 #193 审查 Standards 4). The pid is also written
-  # to <base>.pid, which the trap reads for suites launched from a subshell.
+  # bash: the exit trap below kills a still-running suite by that pid. It only
+  # reaches the suite's own process — anything the suite started (a fake orca,
+  # codex, …) can outlive an interrupt, which is the Git Bash limitation
+  # MAINTAINING.md:49 records (票 #193 审查 Standards 3, 取舍 2 选 A). The pid
+  # is also written to <base>.pid, which the trap reads for suites launched
+  # from a subshell.
   ( cd "$ROOT" && exec env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$log" 2>&1 &
   child=$!
   printf '%d' "$child" > "$base.pid"
@@ -296,8 +305,15 @@ run_suite() { # <index> <command>
   if [ "$rc" -ne 0 ] && [ "$cmd" = "$FLAKY_TEST" ]; then
     printf '%d' "$rc" > "$base.first.rc"
     cp "$log" "$base.first.log"
-    printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' \
-      "$index" "$total" "$cmd" >&2
+    # Under -j 1 the rerun line belongs between the first-failure block and the
+    # rerun result, the old one-at-a-time order; run_suite cannot print it there
+    # (print_result owns the first-failure block), so print_result does. In a
+    # parallel run run_suite prints it here, in the entry's own progress stream
+    # (票 #193 审查 Spec (c)1).
+    if [ "$JOBS" -ne 1 ]; then
+      printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' \
+        "$index" "$total" "$cmd" >&2
+    fi
     retry_log=$base.retry.log
     rc2=0
     ( cd "$ROOT" && exec env -u DELEGATE_GUARD_DISABLE $cmd_to_run ) > "$retry_log" 2>&1 &
@@ -362,6 +378,13 @@ print_result() { # <index> <command>
     first_rc=$(cat "$base.first.rc")
     printf '[%d/%d] 第一次失败（退出码 %d）：%s，输出末尾：\n' "$index" "$total" "$first_rc" "$cmd"
     tail -n 15 "$base.first.log" | sed 's/^/        /'
+    # -j 1 restores the old interleaving: the first-failure block and its tail
+    # first, then this stderr rerun line, then the rerun result (票 #193 审查
+    # Spec (c)1). A parallel run printed it from run_suite already.
+    if [ "$JOBS" -eq 1 ]; then
+      printf 'test-all.sh: 自测 %d/%d 重跑：%s（第 62 条记过抖动的套件，原样重跑一次）\n' \
+        "$index" "$total" "$cmd" >&2
+    fi
     if [ "$rc" -eq 0 ]; then
       printf '[%d/%d] 重跑通过  %s\n' "$index" "$total" "$cmd"
     else
@@ -417,12 +440,17 @@ each_run_entry() { # all|parallel|serial
 if [ "$JOBS" -eq 1 ]; then
   # `-j 1` is the previous one-at-a-time run, byte for byte apart from timing:
   # no parallel/serial split, every entry in list order, the old header line and
-  # the old stderr progress lines (including the rerun line). Each result is
-  # printed as soon as its entry ends, so a merged stdout+stderr keeps the old
-  # interleaving of progress line and result (票 #193 审查 Spec (c)2, 取舍 2
-  # 选 A).
+  # the old stderr progress lines. Each result is printed as soon as its entry
+  # ends, so a merged stdout+stderr keeps the old interleaving: progress line,
+  # result, and — when the flaky suite fails once — the first-failure block and
+  # tail, then the rerun line, then the rerun result (print_result prints the
+  # rerun line on this path; run_suite leaves it to print_result under -j 1)
+  # (票 #193 审查 Spec (c)1, (c)2, 取舍 2 选 A).
   printf 'test-all.sh: 自测 %d 项（日志在 %s；逐项串行跑，全量要跑十几分钟）\n' "$total" "$LOG_DIR"
   while IFS=$'\t' read -r index cmd action; do
+    # An empty segment leaves one blank heredoc line; skip it instead of running
+    # index 0 with no command (票 #193 审查 Standards 1).
+    [ -n "$index" ] || continue
     if [ "$action" = skip ]; then
       print_result "$index" "$cmd"
       continue
@@ -441,8 +469,12 @@ else
   # `wait -n`, which macOS Bash 3.2 does not reliably have) (票 #194).
   launched=0
   while IFS=$'\t' read -r index cmd _; do
+    [ -n "$index" ] || continue
     if [ "$launched" -ge "$JOBS" ]; then
       wait
+      # The batch is reaped: drop its pids so the exit trap never runs `kill`
+      # on a pid the system has since reused (票 #193 审查 Standards 2).
+      CHILD_PIDS=()
       launched=0
     fi
     progress_line "$index" "$cmd"
@@ -453,10 +485,12 @@ else
 $(each_run_entry parallel)
 EOF
   wait
+  CHILD_PIDS=()
 
   # Phase two: the serial group, in list order, one at a time, after every
   # parallel entry has finished (票 #194).
   while IFS=$'\t' read -r index cmd _; do
+    [ -n "$index" ] || continue
     progress_line "$index" "$cmd"
     run_suite "$index" "$cmd"
   done <<EOF
