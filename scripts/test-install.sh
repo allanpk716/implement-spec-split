@@ -130,6 +130,23 @@ make_repo() { # dir [sub-skill...]
   REPO=$(cd "$dir" && pwd -P)
 }
 
+# make_launcher_repo <dir> [sub-skill...]: make_repo plus this repository's
+# launchers/ and hooks/ trees, committed on top of the fixture's first commit.
+# The launcher segment renders real files, so the launcher cases need them, and
+# since 规格 #199 票 #205 they must run from a scratch main checkout (the real
+# checkout is off main while a ticket is built) without giving up a real
+# template. Sets REPO like make_repo.
+make_launcher_repo() { # dir [sub-skill...]
+  local dir=$1
+  make_repo "$@"
+  cp -R "$ROOT/launchers" "$dir/launchers"
+  cp -R "$ROOT/hooks" "$dir/hooks"
+  git -C "$dir" add -A
+  git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.invalid' \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null \
+    commit -q -m 'fixture: launchers and hooks'
+}
+
 # make_gitlink_checkout <main> <dir>: a full checkout of <main> whose `.git` is
 # a symlink to <main>/.git. It is not a linked worktree (git-dir and
 # git-common-dir name the same physical directory) yet platform_main_checkout
@@ -812,28 +829,33 @@ expect_backup_is() {
   expect_same_file "$file" "$1" "$2"
 }
 
-# 1. Fresh install from the real checkout: every directory git tracks with a
-# SKILL.md gets a link named after its frontmatter name, pointing into this
-# checkout. The expected set is read the same way, so a skill added later is
-# covered without editing this file; today's five skills are named.
+# 1. Fresh install from a scratch main checkout (规格 #199 票 #205): every
+# directory git tracks with a SKILL.md gets a link named after its frontmatter
+# name, pointing into that checkout, and the launcher segment installs beside
+# them. The checkout is a temporary one committed on main, carrying this
+# repository's launchers/ and hooks/, because the ordinary install now refuses
+# to run from the real checkout while it is on a ticket's branch. The expected
+# set is read from the fixture the same way, so a skill added later is covered
+# without editing this file; today's five skills are named.
 new_case
-run_install "$ROOT"
-expect_exit 0 "fresh install from the real checkout exits 0"
-EXPECTED=$(git -C "$ROOT" ls-files | grep -E '(^|/)SKILL\.md$' | while IFS= read -r f; do
+make_launcher_repo "$CASE_DIR/repo" find-next grill-feature grill-map grill-router
+run_install "$REPO"
+expect_exit 0 "fresh install from a scratch main checkout exits 0"
+EXPECTED=$(git -C "$REPO" ls-files | grep -E '(^|/)SKILL\.md$' | while IFS= read -r f; do
   if [ "$f" = SKILL.md ]; then d=.; else d=${f%/SKILL.md}; fi
-  n=$(tr -d '\r' < "$ROOT/$f" | sed -n 's/^name:[[:space:]]*//p' | head -n 1)
+  n=$(tr -d '\r' < "$REPO/$f" | sed -n 's/^name:[[:space:]]*//p' | head -n 1)
   printf '%s %s\n' "$n" "$d"
 done)
 while IFS=' ' read -r n d; do
   [ -n "$n" ] || continue
-  if [ "$d" = . ]; then t=$ROOT; else t=$ROOT/$d; fi
-  expect_link "$CASE_SKILLS/$n" "$t" "real checkout: $n links to $d"
+  if [ "$d" = . ]; then t=$REPO; else t=$REPO/$d; fi
+  expect_link "$CASE_SKILLS/$n" "$t" "scratch main checkout: $n links to $d"
 done <<< "$EXPECTED"
 for n in implement-spec-split find-next grill-feature grill-map grill-router; do
   if printf '%s\n' "$EXPECTED" | cut -d ' ' -f1 | grep -Fxq -- "$n"; then
-    record PASS "real checkout has the skill $n"
+    record PASS "scratch main checkout has the skill $n"
   else
-    record FAIL "real checkout has the skill $n" "not tracked with a SKILL.md"
+    record FAIL "scratch main checkout has the skill $n" "not tracked with a SKILL.md"
   fi
 done
 COUNT=$(printf '%s\n' "$EXPECTED" | grep -c .)
@@ -846,12 +868,12 @@ expect_entries "$COUNT" "fresh install leaves nothing but the links"
 # their data, the PATH row and the openclaude shim (already in place, from the
 # case's fixture).
 for p in glm flash deepseek; do
-  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "real checkout: claude-$p is installed and executable"; else record FAIL "real checkout: claude-$p is installed and executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
-  if [ -f "$CASE_LAUNCHER_DATA/$p.env" ]; then record PASS "real checkout: the data for claude-$p is installed"; else record FAIL "real checkout: the data for claude-$p is installed"; fi
+  if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "scratch main checkout: claude-$p is installed and executable"; else record FAIL "scratch main checkout: claude-$p is installed and executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
+  if [ -f "$CASE_LAUNCHER_DATA/$p.env" ]; then record PASS "scratch main checkout: the data for claude-$p is installed"; else record FAIL "scratch main checkout: the data for claude-$p is installed"; fi
 done
-expect_out_has '[PASS] claude-glm 已安装' "real checkout: the install names the installed launchers"
-expect_out_has '[PASS] 启动器目录' "real checkout: the install reports the PATH state"
-expect_out_has '[PASS] openclaude 已接到 claude-flash' "real checkout: the installed openclaude counts as in place"
+expect_out_has '[PASS] claude-glm 已安装' "scratch main checkout: the install names the installed launchers"
+expect_out_has '[PASS] 启动器目录' "scratch main checkout: the install reports the PATH state"
+expect_out_has '[PASS] openclaude 已接到 claude-flash' "scratch main checkout: the installed openclaude counts as in place"
 
 # 2. The --json shape follows doctor.sh: one object with a checks array (one
 # row per skill) and a summary; every row is PASS/created and the links are on
@@ -1823,13 +1845,15 @@ else
 fi
 
 
-# 34. The launcher segment (规格 #104 票 #109): install, data, --check and a
-# second install. The launchers land where ISS_BIN_DIR says, the data under
-# ISS_LAUNCHER_DATA_DIR, and the flash settings carry this checkout's hooks
-# directory (the repository's copy has a placeholder instead).
+# 34. The launcher segment (规格 #104 票 #109; 规格 #199 票 #205 moves it to a
+# scratch main checkout): install, data, --check and a second install. The
+# launchers land where ISS_BIN_DIR says, the data under ISS_LAUNCHER_DATA_DIR,
+# and the flash settings carry the fixture checkout's hooks directory (the
+# repository's copy has a placeholder instead).
 new_case
-run_install "$ROOT" --json
-expect_exit 0 "the launcher segment installs from the real checkout"
+make_launcher_repo "$CASE_DIR/repo"
+run_install "$REPO" --json
+expect_exit 0 "the launcher segment installs from a scratch main checkout"
 for p in glm flash deepseek; do
   if [ -x "$CASE_BIN/claude-$p" ]; then record PASS "launcher segment: claude-$p is executable"; else record FAIL "launcher segment: claude-$p is executable" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
 done
@@ -1841,7 +1865,7 @@ if [ -e "$CASE_LAUNCHER_DATA/deepseek/settings.json" ]; then
 else
   record PASS "launcher segment: claude-deepseek injects no settings"
 fi
-if grep -Fq "$ROOT/hooks/ask-sanitize.js" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
+if grep -Fq "$REPO/hooks/ask-sanitize.js" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
   record PASS "launcher segment: the installed flash settings name this checkout's hook"
 else
   record FAIL "launcher segment: the installed flash settings name this checkout's hook" "$(head -c 300 "$CASE_LAUNCHER_DATA/flash/settings.json")"
@@ -1853,19 +1877,20 @@ else
 fi
 expect_json "launcher segment: one row per profile, then the PATH and openclaude rows" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.status + ":" + c.name)) === JSON.stringify(["created:claude-glm","created:claude-flash","created:claude-deepseek","ok:launcher-path","ok:openclaude"])'
 expect_json "launcher segment: its rows carry the bin and data directories" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.dir === process.env.CASE_DIR + "/bin" && c.link === process.env.CASE_DIR + "/bin/" + c.name && c.target === process.env.CASE_DIR + "/launcher-data/" + c.name.replace("claude-", ""))'
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 0 "a second install of the launchers exits 0"
 expect_json "a second install of the launchers changes nothing" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0'
-run_install "$ROOT" --check --json
+run_install "$REPO" --check --json
 expect_exit 0 "--check on the installed launchers exits 0"
 expect_json "--check reports every launcher row as PASS ok" 'out.mode === "check" && out.checks.filter(c => c.group === "launchers").every(c => c.level === "PASS" && c.status === "ok") && out.summary.changed === 0 && out.summary.drift === 0'
 
 # 35. --check with the launchers not installed writes nothing: the rows are
 # FAIL missing and the bin and data directories do not appear.
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 rm -f "$CASE_BIN/openclaude"
 tiny_path
-run_install "$ROOT" --check --json
+run_install "$REPO" --check --json
 expect_exit 1 "--check with the launchers missing exits 1"
 expect_json "--check reports each missing launcher and the missing shim" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["FAIL:missing:claude-glm","FAIL:missing:claude-flash","FAIL:missing:claude-deepseek","PASS:ok:launcher-path","FAIL:missing:openclaude"])'
 if [ -e "$CASE_BIN/claude-glm" ] || [ -e "$CASE_LAUNCHER_DATA" ]; then
@@ -1878,7 +1903,8 @@ fi
 # files, and openclaude gets one too.
 new_case
 fake_uname MINGW64_NT-10.0-19045
-run_install "$ROOT" --json
+make_launcher_repo "$CASE_DIR/repo"
+run_install "$REPO" --json
 expect_json "Windows: the launcher rows are created all the same" 'out.windows === true && out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.status === "created" && c.changed === true)'
 for p in glm flash deepseek; do
   if [ -f "$CASE_BIN/claude-$p.cmd" ]; then record PASS "Windows: claude-$p.cmd is generated"; else record FAIL "Windows: claude-$p.cmd is generated" "$(ls -l "$CASE_BIN" 2>&1 | head -c 300)"; fi
@@ -1900,9 +1926,10 @@ fi
 # change. Somebody else's: never touched, WARN, and the way to fix it is Orca's
 # command override.
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 rm -f "$CASE_BIN/openclaude"
 tiny_path
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 0 "no openclaude anywhere: the install exits 0"
 expect_json "no openclaude anywhere: the shim is created" 'out.checks.find(c => c.name === "openclaude").status === "created" && out.checks.find(c => c.name === "openclaude").level === "PASS"'
 if grep -Fq 'installed by implement-spec-split' "$CASE_BIN/openclaude" && grep -Fq 'exec claude-flash "$@"' "$CASE_BIN/openclaude"; then
@@ -1912,15 +1939,17 @@ else
 fi
 
 new_case
-run_install "$ROOT" --json
+make_launcher_repo "$CASE_DIR/repo"
+run_install "$REPO" --json
 expect_exit 0 "our openclaude already in place: exit 0"
 expect_json "our openclaude already in place: no change" 'out.checks.find(c => c.name === "openclaude").status === "ok" && out.checks.find(c => c.name === "openclaude").changed === false'
 
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 printf '#!/usr/bin/env bash\nexec somebody-elses-claude "$@"\n' > "$CASE_BIN/openclaude"
 chmod +x "$CASE_BIN/openclaude"
 cp "$CASE_BIN/openclaude" "$CASE_DIR/openclaude.before"
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 1 "somebody else's openclaude: exit 1"
 expect_json "somebody else's openclaude: WARN conflict, nothing changed" 'out.checks.find(c => c.name === "openclaude").level === "WARN" && out.checks.find(c => c.name === "openclaude").status === "conflict" && out.checks.find(c => c.name === "openclaude").changed === false'
 expect_out_has 'Orca 设置 → Agents → OpenClaude 的命令覆盖' "somebody else's openclaude: the hint gives Orca's command override"
@@ -1938,10 +1967,11 @@ run_install "$REPO" --json
 expect_json "a checkout without launchers/ has no launcher rows" 'out.checks.every(c => c.group === "skills") && !out.checks.some(c => c.group === "launchers")'
 
 new_case
+make_launcher_repo "$CASE_DIR/repo"
 printf '#!/usr/bin/env bash\nexec my-own-glm "$@"\n' > "$CASE_BIN/claude-glm"
 chmod +x "$CASE_BIN/claude-glm"
 cp "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"
-run_install "$ROOT" --json
+run_install "$REPO" --json
 expect_exit 1 "a foreign claude-glm: exit 1"
 expect_json "a foreign claude-glm: WARN conflict, the other two still installed" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["WARN:conflict:claude-glm","PASS:created:claude-flash","PASS:created:claude-deepseek","PASS:ok:launcher-path","PASS:ok:openclaude"])'
 if cmp -s "$CASE_BIN/claude-glm" "$CASE_DIR/claude-glm.before"; then
@@ -2168,10 +2198,14 @@ else
   record FAIL "keeper (linked worktree): a refused run and the --check forms touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
 fi
 
-# 43b. A detached HEAD is not a linked worktree (规格 #197 票 #200), read through
-# real git: on the scratch main checkout `git checkout --detach` then --keeper
-# installs and uninstalls as before; on a linked worktree the same detach still
-# leaves --git-dir and --git-common-dir apart, so --keeper stays refused.
+# 43b. A detached HEAD is a third refusal condition (规格 #199 票 #205), read
+# through real git: on the scratch main checkout `git checkout --detach` then
+# --keeper, --keeper --uninstall and --keeper --json are refused with exit 2
+# before anything is written (this reverses what 票 #200 asserted: a detached
+# main checkout used to install); a checkout on a branch other than main is
+# refused the same way; on a linked worktree the same detach still leaves
+# --git-dir and --git-common-dir apart, so the linked-worktree wording answers
+# first and --keeper stays refused.
 new_case
 fake_uname Darwin
 fake_launchctl
@@ -2179,18 +2213,137 @@ make_repo "$CASE_DIR/repo"
 EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+BEFORE=$(snap_writes)
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b keeper-non-main
+run_install "$REPO" --keeper --json
+expect_exit 2 "keeper (non-main main checkout): the install is refused with exit 2"
+expect_err_has '不在 main 分支上' "keeper (non-main main checkout): the refusal names the reason"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (non-main main checkout): the refusal gives the main-checkout install command"
+expect_refused_run "keeper (non-main main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
+run_install "$REPO" --keeper --uninstall
+expect_exit 2 "keeper (non-main main checkout): the uninstall is refused with exit 2"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (non-main main checkout): the uninstall refusal gives the uninstall command"
 git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$REPO" --keeper --json
-expect_exit 0 "keeper (detached main checkout): the install is not refused"
-expect_json "keeper (detached main checkout): the keeper is created" 'out.checks.find(c => c.group === "keeper").status === "created"'
+expect_exit 2 "keeper (detached main checkout): the install is refused with exit 2"
+expect_err_has 'detached HEAD' "keeper (detached main checkout): the refusal names the reason"
+expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (detached main checkout): the refusal gives the main-checkout install command"
+expect_refused_run "keeper (detached main checkout)" "install --json" launchctl "$KEEPER_PLIST" plist
 run_install "$REPO" --keeper --uninstall --json
-expect_exit 0 "keeper (detached main checkout): the uninstall is not refused"
+expect_exit 2 "keeper (detached main checkout): the uninstall is refused with exit 2"
+expect_err_has "\"$REPO/install.sh\" --keeper --uninstall" "keeper (detached main checkout): the uninstall refusal gives the uninstall command"
+run_install "$REPO" --keeper
+expect_exit 2 "keeper (detached main checkout): a plain --keeper is refused with exit 2"
 LINKED=$CASE_DIR/linked
 git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b keeper-detached
 git -C "$LINKED" -c core.hooksPath=/dev/null checkout -q --detach
 run_install "$LINKED" --keeper
 expect_exit 2 "keeper (detached linked worktree): the install is still refused"
+expect_err_has 'linked worktree' "keeper (detached linked worktree): the linked-worktree reason answers first"
 expect_err_has "\"$REPO/install.sh\" --keeper" "keeper (detached linked worktree): the refusal gives the main-checkout install command"
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "keeper (non-main and detached main checkout): a refused run touches no skill link, settings or launcher"
+else
+  record FAIL "keeper (non-main and detached main checkout): a refused run touches no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 43c. The three-condition guard on the ordinary install (规格 #199 票 #205):
+# a linked worktree, a checkout off main and a detached HEAD are refused with
+# exit 2 before anything is written, for a plain run and for --json alone
+# (--json is not read-only). The one-line stderr names the reason, the main
+# checkout's install command and the owner-only escape hatch; stdout carries no
+# JSON, no scheduler is called, and no skill link, settings file or launcher
+# appears.
+new_case
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b guard-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+BEFORE=$(snap_writes)
+run_install "$LINKED" --json
+expect_exit 2 "guard (linked worktree): --json alone is refused with exit 2"
+expect_err_has 'linked worktree' "guard (linked worktree): stderr names the reason"
+expect_err_has "\"$REPO/install.sh\"" "guard (linked worktree): stderr gives the main checkout's install command"
+expect_err_has '--allow-worktree 仅 owner 可传、代理不得传' "guard (linked worktree): stderr gives the owner-only escape hatch"
+expect_refused_run "guard (linked worktree)" "install --json" launchctl "" json
+run_install "$LINKED"
+expect_exit 2 "guard (linked worktree): a plain install is refused with exit 2"
+expect_err_has 'linked worktree' "guard (linked worktree): a plain install's stderr names the reason"
+expect_refused_run "guard (linked worktree)" install launchctl "" json
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b guard-non-main
+run_install "$REPO" --json
+expect_exit 2 "guard (non-main main checkout): the install is refused with exit 2"
+expect_err_has '不在 main 分支上' "guard (non-main main checkout): stderr names the reason"
+expect_err_has "\"$REPO/install.sh\"" "guard (non-main main checkout): stderr gives the install command"
+expect_refused_run "guard (non-main main checkout)" "install --json" launchctl "" json
+run_install "$REPO"
+expect_exit 2 "guard (non-main main checkout): a plain install is refused with exit 2"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO"
+expect_exit 2 "guard (detached main checkout): the install is refused with exit 2"
+expect_err_has 'detached HEAD' "guard (detached main checkout): stderr names the reason"
+expect_err_has "\"$REPO/install.sh\"" "guard (detached main checkout): stderr gives the install command"
+expect_refused_run "guard (detached main checkout)" install launchctl "" json
+run_install "$REPO" --json
+expect_exit 2 "guard (detached main checkout): --json alone is refused with exit 2"
+AFTER=$(snap_writes)
+if [ "$AFTER" = "$BEFORE" ]; then
+  record PASS "guard: the refused runs touch no skill link, settings or launcher"
+else
+  record FAIL "guard: the refused runs touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
+fi
+
+# 43d. --allow-worktree is the owner-only escape hatch of the ordinary install:
+# from a linked worktree the install goes through and every link points into
+# that worktree. The keeper never reads the flag: --keeper --allow-worktree from
+# the same worktree is still refused with exit 2 and writes nothing.
+new_case
+fake_launchctl
+make_repo "$CASE_DIR/repo" find-next
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b escape-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$LINKED" --allow-worktree --json
+expect_exit 0 "--allow-worktree: a linked-worktree install exits 0"
+expect_json "--allow-worktree: the main checkout reported is the linked worktree" 'out.mainCheckout === process.env.CASE_DIR + "/linked" && out.checks.filter(c => c.group === "skills").every(c => c.target.startsWith(process.env.CASE_DIR + "/linked"))'
+expect_link "$CASE_SKILLS/find-next" "$LINKED/find-next" "--allow-worktree: the find-next link points into the linked worktree"
+expect_link "$CASE_SKILLS/implement-spec-split" "$LINKED" "--allow-worktree: the root link points into the linked worktree"
+run_install "$LINKED" --keeper --allow-worktree
+expect_exit 2 "--allow-worktree does not rescue --keeper from a linked worktree"
+expect_err_has 'linked worktree' "--allow-worktree --keeper: stderr names the linked worktree"
+expect_refused_run "--allow-worktree --keeper" install launchctl "$KEEPER_PLIST" plist
+
+# 43e. --check and --check --json are read-only and exempt: from a linked
+# worktree, a checkout off main and a detached HEAD they report normally and
+# change nothing (no new links, no settings, no launcher).
+new_case
+make_repo "$CASE_DIR/repo" find-next
+LINKED=$CASE_DIR/linked
+git -C "$REPO" -c core.hooksPath=/dev/null worktree add -q "$LINKED" -b check-linked
+BEFORE=$(snap_writes)
+run_install "$LINKED" --check --json
+expect_exit 1 "--check --json (linked worktree): reports instead of refusing"
+expect_json "--check --json (linked worktree): the missing links are reported, nothing changed" 'out.mode === "check" && out.checks.length === 2 && out.summary.changed === 0 && out.checks.every(c => c.status === "missing")'
+run_install "$LINKED" --check
+expect_exit 1 "--check (linked worktree): reports instead of refusing"
+expect_out_has '缺链' "--check (linked worktree): the report names a missing link"
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q -b check-non-main
+run_install "$REPO" --check --json
+expect_exit 1 "--check --json (non-main main checkout): reports instead of refusing"
+expect_json "--check --json (non-main main checkout): reports in check mode" 'out.mode === "check" && out.summary.changed === 0'
+git -C "$REPO" -c core.hooksPath=/dev/null checkout -q --detach
+run_install "$REPO" --check --json
+expect_exit 1 "--check --json (detached main checkout): reports instead of refusing"
+expect_json "--check --json (detached main checkout): reports in check mode" 'out.mode === "check" && out.summary.changed === 0'
+if [ "$(snap_writes)" = "$BEFORE" ]; then
+  record PASS "--check forms: the exempt reads touch no skill link, settings or launcher"
+else
+  record FAIL "--check forms: the exempt reads touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$(snap_writes)" | head -c 600 | tr '\n' '|')"
+fi
 
 # 44. The same guard on Windows (a fake uname): a linked worktree's --keeper and
 # --keeper --uninstall are refused with exit 2 and never call schtasks; the

@@ -65,7 +65,17 @@
 #      A caller passes item 15's answer (or the empty string when it cannot be
 #      told) so the git question is asked once. install.sh's refusal and --check
 #      hints and doctor.sh's keeper hints all print this one spelling (规格
-#      #197).
+#      #197). The `plain` action spells the ordinary install command the same
+#      way (`bash "<main>/install.sh"` / `./install.sh`), item 17.
+#  17. platform_install_rerun_cmd: the ordinary install command (no --keeper),
+#      built on item 16's `plain` action, the way out install.sh prints when it
+#      refuses a checkout it may not write from (规格 #199 票 #205).
+#  18. platform_install_guard_reason: whether install.sh may treat a directory
+#      as the main checkout it writes from. The three conditions settle in one
+#      place and name the hit -- `linked-worktree` (item 14, unchanged),
+#      `detached-head`, `non-main-branch` -- so the ordinary-install guard and
+#      the --keeper guard ask the same question and disagree on nothing
+#      (规格 #199 票 #205).
 #
 # The node side (hooks/) cannot source bash. It implements the same two
 # answers by the same rule -- Windows when it runs under Git Bash, the process
@@ -172,29 +182,70 @@ platform_main_checkout() { # <dir>
   printf '%s' "$main"
 }
 
-# platform_keeper_rerun_cmd <main> <install|uninstall>: the command that installs
-# or removes the keeper, built on platform_main_checkout's answer <main>, passed
-# in by the caller so the git question is asked once (规格 #197 拍板修复
-# Standards 4). When <main> is non-empty the command is
-# `bash "<main>/install.sh" --keeper[ --uninstall]` -- the `bash` so it runs even
-# when install.sh is not executable, the quotes so a path with a space still
-# runs -- and the literal `./install.sh --keeper[ --uninstall]` otherwise (the
-# main checkout cannot be told), to run in the main checkout. install.sh's
-# linked-worktree refusal and its --check hints and doctor.sh's keeper hints all
-# print this one spelling (规格 #197 审查三轮 Standards 2、拍板修复 Standards 4、
-# 复审收尾 Standards 2).
-platform_keeper_rerun_cmd() { # <main> <install|uninstall>
-  local main=${1-} action=${2:-}
+# platform_keeper_rerun_cmd <main> <install|uninstall|plain>: the command that
+# installs or removes the keeper, or the ordinary install (`plain`), built on
+# platform_main_checkout's answer <main>, passed in by the caller so the git
+# question is asked once (规格 #197 拍板修复 Standards 4). When <main> is
+# non-empty the command is `bash "<main>/install.sh"[ --keeper[ --uninstall]]`
+# -- the `bash` so it runs even when install.sh is not executable, the quotes so
+# a path with a space still runs -- and the literal `./install.sh[ --keeper[
+# --uninstall]]` otherwise (the main checkout cannot be told), to run in the main
+# checkout. install.sh's linked-worktree refusal and its --check hints and
+# doctor.sh's keeper hints all print this one spelling (规格 #197 审查三轮
+# Standards 2、拍板修复 Standards 4、复审收尾 Standards 2); the `plain` action,
+# added for the three-condition guard's way out, keeps the ordinary install
+# command spelled in the same place (规格 #199 票 #205).
+platform_keeper_rerun_cmd() { # <main> <install|uninstall|plain>
+  local main=${1-} action=${2:-} sub=
   case "$action" in
-    install) action='--keeper' ;;
-    uninstall) action='--keeper --uninstall' ;;
+    install) sub=' --keeper' ;;
+    uninstall) sub=' --keeper --uninstall' ;;
+    plain) sub= ;;
     *) return 1 ;;
   esac
   if [ -n "$main" ]; then
-    printf 'bash "%s/install.sh" %s' "$main" "$action"
+    printf 'bash "%s/install.sh"%s' "$main" "$sub"
   else
-    printf './install.sh %s' "$action"
+    printf './install.sh%s' "$sub"
   fi
+}
+
+# platform_install_rerun_cmd <main>: the ordinary install command (no --keeper),
+# built on platform_keeper_rerun_cmd's `plain` action so the way out install.sh
+# prints when it refuses a checkout uses the one spelling every other hint uses
+# (规格 #199 票 #205). <main> is platform_main_checkout's answer, or empty when
+# it cannot be told.
+platform_install_rerun_cmd() { # <main>
+  platform_keeper_rerun_cmd "${1-}" plain
+}
+
+# platform_install_guard_reason <dir>: prints the one reason install.sh may not
+# write while running from <dir> and returns 0 -- `linked-worktree` (the
+# git-dir/git-common-dir judgment of item 14, reused unchanged: branch and HEAD
+# are never consulted there), `detached-head` (git names no branch) or
+# `non-main-branch` (the branch is not literally `main`, this repository's
+# default) -- and prints nothing, returning 1, when it may. The three conditions
+# settle here so the ordinary-install guard and the --keeper guard ask the same
+# question and name the same hit (规格 #199 票 #205). A directory git cannot
+# answer for answers `detached-head`: install.sh has already proven it is a git
+# checkout before it asks, so this only ever falls back on such a checkout.
+platform_install_guard_reason() { # <dir>
+  local dir=${1:-} branch
+  [ -n "$dir" ] || return 1
+  if platform_is_linked_worktree "$dir"; then
+    printf 'linked-worktree'
+    return 0
+  fi
+  branch=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null) || branch=
+  if [ -z "$branch" ]; then
+    printf 'detached-head'
+    return 0
+  fi
+  if [ "$branch" != main ]; then
+    printf 'non-main-branch'
+    return 0
+  fi
+  return 1
 }
 
 # platform_native_path <path>: prints the path as a non-MSYS program reads it.
