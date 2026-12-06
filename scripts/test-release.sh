@@ -374,11 +374,11 @@ run_release_as() { # script out stderr -- args...
       FAKE_GH_RUN_LIST_FAIL="${GH_RUN_LIST_FAIL:-}" \
       FAKE_GH_RUN_MISSING="${GH_RUN_MISSING:-}" \
       FAKE_GH_RUN_VIEW_FAIL="${GH_RUN_VIEW_FAIL:-}" \
+      FAKE_GH_AFTER_RUN_LIST="${GH_AFTER_RUN_LIST:-}" \
       FAKE_GH_CI_DIR="${GH_CI_DIR:-}" \
       FAKE_GH_RUN_ID="${GH_RUN_ID:-}" \
       FAKE_GH_RUN_URL="${GH_RUN_URL:-}" \
       FAKE_GH_RUN_STATUS="${GH_RUN_STATUS:-}" \
-      FAKE_GH_RUN_CONCLUSION="${GH_RUN_CONCLUSION:-}" \
       RELEASE_TEST_ALL_EXIT="${TEST_ALL_EXIT:-0}" \
       RELEASE_TEST_ALL_RERUN="${TEST_ALL_RERUN:-0}" \
       RELEASE_TEST_ALL_SKIP="${TEST_ALL_SKIP:-0}" \
@@ -867,8 +867,8 @@ M='self-tests (macos-latest)'
 W='self-tests (windows-latest)'
 
 reset_ci_env() {
-  GH_CALL_LOG= GH_RUN_LIST_FAIL= GH_RUN_MISSING= GH_RUN_VIEW_FAIL=
-  GH_CI_DIR= GH_RUN_ID= GH_RUN_URL= GH_RUN_STATUS= GH_RUN_CONCLUSION=
+  GH_CALL_LOG= GH_RUN_LIST_FAIL= GH_RUN_MISSING= GH_RUN_VIEW_FAIL= GH_AFTER_RUN_LIST=
+  GH_CI_DIR= GH_RUN_ID= GH_RUN_URL= GH_RUN_STATUS=
   TEST_ALL_EXIT= TEST_ALL_RERUN= TEST_ALL_SKIP= TEST_ALL_ARG_LOG= TEST_ALL_ENV_LOG=
   CI_POLL_SECONDS= CI_TIMEOUT_SECONDS=
 }
@@ -1177,7 +1177,6 @@ ci_reset "$WORK/ci-o16"
 : > "$WORK/ci-o16/jobs-1"
 ci_jobs "$WORK/ci-o16" 2 "$U|completed|success" "$M|completed|success"
 GH_RUN_STATUS=in_progress
-GH_RUN_CONCLUSION=
 CI_POLL_SECONDS=1
 CI_TIMEOUT_SECONDS=10
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s19p.out" "$WORK/s19p.err" "$CLONE"
@@ -1318,6 +1317,37 @@ expect_has '退回本机自测：必需 job 处于非等待状态：self-tests (
 expect_not_has '等待 CI 超时' 'an unexpected job status does not spin to the timeout' "$WORK/s19v.out"
 expect_has 'test-all:-j' 'the unexpected-status fallback ran test-all.sh -j' "$TEST_ALL_ARG_LOG"
 expect_tag_present "$ORIGIN" v0.4.1 tag 'the unexpected-status fallback tagged the remote'
+reset_ci_env
+
+# Scenario 19w: the clearance arrives, then origin/main moves before the tag
+# section's fetch — the commit that was checked is no longer origin/main, so
+# the release is blocked exactly as when the self-tests moved it (票 #193 审查
+# Spec (d)4). The fake gh's after-run-list hook pushes from a second clone, so
+# only the remote moves.
+make_skill_repo o23
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+reset_ci_env
+ci_reset "$WORK/ci-o23"
+ci_jobs "$WORK/ci-o23" 1 "$U|completed|success" "$M|completed|success"
+git clone -q "$ORIGIN" "$WORK/push-after-clearance-o23" 2>/dev/null
+git -C "$WORK/push-after-clearance-o23" config user.name test
+git -C "$WORK/push-after-clearance-o23" config user.email test@example.com
+cat > "$WORK/after-run-list-o23.sh" <<EOF
+#!/usr/bin/env bash
+cd "$WORK/push-after-clearance-o23" || exit 1
+git commit -q --allow-empty -m 'meanwhile on main after the clearance'
+git push -q origin main
+EOF
+chmod +x "$WORK/after-run-list-o23.sh"
+GH_AFTER_RUN_LIST=$WORK/after-run-list-o23.sh
+run_release_as "$CLONE/scripts/release.sh" "$WORK/s19w.out" "$WORK/s19w.err" "$CLONE"
+expect_exit 1 'origin moving after a clearance blocks the release'
+expect_has 'CI 放行：https://ci.example/runs/4242' 'the clearance was granted before the move' "$WORK/s19w.out"
+expect_has '检查期间 origin/main 又动了' 'the moved default branch is named after the clearance' "$WORK/s19w.out"
+expect_tag_absent "$CLONE" v0.4.1 'no local tag after the post-clearance move'
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after the post-clearance move'
 reset_ci_env
 
   # Scenario 22 (⑤): this skill's repository reached through a directory link,

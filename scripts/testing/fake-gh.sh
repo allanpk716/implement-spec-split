@@ -85,6 +85,10 @@ GH_REPO=${CR_GH_REPO:-example/repo}
 #   FAKE_GH_RUN_MISSING=1           `gh run list` exits 0 with nothing (no run).
 #   FAKE_GH_RUN_ID/URL/STATUS/...   the run the list reports.
 #   FAKE_GH_RUN_VIEW_FAIL=1         `gh run view` exits 1 (a gh error).
+#   FAKE_GH_AFTER_RUN_LIST          a script run after a successful `run list`
+#                                   answer (a test uses it to move the remote
+#                                   between the clearance and the tag section's
+#                                   fetch, 票 #193 审查 Spec (d)4).
 #   FAKE_GH_CI_DIR                  holds jobs-N (name<TAB>status<TAB>conclusion),
 #                                   optional status-N (the run status on the N-th
 #                                   view), and a `calls` counter: the N-th `run
@@ -106,9 +110,17 @@ if [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
   if [ "${FAKE_GH_RUN_MISSING:-0}" = 1 ]; then
     exit 0
   fi
-  printf '%s\t%s\t%s\t%s\n' \
+  # The same three fields release.sh asks the real `gh run list` for: the
+  # conclusion is not fetched at all (票 #193 审查 Standards 5).
+  printf '%s\t%s\t%s\n' \
     "${FAKE_GH_RUN_ID:-4242}" "${FAKE_GH_RUN_STATUS:-completed}" \
-    "${FAKE_GH_RUN_CONCLUSION:-success}" "${FAKE_GH_RUN_URL:-https://ci.example/runs/4242}"
+    "${FAKE_GH_RUN_URL:-https://ci.example/runs/4242}"
+  # A test can move the remote after the clearance is given but before the tag
+  # section fetches again; ignoring the hook's exit code keeps this a test seam,
+  # not a release decision (票 #193 审查 Spec (d)4).
+  if [ -n "${FAKE_GH_AFTER_RUN_LIST:-}" ]; then
+    bash "$FAKE_GH_AFTER_RUN_LIST" || true
+  fi
   exit 0
 fi
 if [ "${1:-}" = run ] && [ "${2:-}" = view ]; then

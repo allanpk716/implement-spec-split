@@ -415,7 +415,7 @@ run_ci_clearance() {
     CI_DECISION=local
     return 0
   fi
-  if ! run_line=$( cd "$REPO_ROOT" && gh run list --workflow test.yml --branch "$DEFAULT_BRANCH" --commit "$RELEASE_SHA" --event push --limit 1 --json databaseId,status,conclusion,url --jq 'if length == 0 then empty else .[0] | [.databaseId, .status, .conclusion, .url] | @tsv end' 2>/dev/null ); then
+  if ! run_line=$( cd "$REPO_ROOT" && gh run list --workflow test.yml --branch "$DEFAULT_BRANCH" --commit "$RELEASE_SHA" --event push --limit 1 --json databaseId,status,url --jq 'if length == 0 then empty else .[0] | [.databaseId, .status, .url] | @tsv end' 2>/dev/null ); then
     CI_DECISION=fallback
     CI_FALLBACK_REASON='gh 调用失败（gh run list 出错）'
     return 0
@@ -426,11 +426,12 @@ run_ci_clearance() {
     return 0
   fi
   # Fields are taken by position, not with `read` on a tab IFS: tab is an IFS
-  # whitespace character, so an empty conclusion (a run still in progress) would
-  # collapse and shift the URL into the conclusion (票 #193 审查 Standards 1).
+  # whitespace character and would collapse an empty field, shifting the rest
+  # (票 #193 审查 Standards 1). The unused conclusion field is not fetched at
+  # all (票 #193 审查 Standards 5).
   CI_RUN_ID=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $1 }')
   CI_RUN_STATUS=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $2 }')
-  CI_RUN_URL=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $4 }')
+  CI_RUN_URL=$(printf '%s\n' "$run_line" | awk -F'\t' '{ print $3 }')
   if [ -z "$CI_RUN_ID" ]; then
     CI_DECISION=fallback
     CI_FALLBACK_REASON="找不到 test.yml 在 ${RELEASE_SHA} 上的 push 运行"
