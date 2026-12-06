@@ -418,6 +418,11 @@
 
     不要改回「research 一律跑 codex」；目录入表与真跑取证归 #187。
 
+76. **2026-12-07：Windows 冒烟（二）的结论（规格 #115；证据见 `docs/orca-smoke-2026-12-06-windows.md`「冒烟（二）」）。** train3060（Windows 10 Pro 19045，Orca 1.4.290、Claude Code 2.1.273）跑通默认 GLM 与 DeepSeek 两条端到端路由和一次 Design session（glm-5.3）。三条不要改回去的结论：
+    - **`.cmd` 垫片必须禁用 MSYS 参数路径转换**：垫片裸调 `bash.exe` 会把 `/find-next` 改写成 `C:/Program Files/Git/find-next`；修法是垫片里 `set MSYS_NO_PATHCONV=1` + `MSYS2_ARG_CONV_EXCL='*'`（spec-188，`15346e1`）。
+    - **DeepSeek 有两处凭据来源**：`claude-deepseek` 的 launcher 读 `keys/deepseek` 文件，`codex-deepseek` 的 codex provider 用 `env_key` 读 `DEEPSEEK_API_KEY` 环境变量；装 key 要两处都顾，缺一处时 worker 会在启动前以 exit 64 停车（本规格实测并验证停车纪律：零写入、锁释放、报告出票）。
+    - **Orca 环境快照的恢复手法**：用户级 `setx` 对运行中的 Orca 及其 fork 的终端不生效；auth 恢复要在目标终端手工注入 env，再用 `claude-flash --continue` 强续。
+
 ## flash 模式设计要点（2026-11-20 规格定稿，ADR 0001）
 
 三档分工：flash 主会话/规格会话（`claude-flash` = glm-5.3-flash，只执行与转述）、glm-5.4 子代理（全部源码修改与大量阅读）、官方 Opus（一切结论性判断）。（2026-11-28 注：glm-5.4 这一档自规格 #26 票 #45/#46 起不再是会话内子代理——实现、fix、冲突解算是经派发模块 `scripts/stage-dispatch.sh` 派出的 Orca worker，探索与 find-next 的起草 worker 是经 `scripts/codex-worker.sh` 的 headless 执行器；下文的「子代理」按此读，口径同第 47 条与下文「子代理放行」条的 11-28 注。）（2026-12-05 注：默认实现/调研起草路由已随规格 #167 第一段改用 glm-5.3；glm-5.4 仍在已验证目录里，一条 `use` 可以切回。）要点：

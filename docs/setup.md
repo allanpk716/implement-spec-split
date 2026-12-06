@@ -42,7 +42,7 @@ English: [setup.en.md](setup.en.md)
 
 | 项目 | 状态 |
 |---|---|
-| 平台 | Windows 11 + Git Bash：完整验证（含真实 GLM 端到端）。Ubuntu 24.04：无模型的自测全部通过（`selftest-codex.sh --only V1`、hook 测试、doctor 测试），但没有用真实 codex 和 GLM 跑过。macOS 27（系统自带 bash 3.2）：完整验证（codex-cli 0.164.0，含真实 GLM 端到端 V3，2026-10-24） |
+| 平台 | Windows 10 Pro 19045 + Git Bash：2026-12-07 按 Orca 1.4.290 / Claude Code 2.1.273 完整验证——端到端一 GLM 全链路、端到端二 DeepSeek 全链路、Design session glm-5.3 均通过，证据与观察项见 [orca-smoke-2026-12-06-windows.md](orca-smoke-2026-12-06-windows.md)。Ubuntu 24.04：无模型的自测全部通过（`selftest-codex.sh --only V1`、hook 测试、doctor 测试），但没有用真实 codex 和 GLM 跑过。macOS 27（系统自带 bash 3.2）：完整验证（codex-cli 0.164.0，含真实 GLM 端到端 V3，2026-10-24） |
 | codex-cli | 0.163.0、0.164.0。其他版本未验证，换版本后先跑 `scripts/selftest-codex.sh --only V1` |
 | 模型 | GLM-5.3，经本地代理 |
 | 阶段 1 | 旧的 `codex` wrapper 后端在试验仓库端到端验证过；规格 #26 起票的实现经 Orca worker 派发，这条路径等真机冒烟票验证 |

@@ -83,6 +83,9 @@
 # Verified catalog. `use` only accepts a (profile, model) pair for a stage it is
 # listed under here, and each listing rests on a smoke test recorded in this
 # repository:
+#   Windows (2026-12-07, Windows 10 Pro 19045 / Orca 1.4.290 / Claude Code
+#   2.1.273): the full GLM and DeepSeek end-to-end routes and a Design session
+#   on glm-5.3 -- docs/orca-smoke-2026-12-06-windows.md 冒烟（二）.
 #   claude / opus               design, review, diagnosis   the long-standing default
 #   claude-glm / glm-5.3        design, review, diagnosis,
 #                               implementation               the same claude-glm launcher

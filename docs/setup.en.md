@@ -43,7 +43,7 @@ This division of labour is optimized for one specific situation: **Claude quota 
 
 | Item | Status |
 |---|---|
-| Platform | Windows 11 + Git Bash: fully verified, including real GLM end to end. Ubuntu 24.04: all model-free self-tests pass (`selftest-codex.sh --only V1`, hook tests, doctor tests), but it has not been run with a real codex and GLM. macOS 27 (stock bash 3.2): fully verified with codex-cli 0.164.0, including real GLM end to end (V3, 2026-10-24) |
+| Platform | Windows 10 Pro 19045 + Git Bash: fully verified on 2026-12-07 with Orca 1.4.290 / Claude Code 2.1.273 — the end-to-end GLM route, the end-to-end DeepSeek route and a Design session on glm-5.3 all passed; evidence and observations in [orca-smoke-2026-12-06-windows.md](orca-smoke-2026-12-06-windows.md). Ubuntu 24.04: all model-free self-tests pass (`selftest-codex.sh --only V1`, hook tests, doctor tests), but it has not been run with a real codex and GLM. macOS 27 (stock bash 3.2): fully verified with codex-cli 0.164.0, including real GLM end to end (V3, 2026-10-24) |
 | codex-cli | 0.163.0, 0.164.0. Other versions are unverified; after changing versions, first run `scripts/selftest-codex.sh --only V1` |
 | Model | GLM-5.3, through a local proxy |
 | Stage 1 | The former `codex` wrapper backend was verified end-to-end in a scratch repo; since 规格 #26 Ticket workers are dispatched as Orca workers, and that path awaits the real-machine smoke ticket |
