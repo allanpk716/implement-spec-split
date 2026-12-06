@@ -1249,14 +1249,14 @@ keeper_macos() {
   local script=$1 plist=$2 dir text state
   dir=$(dirname -- "$plist")
   text=$TMP_ROOT/keeper.plist
-  keeper_plist "$script" "${PATH:-}" > "$text"
+  keeper_plist "$KEEPER_EXPECTED" "${PATH:-}" > "$text"
   if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
     if [ ! -f "$plist" ]; then
       add_row keeper PASS ok 0 keeper "$dir" "$plist" "$script" "keeper 未安装（已是未安装状态）：${plist}" ""
       return
     fi
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add_row keeper FAIL installed 0 keeper "$dir" "$plist" "$script" "keeper 已安装（--check 只报告，不卸载）：${plist}" "运行 ${REPO_ROOT}/install.sh --keeper --uninstall 卸载"
+      add_row keeper FAIL installed 0 keeper "$dir" "$plist" "$script" "keeper 已安装（--check 只报告，不卸载）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
       return
     fi
     if command -v launchctl >/dev/null 2>&1; then
@@ -1276,9 +1276,9 @@ keeper_macos() {
   if [ -f "$plist" ]; then state=other; else state=absent; fi
   if [ "$CHECK_MODE" -eq 1 ]; then
     if [ "$state" = absent ]; then
-      add_row keeper FAIL missing 0 keeper "$dir" "$plist" "$script" "keeper 未安装：缺 ${plist}" "运行 ${REPO_ROOT}/install.sh --keeper 安装"
+      add_row keeper FAIL missing 0 keeper "$dir" "$plist" "$script" "keeper 未安装：缺 ${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
     else
-      add_row keeper FAIL stale 0 keeper "$dir" "$plist" "$script" "keeper 与仓库不一致（--check 不写）：${plist}" "运行 ${REPO_ROOT}/install.sh --keeper 更新"
+      add_row keeper FAIL stale 0 keeper "$dir" "$plist" "$script" "keeper 与仓库不一致（--check 不写）：${plist}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
     fi
     return
   fi
@@ -1307,14 +1307,14 @@ keeper_macos() {
 keeper_windows() {
   local script=$1 task=schtasks:$KEEPER_LABEL tr state
   tr=$(keeper_task_command "$script")
-  state=$(keeper_task_state "$script")
+  state=$(keeper_task_state "$KEEPER_EXPECTED")
   if [ "$KEEPER_UNINSTALL" -eq 1 ]; then
     if [ "$state" = absent ]; then
       add_row keeper PASS ok 0 keeper "" "$task" "$script" "keeper 未安装（已是未安装状态）：计划任务 ${KEEPER_LABEL}" ""
       return
     fi
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add_row keeper FAIL installed 0 keeper "" "$task" "$script" "keeper 已安装（--check 只报告，不卸载）：计划任务 ${KEEPER_LABEL}" "运行 ${REPO_ROOT}/install.sh --keeper --uninstall 卸载"
+      add_row keeper FAIL installed 0 keeper "" "$task" "$script" "keeper 已安装（--check 只报告，不卸载）：计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper --uninstall 卸载"
       return
     fi
     if run_schtasks /Delete /TN "$KEEPER_LABEL" /F >/dev/null 2>"$ERR"; then
@@ -1330,9 +1330,9 @@ keeper_windows() {
   fi
   if [ "$CHECK_MODE" -eq 1 ]; then
     if [ "$state" = absent ]; then
-      add_row keeper FAIL missing 0 keeper "" "$task" "$script" "keeper 未安装：没有计划任务 ${KEEPER_LABEL}" "运行 ${REPO_ROOT}/install.sh --keeper 安装"
+      add_row keeper FAIL missing 0 keeper "" "$task" "$script" "keeper 未安装：没有计划任务 ${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 安装"
     else
-      add_row keeper FAIL stale 0 keeper "" "$task" "$script" "keeper 的计划任务与仓库不一致（--check 不写）：${KEEPER_LABEL}" "运行 ${REPO_ROOT}/install.sh --keeper 更新"
+      add_row keeper FAIL stale 0 keeper "" "$task" "$script" "keeper 的计划任务与仓库不一致（--check 不写）：${KEEPER_LABEL}" "运行 \"${KEEPER_RERUN_ROOT}/install.sh\" --keeper 更新"
     fi
     return
   fi
@@ -1354,6 +1354,15 @@ keeper_windows() {
 # keeper_segment: the opt-in scheduled keeper, after the launchers.
 keeper_segment() {
   local script=$REPO_ROOT/scripts/keeper.sh
+  # The checker compares against the main checkout's script when there is one
+  # (规格 #197 审查取舍项 5): a keeper installed from the main checkout is in
+  # place even when this --check runs from a linked worktree, so a worktree's
+  # --check does not report a false stale. When the main checkout cannot be
+  # told (or has no keeper script), this checkout is the reference, as before.
+  KEEPER_EXPECTED=$script
+  if [ -n "$KEEPER_MAIN" ] && [ -f "$KEEPER_MAIN/scripts/keeper.sh" ]; then
+    KEEPER_EXPECTED=$KEEPER_MAIN/scripts/keeper.sh
+  fi
   [ "$KEEPER_MODE" -eq 1 ] || return 0
   if [ -z "${HOME:-}" ]; then
     add_row keeper FAIL error 0 keeper "" "" "$script" "HOME 未设，不知道 keeper 的 plist 该放哪；设 HOME 再运行 ${REPO_ROOT}/install.sh --keeper" ""

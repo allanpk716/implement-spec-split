@@ -2214,6 +2214,52 @@ else
   record FAIL "keeper (linked worktree, Windows): a refused run and --check touch no skill link, settings or launcher" "$(printf '%s\n---\n%s\n' "$BEFORE" "$AFTER" | head -c 600 | tr '\n' '|')"
 fi
 
+# 44b. macOS: a main checkout that already installed keeper. A --check from a
+# linked worktree reports it in place (PASS, not stale) because the comparison
+# uses the main checkout's scripts/keeper.sh; with the plist gone, the hint
+# points at the main checkout, whose command the guard would accept (规格 #197
+# 审查取舍项 5、6).
+new_case
+fake_uname Darwin
+fake_launchctl
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" worktree add -q "$LINKED" -b keeper-check-linked
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (linked --check, macOS): the main checkout installs the keeper"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, macOS): the check only reports (other rows drift)"
+expect_json "keeper (linked --check, macOS): a main-checkout keeper is in place, not stale" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS"'
+rm -f "$KEEPER_PLIST"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, macOS): a missing keeper is a FAIL exit"
+expect_json "keeper (linked --check, macOS): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("\"" + process.env.REPO + "/install.sh\" --keeper") && !out.checks.find(c => c.group === "keeper").hint.includes(process.env.CASE_DIR + "/linked/install.sh")'
+
+# 44c. Windows: the same main-checkout comparison for the scheduled task
+# (规格 #197 审查取舍项 5、6).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+fake_junction_tools
+fake_schtasks
+make_repo "$CASE_DIR/repo"
+LINKED=$CASE_DIR/linked
+git -C "$REPO" worktree add -q "$LINKED" -b keeper-check-win
+EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
+KEEPER_LABEL=io.github.implement-spec-split.keeper
+KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
+run_install "$REPO" --keeper --json
+expect_exit 0 "keeper (linked --check, Windows): the main checkout installs the keeper"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, Windows): the check only reports (other rows drift)"
+expect_json "keeper (linked --check, Windows): a main-checkout keeper is in place, not stale" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS"'
+rm -f "$KEEPER_TASK"
+run_install "$LINKED" --keeper --check --json
+expect_exit 1 "keeper (linked --check, Windows): a missing keeper is a FAIL exit"
+expect_json "keeper (linked --check, Windows): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("\"" + process.env.REPO + "/install.sh\" --keeper") && !out.checks.find(c => c.group === "keeper").hint.includes(process.env.CASE_DIR + "/linked/install.sh")'
+
 # 45. An independent clone (a full .git of its own, not a linked worktree) is
 # unaffected: --keeper installs and uninstalls there as before.
 new_case
