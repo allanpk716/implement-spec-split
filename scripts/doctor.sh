@@ -312,24 +312,43 @@ fi
 # 路径报 WARN（不报假 PASS），两者都附上从主 checkout 重装 keeper 的命令。
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 
+# keeper_decode_js: the XML entity decoder both keeper parsers below run, one
+# copy so the plist parser and the task-XML parser cannot drift (规格 #197 审查
+# 机械项). A character reference outside Unicode makes decode return null
+# instead of letting String.fromCodePoint throw a stack onto stderr; the caller
+# turns that into the usual parse failure (exit 1, doctor WARN).
+keeper_decode_js() {
+  cat <<'JS'
+const decode = s => {
+  let bad = false;
+  const cp = n => {
+    if (!(n >= 0 && n <= 0x10ffff)) { bad = true; return ""; }
+    return String.fromCodePoint(n);
+  };
+  const out = s
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => cp(parseInt(n, 16)))
+    .replace(/&#([0-9]+);/g, (_, n) => cp(Number(n)))
+    .replace(/&quot;/g, "\"").replace(/&apos;/g, "\x27")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+  return bad ? null : out;
+};
+JS
+}
+
 # keeper_script_from_plist <plist>：打印 launchd plist 的 ProgramArguments 里
-# basename 为 keeper.sh 的脚本路径。文件读不出、没有 ProgramArguments、数组为空
-# 或找不到 keeper.sh 都以退出码 1 表示解析失败。用 node 而不用 plutil：CI 在
-# Linux 上伪造 macOS 跑本套测试，那里没有 plutil。
+# basename 为 keeper.sh 的脚本路径。文件读不出、没有 ProgramArguments、数组为空、
+# 实体解码失败或找不到 keeper.sh 都以退出码 1 表示解析失败。用 node 而不用
+# plutil：CI 在 Linux 上伪造 macOS 跑本套测试，那里没有 plutil。
 keeper_script_from_plist() {
-  PLIST_FILE=$1 node -e '
+  PLIST_FILE=$1 node -e "$(keeper_decode_js)"'
     const fs = require("fs");
-    const decode = s => s
-      .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCodePoint(parseInt(n, 16)))
-      .replace(/&#([0-9]+);/g, (_, n) => String.fromCodePoint(Number(n)))
-      .replace(/&quot;/g, "\"").replace(/&apos;/g, "\x27")
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-      .replace(/&amp;/g, "&");
     let text;
     try { text = fs.readFileSync(process.env.PLIST_FILE, "utf8"); } catch (e) { process.exit(1); }
     const block = text.match(/<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/);
     if (!block) process.exit(1);
     const values = [...block[1].matchAll(/<string>([\s\S]*?)<\/string>/g)].map(m => decode(m[1]));
+    if (values.some(v => v === null)) process.exit(1);
     const keeper = values.find(v => v.split(/[\\/]/).pop() === "keeper.sh");
     if (!keeper) process.exit(1);
     process.stdout.write(keeper);
@@ -338,21 +357,16 @@ keeper_script_from_plist() {
 
 # keeper_script_from_task_xml：从 stdin 读 `schtasks /Query /XML` 的输出，打印
 # <Arguments> 里 basename 为 keeper.sh 的 token（XML 实体解码、按引号拆 token）。
-# 没有 <Arguments> 或找不到 keeper.sh 都以退出码 1 表示解析失败。
+# 没有 <Arguments>、实体解码失败或找不到 keeper.sh 都以退出码 1 表示解析失败。
 keeper_script_from_task_xml() {
-  node -e '
-    const decode = s => s
-      .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCodePoint(parseInt(n, 16)))
-      .replace(/&#([0-9]+);/g, (_, n) => String.fromCodePoint(Number(n)))
-      .replace(/&quot;/g, "\"").replace(/&apos;/g, "\x27")
-      .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-      .replace(/&amp;/g, "&");
+  node -e "$(keeper_decode_js)"'
     let data = "";
     process.stdin.on("data", chunk => { data += chunk; });
     process.stdin.on("end", () => {
       const block = data.match(/<Arguments>([\s\S]*?)<\/Arguments>/i);
       if (!block) process.exit(1);
       const text = decode(block[1]);
+      if (text === null) process.exit(1);
       const tokens = [];
       let cur = "", quoted = false;
       for (const ch of text) {
