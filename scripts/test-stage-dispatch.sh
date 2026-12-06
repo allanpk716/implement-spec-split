@@ -426,6 +426,10 @@ cat > "$WORK/claude-bin/claude-glm" <<'EOF'
 #!/usr/bin/env bash
 printf 'claude-glm\n' > "$CLAUDE_LOG"
 for argument in "$@"; do printf 'ARG %s\n' "$argument" >> "$CLAUDE_LOG"; done
+# The prompt arrives on stdin, never argv (审查 round 1, C1): record what stdin held so
+# the case can prove it was delivered.
+prompt=$(cat)
+printf 'PROMPT %s\n' "$prompt" >> "$CLAUDE_LOG"
 printf '%s\n' '{"type":"system","subtype":"init","session_id":"sess_claude_research"}'
 printf '%s\n' '{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"调研完成。"}]}}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"调研完成。","usage":{"input_tokens":12,"output_tokens":4}}'
@@ -2294,6 +2298,8 @@ expect_file_has 'ARG glm-5.3[1m]' "the model is the routed one with the launcher
 expect_file_has 'ARG --effort' 'the claude path names a reasoning effort' "$CLAUDE_LOG"
 expect_file_has 'ARG high' 'the effort is the routed one' "$CLAUDE_LOG"
 expect_file_has 'ARG stream-json' 'the claude path asks for the stream-json it normalizes' "$CLAUDE_LOG"
+expect_file_has 'PROMPT 本任务只读' 'the claude path delivers the prompt on stdin' "$CLAUDE_LOG"
+expect_file_without 'ARG 本任务只读' 'the claude path puts no prompt in argv' "$CLAUDE_LOG"
 RESEARCH_CLAUDE=$RUN_DIR/dispatch-research-41.json
 RESEARCH_CLAUDE_RUN=$RUN_DIR/research-41
 expect_json claude-glm 'the claude research sidecar names the routed profile' "$RESEARCH_CLAUDE" route.profile

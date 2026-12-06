@@ -889,6 +889,19 @@ const fs = require("fs");
 const args = process.argv.slice(2);
 if (process.env.FAKE_CLAUDE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_ARGS_LOG, JSON.stringify(args) + "\n");
 if (process.env.FAKE_CLAUDE_LAUNCHER_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LAUNCHER_LOG, String(process.env.CLAUDE_FAKE_LAUNCHER || "") + "\n");
+// The prompt is the stdin file, never an argv element (审查 round 1, C1). Reading it here
+// makes a regression to argv fail loudly: argv cannot reach this check.
+const prompt = fs.readFileSync(0, "utf8");
+if (process.env.FAKE_CLAUDE_PROMPT_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_PROMPT_LOG, JSON.stringify(prompt) + "\n");
+if (!prompt) { console.error("fake claude: no prompt on stdin"); process.exit(2); }
+// The official claude profile must arrive with the inherited ANTHROPIC_* settings
+// cleared; record what is still set so the test can tell (审查 round 1, Standards 第 2 条).
+if (process.env.FAKE_CLAUDE_ENV_LOG) {
+  const still = Object.keys(process.env)
+    .filter(k => /^ANTHROPIC_|^CLAUDE_CODE_SUBAGENT_MODEL/.test(k) || k === "FLASH_ORCHESTRATOR")
+    .sort();
+  fs.appendFileSync(process.env.FAKE_CLAUDE_ENV_LOG, still.join(",") + "\n");
+}
 let count = 0;
 if (process.env.FAKE_CLAUDE_COUNTER) {
   try { count = +fs.readFileSync(process.env.FAKE_CLAUDE_COUNTER, "utf8") || 0; } catch {}
@@ -956,6 +969,8 @@ EOF
       FAKE_CLAUDE_SCENARIO="$scenario" \
       FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/$name.claude-args.jsonl" \
       FAKE_CLAUDE_LAUNCHER_LOG="$CLAUDE_DIR/$name.launcher" \
+      FAKE_CLAUDE_PROMPT_LOG="$CLAUDE_DIR/$name.claude-prompt.jsonl" \
+      FAKE_CLAUDE_ENV_LOG="$CLAUDE_DIR/$name.claude-env.log" \
       FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/$name.claude-counter" \
       FAKE_CODEX_SCENARIO=ok \
       FAKE_CODEX_ARGS_LOG="$CLAUDE_DIR/$name.codex-args.jsonl" \
@@ -973,6 +988,17 @@ EOF
       "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-args.jsonl")" "$2"
   }
   clauncher() { cat "$CLAUDE_DIR/$1.launcher" 2>/dev/null; }
+  # The prompt the fake read from stdin on its latest invocation; C1 moved it off argv.
+  cprompt_has() {
+    node -e '
+      const fs = require("fs");
+      const rows = fs.readFileSync(process.argv[1], "utf8").trim().split(/\r?\n/);
+      const prompt = JSON.parse(rows[rows.length - 1]);
+      process.exit(String(prompt).includes(process.argv[2]) ? 0 : 1);
+    ' "$(codex_home_for_platform "$CLAUDE_DIR/$1.claude-prompt.jsonl")" "$2"
+  }
+  # The inherited ANTHROPIC_*/CLAUDE_CODE_SUBAGENT_MODEL variables the fake still saw.
+  cenv_still() { cat "$CLAUDE_DIR/$1.claude-env.log" 2>/dev/null; }
   claude_resume() {
     # <name> <scenario> [wrapper args...]: --resume the run dir a prior claude_run made.
     local name="$1" scenario="$2"; shift 2
@@ -984,6 +1010,8 @@ EOF
       FAKE_CLAUDE_SCENARIO="$scenario" \
       FAKE_CLAUDE_ARGS_LOG="$CLAUDE_DIR/$name.claude-args.jsonl" \
       FAKE_CLAUDE_LAUNCHER_LOG="$CLAUDE_DIR/$name.launcher" \
+      FAKE_CLAUDE_PROMPT_LOG="$CLAUDE_DIR/$name.claude-prompt.jsonl" \
+      FAKE_CLAUDE_ENV_LOG="$CLAUDE_DIR/$name.claude-env.log" \
       FAKE_CLAUDE_COUNTER="$CLAUDE_DIR/$name.claude-counter" \
       ${CLAUDE_RUN_ENV[@]+"${CLAUDE_RUN_ENV[@]}"} \
       "$WORKER" --resume --run-dir "$CLAUDE_DIR/$name" --retries 0 --time-limit 30 --idle-timeout 20 "$@" \
@@ -1017,6 +1045,9 @@ EOF
   check "claude headless permission prompts are denied" test "$(carg claude-ok --permission-prompts)" = none
   check "claude MCP is off by default with strict config" chas claude-ok --strict-mcp-config
   check "claude MCP default passes an empty config" test "$(carg claude-ok --mcp-config)" = '{"mcpServers":{}}'
+  # C1: the prompt arrives on stdin, not argv (claude's variadic options had been eating it).
+  check "claude receives the prompt on stdin" cprompt_has claude-ok '本任务只读'
+  check "claude prompt is not an argv element" bash -c "! grep -q '本任务只读' '$CLAUDE_DIR/claude-ok.claude-args.jsonl'"
 
   # implementation (no --read-only) stays on codex even when the fake table answers a
   # claude-type profile: the fake claude must never be called.
@@ -1037,12 +1068,20 @@ EOF
   check "claude-deepseek research still runs codex-deepseek" bash -c "test -s '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl' && ! test -e '$CLAUDE_DIR/claude-deepseek.claude-args.jsonl' && grep -q 'model_provider=deepseek' '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl' && grep -q 'deepseek-flash' '$CLAUDE_DIR/claude-deepseek.codex-args.jsonl'"
   CLAUDE_RUN_ENV=(); FAKE_ROUTE_MODE=
 
-  # The claude (official) profile carries no [1m] suffix and runs the claude launcher.
+  # The claude (official) profile carries no [1m] suffix, runs the claude launcher, and
+  # must not inherit a GLM-driven session's ANTHROPIC_*/subagent settings (审查 round 1,
+  # Standards 第 2 条; opus-review.sh clears the same set).
   FAKE_ROUTE_MODE=claude-opus
+  CLAUDE_RUN_ENV=(ANTHROPIC_BASE_URL=https://glm-proxy.invalid/v1 ANTHROPIC_AUTH_TOKEN=fake-glm-token \
+    ANTHROPIC_API_KEY=fake-glm-key ANTHROPIC_MODEL=glm-5.4 ANTHROPIC_DEFAULT_OPUS_MODEL=glm-5.4 \
+    ANTHROPIC_DEFAULT_SONNET_MODEL=glm-5.3-flash ANTHROPIC_DEFAULT_HAIKU_MODEL=glm-5.3-flash \
+    ANTHROPIC_DEFAULT_AGENT_MODEL=glm-5.4 CLAUDE_CODE_SUBAGENT_MODEL=glm-5.4 \
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1 FLASH_ORCHESTRATOR=)
   claude_run claude-opus ok claude-clean-repo --time-limit 60 --idle-timeout 20
   check "claude profile research runs the claude launcher (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 0 -a "$(clauncher claude-opus)" = claude
   check "claude profile passes opus without the glm suffix" test "$(carg claude-opus --model)" = opus
-  FAKE_ROUTE_MODE=
+  check "claude profile clears inherited ANTHROPIC and subagent settings" test -z "$(cenv_still claude-opus)"
+  CLAUDE_RUN_ENV=(); FAKE_ROUTE_MODE=
 
   # Read-only is a hard constraint: a clean run exits 0; a workspace change exits 8,
   # marks read_only_violation and lists the path.
@@ -1059,9 +1098,13 @@ EOF
   claude_run claude-silent silent claude-clean-repo --time-limit 60 --idle-timeout 2
   check "claude silent run stalls on idle (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 7
   check "claude silent run status is stalled" status_is "$CLAUDE_DIR/claude-silent" stalled
+  check "claude silent stall says no claude progress" grep -q 'no claude progress' "$CLAUDE_DIR/claude-silent/status.json"
+  check "claude unsalvaged stall leaves no result.md" test ! -e "$CLAUDE_DIR/claude-silent/result.md"
   claude_run claude-busy busy-forever claude-clean-repo --time-limit 5 --idle-timeout 2
   check "claude progress keeps a busy run alive to Time limit (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 5
   check "claude busy run status is timeout" status_is "$CLAUDE_DIR/claude-busy" timeout
+  check "claude timeout says claude did not finish" grep -q 'claude did not finish' "$CLAUDE_DIR/claude-busy/status.json"
+  check "claude timed-out attempt leaves no result.md" test ! -e "$CLAUDE_DIR/claude-busy/result.md"
   claude_run claude-salvage answered-not-completed claude-clean-repo --time-limit 60 --idle-timeout 2
   check "claude idle salvage keeps exit 7 (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 7
   check "claude idle salvage saved the final reply" grep -q 'final answer' "$CLAUDE_DIR/claude-salvage/result.md"
@@ -1069,6 +1112,9 @@ EOF
   claude_run claude-auth auth claude-clean-repo --time-limit 60 --idle-timeout 20
   check "claude result error classifies as auth (got $CLAUDE_EXIT)" test "$CLAUDE_EXIT" -eq 2
   check "claude auth status" status_is "$CLAUDE_DIR/claude-auth" auth
+  # C2: a failed attempt writes no result.md, so it cannot be mistaken for a report.
+  check "claude auth failure leaves no result.md" test ! -e "$CLAUDE_DIR/claude-auth/result.md"
+  check "claude auth status result_file is null" test "$(json "$CLAUDE_DIR/claude-auth/status.json" result_file)" = null
 
   # --mcp three states on the claude path.
   claude_run claude-mcp-all ok claude-clean-repo --time-limit 60 --idle-timeout 20 --mcp all
@@ -1109,6 +1155,7 @@ EOF
   check "claude resume counts new commits from the first base_head" test "$(json "$CLAUDE_DIR/claude-resume/status.json" new_commits)" -eq 0
   check "claude resume reuses the default MCP-off selection" chas claude-resume --strict-mcp-config
   check "claude resume prompt keeps the read-only instruction" bash -c "grep -q '本任务只读' '$CLAUDE_DIR/claude-resume/prompt-2.md' && grep -q '继续完成调查' '$CLAUDE_DIR/claude-resume/prompt-2.md'"
+  check "claude resume receives the resume prompt on stdin" cprompt_has claude-resume '继续完成调查'
   check "claude resume result.md holds the resumed reply" grep -q '^done$' "$CLAUDE_DIR/claude-resume/result.md"
 
   # An --mcp all selection is saved and reused by the Resume: the resumed invocation carries
