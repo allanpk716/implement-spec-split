@@ -1026,30 +1026,46 @@ has '逐条带推翻回法「推翻 #<票号> <条目> 改选 <X>」' 'find-next
 has '再列「**要你做**」：没拍板的本人事项' 'find-next step 11 lists the undecided human items' "$FIND_NEXT"
 has '「<条目>：选 <X>（总控自动拍板 <日期>，可推翻）」' 'the supervisor writes its own 拍板 comment for recommended items' "$FIND_NEXT"
 
-# --- the supervisor leaves an error park alone (规格 #58 审查做错 4，取舍 1 选 A) ---
+# --- the supervisor gets one error auto-round, then leaves it to the user
+# (规格 #58 审查做错 4；2026-12-06 #193/#197 改为一轮上限) ---
 
-# The category table says a human must act first on auth and error; the
-# supervisor's rule did not limit itself by category, so an error park that
-# carried recommendations (three review rounds, a guardrail violation) was
-# decided and resumed, and the three-round cap became park → decide → resume →
-# re-review → park again. An error park is now relayed item by item and never
-# resumed by the supervisor; the quota / transient parks and the legacy reports
-# (a retired category, or no category line) keep the rule; auth stays the only
-# category asked of the user. The old sentence read as if auth were the only
-# park that reached the user at all.
-has '停车类别是 `error` 的不由总控拍板，带推荐也不拍' 'the supervisor never decides an error park' "$FIND_NEXT"
-has '只汇报，不写 `## 拍板`、不运行 `--only`' 'the supervisor relays an error park without a 拍板 comment or a resume' "$FIND_NEXT"
+# The category table says a human must act first on auth and error. An error
+# park used to be relayed to the user without any supervisor decision; since
+# 2026-12-06 (#193/#197) the supervisor gets one auto-round per Spec when every
+# item carries a reversible, non-external recommendation that loosens no safety
+# boundary and the Spec never had such a round. The one-round cap is what keeps
+# the old park → decide → resume → re-review → park loop from running on; a
+# second error park, or an item without such a recommendation, still goes to the
+# user. quota / transient and legacy reports keep the old rule; auth alone asks
+# the user.
+has '停车类别是 `error` 时，若每个条目都带推荐、推荐可逆、不对外、不放宽安全边界' \
+  'the supervisor auto-decides only a fully reversible error park' "$FIND_NEXT"
+has '且该规格此前没有过「总控 error 加轮」' 'the supervisor error auto-round is once per Spec' "$FIND_NEXT"
+has '逐条「<条目>：选 <X>（总控自动拍板 <日期>，error 加一轮，可推翻）」' \
+  'the error auto-round writes its own 拍板 comment' "$FIND_NEXT"
+has '一次上限把「停车 → 拍板 → 恢复 → 再审 → 再停」的循环截断在一轮' \
+  'the one-round cap truncates the park loop' "$FIND_NEXT"
+has '该规格已经用过一次 error 加轮后再次 error 停车' 'a second error park still goes to the user' "$FIND_NEXT"
+has '只汇报，不写 `## 拍板`、不运行 `--only`' 'the supervisor relays the error parks it may not round' "$FIND_NEXT"
 has '`quota` / `transient` 和旧格式报告（类别行写的是已退役的 `decision` / `other`，或没有类别行）' \
   'the supervisor still decides quota, transient and legacy parks' "$FIND_NEXT"
 has '问用户的只有停车类别 `auth`' 'the supervisor asks the user only for auth' "$FIND_NEXT"
 without '只有条目需要本人身份或凭据（停车类别 `auth`）才问用户' \
   'the supervisor rule no longer reads as if auth were the only park left to the user' "$FIND_NEXT"
-has '`error` 停车的待决条目' 'the SUMMARY line counts an error park among the human to-dos' "$FIND_NEXT"
-has '`auth` 停车和 `error` 停车的规格' 'ALL_DONE still lists the error-parked Specs' "$FIND_NEXT"
-has 'An `error` park is never decided or restarted by the supervisor' \
-  'SKILL.md: parking hands an error park to the user, not to the supervisor' "$SKILL"
-has 'it never decides or resumes an `error` park' 'GLOSSARY: the Parking report entry keeps the supervisor off error parks' "$GLOSSARY"
-has 'never for a parking category of `error`' 'GLOSSARY: the Supervisor entry keeps off error parks' "$GLOSSARY"
+has '`error` 停车的待决条目（仅限不满足 error 加一轮条件或已加过轮的）' \
+  'the SUMMARY line counts only the error parks left to the user' "$FIND_NEXT"
+has '不得不再加一轮的 `error` 停车的规格' 'ALL_DONE lists the error-parked Specs left to the user' "$FIND_NEXT"
+without 'An `error` park is never decided or restarted by the supervisor' \
+  'SKILL.md no longer refuses every error park' "$SKILL"
+has 'at most one supervisor auto-round per Spec' 'SKILL.md allows one supervisor error auto-round' "$SKILL"
+has 'including its one `error` auto-round' 'SKILL.md counts the supervisor error round as authorised' "$SKILL"
+without 'it never decides or resumes an `error` park' \
+  'GLOSSARY: the Parking report entry no longer refuses every error park' "$GLOSSARY"
+has 'it gives an `error` park at most one auto-round per Spec' \
+  'GLOSSARY: the Parking report entry allows one supervisor error round' "$GLOSSARY"
+without 'never for a parking category of `error`' \
+  'GLOSSARY: the Supervisor entry no longer refuses every error park' "$GLOSSARY"
+has 'for an `error` park at most once per Spec' 'GLOSSARY: the Supervisor entry allows one error round' "$GLOSSARY"
 has '已自动拍板 w · 要你做 v' 'the SUMMARY line counts auto-decisions and human to-dos' "$FIND_NEXT"
 has '集中列出本次总控期间的全部自动拍板' 'ALL_DONE lists every auto-decision of the supervision' "$FIND_NEXT"
 has '或拍的是决策票、地图条目（迷雾毕业、散票建地图）和散票分流时' 'the reversal recipe reaches decision tickets, map entries and loose tickets' "$FIND_NEXT"
@@ -1058,6 +1074,65 @@ without '按推进模式第 6 步的问题轮格式问用户' 'the supervisor no
 without '因 3 轮问询上限' 'the wrap-up no longer names the three-round cap' "$FIND_NEXT"
 without '已问满 3 轮' 'the error handling no longer names the three-round cap' "$FIND_NEXT"
 without '问是等还是停止' 'the error handling no longer asks the user to choose' "$FIND_NEXT"
+
+# --- the session idle cap, the same-turn supervisor hand-over and the
+# first-screen 要你做 (2026-12-06 #193/#197) ---
+#
+# A turn that ended with no wake-up left the supervisor idle for over an hour;
+# Orca's orchestration message was then blocked by the external gate. The skills
+# now keep every in-flight turn within 3000 seconds: background Bash only (never
+# nohup), the monitor at --max 3000 with a 3600000 ms timeout, a 3000-second
+# ScheduleWakeup fallback, and advance mode enters the supervisor in the same
+# turn. When the user must act, the first screen carries only 要你做 and one
+# notification goes out.
+GRILL_FEATURE=$ROOT/grill-feature/SKILL.md
+GRILL_MAP=$ROOT/grill-map/SKILL.md
+MAINTAINING=$ROOT/MAINTAINING.md
+
+has '会话空闲上限（不变量）' 'find-next advance states the session idle cap' "$FIND_NEXT"
+has '禁止用 `nohup … &` 脱离会话' 'find-next advance forbids nohup detaching the wait' "$FIND_NEXT"
+has '等待上限 ≤3000 秒，到点退出后重挂' 'find-next advance caps every wait at 3000 seconds' "$FIND_NEXT"
+has '提示缓存 1 小时 TTL' 'find-next advance gives the cache-TTL reason' "$FIND_NEXT"
+has '闲置 ≥62 分钟' 'find-next advance names the external gate reason' "$FIND_NEXT"
+has 'worker 的 `--time-limit` 加 600 超过 3000 秒的' 'find-next sets a fallback for long worker waits' "$FIND_NEXT"
+has '--interval 300 --max 3000' 'find-next supervisor caps watch-specs at 3000 seconds' "$FIND_NEXT"
+has '`timeout` 3600000' 'find-next supervisor gives the monitor its 3600000 ms timeout' "$FIND_NEXT"
+has '每个回合结束前另设一个 3000 秒的 ScheduleWakeup 兜底' 'find-next supervisor sets a 3000-second fallback' "$FIND_NEXT"
+has '检查第 2 步的监控是否还在（没在就重挂）' 'the fallback checks and re-arms the monitor' "$FIND_NEXT"
+has '必须在同一回合里实际执行总控第 1、2 步（拿锁、挂监控）并设 3000 秒兜底唤醒' \
+  'find-next step 11 enters the supervisor in the same turn' "$FIND_NEXT"
+without '--max 6600' 'find-next supervisor no longer uses the 6600-second cap' "$FIND_NEXT"
+without '不要用 ScheduleWakeup' 'find-next supervisor no longer forbids ScheduleWakeup' "$FIND_NEXT"
+
+has '**要你做优先（首屏）**' 'find-next supervisor states the 要你做-first rule' "$FIND_NEXT"
+has '第一屏（最前面）只放编号的「要你做」清单' 'the first screen carries only the 要你做 list' "$FIND_NEXT"
+has '`completion-report.sh` 的「原样放在最上面」让位于这块「要你做」' \
+  'completion-report yields to the 要你做 block' "$FIND_NEXT"
+has '正文「<仓库>：有 N 件要你做」' 'the 要你做 notification names the count' "$FIND_NEXT"
+has '同一批待办已通知过就不重复通知' 'the 要你做 notification is not repeated for the same batch' "$FIND_NEXT"
+has '首次出现时调用一次通知命令' 'find-next step 11 notifies once for 要你做' "$FIND_NEXT"
+
+has '**Session idle cap (会话空闲上限)**' 'GLOSSARY defines the session idle cap' "$GLOSSARY"
+has 'every turn must end with a wake-up no more than 3000 seconds away' 'GLOSSARY states the 3000-second cap' "$GLOSSARY"
+has '会话空闲上限' 'MAINTAINING records the idle-cap design point' "$MAINTAINING"
+has 'error 加一轮' 'MAINTAINING records the one-round error rule' "$MAINTAINING"
+has '首屏只放「要你做」' 'MAINTAINING records the first-screen rule' "$MAINTAINING"
+
+has 'timeout: 3300000ms' 'grill-feature uses the 3300000 ms background timeout' "$GRILL_FEATURE"
+has '--timeout 3000' 'grill-feature sets the 3000-second wait' "$GRILL_FEATURE"
+has '会话空闲上限 3000 秒' 'grill-feature states the session idle cap' "$GRILL_FEATURE"
+has 'say once — only the first timeout of a run' 'grill-feature speaks only on the first timeout' "$GRILL_FEATURE"
+has 'but silently' 'grill-feature re-arms later timeouts silently' "$GRILL_FEATURE"
+without 'timeout: 7500000ms' 'grill-feature no longer uses the 7500000 ms wait' "$GRILL_FEATURE"
+without '--timeout 7200' 'grill-feature no longer passes --timeout 7200' "$GRILL_FEATURE"
+
+has 'timeout: 3300000ms' 'grill-map uses the 3300000 ms background timeout' "$GRILL_MAP"
+has '--timeout 3000' 'grill-map sets the 3000-second wait' "$GRILL_MAP"
+has '会话空闲上限 3000 秒' 'grill-map states the session idle cap' "$GRILL_MAP"
+has 'say once — only the first timeout of a run' 'grill-map speaks only on the first timeout' "$GRILL_MAP"
+has 'but silently' 'grill-map re-arms later timeouts silently' "$GRILL_MAP"
+without 'timeout: 7500000ms' 'grill-map no longer uses the 7500000 ms wait' "$GRILL_MAP"
+without '--timeout 7200' 'grill-map no longer passes --timeout 7200' "$GRILL_MAP"
 
 # In a flash session the reversibility choice is a judgement, so the items without
 # a recommendation go to one more Opus review and flash copies the result; a
