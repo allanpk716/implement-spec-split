@@ -220,15 +220,15 @@ REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 # calls no launchctl / schtasks. Exit 2 is the script's "could not run".
 if [ "$KEEPER_MODE" -eq 1 ] && [ "$CHECK_MODE" -eq 0 ]; then
   git_dir=$(git -C "$SCRIPT_DIR" rev-parse --git-dir 2>/dev/null) \
-    || { echo "cannot resolve the git directory of ${SCRIPT_DIR}" >&2; exit 2; }
+    || { echo "无法解析 ${SCRIPT_DIR} 的 git 目录" >&2; exit 2; }
   git_common=$(git -C "$SCRIPT_DIR" rev-parse --git-common-dir 2>/dev/null) \
-    || { echo "cannot resolve the git common directory of ${SCRIPT_DIR}" >&2; exit 2; }
+    || { echo "无法解析 ${SCRIPT_DIR} 的 git 公共目录" >&2; exit 2; }
   # rev-parse may print a path relative to $SCRIPT_DIR (a plain checkout says
   # `.git`), so resolve both from there, the way `git -C` reads them.
   git_dir=$(cd "$SCRIPT_DIR" && cd "$git_dir" && pwd -P) \
-    || { echo "cannot resolve the git directory path of ${SCRIPT_DIR}" >&2; exit 2; }
+    || { echo "无法解析 ${SCRIPT_DIR} 的 git 目录路径" >&2; exit 2; }
   git_common=$(cd "$SCRIPT_DIR" && cd "$git_common" && pwd -P) \
-    || { echo "cannot resolve the git common directory path of ${SCRIPT_DIR}" >&2; exit 2; }
+    || { echo "无法解析 ${SCRIPT_DIR} 的 git 公共目录路径" >&2; exit 2; }
   if [ "$git_dir" != "$git_common" ]; then
     # A linked worktree's common dir is the main checkout's .git, so its parent
     # is the main checkout the rerun command has to point at.
