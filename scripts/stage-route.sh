@@ -228,6 +228,10 @@
 
 set -u
 
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib-model-arg.sh
+. "$HERE/lib-model-arg.sh"
+
 STATE_FILE=${ISS_STAGE_ROUTE_FILE:-$HOME/.claude/state/stage-route}
 STAGES='orchestration design research implementation review diagnosis'
 PROFILES='claude claude-glm claude-deepseek claude-flash codex-glm codex-deepseek'
@@ -513,18 +517,8 @@ load_table() {
   resolve_table
 }
 
-# Prints the model the way a profile's launcher takes it on the command line.
-model_arg() {
-  case "$1" in
-    claude-glm|claude-flash)
-      case "$2" in
-        glm-5.4|glm-5.3|glm-5.3-flash) printf '%s[1m]' "$2" ;;
-        *) printf '%s' "$2" ;;
-      esac
-      ;;
-    *) printf '%s' "$2" ;;
-  esac
-}
+# model_arg lives in lib-model-arg.sh, sourced above, so codex-worker.sh's claude path uses
+# the same [1m] rule instead of a second copy.
 
 # Prints, one argument per line, the command that starts a stage's profile in
 # the given form with the stage's model and effort; call after resolve_table.
