@@ -358,14 +358,32 @@ keeper_script_from_plist() {
 # keeper_script_from_task_xml：从 stdin 读 `schtasks /Query /XML` 的输出，打印
 # <Arguments> 里 basename 为 keeper.sh 的 token（XML 实体解码、按引号拆 token）。
 # 没有 <Arguments>、实体解码失败或找不到 keeper.sh 都以退出码 1 表示解析失败。
+# 退出码 2 专门表示「<Arguments> 不是合法的 UTF-8」：中文 Windows 的 schtasks
+# 可能输出控制台代码页（GBK）而不是声明的 UTF-8，调用方把 1 和 2 都落到同一个
+# WARN「无法核对」，但 2 不假装路径不存在（规格 #197 审查取舍项 3 结论 D）。
 keeper_script_from_task_xml() {
   node -e "$(keeper_decode_js)"'
-    let data = "";
-    process.stdin.on("data", chunk => { data += chunk; });
+    // Collect every chunk as a Buffer first: `data += chunk` decodes each chunk
+    // on its own and can split a multibyte character at a chunk boundary.
+    const chunks = [];
+    process.stdin.on("data", chunk => { chunks.push(chunk); });
     process.stdin.on("end", () => {
-      const block = data.match(/<Arguments>([\s\S]*?)<\/Arguments>/i);
+      const buf = Buffer.concat(chunks);
+      // Locate the tag on the latin1 reading of the bytes: a GBK second byte
+      // (0x40-0xFE) is never `<`, `/` or `>`, so byte-by-byte tag matching is
+      // safe even when the content is not UTF-8. Only the Arguments fragment is
+      // decoded strictly as UTF-8 -- never the whole XML: <Author>/<UserId>
+      // carry the user name, and a non-ASCII name would wrongly degrade a
+      // machine whose repository path is pure ASCII.
+      const block = buf.toString("latin1").match(/<Arguments>([\s\S]*?)<\/Arguments>/i);
       if (!block) process.exit(1);
-      const text = decode(block[1]);
+      let text;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(block[1], "latin1"));
+      } catch (e) {
+        process.exit(2);
+      }
+      text = decode(text);
       if (text === null) process.exit(1);
       const tokens = [];
       let cur = "", quoted = false;

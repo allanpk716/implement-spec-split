@@ -1009,6 +1009,40 @@ expect_has PASS "keeper 定时任务已安装" "Windows: the keeper scheduled ta
 expect_without WARN "建议装 keeper" "Windows: an installed keeper task is not called missing"
 expect_without WARN "无法核对 keeper 登记的脚本路径" "Windows: an intact task XML is verified, not unreadable"
 
+# 29c2. Windows, <Arguments> is not valid UTF-8 (GBK bytes on a Chinese code
+# page): the fragment cannot be decoded strictly, so the row is the usual WARN
+# -- never a FAIL for a missing script, never a false PASS (规格 #197 审查取舍项
+# 3 结论 D).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+keeper_main_fixture
+GBK_BYTES=$(printf '\xd5\xc5\xc8\xfd')
+# A real path shape with GBK bytes where the Chinese directory is, and a
+# keeper.sh basename: under the old utf8 read it would be a garbled but
+# keeper.sh-looking path, which is the false FAIL this test pins.
+write_keeper_task "\"C:/Program Files/Git/bin/bash.exe\" \"C:\\case\\${GBK_BYTES}\\scripts\\keeper.sh\" --once"
+run_doctor --json
+expect_exit 0 "Windows: GBK bytes in Arguments are a WARN exit"
+expect_has WARN "无法核对 keeper 登记的脚本路径" "Windows: undecodable Arguments cannot be verified"
+expect_without FAIL "keeper 定时任务登记的脚本不存在" "Windows: undecodable Arguments is not a missing-script FAIL"
+expect_without PASS "keeper 定时任务已安装" "Windows: undecodable Arguments is not a false PASS"
+
+# 29c3. Windows, <Arguments> is valid UTF-8 with a Chinese path but the script is
+# gone: strict UTF-8 decoding succeeds, so the row stays a FAIL. This proves
+# the strict check does not degrade every non-ASCII path as option B would
+# (规格 #197 审查取舍项 3 结论 D).
+new_case
+fake_uname MINGW64_NT-10.0-19045
+keeper_main_fixture
+fake_cygpath 'C:\case\中文\scripts\keeper.sh' "$CASE_DIR/中文/scripts/keeper.sh"
+write_keeper_task '"C:/Program Files/Git/bin/bash.exe" "C:\case\中文\scripts\keeper.sh" --once'
+run_doctor --json
+expect_exit 1 "Windows: a valid UTF-8 Chinese path to a deleted script fails doctor"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "Windows: a valid UTF-8 Chinese path is still checked for existence"
+expect_has FAIL "$CASE_DIR/中文/scripts/keeper.sh" "Windows: the FAIL names the missing Chinese path"
+expect_without WARN "无法核对 keeper 登记的脚本路径" "Windows: a valid UTF-8 Chinese path is decoded, not called unreadable"
+expect_without PASS "keeper 定时任务已安装" "Windows: a missing Chinese path is not a false PASS"
+
 # 29d. Linux: no keeper mechanism, so doctor reports it as unsupported (INFO)
 # and never asks for an install that does not exist there.
 new_case
