@@ -1,10 +1,12 @@
 # Three-platform CI for the unified test entry scripts/test-all.sh (票 #112,
-# 规格 #188). Runs every self-test that needs no model on macOS, Ubuntu and
-# Windows (Git Bash, as ADR 0005 requires); the tests use fake gh / orca /
-# codex, so no secret, codex, claude, orca or gh is installed. Serial: the
-# suites share no state, but test-design-session.sh is known to flap under load
-# (MAINTAINING 第 62 条), so the run stays sequential and the timeout is
-# generous (a full local run is 十几分钟).
+# 规格 #188), run in parallel (`-j` below, 票 #194). Runs every self-test that
+# needs no model on macOS, Ubuntu and Windows (Git Bash, as ADR 0005 requires);
+# the tests use fake gh / orca / codex, so no secret, codex, claude, orca or gh
+# is installed. Except the serial group, no suite shares writable state (票 #194's
+# isolation audit); test-design-session.sh is known to flap under load
+# (MAINTAINING 第 62 条), so the serial-group members (design-session among them)
+# run one at a time after every parallel entry ends, absorbing that flap, and the
+# timeout stays generous (a full local run is 十几分钟).
 name: tests
 
 on:
@@ -56,4 +58,4 @@ jobs:
 
       - name: Run the unified test entry
         shell: bash
-        run: bash scripts/test-all.sh
+        run: bash scripts/test-all.sh -j
