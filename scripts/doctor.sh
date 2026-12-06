@@ -303,25 +303,132 @@ if [ -z "${DEEPSEEK_API_KEY:-}" ] && ! { [ -r "$KEY_DIR/deepseek" ] && [ -s "$KE
   add basic INFO "claude-deepseek 没有配置密钥（可选档案；DEEPSEEK_API_KEY 或 ${KEY_DIR}/deepseek）" "claude-deepseek has no key (an optional profile; DEEPSEEK_API_KEY or ${KEY_DIR}/deepseek)" "只在用 DeepSeek 路由时需要：export DEEPSEEK_API_KEY=<key>，或写进 ${KEY_DIR}/deepseek" "Needed only for a DeepSeek route: export DEEPSEEK_API_KEY=<key>, or write it into ${KEY_DIR}/deepseek"
 fi
 
-# keeper（规格 #104 票 #111）：无人值守落地用它定时拉起 Run，选装。doctor 只查
-# 有没有装：macOS 是本用户的 launchd plist（$HOME/Library/LaunchAgents/<label>.plist，
-# install.sh --keeper 写的那个），Windows 是 schtasks 里的同名计划任务。查不到只报
-# WARN 并给出安装命令，不报 FAIL——没装 keeper 不影响手动跑；别的平台 install.sh
-# 没有安装方式，记 INFO。
+# keeper（规格 #104 票 #111；脚本路径核对见规格 #197 票 #201）：无人值守落地用它
+# 定时拉起 Run，选装。doctor 先查有没有装：macOS 是本用户的 launchd plist
+# （$HOME/Library/LaunchAgents/<label>.plist，install.sh --keeper 写的那个），
+# Windows 是 schtasks 里的同名计划任务。没装只报 WARN 并给出安装命令，不报 FAIL
+# ——没装 keeper 不影响手动跑；别的平台 install.sh 没有安装方式，记 INFO。
+# 装了就解析任务里登记的 keeper 脚本路径并判存在性：路径不存在报 FAIL，读不出
+# 路径报 WARN（不报假 PASS），两者都附上从主 checkout 重装 keeper 的命令。
 KEEPER_LABEL=io.github.implement-spec-split.keeper
+
+# keeper_script_from_plist <plist>：打印 launchd plist 的 ProgramArguments 里
+# basename 为 keeper.sh 的脚本路径。文件读不出、没有 ProgramArguments、数组为空
+# 或找不到 keeper.sh 都以退出码 1 表示解析失败。用 node 而不用 plutil：CI 在
+# Linux 上伪造 macOS 跑本套测试，那里没有 plutil。
+keeper_script_from_plist() {
+  PLIST_FILE=$1 node -e '
+    const fs = require("fs");
+    const decode = s => s
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+      .replace(/&#([0-9]+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&quot;/g, "\"").replace(/&apos;/g, "\x27")
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&");
+    let text;
+    try { text = fs.readFileSync(process.env.PLIST_FILE, "utf8"); } catch (e) { process.exit(1); }
+    const block = text.match(/<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/);
+    if (!block) process.exit(1);
+    const values = [...block[1].matchAll(/<string>([\s\S]*?)<\/string>/g)].map(m => decode(m[1]));
+    const keeper = values.find(v => v.split(/[\\/]/).pop() === "keeper.sh");
+    if (!keeper) process.exit(1);
+    process.stdout.write(keeper);
+  '
+}
+
+# keeper_script_from_task_xml：从 stdin 读 `schtasks /Query /XML` 的输出，打印
+# <Arguments> 里 basename 为 keeper.sh 的 token（XML 实体解码、按引号拆 token）。
+# 没有 <Arguments> 或找不到 keeper.sh 都以退出码 1 表示解析失败。
+keeper_script_from_task_xml() {
+  node -e '
+    const decode = s => s
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+      .replace(/&#([0-9]+);/g, (_, n) => String.fromCodePoint(Number(n)))
+      .replace(/&quot;/g, "\"").replace(/&apos;/g, "\x27")
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+      .replace(/&amp;/g, "&");
+    let data = "";
+    process.stdin.on("data", chunk => { data += chunk; });
+    process.stdin.on("end", () => {
+      const block = data.match(/<Arguments>([\s\S]*?)<\/Arguments>/i);
+      if (!block) process.exit(1);
+      const text = decode(block[1]);
+      const tokens = [];
+      let cur = "", quoted = false;
+      for (const ch of text) {
+        if (ch === "\"") { quoted = !quoted; continue; }
+        if (!quoted && /\s/.test(ch)) { if (cur) { tokens.push(cur); cur = ""; } continue; }
+        cur += ch;
+      }
+      if (cur) tokens.push(cur);
+      const keeper = tokens.find(t => t.split(/[\\/]/).pop() === "keeper.sh");
+      if (!keeper) process.exit(1);
+      process.stdout.write(keeper);
+    });
+  '
+}
+
+# 从物理化的 git-common-dir 推主 checkout：linked worktree 的 common dir 形如
+# <主 checkout>/.git，其父目录即主 checkout；算不出时留空。install JSON 里的
+# mainCheckout 在 linked worktree 里指向 worktree 本身，不能当依据。
+KEEPER_MAIN=
+if keeper_common=$(git -C "$SKILL_DIR" rev-parse --git-common-dir 2>/dev/null) && [ -n "$keeper_common" ]; then
+  case "$keeper_common" in
+    /*|[A-Za-z]:[\\/]*) ;;
+    *) keeper_common=$SKILL_DIR/$keeper_common ;;
+  esac
+  if keeper_common=$(cd "$keeper_common" 2>/dev/null && pwd); then
+    case "$keeper_common" in
+      */.git) KEEPER_MAIN=${keeper_common%/.git} ;;
+    esac
+  fi
+fi
+if [ -n "$KEEPER_MAIN" ]; then
+  KEEPER_REINSTALL_HINT_ZH="在主 checkout 重装 keeper：bash \"$KEEPER_MAIN/install.sh\" --keeper"
+  KEEPER_REINSTALL_HINT_EN="Reinstall keeper from the main checkout: bash \"$KEEPER_MAIN/install.sh\" --keeper"
+else
+  KEEPER_REINSTALL_HINT_ZH="在主 checkout 里运行 ./install.sh --keeper"
+  KEEPER_REINSTALL_HINT_EN="Run ./install.sh --keeper in the main checkout"
+fi
+KEEPER_MISSING_HINT_ZH="在主 checkout 里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）"
+KEEPER_MISSING_HINT_EN="Run ./install.sh --keeper in the main checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+KEEPER_UNREADABLE_ZH="无法核对 keeper 登记的脚本路径"
+KEEPER_UNREADABLE_EN="cannot verify the script path registered by keeper"
+KEEPER_MISSING_SCRIPT_ZH="keeper 定时任务登记的脚本不存在："
+KEEPER_MISSING_SCRIPT_EN="keeper's scheduled task points at a missing script: "
+
 case "$(platform_name)" in
   macos)
-    if [ -f "$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist" ]; then
-      add basic PASS "keeper 定时任务已安装（launchd：${KEEPER_LABEL}）" "keeper's scheduled task is installed (launchd: $KEEPER_LABEL)"
+    keeper_plist=$HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
+    if [ -f "$keeper_plist" ]; then
+      if keeper_script=$(keeper_script_from_plist "$keeper_plist"); then
+        if [ -f "$keeper_script" ]; then
+          add basic PASS "keeper 定时任务已安装（launchd：${KEEPER_LABEL}）" "keeper's scheduled task is installed (launchd: $KEEPER_LABEL)"
+        else
+          add basic FAIL "${KEEPER_MISSING_SCRIPT_ZH}${keeper_script}" "${KEEPER_MISSING_SCRIPT_EN}${keeper_script}" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+        fi
+      else
+        add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+      fi
     else
-      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
     fi
     ;;
   windows)
     if MSYS2_ARG_CONV_EXCL='*' schtasks /Query /TN "$KEEPER_LABEL" >/dev/null 2>&1; then
-      add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
+      keeper_xml=$(MSYS2_ARG_CONV_EXCL='*' schtasks /Query /TN "$KEEPER_LABEL" /XML 2>/dev/null) || keeper_xml=
+      if [ -n "$keeper_xml" ] && keeper_native=$(printf '%s' "$keeper_xml" | keeper_script_from_task_xml); then
+        keeper_script=$(platform_msys_path "$keeper_native")
+        if [ -f "$keeper_script" ]; then
+          add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
+        else
+          add basic FAIL "${KEEPER_MISSING_SCRIPT_ZH}${keeper_script}" "${KEEPER_MISSING_SCRIPT_EN}${keeper_script}" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+        fi
+      else
+        add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
+      fi
     else
-      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "在仓库里运行 ./install.sh --keeper（每 10 分钟跑一轮 scripts/keeper.sh；状态与日志在 ~/.local/state/implement-spec-split/）" "Run ./install.sh --keeper in the checkout (one scripts/keeper.sh round every 10 minutes; state and log in ~/.local/state/implement-spec-split/)"
+      add basic WARN "无人值守落地建议装 keeper：./install.sh --keeper" "For unattended landing, install keeper: ./install.sh --keeper" "$KEEPER_MISSING_HINT_ZH" "$KEEPER_MISSING_HINT_EN"
     fi
     ;;
   *)

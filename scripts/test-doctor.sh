@@ -57,24 +57,31 @@ fi
 exit 1
 EOF
   chmod +x "$CASE_BIN/codex"
-  # The keeper check (规格 #104 票 #111) reads the per-user schedule: the plist
-  # under the case's HOME on macOS, `schtasks /Query` on Windows. This fake
-  # answers the query from <case>/tasks (no task = exit 1, as schtasks does), so
-  # the Windows cases are deterministic and nothing on the machine is read.
+  # The keeper check (规格 #104 票 #111, 规格 #197 票 #201) reads the per-user
+  # schedule: the plist under the case's HOME on macOS, `schtasks /Query` on
+  # Windows. This fake answers the query from <case>/tasks (no task = exit 1, as
+  # schtasks does); `/XML` returns the same file, whose content the case writes
+  # as a real Task Scheduler XML, unless <name>.xml-fail marks the XML query as
+  # failing. Windows cases stay deterministic and nothing on the machine is read.
   cat > "$CASE_BIN/schtasks" <<'EOF'
 #!/usr/bin/env bash
-# fake schtasks: /Query /TN <name> answers from <case>/tasks/<name>
+# fake schtasks: /Query /TN <name> [ /XML ] answers from <case>/tasks/<name>
 dir=$(cd "$(dirname "$0")/.." && pwd)
-name= query=0
+name= query=0 xml=0
 while [ $# -gt 0 ]; do
   case "$1" in
     /Query|//Query) query=1 ;;
     /TN|//TN) name=${2:-}; shift ;;
+    /XML|//XML) xml=1 ;;
   esac
   shift
 done
 [ "$query" -eq 1 ] || exit 1
 if [ -n "$name" ] && [ -f "$dir/tasks/$name" ]; then
+  if [ "$xml" -eq 1 ] && [ -f "$dir/tasks/$name.xml-fail" ]; then
+    printf 'ERROR: The task XML could not be read.\n' >&2
+    exit 1
+  fi
   cat "$dir/tasks/$name"
   exit 0
 fi
@@ -116,6 +123,117 @@ if [ "\${1:-}" = "-s" ]; then printf '%s\n' "$1"; exit 0; fi
 /bin/uname "\$@"
 EOF
   chmod +x "$CASE_BIN/uname"
+}
+
+# A fake git whose `rev-parse --git-common-dir` answers <dir>, so the main
+# checkout the keeper reinstall command is derived from (票 #201) is a fixture
+# and not the machine the tests run on. Every other call reaches the real git.
+fake_git_common_dir() { # dir
+  local real_git
+  real_git=$(command -v git)
+  cat > "$CASE_BIN/git" <<EOF
+#!/usr/bin/env bash
+has_rev=0 has_common=0
+for a in "\$@"; do
+  [ "\$a" = rev-parse ] && has_rev=1
+  [ "\$a" = --git-common-dir ] && has_common=1
+done
+if [ "\$has_rev" -eq 1 ] && [ "\$has_common" -eq 1 ]; then
+  printf '%s\n' '$1'
+  exit 0
+fi
+exec '$real_git' "\$@"
+EOF
+  chmod +x "$CASE_BIN/git"
+}
+
+# A fake cygpath that translates the native paths a Windows keeper task stores
+# (`cygpath -u`) into this case's POSIX paths, and fails every other request so
+# callers fall back to the path as given (票 #201: native path -> POSIX path).
+fake_cygpath() { # native-path posix-path
+  [ -f "$CASE_DIR/cygpath.map" ] || : > "$CASE_DIR/cygpath.map"
+  printf '%s\t%s\n' "$1" "$2" >> "$CASE_DIR/cygpath.map"
+  cat > "$CASE_BIN/cygpath" <<'EOF'
+#!/usr/bin/env bash
+dir=$(cd "$(dirname "$0")/.." && pwd)
+mode=${1:-} target=${2:-}
+if [ "$mode" = -u ]; then
+  while IFS="$(printf '\t')" read -r from to; do
+    if [ "$from" = "$target" ]; then printf '%s\n' "$to"; exit 0; fi
+  done < "$dir/cygpath.map"
+fi
+exit 1
+EOF
+  chmod +x "$CASE_BIN/cygpath"
+}
+
+# write_keeper_plist <script-path>: a launchd plist shaped the way install.sh
+# --keeper writes it, with ProgramArguments pointing at <script-path>.
+write_keeper_plist() { # script-path
+  mkdir -p "$CASE_HOME/Library/LaunchAgents"
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
+    printf '%s\n' '<plist version="1.0">'
+    printf '%s\n' '<dict>'
+    printf '%s\n' '  <key>Label</key>'
+    printf '%s\n' '  <string>io.github.implement-spec-split.keeper</string>'
+    printf '%s\n' '  <key>ProgramArguments</key>'
+    printf '%s\n' '  <array>'
+    printf '%s\n' '    <string>/bin/bash</string>'
+    printf '    <string>%s</string>\n' "$1"
+    printf '%s\n' '    <string>--once</string>'
+    printf '%s\n' '  </array>'
+    printf '%s\n' '</dict>'
+    printf '%s\n' '</plist>'
+  } > "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist"
+}
+
+# write_keeper_plist_without_arguments: a plist that exists but has no
+# ProgramArguments, so the keeper check cannot read a script path.
+write_keeper_plist_without_arguments() {
+  mkdir -p "$CASE_HOME/Library/LaunchAgents"
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>'
+    printf '%s\n' '<plist version="1.0">'
+    printf '%s\n' '<dict>'
+    printf '%s\n' '  <key>Label</key>'
+    printf '%s\n' '  <string>io.github.implement-spec-split.keeper</string>'
+    printf '%s\n' '</dict>'
+    printf '%s\n' '</plist>'
+  } > "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist"
+}
+
+# write_keeper_task <arguments>: an schtasks task shaped like a real Task
+# Scheduler XML export, with <Arguments> set to the given text.
+write_keeper_task() { # arguments-text
+  mkdir -p "$CASE_DIR/tasks"
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-16"?>'
+    printf '%s\n' '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+    printf '%s\n' '  <Actions Context="Author">'
+    printf '%s\n' '    <Exec>'
+    printf '%s\n' '      <Command>C:/Program Files/Git/bin/bash.exe</Command>'
+    printf '      <Arguments>%s</Arguments>\n' "$1"
+    printf '%s\n' '    </Exec>'
+    printf '%s\n' '  </Actions>'
+    printf '%s\n' '</Task>'
+  } > "$CASE_DIR/tasks/io.github.implement-spec-split.keeper"
+}
+
+# write_keeper_task_without_arguments: a task that exists but has no
+# <Arguments>, so the keeper check cannot read a script path.
+write_keeper_task_without_arguments() {
+  mkdir -p "$CASE_DIR/tasks"
+  {
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-16"?>'
+    printf '%s\n' '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+    printf '%s\n' '  <Actions Context="Author">'
+    printf '%s\n' '    <Exec>'
+    printf '%s\n' '      <Command>C:/Program Files/Git/bin/bash.exe</Command>'
+    printf '%s\n' '    </Exec>'
+    printf '%s\n' '  </Actions>'
+    printf '%s\n' '</Task>'
+  } > "$CASE_DIR/tasks/io.github.implement-spec-split.keeper"
 }
 
 # Writes the stage route table the way `stage-route.sh preset
@@ -831,9 +949,10 @@ run_doctor --json
 expect_has PASS "密钥来自" "the key in the conventional file is a PASS"
 expect_without WARN "没有可用密钥" "a key file is not called missing"
 
-# --- 29. keeper (规格 #104 票 #111) -----------------------------------------
-# keeper is opt-in and doctor only looks: no schedule is a WARN with the command
-# that installs it, never a FAIL (13/14 of the spec).
+# --- 29. keeper (规格 #104 票 #111, 规格 #197 票 #201) -----------------------
+# keeper is opt-in: no schedule is a WARN with the command that installs it. A
+# schedule whose registered script is gone is a FAIL (票 #201); a schedule whose
+# script path cannot be read is a WARN, never a false PASS.
 
 # 29a. macOS, nothing installed (the case's HOME has no plist). The platform is
 # pinned instead of read from the host: the keeper schedule is a launchd plist
@@ -846,28 +965,39 @@ run_doctor --json
 expect_exit 0 "without keeper there is no FAIL exit"
 expect_none FAIL "a missing keeper is no FAIL"
 expect_has WARN "无人值守落地建议装 keeper：./install.sh --keeper" "a missing keeper is a WARN with the exact advice"
-expect_hint WARN "./install.sh --keeper" "the missing keeper's hint is the install command"
+expect_hint WARN "在主 checkout 里运行 ./install.sh --keeper" "the missing keeper's hint is the install command in the main checkout"
 
-# 29b. macOS, the launchd plist in place.
+# 29b. macOS, the launchd plist in place and its script intact.
 new_case
 fake_uname Darwin
-mkdir -p "$CASE_HOME/Library/LaunchAgents"
-printf 'plist\n' > "$CASE_HOME/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist"
+KEEPER_SCRIPTS=$CASE_DIR/main/scripts
+mkdir -p "$KEEPER_SCRIPTS"
+printf '#!/usr/bin/env bash\n' > "$KEEPER_SCRIPTS/keeper.sh"
+write_keeper_plist "$KEEPER_SCRIPTS/keeper.sh"
 run_doctor --json
-expect_has PASS "keeper 定时任务已安装" "an installed keeper plist is a PASS"
-expect_without WARN "建议装 keeper" "an installed keeper is not called missing"
+expect_exit 0 "macOS: an intact keeper script is no FAIL exit"
+expect_none FAIL "macOS: an intact keeper script is no FAIL"
+expect_has PASS "keeper 定时任务已安装" "macOS: an installed keeper plist with an existing script is a PASS"
+expect_without WARN "建议装 keeper" "macOS: an installed keeper is not called missing"
+expect_without WARN "无法核对 keeper 登记的脚本路径" "macOS: an intact plist is verified, not unreadable"
 
-# 29c. Windows: the scheduled task, absent and present.
+# 29c. Windows: the scheduled task, absent and present (with its script intact).
 new_case
 fake_uname MINGW64_NT-10.0-19045
 run_doctor --json
 expect_none FAIL "Windows: a missing keeper task is no FAIL"
 expect_has WARN "建议装 keeper" "Windows: a missing keeper task is a WARN"
-mkdir -p "$CASE_DIR/tasks"
-printf 'x\n' > "$CASE_DIR/tasks/io.github.implement-spec-split.keeper"
+KEEPER_SCRIPTS=$CASE_DIR/main/scripts
+mkdir -p "$KEEPER_SCRIPTS"
+printf '#!/usr/bin/env bash\n' > "$KEEPER_SCRIPTS/keeper.sh"
+fake_cygpath 'C:\case\main\scripts\keeper.sh' "$KEEPER_SCRIPTS/keeper.sh"
+write_keeper_task '"C:/Program Files/Git/bin/bash.exe" "C:\case\main\scripts\keeper.sh" --once'
 run_doctor --json
-expect_has PASS "keeper 定时任务已安装" "Windows: the keeper scheduled task is a PASS"
+expect_exit 0 "Windows: an intact keeper task is no FAIL exit"
+expect_none FAIL "Windows: an intact keeper task is no FAIL"
+expect_has PASS "keeper 定时任务已安装" "Windows: the keeper scheduled task with an existing script is a PASS"
 expect_without WARN "建议装 keeper" "Windows: an installed keeper task is not called missing"
+expect_without WARN "无法核对 keeper 登记的脚本路径" "Windows: an intact task XML is verified, not unreadable"
 
 # 29d. Linux: no keeper mechanism, so doctor reports it as unsupported (INFO)
 # and never asks for an install that does not exist there.
@@ -878,6 +1008,108 @@ expect_exit 0 "Linux: no keeper mechanism is no FAIL exit"
 expect_none FAIL "Linux: no keeper mechanism is no FAIL"
 expect_has INFO "keeper 只在 macOS 和 Windows 上有安装方式" "Linux: keeper is reported as unsupported"
 expect_without WARN "建议装 keeper" "Linux: an unsupported keeper is not called missing"
+
+# 29e. macOS: the plist is there but its keeper script was deleted (a worktree
+# that is gone). doctor FAILs and gives the reinstall command derived from the
+# physical git-common-dir (here a fixture: <case>/main/.git -> <case>/main).
+new_case
+fake_uname Darwin
+KEEPER_MAIN=$CASE_DIR/main
+mkdir -p "$KEEPER_MAIN/.git"
+fake_git_common_dir "$KEEPER_MAIN/.git"
+write_keeper_plist "$KEEPER_MAIN/scripts/keeper.sh"
+run_doctor --json
+expect_exit 1 "macOS: a plist pointing at a deleted keeper script fails doctor"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "macOS: the missing keeper script is a FAIL"
+expect_has FAIL "$KEEPER_MAIN/scripts/keeper.sh" "macOS: the FAIL names the missing script"
+expect_hint FAIL "$KEEPER_MAIN/install.sh" "macOS: the FAIL gives the reinstall command from the main checkout"
+expect_without PASS "keeper 定时任务已安装" "macOS: a missing script is not a false PASS"
+
+# 29f. macOS: the plist exists but has no ProgramArguments, so the script path
+# cannot be read. That is a WARN with the reinstall command, never a PASS.
+new_case
+fake_uname Darwin
+KEEPER_MAIN=$CASE_DIR/main
+mkdir -p "$KEEPER_MAIN/.git"
+fake_git_common_dir "$KEEPER_MAIN/.git"
+write_keeper_plist_without_arguments
+run_doctor --json
+expect_exit 0 "macOS: an unreadable plist is a WARN exit"
+expect_has WARN "无法核对 keeper 登记的脚本路径" "macOS: a plist without ProgramArguments cannot be verified"
+expect_hint WARN "$KEEPER_MAIN/install.sh" "macOS: the unreadable plist's hint is the reinstall command"
+expect_without WARN "建议装 keeper" "macOS: an existing plist is not called missing"
+expect_without PASS "keeper 定时任务已安装" "macOS: an unreadable plist is not a false PASS"
+
+# 29g. macOS: ProgramArguments is there but names no keeper.sh, so the script
+# path still cannot be read (same WARN, not a PASS).
+new_case
+fake_uname Darwin
+KEEPER_MAIN=$CASE_DIR/main
+mkdir -p "$KEEPER_MAIN/.git"
+fake_git_common_dir "$KEEPER_MAIN/.git"
+write_keeper_plist "/bin/bash"
+run_doctor --json
+expect_has WARN "无法核对 keeper 登记的脚本路径" "macOS: ProgramArguments without keeper.sh cannot be verified"
+expect_hint WARN "$KEEPER_MAIN/install.sh" "macOS: the no-keeper entry's hint is the reinstall command"
+expect_without PASS "keeper 定时任务已安装" "macOS: no keeper.sh entry is not a false PASS"
+
+# 29h. Windows: the task is there but its keeper script was deleted. The native
+# path from <Arguments> is translated to POSIX with the case's fake cygpath and
+# FAILs; the hint is the reinstall command from the derived main checkout.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+KEEPER_MAIN=$CASE_DIR/main
+mkdir -p "$KEEPER_MAIN/.git" "$KEEPER_MAIN/scripts"
+fake_git_common_dir "$KEEPER_MAIN/.git"
+fake_cygpath 'C:\case\main\scripts\keeper.sh' "$KEEPER_MAIN/scripts/keeper.sh"
+write_keeper_task '"C:/Program Files/Git/bin/bash.exe" "C:\case\main\scripts\keeper.sh" --once'
+run_doctor --json
+expect_exit 1 "Windows: a task pointing at a deleted keeper script fails doctor"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "Windows: the missing keeper script is a FAIL"
+expect_hint FAIL "$KEEPER_MAIN/install.sh" "Windows: the FAIL gives the reinstall command from the main checkout"
+expect_without PASS "keeper 定时任务已安装" "Windows: a missing script is not a false PASS"
+
+# 29i. Windows: the task XML has no <Arguments>, so the script path cannot be
+# read. WARN with the reinstall command, never a PASS.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+KEEPER_MAIN=$CASE_DIR/main
+mkdir -p "$KEEPER_MAIN/.git"
+fake_git_common_dir "$KEEPER_MAIN/.git"
+write_keeper_task_without_arguments
+run_doctor --json
+expect_exit 0 "Windows: a task XML without Arguments is a WARN exit"
+expect_has WARN "无法核对 keeper 登记的脚本路径" "Windows: a task XML without Arguments cannot be verified"
+expect_hint WARN "$KEEPER_MAIN/install.sh" "Windows: the unreadable task's hint is the reinstall command"
+expect_without PASS "keeper 定时任务已安装" "Windows: an unreadable task is not a false PASS"
+
+# 29j. Windows: /Query answers (the task exists) but /XML fails -- still a WARN,
+# not a PASS.
+new_case
+fake_uname MINGW64_NT-10.0-19045
+KEEPER_MAIN=$CASE_DIR/main
+mkdir -p "$KEEPER_MAIN/.git"
+fake_git_common_dir "$KEEPER_MAIN/.git"
+write_keeper_task '"C:/Program Files/Git/bin/bash.exe" "C:\case\main\scripts\keeper.sh" --once'
+: > "$CASE_DIR/tasks/io.github.implement-spec-split.keeper.xml-fail"
+run_doctor --json
+expect_exit 0 "Windows: a failing /XML query is a WARN exit"
+expect_has WARN "无法核对 keeper 登记的脚本路径" "Windows: a failing /XML query cannot be verified"
+expect_hint WARN "$KEEPER_MAIN/install.sh" "Windows: the /XML failure's hint is the reinstall command"
+expect_without PASS "keeper 定时任务已安装" "Windows: a failing /XML query is not a false PASS"
+
+# 29k. The main checkout cannot be derived (the common dir does not end in
+# .git), so the reinstall hint falls back to the literal command.
+new_case
+fake_uname Darwin
+mkdir -p "$CASE_DIR/notgit"
+fake_git_common_dir "$CASE_DIR/notgit"
+write_keeper_plist "$CASE_DIR/main/scripts/keeper.sh"
+run_doctor --json
+expect_exit 1 "macOS: a missing script still FAILs when the main checkout is unknown"
+expect_has FAIL "keeper 定时任务登记的脚本不存在" "macOS: the missing keeper script is a FAIL here too"
+expect_hint FAIL "在主 checkout 里运行 ./install.sh --keeper" "macOS: an underivable main checkout falls back to the literal command"
+expect_without PASS "keeper 定时任务已安装" "macOS: no false PASS when the main checkout is unknown"
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"
