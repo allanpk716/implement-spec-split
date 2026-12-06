@@ -312,11 +312,10 @@ fi
 # 路径报 WARN（不报假 PASS），两者都附上从主 checkout 重装 keeper 的命令。
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 
-# keeper_decode_js: the XML entity decoder both keeper parsers below run, one
-# copy so the plist parser and the task-XML parser cannot drift (规格 #197 审查
-# 机械项). A character reference outside Unicode makes decode return null
-# instead of letting String.fromCodePoint throw a stack onto stderr; the caller
-# turns that into the usual parse failure (exit 1, doctor WARN).
+# keeper_decode_js：下面两个 keeper 解析器共用的 XML 实体解码器，只写一份，
+# plist 解析器和任务 XML 解析器不会各写一版而漂移（规格 #197 审查机械项）。
+# 超出 Unicode 范围的字符引用让 decode 返回 null，而不是让 String.fromCodePoint
+# 把异常栈打到 stderr；调用方把它当成通常的解析失败（退出码 1，doctor WARN）。
 keeper_decode_js() {
   cat <<'JS'
 const decode = s => {
@@ -361,20 +360,31 @@ keeper_script_from_plist() {
 # 退出码 2 专门表示「<Arguments> 不是合法的 UTF-8」：中文 Windows 的 schtasks
 # 可能输出控制台代码页（GBK）而不是 XML 头声明的 UTF-16，调用方把 1 和 2 都落到
 # 同一个 WARN「无法核对」，但 2 不假装路径不存在（规格 #197 审查取舍项 3 结论 D）。
+#
+# 只对 <Arguments> 片段严格解码、不对整份 XML 严格解码：<Author>/<UserId> 带本次
+# 任务的用户名，中文用户名的机器上即使仓库在 D:\repo 这种纯 ASCII 路径，整份严格
+# 解码也会无谓地把检查降级成 WARN。
+#
+# 调用方对任何非 ASCII 的缺失路径（合法 UTF-8 的中文路径也算）一律报 WARN、不报
+# FAIL：GBK 双字节（首 0xC0-0xDF、尾 0x80-0xBF）恰好也是合法的 UTF-8 双字节序列，
+# 严格解码会「成功」得到乱码路径，`[ -f ]` 因错误的原因失败；误报一个假 FAIL 会让
+# 人去重装本来没坏的 keeper，代价比漏报一次大（规格 #197 审查取舍项 1A）。只有纯
+# ASCII 的缺失路径才是 FAIL。
+#
+# 代码页事实（schtasks 输出到管道时到底按哪种编码）还没在真机上验证，待人工确认；
+# 结论出来之前按上面的保守口径处理（规格 #197 审查取舍项 3 结论 D）。
 keeper_script_from_task_xml() {
   node -e "$(keeper_decode_js)"'
-    // Collect every chunk as a Buffer first: `data += chunk` decodes each chunk
-    // on its own and can split a multibyte character at a chunk boundary.
+    // 先把每一块都收成 Buffer：`data += chunk` 会逐块解码，跨块的多字节字符
+    // 会被切坏。
     const chunks = [];
     process.stdin.on("data", chunk => { chunks.push(chunk); });
     process.stdin.on("end", () => {
       const buf = Buffer.concat(chunks);
-      // Locate the tag on the latin1 reading of the bytes: a GBK second byte
-      // (0x40-0xFE) is never `<`, `/` or `>`, so byte-by-byte tag matching is
-      // safe even when the content is not UTF-8. Only the Arguments fragment is
-      // decoded strictly as UTF-8 -- never the whole XML: <Author>/<UserId>
-      // carry the user name, and a non-ASCII name would wrongly degrade a
-      // machine whose repository path is pure ASCII.
+      // 在字节的 latin1 读法上定位标签：GBK 的第二字节（0x40-0xFE）不可能是
+      // `<`、`/` 或 `>`，所以即使内容不是 UTF-8，逐字节找标签也安全。只把
+      // Arguments 片段严格按 UTF-8 解码，绝不解码整份 XML：<Author>/<UserId>
+      // 带用户名，非 ASCII 用户名会让纯 ASCII 路径的机器被无谓地降级。
       const block = buf.toString("latin1").match(/<Arguments>([\s\S]*?)<\/Arguments>/i);
       if (!block) process.exit(1);
       let text;
@@ -448,12 +458,12 @@ case "$(platform_name)" in
           add basic PASS "keeper 定时任务已安装（计划任务：${KEEPER_LABEL}）" "keeper's scheduled task is installed (schtasks: $KEEPER_LABEL)"
         elif printf '%s' "$keeper_script" | LC_ALL=C grep -q '[^ -~]'; then
           # A non-ASCII path that does not exist is not reliably a missing
-          # script: GBK double-byte characters (lead 0xC0-0xDF, trail
-          # 0x80-0xBF) are also valid UTF-8 two-byte sequences, so strict
-          # decoding "succeeds" on a garbled path and `[ -f ]` fails for the
-          # wrong reason. A false FAIL hurts more than a missed one, so this
-          # degrades to the unreadable WARN with the reinstall hint; only a
-          # pure-ASCII path that is gone stays a FAIL (规格 #197 审查取舍项 1A).
+          # script: GBK double-byte characters are also valid UTF-8 two-byte
+          # sequences, so `[ -f ]` can fail for the wrong reason (the decode and
+          # code-page facts are at keeper_script_from_task_xml above). A false
+          # FAIL hurts more than a missed one, so this degrades to the
+          # unreadable WARN with the reinstall hint; only a pure-ASCII path that
+          # is gone stays a FAIL (规格 #197 审查取舍项 1A).
           add basic WARN "$KEEPER_UNREADABLE_ZH" "$KEEPER_UNREADABLE_EN" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
         else
           add basic FAIL "${KEEPER_MISSING_SCRIPT_ZH}${keeper_script}" "${KEEPER_MISSING_SCRIPT_EN}${keeper_script}" "$KEEPER_REINSTALL_HINT_ZH" "$KEEPER_REINSTALL_HINT_EN"
