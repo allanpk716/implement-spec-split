@@ -8,8 +8,9 @@
 # hands it: the tests assert each profile's endpoint and model tier mapping, the
 # key (environment variable before key file, neither = a non-zero exit with both
 # ways to set it), management subcommands passing through, claude-flash adding
-# --dangerously-skip-permissions exactly once, and the launcher never calling a
-# `claude` that sits next to it (the decoy in the launcher's own directory).
+# --dangerously-skip-permissions exactly once, a claude beside the launcher
+# being the real one (the Windows install shape), and a launcher installed under
+# the name claude skipping its own directory instead of calling itself.
 #
 # Only outside behaviour is checked: stdout, stderr, the exit code, the files
 # installed and what the fake claude received. Every run uses a scratch HOME,
@@ -116,8 +117,8 @@ new_case() {
 exit "${FAKE_CLAUDE_EXIT:-0}"
 EOF
   chmod +x "$CASE_FAKE/claude"
-  # A decoy beside the launchers: if a launcher resolves `claude` without
-  # skipping its own directory, this one runs and the test sees its log.
+  # A decoy beside the launchers: the real fake comes first on PATH, so only a
+  # launcher that looked in its own directory first would run this one.
   cat > "$CASE_BIN/claude" <<'EOF'
 #!/usr/bin/env bash
 printf 'the launcher called the decoy beside itself\n' >> "$DECOY_LOG"
@@ -153,7 +154,7 @@ run_launcher() {
   # shellcheck disable=SC2086
   env -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_CONFIG_HOME -u XDG_DATA_HOME HOME="$CASE_HOME" \
     $assignments CLAUDE_LOG="$LOG_FILE" DECOY_LOG="$DECOY_FILE" \
-    PATH="$CASE_BIN:$CASE_FAKE:$PATH" "$CASE_BIN/claude-$profile" "$@" \
+    PATH="$CASE_FAKE:$CASE_BIN:$PATH" "$CASE_BIN/claude-$profile" "$@" \
     > "$CASE_DIR/launcher.out" 2> "$CASE_DIR/launcher.err"
   RUN_EXIT=$?
 }
@@ -364,23 +365,56 @@ run_launcher flash ZHIPU_API_KEY=test-env-key -- mcp list
 expect_log_has "$LOG_FILE" "arg=<mcp>" "claude-flash passes mcp through"
 expect_log_none "$LOG_FILE" "arg=<--dangerously-skip-permissions>" "a management subcommand gets no bypass flag"
 
-# --- 7. the launcher found through a symlinked directory still skips its own -
+# --- 7. a launcher installed as claude still skips itself --------------------
+# The directory skip exists for the self-reference: a launcher copied to the
+# name `claude` beside itself. Reached through a symlinked directory, it must
+# still find the real claude further down PATH instead of calling itself.
 
 new_case
 install_launchers
+cp "$CASE_BIN/claude-glm" "$CASE_BIN/claude"
+chmod +x "$CASE_BIN/claude"
 mkdir -p "$CASE_DIR/linked"
 platform_link_dir "$CASE_BIN" "$CASE_DIR/linked/bin"
 LOG_FILE=$CASE_DIR/claude-via-link.log
-DECOY_FILE=$CASE_DIR/decoy-via-link.log
 : > "$LOG_FILE"
 env -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_CONFIG_HOME HOME="$CASE_HOME" \
-  ZHIPU_API_KEY=test-env-key CLAUDE_LOG="$LOG_FILE" DECOY_LOG="$DECOY_FILE" \
+  ZHIPU_API_KEY=test-env-key CLAUDE_LOG="$LOG_FILE" \
   PATH="$CASE_DIR/linked/bin:$CASE_FAKE:$PATH" "$CASE_DIR/linked/bin/claude-glm" task \
   > "$CASE_DIR/launcher.out" 2> "$CASE_DIR/launcher.err"
 RUN_EXIT=$?
 expect_exit 0 "a launcher reached through a symlinked directory runs"
 expect_log_has "$LOG_FILE" "arg=<task>" "a symlinked launcher still finds the real claude"
-if [ -e "$DECOY_FILE" ]; then record FAIL "a symlinked launcher still skips its own directory" "$(cat "$DECOY_FILE")"; else record PASS "a symlinked launcher still skips its own directory"; fi
+
+# --- 8. a claude beside the launcher is the real one -------------------------
+# Windows Claude Code (claude.exe) and the launchers share one directory, the
+# only PATH entry that has a claude. The launcher must use it, not skip its own
+# directory and fail.
+
+new_case
+install_launchers
+cat > "$CASE_BIN/claude" <<'EOF'
+#!/bin/sh
+{
+  for arg in "$@"; do printf 'arg=<%s>\n' "$arg"; done
+  printf 'same-dir=1\n'
+} >> "$CLAUDE_LOG"
+exit 0
+EOF
+chmod +x "$CASE_BIN/claude"
+rm -f "$CASE_FAKE/claude"
+LOG_FILE=$CASE_DIR/claude-same-dir.log
+: > "$LOG_FILE"
+# PATH holds the launcher's own directory and the tools it needs, with no other
+# claude anywhere: the old whole-directory exclusion has nothing left to find.
+env -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_CONFIG_HOME -u XDG_DATA_HOME HOME="$CASE_HOME" \
+  ZHIPU_API_KEY=test-env-key CLAUDE_LOG="$LOG_FILE" \
+  PATH="$CASE_BIN:$CASE_DIR/tools" "$CASE_BIN/claude-glm" task \
+  > "$CASE_DIR/launcher.out" 2> "$CASE_DIR/launcher.err"
+RUN_EXIT=$?
+expect_exit 0 "a launcher uses the claude in its own directory"
+expect_log_has "$LOG_FILE" "arg=<task>" "the same-directory claude gets the arguments"
+expect_log_has "$LOG_FILE" "same-dir=1" "the same-directory claude is the one that ran"
 
 if [ "$FAILED" -eq 0 ]; then
   printf 'Summary: %d passed, 0 failed\n' "$PASSED"

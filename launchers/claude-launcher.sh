@@ -17,9 +17,10 @@
 #     inject=0 (claude-deepseek) runs claude with the arguments alone;
 #   - claude-flash adds --dangerously-skip-permissions unless the caller already
 #     passed it -- exactly once;
-#   - the real claude is resolved from PATH with the launcher's own directory
-#     skipped, so a `claude` lying beside the launcher cannot make it call
-#     itself.
+#   - the real claude is resolved from PATH; when the search finds the launcher
+#     itself under the name `claude`, its own directory is skipped and the
+#     search repeats, so an installed-as-claude launcher cannot call itself. A
+#     claude beside the launcher is the real one and is used.
 #
 # The key: the profile's environment variable first (ZHIPU_API_KEY for
 # claude-glm and claude-flash, DEEPSEEK_API_KEY for claude-deepseek), then the
@@ -56,14 +57,30 @@ has_arg() { # value [argument...]
   return 1
 }
 
-# find_claude: the real claude on PATH, with the launcher's own directory left
-# out. Physical paths are compared (the launcher found through a symlinked
-# directory still knows its own directory), empty PATH entries are skipped, and
-# a directory that does not exist cannot hold the command anyway.
+# find_claude: the real claude on PATH. The launcher's own directory is left out
+# only when the first `claude` found is the launcher itself (someone installed
+# the launcher under the name claude), in which case the search repeats without
+# that directory. Physical paths are compared (the launcher found through a
+# symlinked directory still knows its own directory), empty PATH entries are
+# skipped, and a directory that does not exist cannot hold the command anyway.
 find_claude() {
-  local self dir phys clean found
+  local self dir phys clean found selfref=0
   local -a dirs
   self=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P) || self=
+  found=$(command -v claude 2>/dev/null) || found=
+  [ -n "$found" ] || return 1
+  phys=$(cd "$(dirname "$found")" 2>/dev/null && pwd -P) || phys=
+  if [ -n "$self" ] && [ "$phys" = "$self" ] && [ "$(basename "$found")" = claude ]; then
+    # Same directory and name fit the self-reference; the file itself decides
+    # (a copy of the launcher counts, a real claude beside it does not).
+    if [ "$found" -ef "$0" ] || cmp -s "$found" "$0" 2>/dev/null; then selfref=1; fi
+  fi
+  if [ "$selfref" -eq 0 ]; then
+    printf '%s\n' "$found"
+    return 0
+  fi
+  # The found claude is this launcher itself: leave its directory out and look
+  # for another one.
   IFS=: read -r -a dirs <<< "${PATH:-}"
   [ ${#dirs[@]} -gt 0 ] || return 1
   clean=
