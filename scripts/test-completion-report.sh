@@ -952,6 +952,52 @@ expect_has_count '#62' 1 'source-only spec appears only in its conclusion' "$WOR
 expect_file_has '   仓库里还在进行的规格（2 个）：' 'the --spec itself is left out of the ongoing specs' "$WORK/s29.out"
 GH_DATA=$GH_J
 
+# ------------------------------------------------------------------ fixture K
+# 票 #223: a first-wave Spec whose Tickets are only partly blocked must read
+# 部分等 #x in the completion report. #510 is a root; #520 waits on it through
+# one of its two Tickets (so its other Ticket can start now); #530 waits on it
+# through its only Ticket (fully blocked).
+make_repo demo-k
+REPO_K=$WORK/repos/demo-k/main
+(
+  cd "$REPO_K"
+  commit_at 2026-11-20T00:00:00Z 'tagged base'
+  git tag v1.2.0
+  push_all .
+  commit_at 2026-11-24T00:00:00Z 'post one'
+  commit_at 2026-11-24T01:00:00Z 'post two'
+  push_all .
+)
+GH_K=$WORK/gh-k
+DESIGN_K=$WORK/design-k
+mkdir -p "$GH_K" "$DESIGN_K" "$REPO_K/.git/implement-spec-split/claims"
+make_issue "$GH_K" 500 STATE=closed TITLE='规格⑧ 刚落地' BODY="$PS" SUBS=501 CLOSED_AT=2026-11-25T10:00:00Z LABELS=ready-for-agent
+make_issue "$GH_K" 501 STATE=closed TITLE='收尾 票1'
+make_issue "$GH_K" 510 STATE=open TITLE='规格⑨ 根规格' BODY="$PS" SUBS=511 LABELS=ready-for-agent
+make_issue "$GH_K" 511 STATE=open TITLE='根规格 票1' LABELS=ready-for-agent
+make_issue "$GH_K" 520 STATE=open TITLE='规格⑩ 部分被阻塞' BODY="$PS" SUBS=521,522 LABELS=ready-for-agent
+make_issue "$GH_K" 521 STATE=open TITLE='部分 票1' LABELS=ready-for-agent BLOCKED_BY=511
+make_issue "$GH_K" 522 STATE=open TITLE='部分 票2' LABELS=ready-for-agent
+make_issue "$GH_K" 530 STATE=open TITLE='规格⑪ 完全被阻塞' BODY="$PS" SUBS=531 LABELS=ready-for-agent
+make_issue "$GH_K" 531 STATE=open TITLE='完全 票1' LABELS=ready-for-agent BLOCKED_BY=511
+
+REPO=$REPO_K
+GH_DATA=$GH_K
+DESIGN_ROOT=$DESIGN_K
+
+# Scenario 30: the completion report reads next_wave.wave1[].partial (票 #223).
+# A partially blocked first-wave Spec reads 部分等 #510; a fully blocked one
+# still reads 等 #510.
+run_report "$WORK/s30.out" "$WORK/s30.err" "$REPO" --spec 500
+expect_exit 0 'partial first-wave spec exits zero'
+expect_line 1 '✅ 规格 #500 规格⑧ 刚落地 已落地（票 1/1）' \
+  'landed spec leads the report' "$WORK/s30.out"
+expect_file_has '⏳ #520 规格⑩ 部分被阻塞（部分等 #510）' \
+  'partially blocked first-wave spec reads 部分等' "$WORK/s30.out"
+expect_file_has '⏳ #530 规格⑪ 完全被阻塞（等 #510）' \
+  'fully blocked spec still reads 等' "$WORK/s30.out"
+expect_has_count '部分等' 1 'only the partially blocked spec reads 部分等' "$WORK/s30.out"
+
 # ---------------------------------------------------------------- usage errors
 
 run_report "$WORK/u1.out" "$WORK/u1.err" "$REPO" --bogus
