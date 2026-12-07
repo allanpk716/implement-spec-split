@@ -14,13 +14,15 @@
 
 | # | 候选 | 强度 | 状态 | 票 |
 |---|---|---|---|---|
-| 0 | 现症 bug：`next_wave.wave` / `wave1` 漂移 | bug | 已拍板 | — |
-| 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 讨论中（Q2–Q4 已拍板，第一刀细节待定） | — |
-| 2 | Orca worker 生命周期 module | Strong | 待讨论 | — |
-| 3 | Worker harness module（codex / claude adapter） | Strong | 待讨论 | — |
-| 4 | 测试用 fake-orca / fake-gh harness | Worth exploring | 待讨论 | — |
-| 5 | Supported platform 路径 module 补齐 | Worth exploring | 待讨论 | — |
-| 6 | 决策契约 reader（取代纯钉句） | Worth exploring | 待讨论 | — |
+| 0 | 现症 bug：`next_wave.wave` / `wave1` 漂移 | bug | 已拍板 | 规格 #222，票 #223 |
+| 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 已拍板（第一刀已出规格；第二、三刀待写规格） | 规格 #222，票 #224；#218、#219 |
+| 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；待写规格） | #220 |
+| 3 | Worker harness module（codex / claude adapter） | Strong | 迷雾（等 2、4 拍板后再定做不做） | 地图 #214 |
+| 4 | 测试用 fake-orca / fake-gh harness | Worth exploring | 已拍板（排在 2 之后；待写规格） | #221 |
+| 5 | Supported platform 路径 module 补齐 | Worth exploring | 迷雾 | 地图 #214 |
+| 6 | 决策契约 reader（取代纯钉句） | Worth exploring | 迷雾 | 地图 #214 |
+
+地图：「状态与 Orca 交互的加深重构地图」#214（grilling 票 #215 第一轮、#216 第二轮，均已关闭）。
 
 建议顺序：先修 0，再从 1 的 Pending 切片开始做；然后做 2，4 和 2 一起做；3、5、6 视情况再排。
 
@@ -34,6 +36,17 @@
 4. **候选 1 第一刀的范围**：只做 Pending 谓词合一和 `next_wave` 读取收口；Claim、Launch state、worktree 分别作为第二刀、第三刀，各开一张票。推荐：是。理由：第一刀只动 4 个文件左右，回归网用现有的 test-pipeline-status / test-board / test-frontier / test-completion-report。
 5. **本文档提交到 main**，之后每拍板一项追加一个提交。推荐：是。
 
+## 第二轮（2026-12-07，R1–R8 全部按推荐采纳，可推翻；地图票 #216）
+
+1. R1 `isPending` 自带 open 判断，已关闭的 Ticket 永远不是 Pending。
+2. R2 `graph_node` 保留拼接机制和 `isPending` 这个名字，只把实现换成 require lib-state.js；frontier.sh 和 landing-check.sh 不动。
+3. R3 新增 test-lib-state.sh，同步 test-all.sh 和 MAINTAINING 自测清单。
+4. R4 候选 0 和候选 1 第一刀写成一份规格两张票（B 被 A 阻塞）；第二刀和第三刀作为地图实现票。
+5. R5 两种 worker_done 口径都是有意的交接契约，不算漂移。decoder 只做归一化，产出 {kind, dispatchId, reportPath, outcome}，匹配策略留在各调用方。
+6. R6 新建 `scripts/lib-orca-receipt.js`（worker-show、worker-list 分页、mail 分类）；lib-orca.sh 仍然只是进程 seam，ISS_ORCA 不变。
+7. R7 先做 2，契约测试用 `scripts/testing/orca-fixtures/`；再做 4，`scripts/testing/fake-orca.sh` 复用同一批 fixture，并逐个 suite 迁移。
+8. R8 候选 3、5、6 留在地图迷雾里，本轮不开票。
+
 **第一轮结论（2026-12-07，Design session 地图会话）**：Q0–Q5 全部采纳推荐（协调方按全自动策略采纳，可推翻）。Q0 = 地图终点：条目 0–6 各有结论（已拍板并开票/规格，或否决/划出范围）；0 与候选 1 第一刀写成可实现规格；2+4 拍板到可写规格；3、5、6 只需「做 / 不做 / 另开地图」的结论，先作迷雾。
 
 ---
@@ -46,7 +59,7 @@
 - 可能的修法：最小修复是改成读 `wave1`；更彻底的是让生产者输出一个机器可读的 partial 字段（可以并入候选 1 的第一刀）。
 - 讨论记录：2026-12-07 复核：`origin/main` 仍是 `f7c5eec`，行号未变；`test-pipeline-status.sh:1775` 等处断言的也都是 `wave1`，静态结论成立。
 - 决定：（第一轮 Q1）单开一张票先修。`pipeline-status.sh` 在 `next_wave.wave1` 每项加机器字段 `partial: true|false`（snake_case，见 Q3）；`completion-report.sh` 改读 `wave1[].partial`，不再正则匹配中文 `note`。先写一个会失败的测试证明 bug。
-- 票：
+- 票：规格 #222「完成报告「部分等」修复与 Pending ticket 状态模型第一刀」，票 A #223（本修复）；地图实现票 #217。
 
 ## 1. Spec/Ticket 关系图与 Pending ticket 状态模型 — Strong（首选）
 
@@ -73,16 +86,17 @@
 - [x] 模型用什么形态实现：一个 node 模块（现有逻辑多是内嵌 JS）还是 bash 库？现有 bash 调用方怎么接入？
 - [x] snake_case / camelCase 统一成哪种？graph JSON 的字段算不算公共 interface（外部有没有消费者）？
 - [x] 第一刀的边界：只做 Pending + wave，还是连 Claim 一起做？
-- [ ] 怎么证明重构前后行为一致：用现有 test-pipeline-status 和 test-board 当回归网够不够？
+- [x] 怎么证明重构前后行为一致：用现有 test-pipeline-status 和 test-board 当回归网够不够？
 
-**讨论记录**：
+**讨论记录**：第一轮 Q2–Q4、第二轮 R1–R4（见上文）。
 
 **决定**：
+- （R1–R3）`isPending` 自带 open 判断；lib-graph 保留 graph_node，只换实现来源；新增 test-lib-state.sh。
 - （Q2）形态：独立 node module `scripts/lib-state.js`，调用方的内嵌 node 代码按脚本目录 `require()`；不做 bash 库、不再往 heredoc 前拼 JS 层；随后 `lib-graph.sh` 的 `isPending` 改从它取。
 - （Q3）`--graph` JSON 字段名是公共 interface，保持 snake_case 原样；camelCase 只在模型内部，入口处转换；新增字段沿用 snake_case。
 - （Q4）分三刀，各一张票：① Pending 谓词合一（3 份副本 → 1 份）+ `next_wave` 读取收口；② Claim / Launch state；③ worktree / Run root。第一刀回归网 = test-pipeline-status / test-board / test-frontier / test-completion-report。
 
-**票**：
+**票**：第一刀 = 规格 #222，票 B #224（被 #223 阻塞）；第二刀 #218（被 #217 阻塞）；第三刀 #219（被 #218 阻塞）。
 
 ## 2. Orca worker 生命周期 module — Strong
 
@@ -102,15 +116,15 @@
 **规模**：5–7 个文件，约 600–1.2k 行。
 
 **待讨论问题**：
-- [ ] design-session 和 stage-dispatch 的 worker_done 口径不同，是有意设计的交接契约还是漂移？（迁移时必须先定这一点）
-- [ ] 新 module 是并进 lib-orca.sh，还是另起一个文件？
-- [ ] 和候选 4（共享 fake）一起做时的顺序。
+- [x] design-session 和 stage-dispatch 的 worker_done 口径不同，是有意设计的交接契约还是漂移？（迁移时必须先定这一点）
+- [x] 新 module 是并进 lib-orca.sh，还是另起一个文件？
+- [x] 和候选 4（共享 fake）一起做时的顺序。
 
-**讨论记录**：
+**讨论记录**：第二轮 R5–R7。核对发现 `design-session.sh` 在 `other_messages` 的注释里写明「不解析 type，带报告路径就是 worker_done」，说明这是有意的。
 
-**决定**：
+**决定**：两种口径都保留，作为交接契约。新建 `scripts/lib-orca-receipt.js` 只做归一化（{kind, dispatchId, reportPath, outcome}，外加 worker-show 和 worker-list 分页），匹配策略留在调用方。lib-orca.sh 仍然是进程 seam。先于候选 4 做，契约测试用 `scripts/testing/orca-fixtures/`。
 
-**票**：
+**票**：地图实现票 #220（待写规格）。
 
 ## 3. Worker harness module（codex / claude 两个 adapter）— Strong
 
@@ -132,7 +146,7 @@
 
 **讨论记录**：
 
-**决定**：
+**决定**：（R8）作为地图 #214 的迷雾，等 2、4 拍板后再定做不做。
 
 **票**：
 
@@ -147,14 +161,14 @@
 **方案**：做一个测试专用的共享 fake harness，fake orca 和 fake gh 是两个 adapter。测试仍然通过 `ISS_ORCA` 或 PATH 调用真实命令，不做函数级 mock，这样依然能证明生产代码没有绕过 seam。各测试文件只描述场景和期望。逐个 suite 迁移。
 
 **待讨论问题**：
-- [ ] 共享 harness 放在哪里？新增 suite 要同步 `test-all.sh` 和 MAINTAINING 自测清单。
-- [ ] 能不能和候选 2 的 decoder 共用契约测试？
+- [x] 共享 harness 放在哪里？新增 suite 要同步 `test-all.sh` 和 MAINTAINING 自测清单。
+- [x] 能不能和候选 2 的 decoder 共用契约测试？
 
 **讨论记录**：
 
-**决定**：
+**决定**：（R7）排在 2 之后。共享 fake 放在 `scripts/testing/fake-orca.sh`，复用 2 的 orca-fixtures；测试仍然通过 ISS_ORCA 或 PATH 调用，逐个 suite 迁移，同步 test-all.sh 和 MAINTAINING 自测清单。
 
-**票**：
+**票**：地图实现票 #221（被 #220 阻塞，待写规格）。
 
 ## 5. Supported platform 路径 module 补齐 — Worth exploring
 
@@ -172,7 +186,7 @@
 
 **讨论记录**：
 
-**决定**：
+**决定**：（R8）作为地图 #214 的迷雾。
 
 **票**：
 
@@ -193,7 +207,7 @@
 
 **讨论记录**：
 
-**决定**：
+**决定**：（R8）作为地图 #214 的迷雾。
 
 **票**：
 
