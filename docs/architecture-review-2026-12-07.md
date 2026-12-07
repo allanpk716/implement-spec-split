@@ -36,6 +36,8 @@
 4. **候选 1 第一刀的范围**：只做 Pending 谓词合一和 `next_wave` 读取收口；Claim、Launch state、worktree 分别作为第二刀、第三刀，各开一张票。推荐：是。理由：第一刀只动 4 个文件左右，回归网用现有的 test-pipeline-status / test-board / test-frontier / test-completion-report。
 5. **本文档提交到 main**，之后每拍板一项追加一个提交。推荐：是。
 
+**第一轮结论（2026-12-07，Design session 地图会话）**：Q0–Q5 全部采纳推荐（协调方按全自动策略采纳，可推翻）。Q0 = 地图终点：条目 0–6 各有结论（已拍板并开票/规格，或否决/划出范围）；0 与候选 1 第一刀写成可实现规格；2+4 拍板到可写规格；3、5、6 只需「做 / 不做 / 另开地图」的结论，先作迷雾。
+
 ## 第二轮（2026-12-07，R1–R8 全部按推荐采纳，可推翻；地图票 #216）
 
 1. R1 `isPending` 自带 open 判断，已关闭的 Ticket 永远不是 Pending。
@@ -46,8 +48,6 @@
 6. R6 新建 `scripts/lib-orca-receipt.js`（worker-show、worker-list 分页、mail 分类）；lib-orca.sh 仍然只是进程 seam，ISS_ORCA 不变。
 7. R7 先做 2，契约测试用 `scripts/testing/orca-fixtures/`；再做 4，`scripts/testing/fake-orca.sh` 复用同一批 fixture，并逐个 suite 迁移。
 8. R8 候选 3、5、6 留在地图迷雾里，本轮不开票。
-
-**第一轮结论（2026-12-07，Design session 地图会话）**：Q0–Q5 全部采纳推荐（协调方按全自动策略采纳，可推翻）。Q0 = 地图终点：条目 0–6 各有结论（已拍板并开票/规格，或否决/划出范围）；0 与候选 1 第一刀写成可实现规格；2+4 拍板到可写规格；3、5、6 只需「做 / 不做 / 另开地图」的结论，先作迷雾。
 
 ---
 
