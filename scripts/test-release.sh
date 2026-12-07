@@ -284,7 +284,7 @@ make_repo_without_tests() {
 # fallback is observable without running the real list. Add every new source of
 # any of these scripts here too, or the skill-repo scenarios go red without
 # saying why.
-HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh lib-platform.sh'
+HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh lib-platform.sh lib-state.js'
 
 make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
   local name=$1 path
