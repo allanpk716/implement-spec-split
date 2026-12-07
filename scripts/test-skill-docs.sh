@@ -2295,5 +2295,19 @@ has '`./install.sh --json` alone is still an install shape and stays subject to 
 has '`--allow-worktree` is owner-only and skips only the judgment of the ordinary install: only the owner may pass it; agents must not.' \
   'docs/setup.en.md: --allow-worktree is owner-only for the ordinary install' "$ROOT/docs/setup.en.md"
 
+# --- the installer's own checkout is not the main checkout (票 #227; 规格 #225) —
+# 主 checkout now keeps only the guard's sense. install.sh defines the checkout it
+# runs from as such and says so in its user output, while the --json key
+# mainCheckout keeps its name, order and value. Each pin is on text changed here,
+# so restoring the old sentence (or weakening a pin) turns the check red.
+without '主 checkout = 运行本脚本的那份 checkout' \
+  'install.sh: the old "主 checkout = the checkout the script runs from" sentence is gone' "$ROOT/install.sh"
+has '运行脚本的 checkout 指运行本脚本的那份 checkout（脚本所在目录的仓库根，按物理路径）' \
+  'install.sh: the checkout the script runs from is defined as such' "$ROOT/install.sh"
+has 'mainCheckout 是历史键名' \
+  'install.sh: the --json shape marks mainCheckout as a historical key name' "$ROOT/install.sh"
+has '运行脚本的 checkout：%s' \
+  'install.sh: the human output labels the checkout the script runs from' "$ROOT/install.sh"
+
 summary
 exit "$FAILED"
