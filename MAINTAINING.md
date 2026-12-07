@@ -92,7 +92,7 @@
 22. **2026-11-19：进度看板（Progress board，grilling 定稿，已实现；launchd 常驻服务在 `~/ops`，票 #14）。** 一台机器上同时跑多个仓库的 find-next 和 Run，用户主要在手机上看，想不跑 find-next 就知道全局：有几张地图、关了哪些、哪些没转成规格，哪些规格没拆票，还剩多少规格和票，下一波从哪几份规格开始。决定：
     - 只读、只看本机。停止、续跑、开下一波这些动作仍然回到会话里做；唯一的按钮是「立即刷新」。
     - 仓库清单直接用 `orca repo list`（Repo registry），只算有 GitHub 远端、用过这条管线的仓库，不再自己维护一份。仓库从 Orca 里移除后，它在本机的残留（Run 目录、Launch state、快照）就可以 Board pruning；仍在 Orca 里的仓库，已关闭超过 14 天的规格的 Run 目录也可以清。清理一律先 dry-run，加 `--yes` 才删，不放进定时任务；未关闭规格的 Run 目录不删，Recovery 要用。
-    - 结构数据复用 `pipeline-status.sh` 已有的关系判断（地图 sub-issue、规格正文里的「地图: #n」、规格→票），新增完整关系图 JSON 输出，判断逻辑不另写一份。`gh` 查一个仓库约 6 秒，所以不现查：在 `~/ops/services/` 里放 launchd 服务，每 10 分钟刷新活跃仓库（7 天内有活动或有进行中的规格），其余仓库每小时刷新，页面显示快照时间。
+    - 结构数据复用 `pipeline-status.sh` 已有的关系判断（地图 sub-issue、规格正文里的「地图: #n」、规格→票），新增完整关系图 JSON 输出，判断逻辑不另写一份。`gh` 查一个仓库约 6 秒，所以不现查：在 `~/ops/services/` 里放 launchd 服务，每 10 分钟刷新活跃仓库（7 天内有活动或有进行中的规格），其余仓库每小时刷新，页面显示快照时间。（2026-12-08 注，规格 #231 票 #232：关系图 JSON 改为「写完再退」——node 段在 `process.stdout.write` 的回调里才 `process.exit(0)`，不再写后立即退出；stdout 接管道或命令替换时，超过管道缓冲的尾巴不再丢失，读者提前关闭管道仍静默退出 0。）
     - 编排器在阶段切换时往规格级 Run 目录写 `run.json`（阶段、波次、票数），只供看板展示；Recovery 仍以 GitHub 和工作树为准，不出现第二个事实来源。已实现 `scripts/run-phase.sh`（票 #9）：SKILL.md 在各阶段节点调用，写入失败只警告并以 0 退出，Recovery 明文不读 `run.json`。
     - 停车只从 `run.json` 的 `phase=parked` 判断，不读 GitHub 上的停车报告；`run.json` 写入失败时会漏报停车，这个风险可接受。
     - 不带子命令的 `board.sh` 终端视图先按刷新节奏刷新（过期才调 `gh`）再显示；Orca 返回空列表时，prune 也跳过第 1 类（更保守）。
