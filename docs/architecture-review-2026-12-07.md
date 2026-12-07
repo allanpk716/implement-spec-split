@@ -42,7 +42,7 @@
 
 1. R1 `isPending` 自带 open 判断，已关闭的 Ticket 永远不是 Pending。
 2. R2 `graph_node` 保留拼接机制和 `isPending` 这个名字，只把实现换成 require lib-state.js；frontier.sh 和 landing-check.sh 不动。
-3. R3 新增 `node scripts/test-lib-state.js`（直接调用模块），同步 test-all.sh 和 MAINTAINING 自测清单。
+3. R3 新增 `test-lib-state.sh`（更正，2026-12-07：落地为 `node scripts/test-lib-state.js`，直接调用模块，见规格 #222），同步 test-all.sh 和 MAINTAINING 自测清单。
 4. R4 候选 0 和候选 1 第一刀写成一份规格两张票（B 被 A 阻塞）；第二刀和第三刀作为地图实现票。
 5. R5 两种 worker_done 口径都是有意的交接契约，不算漂移。decoder 只做归一化，产出 {kind, dispatchId, reportPath, outcome}，匹配策略留在各调用方。
 6. R6 新建 `scripts/lib-orca-receipt.js`（worker-show、worker-list 分页、mail 分类）；lib-orca.sh 仍然只是进程 seam，ISS_ORCA 不变。
@@ -91,7 +91,7 @@
 **讨论记录**：第一轮 Q2–Q4、第二轮 R1–R4（见上文）。
 
 **决定**：
-- （R1–R3）`isPending` 自带 open 判断；lib-graph 保留 graph_node，只换实现来源；新增 `node scripts/test-lib-state.js`。
+- （R1–R3）`isPending` 自带 open 判断；lib-graph 保留 graph_node，只换实现来源；新增 `test-lib-state.sh`（更正，2026-12-07：落地为 `node scripts/test-lib-state.js`，直接调用模块，见规格 #222）。
 - （Q2）形态：独立 node module `scripts/lib-state.js`，调用方的内嵌 node 代码按脚本目录 `require()`；不做 bash 库、不再往 heredoc 前拼 JS 层；随后 `lib-graph.sh` 的 `isPending` 改从它取。
 - （Q3）`--graph` JSON 字段名是公共 interface，保持 snake_case 原样；camelCase 只在模型内部，入口处转换；新增字段沿用 snake_case。
 - （Q4）分三刀，各一张票：① Pending 谓词合一（3 份副本 → 1 份）+ `next_wave` 读取收口；② Claim / Launch state；③ worktree / Run root。第一刀回归网 = test-pipeline-status / test-board / test-frontier / test-completion-report。
