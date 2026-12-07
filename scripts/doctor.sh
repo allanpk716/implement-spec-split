@@ -196,8 +196,8 @@ for (const row of out.checks) {
         en = `Skill ${name} is not installed: ${link} is missing`;
         break;
       case 'wrong':
-        zh = `技能 ${name} 软链指错：${link}${where ? ` 指向 ${where}` : ''}（主 checkout 是 ${target}）`;
-        en = `Skill ${name} links elsewhere: ${link}${where ? ` points at ${where}` : ''} (the main checkout is ${target})`;
+        zh = `技能 ${name} 软链指错：${link}${where ? ` 指向 ${where}` : ''}（运行脚本的 checkout 是 ${target}）`;
+        en = `Skill ${name} links elsewhere: ${link}${where ? ` points at ${where}` : ''} (the checkout the script runs from is ${target})`;
         break;
       case 'dangling':
         zh = `悬空链 ${name}：${link} 指向已不存在的 ${where || target}`;
@@ -206,8 +206,8 @@ for (const row of out.checks) {
       case 'real-dir':
         hintZh = '另一份 clone？确认后改名或删除后运行 install.sh（安装脚本不动真实目录）';
         hintEn = 'Another clone? Rename or remove it, then run install.sh (install.sh never touches a real directory)';
-        zh = `技能 ${name} 是真实目录不是软链：${link}（主 checkout 是 ${target}）`;
-        en = `Skill ${name} is a real directory, not a link: ${link} (the main checkout is ${target})`;
+        zh = `技能 ${name} 是真实目录不是软链：${link}（运行脚本的 checkout 是 ${target}）`;
+        en = `Skill ${name} is a real directory, not a link: ${link} (the checkout the script runs from is ${target})`;
         break;
       case 'manual':
         // 票 #110: on Windows install.sh makes the junction by itself; this row
@@ -419,7 +419,8 @@ keeper_script_from_task_xml() {
 # 作为参数传进去，git 只问一次（规格 #197 拍板修复 Standards 4、复审收尾
 # Standards 2）。这些只在 macOS / Windows 的
 # keeper 分支里用得到，别的平台不跑这些 git（同条）。install JSON 里的
-# mainCheckout 在 linked worktree 里指向 worktree 本身，不能当依据。
+# mainCheckout 是历史键名（报告运行脚本的 checkout），它在 linked worktree 里
+# 指向 worktree 本身，不能当依据。
 KEEPER_PLATFORM=$(platform_name)
 case "$KEEPER_PLATFORM" in
   macos|windows)
