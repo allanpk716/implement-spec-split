@@ -2266,6 +2266,25 @@ has '（2026-12-06 注，票 #196：自测闸门先看 **CI clearance**' \
 has '退回本机时直接调用 `scripts/test-all.sh -j` 并以它的退出码为准' \
   'MAINTAINING 第 66 条: the fallback runs test-all.sh -j and takes its exit code' "$ROOT/MAINTAINING.md"
 
+# --- "the checkout the script runs from" is not the main checkout (票 #226; 规格 #225) —
+# The main checkout is the checkout install.sh may write to — the platform layer's
+# main working tree of a linked worktree, or the directory itself when it is not
+# one — while the checkout a script happens to run from is called "the checkout
+# the script runs from / 运行脚本的 checkout". GLOSSARY words the split, and the
+# four user documents no longer carry the old identity. Each pin is on text this
+# ticket added or removed, so deleting the entry or bringing an old sentence back
+# turns the check red. (The installer's own old sentence belongs to ticket #227.)
+has '**Main checkout (主 checkout)**:' \
+  'GLOSSARY: the Main checkout entry is defined' "$GLOSSARY"
+without '以自己所在的 checkout 为主 checkout' \
+  'docs/setup.md: the old sense of main checkout is gone' "$ROOT/docs/setup.md"
+without 'takes the checkout it runs in as the main checkout' \
+  'docs/setup.en.md: the old sense of main checkout is gone' "$ROOT/docs/setup.en.md"
+without 'The main checkout is the one the script runs from' \
+  'README: the old sense of main checkout is gone' "$ROOT/README.md"
+without 'the script takes the checkout it runs in as the main checkout' \
+  'SKILL.md: the old sense of main checkout is gone' "$SKILL"
+
 # --- install.sh refuses a checkout it may not write from (票 #205; 规格 #199) —
 # Every run that writes refuses a linked worktree, a checkout off main and a
 # detached HEAD; --allow-worktree is owner-only and rescues the ordinary install
