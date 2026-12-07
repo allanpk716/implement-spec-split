@@ -212,8 +212,8 @@ The CI result that stands in for the Release's self-tests in this skill's own re
 _Avoid_: "CI is green" for the whole workflow run (Windows can redden the run while the clearance holds)
 
 **Main checkout (主 checkout)**:
-The checkout `install.sh` may write to: the main working tree the platform layer derives for a linked worktree, or the directory itself when it is not a linked worktree. Since 规格 #199 an ordinary install may run only from here unless the owner explicitly allows otherwise (`--allow-worktree`, owner-only), the read-only `--check` forms are exempt, and the keeper never accepts the escape hatch.
-_Avoid_: the checkout the script runs from (the directory an `install.sh` happens to run in — say it in those words; on a linked worktree the two are different); renaming the `mainCheckout` key of `install.sh --json` (a historical name that reports the checkout the script runs from and stays a machine contract)
+The checkout `install.sh` may write from: the main working tree the platform layer derives for a linked worktree, or the directory itself when it is not a linked worktree. Since 规格 #199 an ordinary install may run only from here unless the owner explicitly allows otherwise (`--allow-worktree`, owner-only), the read-only `--check` forms are exempt, and the keeper never accepts the escape hatch.
+_Avoid_: the checkout the script runs from / 运行脚本的 checkout (the directory an `install.sh` happens to run in — say it in those words; on a linked worktree the two are different); renaming the `mainCheckout` key of `install.sh --json` (a historical name that reports the checkout the script runs from and stays a machine contract)
 
 **Managed repository (被管仓库)**:
 A git repository `scripts/release.sh` releases that is not this skill's own repository: its self-tests come from a `.release-tests` file at its root rather than MAINTAINING「自测」, and it gets neither of the two exceptions the skill's own list has (the flash-session V1 skip and the flaky-suite rerun). `release.sh` tells the two apart by real path — `SKILL_ROOT` against `REPO_ROOT` — so a symlinked path to this repository is still the skill's own repository, not a managed one.
