@@ -244,7 +244,7 @@ commit_base() {
 
 # make_repo <name> [<release-tests file>] — a local bare origin and a clone
 # whose base commit carries the stubs, the annotated tag v0.4.0 and, when a path
-# is given, a .release-tests copied from it (by default the 38 stub commands, so
+# is given, a .release-tests copied from it (by default the 39 stub commands, so
 # the existing scenarios run the same stubs through the managed-repository
 # branch); sets ORIGIN and CLONE. `none` is the sentinel make_repo_without_tests
 # passes, not a mode other callers use.
@@ -277,7 +277,9 @@ make_repo_without_tests() {
 # lib-git.sh and lib-labels.sh — and the other five arrive through them:
 # completion-report.sh → grill-status.sh and claim.sh; pipeline-status.sh →
 # pid-start.sh and lib-orca.sh (it sources lib-labels.sh too); claim.sh →
-# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. lib-platform.sh is sourced by
+# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. lib-state.js arrives through
+# pipeline-status.sh and completion-report.sh (the state model, 票 #224).
+# lib-platform.sh is sourced by
 # release.sh (the one place the Python interpreter name and the platform rules
 # live, 票 #112), so the clone needs that copy too. test-all.sh is not copied:
 # make_skill_repo installs a stub of it (below) so the skill branch's local
@@ -306,7 +308,7 @@ make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
 }
 
 # A test-all stub for the skill-repository fixtures: `--print-tests` prints the
-# real 38-command list; any other invocation is the local fallback, recording its
+# real 39-command list; any other invocation is the local fallback, recording its
 # argv and whether TEST_ALL_LIST_FILE was unset (release.sh must drop it), then
 # exiting RELEASE_TEST_ALL_EXIT. That makes "the fallback ran test-all.sh -j and
 # its exit code is the gate" observable without running the real suites (票 #196).
