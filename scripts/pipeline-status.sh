@@ -234,6 +234,22 @@ const STALE_CLAIM_MS = 3 * 24 * 60 * 60 * 1000;
 // required by this script's own directory, so the rule exists once.
 const stateModel = require(process.env.ISS_LIB_STATE);
 
+// A reader may close the pipe early (`--graph | head -n 1`); that is not a
+// failure of this producer. Same guard as scripts/board.sh (票 #232).
+process.stdout.on('error', (error) => {
+  if (error?.code === 'EPIPE') process.exit(0);
+  throw error;
+});
+
+// Every successful mode writes its whole payload before exiting (票 #232).
+// stdout to a pipe is asynchronous on macOS: calling process.exit right after
+// write() drops whatever did not fit the pipe buffer, so the exit waits for the
+// write callback instead. The payload is passed through unchanged, keeping the
+// per-mode trailing newline as it was.
+function emit(text) {
+  process.stdout.write(text, () => process.exit(0));
+}
+
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
@@ -489,11 +505,15 @@ function integrationBranch(number) {
   }
 }
 
+// The dispatch has to stop after the mode that matched: emit() exits from the
+// write callback (see above), so the branch returns to end the program without
+// falling through to the unknown-mode error.
+function main() {
 if (mode === 'map-requests') {
   const issues = readJson(args[0]).filter((issue) => !issue.pull_request);
   const maps = issues.filter(isMap).map((issue) => issue.number).sort((a, b) => a - b);
-  process.stdout.write(numberLines(maps));
-  process.exit(0);
+  emit(numberLines(maps));
+  return;
 }
 
 if (mode === 'plan') {
@@ -625,8 +645,8 @@ if (mode === 'plan') {
     closedSpecs,
     closedSpecRequests: closedSpecs.map((spec) => spec.number),
   };
-  process.stdout.write(JSON.stringify(output, null, 2));
-  process.exit(0);
+  emit(JSON.stringify(output, null, 2));
+  return;
 }
 
 if (mode === 'collect') {
@@ -1204,8 +1224,8 @@ if (mode === 'collect') {
     landedSourceTickets: all ? landedSourceTickets : [],
     loose: all ? loose : [],
   };
-  process.stdout.write(JSON.stringify(output, null, 2));
-  process.exit(0);
+  emit(JSON.stringify(output, null, 2));
+  return;
 }
 
 if (mode === 'render') {
@@ -1459,8 +1479,8 @@ if (mode === 'render') {
     }
   }
 
-  process.stdout.write(lines.join('\n') + '\n');
-  process.exit(0);
+  emit(lines.join('\n') + '\n');
+  return;
 }
 
 if (mode === 'order') {
@@ -2159,20 +2179,20 @@ if (mode === 'order') {
       loose_specs: specList.filter((spec) => spec.map === null).map((spec) => spec.number),
       next_wave: plan,
     };
-    process.stdout.write(JSON.stringify(graph, null, 2) + '\n');
-    process.exit(0);
+    emit(JSON.stringify(graph, null, 2) + '\n');
+    return;
   }
 
   if (jsonOutput) {
-    process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
-    process.exit(0);
+    emit(JSON.stringify(plan, null, 2) + '\n');
+    return;
   }
 
   const lines = [];
   if (orderedSpecs.length === 0) {
     lines.push('开发顺序：没有可以实现的规格');
-    process.stdout.write(lines.join('\n') + '\n');
-    process.exit(0);
+    emit(lines.join('\n') + '\n');
+    return;
   }
 
   lines.push(workers === null
@@ -2215,12 +2235,15 @@ if (mode === 'order') {
     const numbers = plan.cycles.map((number) => `#${number}`);
     lines.push(`循环依赖：${numbers.join(' ')}，需要人工决定`);
   }
-  process.stdout.write(lines.join('\n') + '\n');
-  process.exit(0);
+  emit(lines.join('\n') + '\n');
+  return;
 }
 
 process.stderr.write(`pipeline-status: internal error: unknown node mode ${mode}\n`);
 process.exit(70);
+}
+
+main();
 NODE
 }
 
