@@ -19,7 +19,7 @@
 // person is mislabelled). It is none of the other kinds accounted for
 // elsewhere — a human Ticket (`ready-for-human`), a shelved one, the loose
 // source ticket. The open check lives here too, so a closed Ticket is never
-// Pending and callers need no open-state guard of their own (票 #224, US8).
+// Pending and callers need no open-state guard of their own (规格 #222, US8).
 function isPending(ticket) {
   if (!ticket || ticket.state !== 'open') return false;
   return (ticket.ready_for_agent !== true || ticket.on_hold === true) &&

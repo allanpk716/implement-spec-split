@@ -2,8 +2,9 @@
 
 // Direct tests for scripts/lib-state.js (票 #224, 规格 #222): the one place
 // that defines a Pending ticket, and the reading of the first wave's partial
-// Specs. No fixtures, no network, no gh/git/Orca: the module is pure, so the
-// suite calls node on it directly (票 #224 acceptance).
+// Specs. One fixture: a directory link the module is required through. No
+// network, no gh/git/Orca: the module is pure, so the suite calls node on it
+// directly (票 #224 acceptance).
 
 const assert = require('assert');
 const fs = require('fs');

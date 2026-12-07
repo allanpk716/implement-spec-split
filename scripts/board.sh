@@ -909,13 +909,10 @@ function refreshGraph(job) {
     return `  地图：${c.maps.total}｜规格：${c.specs.total}（已落地 ${c.specs.landed}，实现中 ${c.specs.running}，中断 ${c.specs.interrupted}，待拆 ${c.specs.needs_tickets}，可实现 ${c.specs.ready}）｜Ticket 已关 ${c.tickets.closed}/${c.tickets.total}`;
   }
 
-  // A Pending ticket is board-render.js's isPendingTicket — the same rule as
-  // isPending in scripts/lib-graph.sh, kept in the exported module so the HTML
-  // and the terminal views cannot drift. Callers add the state guard: the rule
-  // itself does not read `state`.
-  // 2026-12-07 注（票 #224）：规则现在自己读 `state`（见 `scripts/lib-state.js`），
-  // 口径与 scripts/board-render.js 已改的一致——caller 的 state guard 可以留着，
-  // 962、973 行的守卫不删。
+  // A Pending ticket is board-render.js's isPendingTicket, which forwards to
+  // scripts/lib-state.js — the one implementation (票 #224，规格 #222). The
+  // rule reads `state` itself, so a closed Ticket is never Pending; the
+  // `ticket.state !== "closed"` guards below stay as the Spec allows.
   const isPendingTicket = renderer.isPendingTicket;
 
   if (!selectedRepo) {

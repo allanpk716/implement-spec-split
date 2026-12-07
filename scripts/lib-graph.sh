@@ -219,7 +219,7 @@ function section(title, lines) {
 
 // An open Ticket that waits for a person before any agent may take it (票 #86;
 // GLOSSARY.md "Pending ticket"), kept under this name for frontier.sh and
-// landing-check.sh (票 #224; US16). The rule itself is scripts/lib-state.js's:
+// landing-check.sh (规格 #222, US16). The rule itself is scripts/lib-state.js's:
 // no `ready-for-agent` (the graph's `ready_for_agent` flag), or one of the
 // labels that hold it for a person beside it (`needs-info`, `needs-triage`,
 // `wontfix`; the graph's `on_hold` flag) — and none of the other kinds — a
