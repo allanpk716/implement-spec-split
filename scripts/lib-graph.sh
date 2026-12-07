@@ -49,7 +49,8 @@ fi
 # The directory is read without a tool too (a bare file name means this one).
 GRAPH_LIB_DIR=${BASH_SOURCE[0]%/*}
 [ "$GRAPH_LIB_DIR" != "${BASH_SOURCE[0]}" ] || GRAPH_LIB_DIR=.
-GRAPH_PIPELINE_STATUS=$(cd "$GRAPH_LIB_DIR" && pwd)/pipeline-status.sh
+GRAPH_LIB_ABS=$(cd "$GRAPH_LIB_DIR" && pwd)
+GRAPH_PIPELINE_STATUS=$GRAPH_LIB_ABS/pipeline-status.sh
 
 graph_usage_error() { # message: exits 64
   printf '%s: %s\n' "$GRAPH_NAME" "$1" >&2
@@ -120,6 +121,11 @@ graph_node() { # the script's own node code on stdin: runs it after the reading 
     cat <<'NODE'
 const fs = require('fs');
 const cp = require('child_process');
+
+// The state model (票 #224), required by this library's own directory. The
+// `isPending` this layer hands the calling script is its rule, so the three
+// former copies of the Pending judgment now call the one definition.
+const stateModel = require(process.env.ISS_LIB_STATE);
 
 // [node, -, name, graphFile, repo, specNumber]
 const name = process.argv[2];
@@ -212,24 +218,18 @@ function section(title, lines) {
 }
 
 // An open Ticket that waits for a person before any agent may take it (票 #86;
-// GLOSSARY.md "Pending ticket"). It carries no `ready-for-agent` label (the
-// graph's `ready_for_agent` flag), or it carries one of the labels that hold it
-// for a person beside it: `needs-info`, `needs-triage`, `wontfix` (the graph's
-// `on_hold` flag). Those three win over `ready-for-agent`, as the ticket says
-// without condition: a Ticket that is both ready for an AFK agent and waiting
-// on a person is mislabelled, and it is listed for a person to put right
-// rather than dispatched, or held against the landing as debt. And it is none
-// of the other kinds that are accounted for elsewhere — a human Ticket
-// (`ready-for-human`), a shelved one, the loose source ticket. Both scripts
-// list it under `# decision`, dispatch nothing for it and ask for no blockers
-// of its own, and landing-check.sh lets no landing wait for it. What it waits
-// for is a person's triage: a label that makes it an execution Ticket again,
-// or its closure.
+// GLOSSARY.md "Pending ticket"), kept under this name for frontier.sh and
+// landing-check.sh (票 #224; US16). The rule itself is scripts/lib-state.js's:
+// no `ready-for-agent` (the graph's `ready_for_agent` flag), or one of the
+// labels that hold it for a person beside it (`needs-info`, `needs-triage`,
+// `wontfix`; the graph's `on_hold` flag) — and none of the other kinds — a
+// human Ticket (`ready-for-human`), a shelved one, the loose source ticket.
+// Both scripts list it under `# decision`, dispatch nothing for it and ask for
+// no blockers of its own, and landing-check.sh lets no landing wait for it.
 function isPending(ticket) {
-  return (ticket.ready_for_agent !== true || ticket.on_hold === true) &&
-    ticket.human !== true && ticket.shelved !== true && ticket.source !== true;
+  return stateModel.isPending(ticket);
 }
 NODE
     cat
-  } | node - "$GRAPH_NAME" "$GRAPH_FILE" "$GRAPH_REPO" "$GRAPH_SPEC"
+  } | ISS_LIB_STATE="$GRAPH_LIB_ABS/lib-state.js" node - "$GRAPH_NAME" "$GRAPH_FILE" "$GRAPH_REPO" "$GRAPH_SPEC"
 }
