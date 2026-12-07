@@ -221,6 +221,7 @@ pipeline_node() {
   shift
   ISS_PID_START_SCRIPT="$PID_START" ISS_LIB_ORCA="$HERE/lib-orca.sh" \
     ISS_HOLD_LABELS="${HOLD_LABELS[*]}" \
+    ISS_LIB_STATE="$HERE/lib-state.js" \
     node - "$mode" "$@" <<'NODE'
 const fs = require('fs');
 const path = require('path');
@@ -229,6 +230,9 @@ const cp = require('child_process');
 const mode = process.argv[2];
 const args = process.argv.slice(3);
 const STALE_CLAIM_MS = 3 * 24 * 60 * 60 * 1000;
+// The state model (票 #224): Pending judgments come from scripts/lib-state.js,
+// required by this script's own directory, so the rule exists once.
+const stateModel = require(process.env.ISS_LIB_STATE);
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -259,20 +263,12 @@ function hasHoldLabel(issue) {
   return HOLD_LABELS.some((label) => hasLabel(issue, label));
 }
 
-// An open Ticket that waits for a person's triage before any agent may take
-// it — a Pending ticket (GLOSSARY.md): it carries no `ready-for-agent`, or one
-// of the hold labels beside it (those win, 票 #86 review r2), and it is none of
-// the other kinds accounted for elsewhere — a human Ticket, a shelved one, the
-// loose source ticket. The same judgement scripts/lib-graph.sh makes for
-// frontier.sh and landing-check.sh (`isPending`, over the graph's flags),
-// written once more here because that copy runs in another program. This
-// script's own sections read it off their ticket records (票 #91): a Spec whose
-// open Tickets are all Pending tickets has nothing an implementer may take.
-function isPendingTicket(ticket) {
-  return ticket.state === 'open' &&
-    (ticket.readyForAgent !== true || ticket.onHold === true) &&
-    !ticket.human && !ticket.shelved && !ticket.source;
-}
+// This script's own sections read a Pending ticket off their ticket records
+// (票 #91): a Spec whose open Tickets are all Pending tickets has nothing an
+// implementer may take. The judgement itself is the state model's (票 #224),
+// the same one frontier.sh and landing-check.sh get through lib-graph.sh; the
+// records below carry the graph's snake_case flags so it applies unchanged.
+const isPendingTicket = stateModel.isPending;
 
 function hasWayfinderLabel(issue) {
   return issueLabels(issue).some((label) => label.startsWith('wayfinder:'));
@@ -656,15 +652,15 @@ if (mode === 'collect') {
       title: issue ? issue.title : '',
       shelved: issue ? isShelved(issue) : false,
       human: issue ? hasLabel(issue, 'ready-for-human') : false,
-      // Read for the graph (ticketOf below reports them as `ready_for_agent`
-      // and `on_hold`) and for this script's own classification: an open Ticket
-      // without the first label, or with one of the hold labels beside it,
-      // waits for a person's triage, and frontier.sh and landing-check.sh keep
-      // it apart from the execution Tickets (票 #86); isPendingTicket above
-      // makes the same judgement here (票 #91).
-      readyForAgent: issue ? hasLabel(issue, 'ready-for-agent') : false,
-      onHold: issue ? hasHoldLabel(issue) : false,
-      sharedCounter: issue ? hasLabel(issue, 'shared-counter') : false,
+      // The graph's flag shape at the entry point (票 #224): the state model
+      // reads `ready_for_agent`/`on_hold` and decides Pending for this script's
+      // own classification too, so no camelCase record is judged anywhere. An
+      // open Ticket without the first label, or with one of the hold labels
+      // beside it, waits for a person's triage, and frontier.sh and
+      // landing-check.sh keep it apart from the execution Tickets (票 #86).
+      ready_for_agent: issue ? hasLabel(issue, 'ready-for-agent') : false,
+      on_hold: issue ? hasHoldLabel(issue) : false,
+      shared_counter: issue ? hasLabel(issue, 'shared-counter') : false,
       source,
     };
   }
@@ -1951,9 +1947,9 @@ if (mode === 'order') {
       // 第 62 条遗留 ②).
       shelved: child.shelved === true || isShelved(child),
       human: child.human === true || hasLabel(child, 'ready-for-human'),
-      ready_for_agent: child.readyForAgent === true || hasLabel(child, 'ready-for-agent'),
-      on_hold: child.onHold === true || hasHoldLabel(child),
-      shared_counter: child.sharedCounter === true || hasLabel(child, 'shared-counter'),
+      ready_for_agent: child.ready_for_agent === true || hasLabel(child, 'ready-for-agent'),
+      on_hold: child.on_hold === true || hasHoldLabel(child),
+      shared_counter: child.shared_counter === true || hasLabel(child, 'shared-counter'),
       source: child.source === true,
     });
     const specIssue = (number) => {
