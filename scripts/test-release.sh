@@ -431,6 +431,9 @@ with_tmpdir() { # dir command...
 #   truncated  exit 0 with invalid JSON → the parse sub-step fails
 #   empty-fail exit 1 with no stderr → the reason must stay verbatim
 #   noise-ok   exit 0 with valid JSON and a stderr line → the success path
+#   many-fail  exit 1 with more than three stderr lines, one carrying a tab and
+#              an ESC, one longer than 200 ASCII characters → the summary's
+#              three-line, cleaned, cut shape (票 #233; 票 #231 审查 P1)
 make_graph_stub_repo() { # name mode
   local name=$1 mode=$2 path
   make_bare_clone "$name"
@@ -460,6 +463,20 @@ STUB
 printf 'graph stub: noise on stderr\n' >&2
 printf '{"specs":[]}\n'
 exit 0
+STUB
+      ;;
+    many-fail)
+      cat > "$CLONE/scripts/pipeline-status.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'first line: alpha\n' >&2
+printf 'second:\twith\ttabs \033[31mred\033[0m end\n' >&2
+{
+  printf 'long:'
+  printf 'a%.0s' {1..250}
+  printf '\n'
+} >&2
+printf 'fourth line must not enter\n' >&2
+exit 1
 STUB
       ;;
   esac
@@ -798,6 +815,11 @@ unset CR_GH_GRAPH_FAIL
 expect_exit 1 'an unreadable graph blocks the release'
 expect_has 'pipeline-status.sh --graph 失败' 'the graph failure is named' "$WORK/s13.out"
 expect_has 'fake gh: simulated graph failure' 'the producer stderr enters the blocking reason' "$WORK/s13.out"
+# The producer writes one stderr line and pipeline-status's `die` writes
+# another; the reason carries both, joined by 「；」 behind the prefix (票 #233;
+# 票 #231 审查 P1).
+expect_has 'stderr 前 3 行：fake gh: simulated graph failure；pipeline-status: could not detect the GitHub repository with gh repo view' \
+  'the two stderr lines join with 「；」 behind the prefix' "$WORK/s13.out"
 expect_has '（已有挡住的原因，自测没有跑）' 'an unreadable graph skips the self-tests' "$WORK/s13.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag when the graph is unreadable'
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the graph is unreadable'
@@ -868,6 +890,34 @@ else
 fi
 expect_has '（已有挡住的原因，自测没有跑）' 'a mktemp failure skips the self-tests' "$WORK/s13e.out"
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the graph temp file cannot be created'
+
+# Scenario 13f: the producer exits non-zero with more than three stderr lines,
+# one carrying a tab and an ESC, one longer than 200 characters → the blocking
+# reason carries the first three lines only, tab turned to a space and control
+# characters dropped, each line cut to 200 characters, joined by 「；」 into the
+# one reason line (票 #233; 票 #231 审查 P1). The long line is ASCII so `cut -c`
+# counts the same under any locale (审查 S8).
+make_graph_stub_repo g4 many-fail
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+GRAPH_TMP=$WORK/graph-tmp-g4
+mkdir -p "$GRAPH_TMP"
+with_tmpdir "$GRAPH_TMP" run_release_as "$CLONE/scripts/release.sh" "$WORK/s13f.out" "$WORK/s13f.err" "$CLONE"
+expect_exit 1 'more than three stderr lines still block the release'
+# 200 characters of the long line: "long:" plus 195 a's.
+S13F_LONG200=$(printf 'long:'; printf 'a%.0s' {1..195})
+S13F_REASON='   - 规格与票的关系读不到（pipeline-status.sh --graph 失败），确认不了有没有开放的规格；stderr 前 3 行：'
+S13F_REASON="${S13F_REASON}first line: alpha；second: with tabs [31mred[0m end；${S13F_LONG200}"
+if grep -Fxq -- "$S13F_REASON" "$WORK/s13f.out"; then
+  record PASS 'stderr lines are cleaned, cut and joined with 「；」 into one reason line'
+else
+  record FAIL 'stderr lines are cleaned, cut and joined with 「；」 into one reason line'
+fi
+expect_not_has 'fourth line must not enter' 'a fourth stderr line stays out of the reason' "$WORK/s13f.out"
+# The 201st character proves the cut: with no cut the full long line shows it.
+S13F_LONG201=$(printf 'long:'; printf 'a%.0s' {1..196})
+expect_not_has "$S13F_LONG201" 'a long stderr line is cut at 200 characters' "$WORK/s13f.out"
+expect_no_graph_err_files "$GRAPH_TMP" 'the graph stderr temp file is removed when stderr is long'
 
 # Scenario 14: origin/main moves while the self-tests run (one stub pushes a
 # commit) → the commit that was checked is no longer origin/main: no tag.
