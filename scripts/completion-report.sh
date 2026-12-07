@@ -402,6 +402,9 @@ EOF
 
 read -r -d '' GRAPH_NODE <<'NODE' || true
 const fs = require('fs');
+// The state model (票 #224), required by this script's own directory: the
+// first wave's partial Specs are read here, once.
+const stateModel = require(process.env.ISS_LIB_STATE);
 let graph;
 try {
   graph = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -412,11 +415,11 @@ if (!graph || typeof graph !== 'object') process.exit(1);
 const clean = (value) => String(value == null ? '' : value).replace(/[\r\n\t]+/g, ' ').trim();
 const csv = (list) => (Array.isArray(list) ? list.map(Number).filter((n) => Number.isFinite(n)) : []).join(',');
 const lines = [];
-const partial = new Set();
-const wave = graph.next_wave && Array.isArray(graph.next_wave.wave) ? graph.next_wave.wave : [];
-for (const entry of wave) {
-  if (entry && /部分等/.test(String(entry.note || ''))) partial.add(Number(entry.spec));
-}
+// The first wave's `partial` Specs (票 #223; read by the state model, 票
+// #224): a Spec whose Tickets are only partly blocked can start some now, so
+// it is not a plain 等. The module reads the field, never the human-readable
+// note.
+const partial = stateModel.partialSpecNumbers(graph);
 for (const spec of Array.isArray(graph.specs) ? graph.specs : []) {
   if (!spec) continue;
   // The last field is source_only (票 #99): a Spec whose open Tickets are
@@ -455,7 +458,7 @@ else
 fi
 GRAPH_TSV=
 if [ "$GRAPH_FAILED" = false ]; then
-  if ! GRAPH_TSV=$(printf '%s\n' "$GRAPH_JSON" | node -e "$GRAPH_NODE" 2>/dev/null); then
+  if ! GRAPH_TSV=$(printf '%s\n' "$GRAPH_JSON" | ISS_LIB_STATE="$HERE/lib-state.js" node -e "$GRAPH_NODE" 2>/dev/null); then
     GRAPH_TSV=
     GRAPH_FAILED=true
   fi

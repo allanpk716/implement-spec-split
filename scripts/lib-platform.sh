@@ -89,6 +89,8 @@
 # tree read the same way -- so both halves agree (#108).
 # Keep the rule in one place per language and note the other here when it
 # changes.
+# The JS side builds a Windows directory link as a junction too; see
+# `fs.symlinkSync(..., 'junction')` in scripts/test-lib-state.js.
 #
 # Sourced, never run: no shebang behavior and no exit.
 

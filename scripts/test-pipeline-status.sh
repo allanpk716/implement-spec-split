@@ -1269,6 +1269,14 @@ const assertions = [
   [plan.wave1.map((item) => item.spec).join(',') === '300,420,330', 'wave order'],
   [plan.wave1.every((item) => item.command.endsWith('--parallel 1')), 'wave commands'],
   [plan.wave1[2].note === '部分等 #380；另需 #399', 'wave note'],
+  [plan.wave1.every((item) => typeof item.partial === 'boolean'), 'wave partial is a boolean on every entry'],
+  [plan.wave1[2].partial === true, 'partially blocked wave entry is partial'],
+  // partial === false in wave1 only ever means "nothing waiting": a fully
+  // blocked Spec is skipped out of wave1 before it is considered (the
+  // `if (record.complete) continue` in pipeline-status.sh around line 1850), so
+  // "fully waiting reads 等" is pinned on the completion side
+  // (test-completion-report.sh). (票 #224)
+  [plan.wave1[0].partial === false && plan.wave1[1].partial === false, 'wave entries with nothing waiting are not partial'],
   [plan.later[0].index === 4 && plan.later[0].spec === 310 && plan.later[0].note === '等 #300', 'later order'],
   [plan.cycles.join(',') === '350,360', 'cycles'],
   [plan.standalone.join(',') === '399', 'standalone blockers'],

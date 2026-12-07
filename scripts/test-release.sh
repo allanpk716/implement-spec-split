@@ -244,7 +244,7 @@ commit_base() {
 
 # make_repo <name> [<release-tests file>] — a local bare origin and a clone
 # whose base commit carries the stubs, the annotated tag v0.4.0 and, when a path
-# is given, a .release-tests copied from it (by default the 38 stub commands, so
+# is given, a .release-tests copied from it (by default the 39 stub commands, so
 # the existing scenarios run the same stubs through the managed-repository
 # branch); sets ORIGIN and CLONE. `none` is the sentinel make_repo_without_tests
 # passes, not a mode other callers use.
@@ -277,14 +277,16 @@ make_repo_without_tests() {
 # lib-git.sh and lib-labels.sh — and the other five arrive through them:
 # completion-report.sh → grill-status.sh and claim.sh; pipeline-status.sh →
 # pid-start.sh and lib-orca.sh (it sources lib-labels.sh too); claim.sh →
-# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. lib-platform.sh is sourced by
+# lock.sh and lib-owner.sh; lock.sh → lib-owner.sh. lib-state.js arrives through
+# pipeline-status.sh and completion-report.sh (the state model, 票 #224).
+# lib-platform.sh is sourced by
 # release.sh (the one place the Python interpreter name and the platform rules
 # live, 票 #112), so the clone needs that copy too. test-all.sh is not copied:
 # make_skill_repo installs a stub of it (below) so the skill branch's local
 # fallback is observable without running the real list. Add every new source of
 # any of these scripts here too, or the skill-repo scenarios go red without
 # saying why.
-HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh lib-platform.sh'
+HERE_CLOSURE='release.sh completion-report.sh grill-status.sh pipeline-status.sh pid-start.sh lib-orca.sh claim.sh lock.sh lib-owner.sh lib-git.sh lib-labels.sh lib-platform.sh lib-state.js'
 
 make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
   local name=$1 path
@@ -306,7 +308,7 @@ make_skill_repo() { # name [broken-list|empty-list] → sets ORIGIN and CLONE
 }
 
 # A test-all stub for the skill-repository fixtures: `--print-tests` prints the
-# real 38-command list; any other invocation is the local fallback, recording its
+# real 39-command list; any other invocation is the local fallback, recording its
 # argv and whether TEST_ALL_LIST_FILE was unset (release.sh must drop it), then
 # exiting RELEASE_TEST_ALL_EXIT. That makes "the fallback ran test-all.sh -j and
 # its exit code is the gate" observable without running the real suites (票 #196).
@@ -320,20 +322,20 @@ fi
 [ -n "\${RELEASE_TEST_ALL_ARG_LOG:-}" ] && printf 'test-all:%s\n' "\$*" >> "\$RELEASE_TEST_ALL_ARG_LOG"
 [ -n "\${RELEASE_TEST_ALL_ENV_LOG:-}" ] && printf 'TEST_ALL_LIST_FILE=%s DELEGATE_GUARD_DISABLE=%s\n' "\${TEST_ALL_LIST_FILE:-unset}" "\${DELEGATE_GUARD_DISABLE:-unset}" >> "\$RELEASE_TEST_ALL_ENV_LOG"
 if [ "\${RELEASE_TEST_ALL_RERUN:-0}" = 1 ]; then
-  echo "[18/38] 第一次失败（退出码 1）：bash scripts/test-design-session.sh，输出末尾："
+  echo "[19/39] 第一次失败（退出码 1）：bash scripts/test-design-session.sh，输出末尾："
   echo "        first attempt: flap marker"
-  echo "[18/38] 重跑仍失败  bash scripts/test-design-session.sh（退出码 1）"
+  echo "[19/39] 重跑仍失败  bash scripts/test-design-session.sh（退出码 1）"
   echo "        retry failure: still-broken marker"
 fi
 if [ "\${RELEASE_TEST_ALL_EXIT:-0}" -ne 0 ]; then
-  echo "[3/38] FAIL  bash scripts/test-early.sh（退出码 \${RELEASE_TEST_ALL_EXIT}）"
+  echo "[3/39] FAIL  bash scripts/test-early.sh（退出码 \${RELEASE_TEST_ALL_EXIT}）"
   echo "        test-all stub: simulated failure"
   echo "        test-all stub: second context line"
   exit "\$RELEASE_TEST_ALL_EXIT"
 fi
 if [ "\${RELEASE_TEST_ALL_SKIP:-0}" = 1 ]; then
-  echo "[26/38] SKIP  bash scripts/selftest-codex.sh --only V1（flash 会话：stub skip reason）"
-  echo "test-all.sh: 自测 38 项：37 项通过，1 项跳过"
+  echo "[26/39] SKIP  bash scripts/selftest-codex.sh --only V1（flash 会话：stub skip reason）"
+  echo "test-all.sh: 自测 39 项：38 项通过，1 项跳过"
 fi
 echo "test-all stub: ok"
 exit 0
@@ -612,7 +614,7 @@ expect_has '自测失败：bash scripts/test-board.sh（退出码 1' 'the failin
 expect_has 'stub: simulated failure in scripts/test-board.sh' "the failing test's output is shown" "$WORK/s7.out"
 expect_has '自测失败：bash scripts/test-board.sh（退出码 1）' 'the failure is a blocking reason' "$WORK/s7.out"
 expect_not_has '重跑' 'a suite other than the flaky one is not rerun' "$WORK/s7.out"
-expect_count 8 'the failing suite ran once and nothing after it ran' "$STUB_LOG"
+expect_count 9 'the failing suite ran once and nothing after it ran' "$STUB_LOG"
 expect_has '会发布的版本：v0.4.1' 'a self-test failure still reports the version it computed' "$WORK/s7.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag after a failing self-test'
 STUB_FAIL=
@@ -734,7 +736,7 @@ expect_has '检查期间 origin/main 又动了' 'the moved default branch is nam
 expect_tag_absent "$CLONE" v0.4.1 'no tag after origin moved'
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after origin moved'
 STUB_PUSH=
-expect_has "自测 8/${TEST_COUNT}：bash scripts/test-board.sh" 'test progress goes to stderr' "$WORK/s14.err"
+expect_has "自测 9/${TEST_COUNT}：bash scripts/test-board.sh" 'test progress goes to stderr' "$WORK/s14.err"
 
 # Scenario 15 (①): a managed repository with a .release-tests of its own —
 # comments and blank lines skipped — runs those commands in file order, split on
@@ -1147,7 +1149,7 @@ ci_jobs "$WORK/ci-o15" 1 "$U|completed|failure" "$M|completed|success"
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s19o.out" "$WORK/s19o.err" "$CLONE"
 expect_exit 1 'a failing local fallback blocks the release'
 expect_has '本机自测失败（test-all.sh -j 退出码 1）' 'the local failure is named with its exit code' "$WORK/s19o.out"
-expect_has '[3/38] FAIL  bash scripts/test-early.sh（退出码 1）' \
+expect_has '[3/39] FAIL  bash scripts/test-early.sh（退出码 1）' \
   "test-all.sh's FAIL line is relayed" "$WORK/s19o.out"
 expect_has 'test-all stub: simulated failure' "the failing entry's tail is shown" "$WORK/s19o.out"
 expect_has 'test-all.sh 日志：' 'the fallback prints the test-all.sh log path' "$WORK/s19o.out"
