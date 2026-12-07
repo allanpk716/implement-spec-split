@@ -1020,12 +1020,15 @@ expect_exit 0 "graph counts, relations and wave 1 match hand-counted fixture"
 rm -f "$REPO/.git/implement-spec-split/claims/spec-88.json" \
   "$REPO/.git/implement-spec-split/claims/spec-95.json"
 
-# A deterministic payload at least 128KiB, built from hand-written issues so its
-# size cannot drift with the main fixture (票 #232). Six open Specs, each with
-# sixty closed Tickets whose titles carry the bulk; closed Tickets keep the
-# blocker endpoint out of the run. The graph writes each Ticket into its Spec,
-# so the graph output crosses a pipe buffer and exercises the truncated-tail bug
-# when a command substitution captures it.
+# A deterministic payload past the 128KiB pipe buffer, built from hand-written
+# issues so its size cannot drift with the main fixture (票 #232, 票 #231 审查
+# r2). Six open Specs, each with sixty closed Tickets; closed Tickets keep the
+# blocker endpoint out of the run. The graph writes each Ticket title into its
+# Spec, so it crosses the buffer on Tickets alone; order JSON, the order text and
+# the default render carry only the Spec title, so each Spec title is padded to
+# ~28KiB to push those three past the buffer too. Capturing any of the four via
+# command substitution then exercises the truncated-tail bug when the producer
+# exits before its async pipe writes drain.
 BIG_FIXTURE=$WORK/big-graph/fixture
 mkdir -p "$BIG_FIXTURE" || exit 1
 BIG_FIXTURE="$BIG_FIXTURE" node > /dev/null <<'NODE'
@@ -1035,6 +1038,9 @@ const directory = process.env.BIG_FIXTURE;
 const SPEC_COUNT = 6;
 const TICKETS_PER_SPEC = 60;
 const PAD = 'x'.repeat(320);
+// The three outputs that name only the Spec title need the Spec titles alone to
+// cross the pipe buffer: 6 × 28KiB = 168KiB, comfortably over 128KiB.
+const SPEC_PAD = 'y'.repeat(28000);
 const issues = [];
 function summary(total, completed) {
   return {total, completed, percent_completed: total ? Math.round(100 * completed / total) : 0};
@@ -1053,7 +1059,7 @@ for (let specIndex = 0; specIndex < SPEC_COUNT; specIndex += 1) {
   }
   issues.push({
     number: specNumber,
-    title: `Large spec ${specNumber} ${PAD}`,
+    title: `Large spec ${specNumber} ${SPEC_PAD}`,
     state: 'open',
     body: '## Problem Statement\n\nlarge graph payload fixture\n',
     labels: [],
@@ -1091,110 +1097,134 @@ run_big() {
 
 # The redirected output is the reference: a file write is synchronous, so it is
 # complete. The command substitution capture is what release.sh, completion
-# report and launch-wave do; it strips trailing newlines by shell semantics, so
-# only those are trimmed before the byte comparison.
+# report and launch-wave do; shell semantics strip trailing newlines, so only
+# those are trimmed before the byte comparison. The output-specific shape check
+# stays at each call site (票 #231 审查 r2).
+expect_big_payload() { # name file
+  local name=$1 file=$2 bytes
+  bytes=$(wc -c < "$file" | tr -d ' ')
+  if [ "$bytes" -ge 131072 ]; then
+    record PASS "$name ($bytes bytes)"
+  else
+    record FAIL "$name" "only $bytes bytes"
+  fi
+}
+
+expect_capture_matches_redirect() { # tag name captured-file redirected-file
+  local tag=$1 name=$2
+  node - "$3" "$4" > "$WORK/$tag-check.txt" 2>&1 <<'NODE'
+const fs = require('fs');
+const assert = require('assert');
+assert.strictEqual(
+  fs.readFileSync(process.argv[3], 'utf8').replace(/\n+$/, ''),
+  fs.readFileSync(process.argv[2], 'utf8'),
+  'command substitution captures the redirected bytes minus trailing newlines');
+NODE
+  RUN_EXIT=$?
+  expect_exit 0 "$name"
+  [ "$RUN_EXIT" -eq 0 ] || cat "$WORK/$tag-check.txt"
+}
+
 run_big "$WORK/big-graph-file.json" --graph
 expect_exit 0 "large graph scan succeeds"
-BIG_GRAPH_BYTES=$(wc -c < "$WORK/big-graph-file.json" | tr -d ' ')
-if [ "$BIG_GRAPH_BYTES" -ge 131072 ]; then
-  record PASS "large graph payload reaches 128KiB ($BIG_GRAPH_BYTES bytes)"
-else
-  record FAIL "large graph payload reaches 128KiB" "only $BIG_GRAPH_BYTES bytes"
-fi
+expect_big_payload "large graph payload reaches 128KiB" "$WORK/big-graph-file.json"
 BIG_GRAPH_CMD=$(run_big_capture --graph 2> "$WORK/big-graph-cmd.err")
 RUN_EXIT=$?
 expect_exit 0 "large graph command substitution succeeds"
 printf '%s' "$BIG_GRAPH_CMD" > "$WORK/big-graph-cmd.json"
-node - "$WORK/big-graph-cmd.json" "$WORK/big-graph-file.json" > "$WORK/big-graph-check.txt" 2>&1 <<'NODE'
+node - "$WORK/big-graph-cmd.json" > "$WORK/big-graph-shape.txt" 2>&1 <<'NODE'
 const fs = require('fs');
 const assert = require('assert');
-const captured = fs.readFileSync(process.argv[2], 'utf8');
-const redirected = fs.readFileSync(process.argv[3], 'utf8');
-const graph = JSON.parse(captured);
+const graph = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 assert.ok(Array.isArray(graph.specs) && graph.specs.length > 0, 'graph carries specs');
 assert.strictEqual(graph.specs.reduce((sum, spec) => sum + spec.tickets.length, 0), 360,
   'graph carries every Ticket');
-assert.strictEqual(redirected.replace(/\n+$/, ''), captured,
-  'command substitution captures the redirected bytes minus trailing newlines');
 NODE
 RUN_EXIT=$?
-expect_exit 0 "large graph survives command substitution byte for byte"
-[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-graph-check.txt"
+expect_exit 0 "large graph carries every spec and Ticket"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-graph-shape.txt"
+expect_capture_matches_redirect big-graph \
+  "large graph survives command substitution byte for byte" \
+  "$WORK/big-graph-cmd.json" "$WORK/big-graph-file.json"
 
 run_big "$WORK/big-order-file.json" --order --json
 expect_exit 0 "large order JSON file output succeeds"
+expect_big_payload "large order JSON payload reaches 128KiB" "$WORK/big-order-file.json"
 BIG_ORDER_CMD=$(run_big_capture --order --json 2> "$WORK/big-order-cmd.err")
 RUN_EXIT=$?
 expect_exit 0 "large order JSON command substitution succeeds"
 printf '%s' "$BIG_ORDER_CMD" > "$WORK/big-order-cmd.json"
-node - "$WORK/big-order-cmd.json" "$WORK/big-order-file.json" > "$WORK/big-order-check.txt" 2>&1 <<'NODE'
+node - "$WORK/big-order-cmd.json" > "$WORK/big-order-shape.txt" 2>&1 <<'NODE'
 const fs = require('fs');
 const assert = require('assert');
-const captured = fs.readFileSync(process.argv[2], 'utf8');
-const redirected = fs.readFileSync(process.argv[3], 'utf8');
-const plan = JSON.parse(captured);
+const plan = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 assert.ok(Array.isArray(plan.wave1), 'order JSON carries wave 1');
-assert.strictEqual(redirected.replace(/\n+$/, ''), captured,
-  'command substitution captures the redirected order JSON minus trailing newlines');
 NODE
 RUN_EXIT=$?
-expect_exit 0 "large order JSON survives command substitution"
-[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-order-check.txt"
+expect_exit 0 "large order JSON carries wave 1"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-order-shape.txt"
+expect_capture_matches_redirect big-order \
+  "large order JSON survives command substitution" \
+  "$WORK/big-order-cmd.json" "$WORK/big-order-file.json"
 
 run_big "$WORK/big-order-text-file.out" --order --parallel 3
 expect_exit 0 "large order text file output succeeds"
+expect_big_payload "large order text payload reaches 128KiB" "$WORK/big-order-text-file.out"
 BIG_ORDER_TEXT_CMD=$(run_big_capture --order --parallel 3 2> "$WORK/big-order-text-cmd.err")
 RUN_EXIT=$?
 expect_exit 0 "large order text command substitution succeeds"
 printf '%s' "$BIG_ORDER_TEXT_CMD" > "$WORK/big-order-text-cmd.out"
-node - "$WORK/big-order-text-cmd.out" "$WORK/big-order-text-file.out" > "$WORK/big-order-text-check.txt" 2>&1 <<'NODE'
+node - "$WORK/big-order-text-cmd.out" > "$WORK/big-order-text-shape.txt" 2>&1 <<'NODE'
 const fs = require('fs');
 const assert = require('assert');
 const captured = fs.readFileSync(process.argv[2], 'utf8');
-const redirected = fs.readFileSync(process.argv[3], 'utf8');
 assert.ok(captured.startsWith('开发顺序'), 'order text starts with its heading');
-assert.strictEqual(redirected.replace(/\n+$/, ''), captured,
-  'command substitution captures the redirected order text minus trailing newlines');
 NODE
 RUN_EXIT=$?
-expect_exit 0 "order text survives command substitution"
-[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-order-text-check.txt"
+expect_exit 0 "large order text starts with its heading"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-order-text-shape.txt"
+expect_capture_matches_redirect big-order-text \
+  "order text survives command substitution" \
+  "$WORK/big-order-text-cmd.out" "$WORK/big-order-text-file.out"
 
 run_big "$WORK/big-render-file.out"
 expect_exit 0 "large default text file output succeeds"
+expect_big_payload "large default text payload reaches 128KiB" "$WORK/big-render-file.out"
 BIG_RENDER_CMD=$(run_big_capture 2> "$WORK/big-render-cmd.err")
 RUN_EXIT=$?
 expect_exit 0 "large default text command substitution succeeds"
 printf '%s' "$BIG_RENDER_CMD" > "$WORK/big-render-cmd.out"
-node - "$WORK/big-render-cmd.out" "$WORK/big-render-file.out" > "$WORK/big-render-check.txt" 2>&1 <<'NODE'
+node - "$WORK/big-render-cmd.out" > "$WORK/big-render-shape.txt" 2>&1 <<'NODE'
 const fs = require('fs');
 const assert = require('assert');
 const captured = fs.readFileSync(process.argv[2], 'utf8');
-const redirected = fs.readFileSync(process.argv[3], 'utf8');
 assert.ok(captured.length > 0, 'default text is not empty');
-assert.strictEqual(redirected.replace(/\n+$/, ''), captured,
-  'command substitution captures the redirected default text minus trailing newlines');
 NODE
 RUN_EXIT=$?
-expect_exit 0 "default text survives command substitution"
-[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-render-check.txt"
+expect_exit 0 "large default text is not empty"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/big-render-shape.txt"
+expect_capture_matches_redirect big-render \
+  "default text survives command substitution" \
+  "$WORK/big-render-cmd.out" "$WORK/big-render-file.out"
 
 # A reader that closes the pipe after one line must still leave the producer at
 # exit 0 and silent, as scripts/test-board.sh pins for board.sh (票 #232).
-(
-  cd "$REPO" || exit 125
-  env FIXTURE_DIR="$BIG_FIXTURE" PATH="$BIN:$PATH" \
-    PIPELINE_STATUS_NOW=2026-11-15T12:00:00Z \
-    ISS_ORCA="$ORCA_BIN/orca" ORCA_LOG="$ORCA_LOG" ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
-    FAKE_ORCA_TERMINALS="$ORCA_TERMINALS" \
-    PIPELINE_STATUS_ORCA_TERMINALS_JSON="$ORCA_TERMINALS" \
-    bash "$SCRIPT" --repo test/repo --graph 2> "$WORK/big-epipe.err" \
-    | head -n 1 > "$WORK/big-epipe.out"
-  printf '%s\n' "${PIPESTATUS[0]}" > "$WORK/big-epipe.rc"
-)
-RUN_EXIT=$(cat "$WORK/big-epipe.rc")
+run_big_capture --graph 2> "$WORK/big-epipe.err" | head -n 1 > "$WORK/big-epipe.out"
+RUN_EXIT=${PIPESTATUS[0]}
 expect_exit 0 "large graph into head exits zero"
 expect_without 'EPIPE' "large graph into head is silent" "$WORK/big-epipe.err"
+
+# A reader that exits before the producer writes (true reads nothing and leaves
+# at once, unlike `head -n 1` above which waits for a line) must still leave the
+# producer at exit 0 and silent (票 #231 审查 M1). emit()'s write callback exits 0
+# on the EPIPE before the stream's async 'error' event can surface, so this pins
+# the observable behavior; the process.stdout 'error' guard covers the same path
+# as a second line of defense (see the report for why removing only the guard
+# does not redden this).
+run_big_capture --graph 2> "$WORK/big-epipe-early.err" | true
+RUN_EXIT=${PIPESTATUS[0]}
+expect_exit 0 "large graph into a reader that exits first exits zero"
+expect_without 'EPIPE' "large graph into a reader that exits first is silent" "$WORK/big-epipe-early.err"
 
 run_status "$REPO" "$WORK/help.out" --help
 expect_has '--graph' 'help documents --graph' "$WORK/help.out"
