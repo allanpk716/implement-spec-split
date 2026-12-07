@@ -584,15 +584,37 @@ say "👉 ${REPO_NAME}：$DEFAULT_BRANCH 比 $LATEST_TAG 多 ${UNPUBLISHED:-?} �
 
 # ---------------------------------------------------------- open work
 
+# The reason fragment for a failed graph sub-step: its stderr's first three
+# lines, with tab/CR and the rest of the control characters dropped, each line
+# cut to about 200 characters, joined into the one blocking reason (票 #233).
+release_graph_stderr_summary() { # file → cleaned first three lines, 「；」-joined
+  local file=$1 out= line clean n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [ "$n" -le 3 ] || break
+    clean=$(printf '%s' "$line" | tr '\t' ' ' | LC_ALL=C tr -d '[:cntrl:]' |
+      sed 's/^ *//; s/ *$//' | cut -c1-200)
+    [ -n "$clean" ] || continue
+    # Braces matter: bash 3.2 under `set -u` reads the multibyte «；» into the
+    # variable name when it follows `$out` directly and aborts as unbound.
+    if [ -n "$out" ]; then out="${out}；${clean}"; else out=$clean; fi
+  done < "$file"
+  printf '%s' "$out"
+}
+
 GRAPH_NODE='
 const fs = require("fs");
 let graph;
 try {
   graph = JSON.parse(fs.readFileSync(0, "utf8"));
 } catch (error) {
+  console.error(error && error.message ? error.message : String(error));
   process.exit(1);
 }
-if (!graph || typeof graph !== "object") process.exit(1);
+if (!graph || typeof graph !== "object") {
+  console.error("graph JSON is not an object");
+  process.exit(1);
+}
 const clean = (value) => String(value == null ? "" : value).replace(/[\r\n\t]+/g, " ").trim();
 for (const spec of Array.isArray(graph.specs) ? graph.specs : []) {
   if (!spec) continue;
@@ -601,23 +623,47 @@ for (const spec of Array.isArray(graph.specs) ? graph.specs : []) {
 '
 
 GRAPH_FAILED=false
+GRAPH_PARSE_FAILED=false
 GRAPH_JSON=
+GRAPH_STDERR_FILE=
+GRAPH_STDERR_SUMMARY=
+GRAPH_NODE_SUMMARY=
 if [ -x "$PIPELINE_STATUS" ] && command -v node >/dev/null 2>&1; then
-  if ! GRAPH_JSON=$( (
+  # Both graph sub-steps share one temporary file for their stderr (票 #233).
+  # release.sh has set -u but not set -e: an mktemp failure is checked here and
+  # blocks, because an empty variable would otherwise let the graph step slip
+  # through. The file is read into a variable and removed at once on every path.
+  GRAPH_STDERR_FILE=$(mktemp "${TMPDIR:-/tmp}/implement-spec-split-release-graph-err.XXXXXX" 2>/dev/null) ||
+    GRAPH_STDERR_FILE=
+  if [ -z "$GRAPH_STDERR_FILE" ]; then
+    GRAPH_FAILED=true
+  elif ! GRAPH_JSON=$( (
     cd "$REPO_ROOT" && bash "$PIPELINE_STATUS" --graph
-  ) 2>/dev/null); then
+  ) 2>"$GRAPH_STDERR_FILE"); then
     GRAPH_JSON=
     GRAPH_FAILED=true
+    GRAPH_STDERR_SUMMARY=$(release_graph_stderr_summary "$GRAPH_STDERR_FILE")
+    rm -f "$GRAPH_STDERR_FILE"
+    GRAPH_STDERR_FILE=
   fi
 else
   GRAPH_FAILED=true
 fi
 GRAPH_TSV=
 if [ "$GRAPH_FAILED" = false ]; then
-  if ! GRAPH_TSV=$(printf '%s\n' "$GRAPH_JSON" | node -e "$GRAPH_NODE" 2>/dev/null); then
+  if ! GRAPH_TSV=$(printf '%s\n' "$GRAPH_JSON" | node -e "$GRAPH_NODE" 2>"$GRAPH_STDERR_FILE"); then
     GRAPH_TSV=
     GRAPH_FAILED=true
+    GRAPH_PARSE_FAILED=true
+    GRAPH_NODE_SUMMARY=$(release_graph_stderr_summary "$GRAPH_STDERR_FILE")
+    rm -f "$GRAPH_STDERR_FILE"
+    GRAPH_STDERR_FILE=
   fi
+fi
+# Every path removes the temporary file: failure paths just above, success here.
+if [ -n "$GRAPH_STDERR_FILE" ]; then
+  rm -f "$GRAPH_STDERR_FILE"
+  GRAPH_STDERR_FILE=
 fi
 GRAPH_JSON=
 
@@ -632,6 +678,10 @@ if [ "$GRAPH_FAILED" = false ]; then
   done <<EOF
 $GRAPH_TSV
 EOF
+elif [ "$GRAPH_PARSE_FAILED" = true ]; then
+  block "规格与票的关系读不到：graph JSON 解析失败（pipeline-status.sh --graph 退出 0，但输出解析不了），确认不了有没有开放的规格${GRAPH_NODE_SUMMARY:+；node 报错前 3 行：$GRAPH_NODE_SUMMARY}"
+elif [ -n "$GRAPH_STDERR_SUMMARY" ]; then
+  block "规格与票的关系读不到（pipeline-status.sh --graph 失败），确认不了有没有开放的规格；stderr 前 3 行：$GRAPH_STDERR_SUMMARY"
 else
   block '规格与票的关系读不到（pipeline-status.sh --graph 失败），确认不了有没有开放的规格'
 fi
