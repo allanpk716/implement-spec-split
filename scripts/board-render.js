@@ -2,6 +2,11 @@
 // HTML renderer for the Progress board (ticket #13).  Pure functions: snapshot
 // objects in, HTML strings out.  Every dynamic string goes through esc().
 
+const path = require("path");
+// The state model (票 #224), required by this file's own directory; the
+// board's isPendingTicket is its rule, forwarded below unchanged.
+const stateModel = require(path.join(__dirname, "lib-state.js"));
+
 const EXTRA_CSS = `
     .meter-row { margin-top: 9px; }
     .meter-row .progress-label { margin-bottom: 4px; }
@@ -213,14 +218,11 @@ function leaf(text, small) {
 // A Pending ticket (GLOSSARY「Pending ticket（待定票）」) waits for a person's
 // triage: no ready-for-agent flag, or one of needs-info / needs-triage /
 // wontfix (the graph folds those three into on_hold), unless it is a human,
-// shelved or loose-source ticket. This is the same rule as isPending in
-// scripts/lib-graph.sh; the board's node code does not run through graph_node,
-// so the rule is restated here rather than shared with it. board.sh's terminal
-// views require this export instead of keeping their own copy. Callers add the
-// state guard: the rule itself does not read `state`.
+// shelved or loose-source ticket, and never once it is closed. The rule is
+// scripts/lib-state.js's (票 #224); this export stays for board.sh's terminal
+// views and forwards to it. Callers no longer need their own state guard.
 function isPendingTicket(t) {
-  return (t.ready_for_agent !== true || t.on_hold === true) &&
-    t.human !== true && t.shelved !== true && t.source !== true;
+  return stateModel.isPending(t);
 }
 function ticketLeaves(tickets) {
   const open = tickets.filter((t) => t.state !== "closed");

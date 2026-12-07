@@ -82,6 +82,7 @@ TESTS=(
   'bash find-next/scripts/test-publish-batch.sh'
   'bash find-next/scripts/test-make-batch-briefs.sh'
   'bash scripts/test-pipeline-status.sh'
+  'node scripts/test-lib-state.js'
   'bash scripts/test-frontier.sh'
   'bash scripts/test-landing-check.sh'
   'node hooks/test-unattended-stop-guard.js'
