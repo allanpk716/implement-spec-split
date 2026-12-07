@@ -2908,6 +2908,41 @@ RUN_EXIT=$?
 expect_exit 1 "gh failure exits nonzero"
 expect_has 'gh api failed while listing issues' 'gh failure names the failing stage' "$WORK/gh-failure.err"
 
+# 票 #231 审查 P2: every successful pipeline_node mode writes through emit(),
+# which exits from the write callback. A call site that went back to "write,
+# then exit at once" would add a second process.stdout.write( inside the
+# heredoc, so this structural pin reddens without needing a payload large
+# enough to drop bytes.
+node - "$SCRIPT" > "$WORK/pipeline-node-heredoc.js" 2> "$WORK/pipeline-node-heredoc.err" <<'NODE'
+const fs = require('fs');
+const lines = fs.readFileSync(process.argv[2], 'utf8').split('\n');
+const start = lines.findIndex((line) => /<<'NODE'\s*$/.test(line));
+if (start < 0) throw new Error('pipeline_node heredoc start not found');
+const end = lines.findIndex((line, index) => index > start && line === 'NODE');
+if (end < 0) throw new Error('pipeline_node heredoc end not found');
+process.stdout.write(lines.slice(start + 1, end).join('\n'));
+NODE
+RUN_EXIT=$?
+expect_exit 0 "the pipeline_node heredoc is found"
+
+node - "$WORK/pipeline-node-heredoc.js" > "$WORK/pipeline-node-check.txt" 2>&1 <<'NODE'
+const fs = require('fs');
+const assert = require('assert');
+const heredoc = fs.readFileSync(process.argv[2], 'utf8');
+const writes = heredoc.split('\n').filter((line) => line.includes('process.stdout.write('));
+assert.strictEqual(writes.length, 1,
+  `the heredoc must hold one process.stdout.write(, found ${writes.length}`);
+const emitStart = heredoc.indexOf('function emit(text) {');
+assert.ok(emitStart >= 0, 'function emit is not in the heredoc');
+const emitEnd = heredoc.indexOf('\n}', emitStart);
+assert.ok(emitEnd > emitStart, 'function emit has no closing brace on its own line');
+assert.ok(heredoc.slice(emitStart, emitEnd).includes(writes[0]),
+  'process.stdout.write( is not inside function emit');
+NODE
+RUN_EXIT=$?
+expect_exit 0 "the only stdout write in pipeline_node sits inside emit()"
+[ "$RUN_EXIT" -eq 0 ] || cat "$WORK/pipeline-node-check.txt"
+
 # Every run above put the refusing `orca` on PATH; none may have reached it.
 if [ -s "$ORCA_GUARD_LOG" ]; then
   record FAIL 'no run calls the orca on PATH instead of ISS_ORCA' "$(cat "$ORCA_GUARD_LOG")"
