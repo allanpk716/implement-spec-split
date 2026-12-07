@@ -412,10 +412,13 @@ if (!graph || typeof graph !== 'object') process.exit(1);
 const clean = (value) => String(value == null ? '' : value).replace(/[\r\n\t]+/g, ' ').trim();
 const csv = (list) => (Array.isArray(list) ? list.map(Number).filter((n) => Number.isFinite(n)) : []).join(',');
 const lines = [];
+// The first wave's `partial` boolean (票 #223): a Spec whose Tickets are only
+// partly blocked can start some now, so it is not a plain 等. Read the field,
+// never the human-readable note.
 const partial = new Set();
-const wave = graph.next_wave && Array.isArray(graph.next_wave.wave) ? graph.next_wave.wave : [];
+const wave = graph.next_wave && Array.isArray(graph.next_wave.wave1) ? graph.next_wave.wave1 : [];
 for (const entry of wave) {
-  if (entry && /部分等/.test(String(entry.note || ''))) partial.add(Number(entry.spec));
+  if (entry && entry.partial === true) partial.add(Number(entry.spec));
 }
 for (const spec of Array.isArray(graph.specs) ? graph.specs : []) {
   if (!spec) continue;

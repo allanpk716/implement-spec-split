@@ -1912,6 +1912,9 @@ if (mode === 'order') {
         spec: number,
         title: clean(record.title),
         command: formatCommand(number),
+        // 票 #223: the machine-readable fact the note's 部分等 prefix spells
+        // out, so the completion report need not parse Chinese text.
+        partial: record.partial === true,
         note,
       };
     }),
