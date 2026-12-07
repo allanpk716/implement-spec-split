@@ -2373,7 +2373,7 @@ KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
 run_install "$LINKED" --allow-worktree --json
 expect_exit 0 "--allow-worktree: a linked-worktree install exits 0"
-expect_json "--allow-worktree: the main checkout reported is the linked worktree" 'out.mainCheckout === process.env.CASE_DIR + "/linked" && out.checks.filter(c => c.group === "skills").every(c => c.target.startsWith(process.env.CASE_DIR + "/linked"))'
+expect_json "--allow-worktree: the checkout the script runs from is reported as the linked worktree" 'out.mainCheckout === process.env.CASE_DIR + "/linked" && out.checks.filter(c => c.group === "skills").every(c => c.target.startsWith(process.env.CASE_DIR + "/linked"))'
 expect_link "$CASE_SKILLS/find-next" "$LINKED/find-next" "--allow-worktree: the find-next link points into the linked worktree"
 expect_link "$CASE_SKILLS/implement-spec-split" "$LINKED" "--allow-worktree: the root link points into the linked worktree"
 # The keeper still refuses the flag from the linked worktree; a full snapshot of
