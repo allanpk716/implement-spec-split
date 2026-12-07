@@ -138,23 +138,62 @@ testCase('spec numbers come back as numbers', () => {
   assert.deepStrictEqual([...state.partialSpecNumbers(wave({spec: '51', partial: true}))], [51]);
 });
 
-// The installed skill directory is a symlink to the checkout; the module must
+// The installed skill directory is a link to the checkout; the module must
 // load by the path relative to the calling script, as board.sh loads
-// board-render.js (票 #224 acceptance).
-testCase('the module loads through a symlinked skill directory', () => {
-  const linkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lib-state-link-'));
-  const link = path.join(linkDir, 'implement-spec-split');
+// board-render.js (票 #224 acceptance). Windows uses a junction -- what the
+// installer makes, no privilege needed -- and elsewhere a `dir` symlink, so the
+// fixture asks for the same link form test-install.sh's fixture_link does. When
+// the link cannot be made, Windows prints a line starting with SKIP (test-all.sh
+// keeps those in the open) and skips this case; elsewhere it records FAIL,
+// because a symlink must work there (scripts/lib-platform.sh:35-37, 票 #112).
+const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
+const linkRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lib-state-link-'));
+const linkDir = path.join(linkRoot, 'implement-spec-split');
+let linkError = null;
+try {
+  fs.symlinkSync(__dirname, linkDir, symlinkType);
+} catch (error) {
+  linkError = error;
+}
+
+// Remove the temp link and its directory; a cleanup error is reported, never
+// thrown, so it cannot mask a real assertion failure.
+function cleanupLink() {
   try {
-    fs.symlinkSync(__dirname, link, 'dir');
-    const loaded = require(path.join(link, 'lib-state.js'));
-    assert.strictEqual(typeof loaded.isPending, 'function');
-    assert.strictEqual(typeof loaded.partialSpecNumbers, 'function');
-    assert.strictEqual(loaded.isPending({state: 'open'}), true);
-  } finally {
-    fs.unlinkSync(link);
-    fs.rmdirSync(linkDir);
+    if (fs.existsSync(linkDir)) {
+      try {
+        fs.unlinkSync(linkDir);
+      } catch (error) {
+        // A Windows junction is a directory reparse point; rmdir removes it.
+        fs.rmdirSync(linkDir);
+      }
+    }
+  } catch (error) {
+    console.log(`WARN could not remove the temp link: ${error.message}`);
   }
-});
+  try {
+    if (fs.existsSync(linkRoot)) fs.rmdirSync(linkRoot);
+  } catch (error) {
+    console.log(`WARN could not remove the temp dir: ${error.message}`);
+  }
+}
+
+if (linkError && process.platform === 'win32') {
+  console.log(`SKIP the module loads through a symlinked skill directory (could not make a Windows junction here: ${linkError.message})`);
+  cleanupLink();
+} else {
+  testCase('the module loads through a symlinked skill directory', () => {
+    try {
+      assert.strictEqual(linkError, null, `could not make a directory link: ${linkError && linkError.message}`);
+      const loaded = require(path.join(linkDir, 'lib-state.js'));
+      assert.strictEqual(typeof loaded.isPending, 'function');
+      assert.strictEqual(typeof loaded.partialSpecNumbers, 'function');
+      assert.strictEqual(loaded.isPending({state: 'open'}), true);
+    } finally {
+      cleanupLink();
+    }
+  });
+}
 
 console.log(`Summary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;
