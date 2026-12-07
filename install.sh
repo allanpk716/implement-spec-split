@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 本机安装脚本（规格 #58、#104），四段：
 #   1. 技能软链（票 #63）：扫描 git 跟踪的、含 SKILL.md 的目录（根技能 + 子技能），
-#      逐个确保 $ISS_SKILLS_DIR/<name> 是指向主 checkout 对应目录的软链；仓库里已
+#      逐个确保 $ISS_SKILLS_DIR/<name> 是指向运行脚本的 checkout 对应目录的软链；仓库里已
 #      不存在的技能留下的悬空链删掉；同名真实目录不动、只警告。
 #   2. 本机配置期望项（票 #64）：一张「仓库声明的期望配置项」清单（数据，见下），每项
 #      标方向 tighten（收紧）或 loosen（放宽）。tighten 且本机不满足：先把 settings.json
@@ -11,7 +11,7 @@
 #      不处理、不报告（阶段 3 是用户可选采纳的）。doctor 接入（#65）、落地流程接入（#66）
 #      不在这里。
 #
-# 主 checkout = 运行本脚本的那份 checkout（脚本所在目录的仓库根，按物理路径）。
+# 运行脚本的 checkout 指运行本脚本的那份 checkout（脚本所在目录的仓库根，按物理路径）。
 # 经软链调用（bash ~/.claude/skills/implement-spec-split/install.sh）时也以脚本
 # 真正所在的目录为准，不猜别的 checkout。「指向正确」按链解析到的物理目录判定，
 # 不看链接文字：README 里经 ~/.claude/skills/implement-spec-split/<name> 写的链
@@ -88,7 +88,7 @@
 # 模板渲染成 <bin>/claude-<档案>（默认 <bin> = ~/.local/bin，ISS_BIN_DIR 覆盖），把数据
 # 装到 <data>/<档案>（默认 ${XDG_DATA_HOME:-~/.local/share}/implement-spec-split/
 # launchers，ISS_LAUNCHER_DATA_DIR 覆盖）；Windows 上另写 .cmd 垫片。settings 里的
-# @ISS_HOOKS_DIR@ 换成主 checkout 的 hooks/（仓库文件不带机器路径）。同名文件不是本仓库
+# @ISS_HOOKS_DIR@ 换成运行脚本的 checkout 里的 hooks/（仓库文件不带机器路径）。同名文件不是本仓库
 # 装的不覆盖，只 WARN。openclaude：PATH 上没有就装一个指向 claude-flash 的垫片；已有且
 # 是我们的（垫片里的标记行）算就位；已有但不是我们的不动，WARN 并给出 Orca 设置里命令
 # 覆盖的改法。启动器目录不在 PATH 上 WARN。--check 只报告，--json 的结果在这段是
@@ -112,6 +112,8 @@
 #               "name":…,"dir":…,"link":…,"target":…,"message":…,"hint":…}],
 #    "unexecutedLoosenings":[…checks 里 status 为 loosen 的行…],
 #    "summary":{"pass":n,"warn":n,"fail":n,"info":n,"changed":n,"drift":n}}
+#   mainCheckout 是历史键名：值为运行脚本的 checkout（脚本实际所在的 checkout）的
+#   物理路径，键名、键序与取值都为兼容保留不变。
 #   level 是这次运行之后的状态：安装模式下建好的链（Windows 上是 junction）、补好的
 #   tighten 项是 PASS，changed=true 的行是修改；status 取 ok | created | relinked |
 #   removed | missing | wrong | dangling | real-dir | manual | tightened | unmet |
@@ -223,7 +225,7 @@ for tool in node git; do
 done
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || { echo "cannot locate the script directory: $0" >&2; exit 2; }
-REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: ${SCRIPT_DIR}（主 checkout 取脚本所在的仓库根）" >&2; exit 2; }
+REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: ${SCRIPT_DIR}（运行脚本的 checkout 取脚本所在的仓库根）" >&2; exit 2; }
 REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 
 # shellcheck source=scripts/lib-platform.sh
@@ -468,13 +470,13 @@ windows_skill() {
   if [ -L "$link" ]; then
     old=$(readlink "$link")
     if [ -e "$link" ] && [ "$(phys "$link")" = "$target" ]; then
-      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 软链已指向主 checkout" "$target"
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 软链已指向运行脚本的 checkout" "$target"
       return
     fi
     if [ "$CHECK_MODE" -eq 1 ]; then
       if [ -e "$link" ]; then
         actual=$(phys "$link"); [ -n "$actual" ] || actual=$old
-        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 软链指向别处：${actual}（主 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 软链指向别处：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
       else
         add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空软链：${old} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
       fi
@@ -492,13 +494,13 @@ windows_skill() {
     actual=$jt
     actual=${actual%/}
     if [ "$actual" = "${target%/}" ] || { [ -e "$link" ] && [ "$(phys "$link")" = "$target" ]; }; then
-      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} junction 已指向主 checkout" "$target"
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} junction 已指向运行脚本的 checkout" "$target"
       return
     fi
     if [ -e "$actual" ]; then what="指向 ${actual}"; else what="悬空指向 ${actual}"; fi
     if [ "$CHECK_MODE" -eq 1 ]; then
       if [ -e "$actual" ]; then
-        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} junction 指向别处：${actual}（主 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} junction 指向别处：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
       else
         add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空 junction：${actual} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
       fi
@@ -519,9 +521,9 @@ windows_skill() {
     # Not a junction and not a symlink: a real directory (or a file). Never touched.
     actual=$(phys "$link")
     if [ "$actual" = "$target" ]; then
-      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录，就是主 checkout 的对应目录，视为已就位" ""
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录，就是运行脚本的 checkout 的对应目录，视为已就位" ""
     else
-      add WARN real-dir 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录不是 junction，未动：${link}（主 checkout 是 ${target}）" "另一份 clone？确认后改名或删除，再运行 ${REPO_ROOT}/install.sh"
+      add WARN real-dir 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录不是 junction，未动：${link}（运行脚本的 checkout 是 ${target}）" "另一份 clone？确认后改名或删除，再运行 ${REPO_ROOT}/install.sh"
     fi
     return
   fi
@@ -559,9 +561,9 @@ skill() {
     actual=$(phys "$link")
     [ -n "$actual" ] || actual=$old   # a link to a file, which cd cannot enter
     if [ "$actual" = "$target" ]; then
-      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 软链已指向主 checkout" "$target"
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 软链已指向运行脚本的 checkout" "$target"
     elif [ "$CHECK_MODE" -eq 1 ]; then
-      add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 指向别处：${actual}（主 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+      add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 指向别处：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
     else
       relink "$dir" "$name" "$link" "$target" "指向 ${actual}"
     fi
@@ -571,9 +573,9 @@ skill() {
     # Not a symlink: a real directory (or a file). Never touched.
     actual=$(phys "$link")
     if [ "$actual" = "$target" ]; then
-      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录，就是主 checkout 的对应目录，视为已就位" ""
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录，就是运行脚本的 checkout 的对应目录，视为已就位" ""
     else
-      add WARN real-dir 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录不是软链，未动：${link}（主 checkout 是 ${target}）" "另一份 clone？确认后改名或删除，再运行 ${REPO_ROOT}/install.sh"
+      add WARN real-dir 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录不是软链，未动：${link}（运行脚本的 checkout 是 ${target}）" "另一份 clone？确认后改名或删除，再运行 ${REPO_ROOT}/install.sh"
     fi
     return
   fi
@@ -884,7 +886,7 @@ config_segment() {
 if [ "$JSON_MODE" -eq 0 ]; then
   MODE_TEXT=安装
   [ "$CHECK_MODE" -eq 0 ] || MODE_TEXT='只检查（--check）'
-  printf '主 checkout：%s（运行本脚本的 checkout）\n' "$REPO_ROOT"
+  printf '运行脚本的 checkout：%s\n' "$REPO_ROOT"
   printf '技能目录：%s\n' "$SKILLS_DIR"
   printf '配置文件：%s\n' "$SETTINGS_JSON"
   printf '模式：%s\n' "$MODE_TEXT"
@@ -1472,6 +1474,8 @@ for (const row of rows) {
 process.stdout.write(JSON.stringify({
   mode: process.env.CHECK_MODE === '1' ? 'check' : 'install',
   windows: process.env.IS_WINDOWS === '1',
+  // mainCheckout is a historical key name: it reports the checkout the script
+  // runs from. The name, order and value stay for compatibility.
   mainCheckout: process.env.REPO_ROOT,
   skillsDir: process.env.SKILLS_DIR,
   claudeSettings: process.env.SETTINGS_JSON,
