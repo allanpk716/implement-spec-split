@@ -427,7 +427,11 @@ with_tmpdir() { # dir command...
 
 # A skill-repository fixture whose pipeline-status.sh --graph is a stub, so the
 # graph step's producer or its JSON parser fails in a controlled way (票 #233).
-# Sets ORIGIN and CLONE like make_skill_repo. mode:
+# Sets ORIGIN and CLONE by hand instead of calling make_skill_repo: that helper
+# ends with commit_base, but every mode below overwrites scripts/pipeline-status.sh
+# with a stub that must be in the base commit. So the same pre-commit setup
+# (make_bare_clone, HERE_CLOSURE copy, test-all stub, install_stubs) is repeated
+# here, and the mode-specific overwrite lands before commit_base. mode:
 #   truncated  exit 0 with invalid JSON → the parse sub-step fails
 #   empty-fail exit 1 with no stderr → the reason must stay verbatim
 #   noise-ok   exit 0 with valid JSON and a stderr line → the success path
