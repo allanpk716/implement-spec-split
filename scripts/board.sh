@@ -913,6 +913,9 @@ function refreshGraph(job) {
   // isPending in scripts/lib-graph.sh, kept in the exported module so the HTML
   // and the terminal views cannot drift. Callers add the state guard: the rule
   // itself does not read `state`.
+  // 2026-12-07 注（票 #224）：规则现在自己读 `state`（见 `scripts/lib-state.js`），
+  // 口径与 scripts/board-render.js 已改的一致——caller 的 state guard 可以留着，
+  // 962、973 行的守卫不删。
   const isPendingTicket = renderer.isPendingTicket;
 
   if (!selectedRepo) {
