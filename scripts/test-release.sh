@@ -322,20 +322,20 @@ fi
 [ -n "\${RELEASE_TEST_ALL_ARG_LOG:-}" ] && printf 'test-all:%s\n' "\$*" >> "\$RELEASE_TEST_ALL_ARG_LOG"
 [ -n "\${RELEASE_TEST_ALL_ENV_LOG:-}" ] && printf 'TEST_ALL_LIST_FILE=%s DELEGATE_GUARD_DISABLE=%s\n' "\${TEST_ALL_LIST_FILE:-unset}" "\${DELEGATE_GUARD_DISABLE:-unset}" >> "\$RELEASE_TEST_ALL_ENV_LOG"
 if [ "\${RELEASE_TEST_ALL_RERUN:-0}" = 1 ]; then
-  echo "[18/38] 第一次失败（退出码 1）：bash scripts/test-design-session.sh，输出末尾："
+  echo "[19/39] 第一次失败（退出码 1）：bash scripts/test-design-session.sh，输出末尾："
   echo "        first attempt: flap marker"
-  echo "[18/38] 重跑仍失败  bash scripts/test-design-session.sh（退出码 1）"
+  echo "[19/39] 重跑仍失败  bash scripts/test-design-session.sh（退出码 1）"
   echo "        retry failure: still-broken marker"
 fi
 if [ "\${RELEASE_TEST_ALL_EXIT:-0}" -ne 0 ]; then
-  echo "[3/38] FAIL  bash scripts/test-early.sh（退出码 \${RELEASE_TEST_ALL_EXIT}）"
+  echo "[3/39] FAIL  bash scripts/test-early.sh（退出码 \${RELEASE_TEST_ALL_EXIT}）"
   echo "        test-all stub: simulated failure"
   echo "        test-all stub: second context line"
   exit "\$RELEASE_TEST_ALL_EXIT"
 fi
 if [ "\${RELEASE_TEST_ALL_SKIP:-0}" = 1 ]; then
-  echo "[26/38] SKIP  bash scripts/selftest-codex.sh --only V1（flash 会话：stub skip reason）"
-  echo "test-all.sh: 自测 38 项：37 项通过，1 项跳过"
+  echo "[26/39] SKIP  bash scripts/selftest-codex.sh --only V1（flash 会话：stub skip reason）"
+  echo "test-all.sh: 自测 39 项：38 项通过，1 项跳过"
 fi
 echo "test-all stub: ok"
 exit 0
@@ -1149,7 +1149,7 @@ ci_jobs "$WORK/ci-o15" 1 "$U|completed|failure" "$M|completed|success"
 run_release_as "$CLONE/scripts/release.sh" "$WORK/s19o.out" "$WORK/s19o.err" "$CLONE"
 expect_exit 1 'a failing local fallback blocks the release'
 expect_has '本机自测失败（test-all.sh -j 退出码 1）' 'the local failure is named with its exit code' "$WORK/s19o.out"
-expect_has '[3/38] FAIL  bash scripts/test-early.sh（退出码 1）' \
+expect_has '[3/39] FAIL  bash scripts/test-early.sh（退出码 1）' \
   "test-all.sh's FAIL line is relayed" "$WORK/s19o.out"
 expect_has 'test-all stub: simulated failure' "the failing entry's tail is shown" "$WORK/s19o.out"
 expect_has 'test-all.sh 日志：' 'the fallback prints the test-all.sh log path' "$WORK/s19o.out"
