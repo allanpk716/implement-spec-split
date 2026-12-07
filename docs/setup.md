@@ -65,11 +65,11 @@ English: [setup.en.md](setup.en.md)
    cd ~/.claude/skills/implement-spec-split && ./install.sh
    ```
 
-   两种安装形态都受支持：**clone 直装**（上面这种，`~/.claude/skills/implement-spec-split` 本身就是仓库，根技能位置就是主 checkout 的真实目录、算已就位，脚本只给子技能建链）和**软链**（克隆在别处，比如 `~/orca/implement-spec-split`，在那个克隆里运行 `./install.sh`，五个技能链都指向它）。`install.sh` 以自己所在的 checkout 为主 checkout，链指向它；这份 checkout 还必须同时满足：是主 checkout（不是 linked worktree）、当前在 `main` 分支上、不是 detached HEAD；不带 `--check` 的安装否则以退出码 2 拒绝，一行 stderr 写明命中原因并打印从主 checkout 运行的命令。两种形态下 `~/.claude/skills/implement-spec-split` 这个路径都成立（clone 直装是仓库本身，软链形态经链解析到克隆），阶段 3 的规则和 hook 照这个路径引用即可。
+   两种安装形态都受支持：**clone 直装**（上面这种，`~/.claude/skills/implement-spec-split` 本身就是仓库，根技能位置就是运行脚本的 checkout 的真实目录、算已就位，脚本只给子技能建链）和**软链**（克隆在别处，比如 `~/orca/implement-spec-split`，在那个克隆里运行 `./install.sh`，五个技能链都指向它）。运行脚本的 checkout 就是 `install.sh` 自己所在的那份，链指向它；这份 checkout 还必须同时满足：是主 checkout（不是 linked worktree）、当前在 `main` 分支上、不是 detached HEAD；不带 `--check` 的安装否则以退出码 2 拒绝，一行 stderr 写明命中原因并打印从主 checkout 运行的命令。两种形态下 `~/.claude/skills/implement-spec-split` 这个路径都成立（clone 直装是仓库本身，软链形态经链解析到克隆），阶段 3 的规则和 hook 照这个路径引用即可。
 
    `./install.sh` 做两件事：
 
-   - **建技能软链**：扫描 git 跟踪的、含 `SKILL.md` 的目录（根技能和子技能 `find-next`、`grill-feature`、`grill-map`、`grill-router`），逐个确保 `~/.claude/skills/<name>` 是指向主 checkout 对应目录的软链——缺的建、指错的改指、仓库里已不存在的技能留下的悬空链删掉；同名真实目录不动、只警告。「指向正确」按链解析到的物理目录判定，所以下文手工写的 `ln -s ~/.claude/skills/implement-spec-split/<name> …` 解析到同一目录同样算就位。
+   - **建技能软链**：扫描 git 跟踪的、含 `SKILL.md` 的目录（根技能和子技能 `find-next`、`grill-feature`、`grill-map`、`grill-router`），逐个确保 `~/.claude/skills/<name>` 是指向运行脚本的 checkout 里对应目录的软链——缺的建、指错的改指、仓库里已不存在的技能留下的悬空链删掉；同名真实目录不动、只警告。「指向正确」按链解析到的物理目录判定，所以下文手工写的 `ln -s ~/.claude/skills/implement-spec-split/<name> …` 解析到同一目录同样算就位。
    - **本机配置期望项**：一份「仓库对本机配置的期望」清单（`install.sh` 内置的数据），每项标 tighten（收紧）或 loosen（放宽）。tighten 项本机不满足时（v1 唯一一项：`delegate-guard` 的 PreToolUse matcher 覆盖 `Edit`、`Write`、`Bash`），先把 `settings.json` 备份到 `<settings 所在目录>/backups/install-<时间戳>/`，再用 node 原地改，改后校验是合法 JSON，不是就用备份还原并报 FAIL。loosen 项永不执行，只列进「未执行的放宽项」（人类输出的专门一节，`--json` 的 `unexecutedLoosenings` 数组），记 WARN、退出码 1。hook 没注册的期望项不算漂移，不处理也不报告（阶段 3 是可选采纳的，没注册 hook 之前 `install.sh` 只建链）。
 
    `./install.sh --check` 只报告不改（不建链、不写 `settings.json`、不建备份）：全部就位退出 0，有漂移退出 1。`./install.sh --json` 只输出一个 JSON 对象（形状沿用 `scripts/doctor.sh`：`checks` 数组 + `summary`），给脚本读；`./install.sh --json` 单独出现仍是安装形态，照常受这份主 checkout 判定。Windows（Git Bash）上技能落点是目录联接（junction）不是软链，安装时同样自动就位：缺的用 `cmd //c mklink /J` 建（不需要管理员权限），已有的 junction 经 PowerShell 的 `(Get-Item).Target` 核对指向、指错或悬空就改指，仓库里已没有的技能留下的悬空 junction 删掉；同名的真实目录不动、只 WARN。只有建不出 junction 时才打印手工步骤（`mklink /J`，或者直接复制）记 WARN。期望项那段只经 node 读写文件，各平台一样。
