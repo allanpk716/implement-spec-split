@@ -98,6 +98,20 @@ expect_tag_present() { # repo tag kind name
   fi
 }
 
+# Counts leftover graph stderr temporary files (票 #233) in a test-owned TMPDIR:
+# the self-test logs kept by design carry other names, so the prefix tells them
+# apart without scanning the whole disk.
+expect_no_graph_err_files() { # dir name
+  local dir=$1 name=$2 n
+  n=$(find "$dir" -maxdepth 1 -name 'implement-spec-split-release-graph-err.*' 2>/dev/null |
+    wc -l | tr -d ' ')
+  if [ "$n" = 0 ]; then
+    record PASS "$name"
+  else
+    record FAIL "$name" "$n leftover graph stderr file(s)"
+  fi
+}
+
 mkdir -p "$BIN"
 
 cp "$ROOT/scripts/testing/fake-gh.sh" "$BIN/gh"
@@ -395,6 +409,62 @@ run_release_as() { # script out stderr -- args...
 
 run_release() { # out stderr -- args...
   run_release_as "$RELEASE" "$@"
+}
+
+# Runs a command with TMPDIR set to a test-owned directory (or a path mktemp
+# cannot use), then restores the caller's value: the graph stderr temporary
+# file and the self-test logs land where the test can count them (票 #233).
+with_tmpdir() { # dir command...
+  local dir=$1 saved=${TMPDIR-} had=${TMPDIR+x} rc
+  shift
+  TMPDIR=$dir
+  export TMPDIR
+  "$@"
+  rc=$?
+  if [ -n "$had" ]; then TMPDIR=$saved; export TMPDIR; else unset TMPDIR; fi
+  return "$rc"
+}
+
+# A skill-repository fixture whose pipeline-status.sh --graph is a stub, so the
+# graph step's producer or its JSON parser fails in a controlled way (票 #233).
+# Sets ORIGIN and CLONE like make_skill_repo. mode:
+#   truncated  exit 0 with invalid JSON → the parse sub-step fails
+#   empty-fail exit 1 with no stderr → the reason must stay verbatim
+#   noise-ok   exit 0 with valid JSON and a stderr line → the success path
+make_graph_stub_repo() { # name mode
+  local name=$1 mode=$2 path
+  make_bare_clone "$name"
+  mkdir -p "$CLONE/scripts"
+  for path in $HERE_CLOSURE; do
+    cp -p "$ROOT/scripts/$path" "$CLONE/scripts/$path"
+  done
+  write_test_all_stub
+  install_stubs "$CLONE"
+  case "$mode" in
+    truncated)
+      cat > "$CLONE/scripts/pipeline-status.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '{"specs":['
+exit 0
+STUB
+      ;;
+    empty-fail)
+      cat > "$CLONE/scripts/pipeline-status.sh" <<'STUB'
+#!/usr/bin/env bash
+exit 1
+STUB
+      ;;
+    noise-ok)
+      cat > "$CLONE/scripts/pipeline-status.sh" <<'STUB'
+#!/usr/bin/env bash
+printf 'graph stub: noise on stderr\n' >&2
+printf '{"specs":[]}\n'
+exit 0
+STUB
+      ;;
+  esac
+  chmod +x "$CLONE/scripts/pipeline-status.sh"
+  commit_base 'base: stubbed graph producer'
 }
 
 PS='## Problem Statement'
@@ -715,15 +785,89 @@ run_release "$WORK/s12.out" "$WORK/s12.err" "$CLONE"
 expect_exit 1 'an existing tag of the same name blocks'
 expect_has 'tag v0.4.1 已经存在，不发同名 tag' 'the existing tag is named' "$WORK/s12.out"
 
-# Scenario 13: the graph cannot be read → blocked, nothing tagged.
+# Scenario 13: the graph producer fails → blocked, nothing tagged, and the
+# producer's stderr first lines name the cause; no temporary stderr file is left
+# behind (票 #233).
 make_repo m
 post_commits "$CLONE" 'post one'
+GRAPH_TMP=$WORK/graph-tmp-s13
+mkdir -p "$GRAPH_TMP"
 export CR_GH_GRAPH_FAIL=1
-run_release "$WORK/s13.out" "$WORK/s13.err" "$CLONE"
+with_tmpdir "$GRAPH_TMP" run_release "$WORK/s13.out" "$WORK/s13.err" "$CLONE"
 unset CR_GH_GRAPH_FAIL
 expect_exit 1 'an unreadable graph blocks the release'
 expect_has 'pipeline-status.sh --graph 失败' 'the graph failure is named' "$WORK/s13.out"
+expect_has 'fake gh: simulated graph failure' 'the producer stderr enters the blocking reason' "$WORK/s13.out"
+expect_has '（已有挡住的原因，自测没有跑）' 'an unreadable graph skips the self-tests' "$WORK/s13.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag when the graph is unreadable'
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the graph is unreadable'
+expect_no_graph_err_files "$GRAPH_TMP" 'the graph stderr temp file is removed on the producer-failure path'
+
+# Scenario 13b: the producer exits non-zero with no stderr → the blocking reason
+# is the old one verbatim, nothing appended (票 #233).
+make_graph_stub_repo g1 empty-fail
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+GRAPH_TMP=$WORK/graph-tmp-g1
+mkdir -p "$GRAPH_TMP"
+with_tmpdir "$GRAPH_TMP" run_release_as "$CLONE/scripts/release.sh" "$WORK/s13b.out" "$WORK/s13b.err" "$CLONE"
+expect_exit 1 'a producer that fails with empty stderr still blocks'
+if grep -Fxq -- '   - 规格与票的关系读不到（pipeline-status.sh --graph 失败），确认不了有没有开放的规格' "$WORK/s13b.out"; then
+  record PASS 'empty producer stderr keeps the blocking reason verbatim'
+else
+  record FAIL 'empty producer stderr keeps the blocking reason verbatim'
+fi
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the producer fails with no stderr'
+expect_no_graph_err_files "$GRAPH_TMP" 'the graph stderr temp file is removed when stderr is empty'
+
+# Scenario 13c: the producer exits 0 but its output is not valid JSON → the
+# reason names the parse failure and the node error's first lines (票 #233).
+make_graph_stub_repo g2 truncated
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+GRAPH_TMP=$WORK/graph-tmp-g2
+mkdir -p "$GRAPH_TMP"
+with_tmpdir "$GRAPH_TMP" run_release_as "$CLONE/scripts/release.sh" "$WORK/s13c.out" "$WORK/s13c.err" "$CLONE"
+expect_exit 1 'a graph that is not valid JSON blocks the release'
+expect_has 'graph JSON 解析失败' 'the parse failure is named' "$WORK/s13c.out"
+expect_has 'Unexpected end of JSON input' 'the node error enters the blocking reason' "$WORK/s13c.out"
+expect_has '（已有挡住的原因，自测没有跑）' 'a parse failure skips the self-tests' "$WORK/s13c.out"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the graph JSON does not parse'
+expect_no_graph_err_files "$GRAPH_TMP" 'the graph stderr temp file is removed on the parse-failure path'
+
+# Scenario 13d: the graph producer writes non-empty stderr and exits 0 → the
+# release succeeds and that stderr is not appended anywhere (票 #233).
+make_graph_stub_repo g3 noise-ok
+post_commits "$CLONE" 'post one'
+GH_DATA=$GH_A
+STUB_LOG=
+GRAPH_TMP=$WORK/graph-tmp-g3
+mkdir -p "$GRAPH_TMP"
+# Prove the stub really writes stderr before asserting the success output does
+# not carry it.
+( cd "$CLONE" && bash scripts/pipeline-status.sh --graph ) > "$WORK/g3-producer.out" 2> "$WORK/g3-producer.err"
+expect_has 'graph stub: noise on stderr' 'the graph stub writes stderr in the success fixture' "$WORK/g3-producer.err"
+with_tmpdir "$GRAPH_TMP" run_release_as "$CLONE/scripts/release.sh" "$WORK/s13d.out" "$WORK/s13d.err" "$CLONE" --local-tests
+expect_exit 0 'a graph with harmless stderr still releases'
+expect_not_has 'graph stub: noise on stderr' 'a successful graph does not append its stderr to the output' "$WORK/s13d.out"
+expect_not_has 'graph stub: noise on stderr' 'a successful graph does not leak its stderr' "$WORK/s13d.err"
+expect_tag_present "$ORIGIN" v0.4.1 tag 'the successful graph released the tag'
+expect_no_graph_err_files "$GRAPH_TMP" 'the graph stderr temp file is removed on the success path'
+
+# Scenario 13e: the graph stderr temporary file cannot be created → the graph
+# step blocks with the reason verbatim and releases nothing (票 #233).
+make_repo m2
+post_commits "$CLONE" 'post one'
+GRAPH_TMP=$WORK/graph-tmp-missing
+with_tmpdir "$GRAPH_TMP" run_release "$WORK/s13e.out" "$WORK/s13e.err" "$CLONE"
+expect_exit 1 'a graph stderr temp file that cannot be created blocks the release'
+if grep -Fxq -- '   - 规格与票的关系读不到（pipeline-status.sh --graph 失败），确认不了有没有开放的规格' "$WORK/s13e.out"; then
+  record PASS 'the mktemp failure keeps the blocking reason verbatim'
+else
+  record FAIL 'the mktemp failure keeps the blocking reason verbatim'
+fi
+expect_has '（已有挡住的原因，自测没有跑）' 'a mktemp failure skips the self-tests' "$WORK/s13e.out"
+expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed when the graph temp file cannot be created'
 
 # Scenario 14: origin/main moves while the self-tests run (one stub pushes a
 # commit) → the commit that was checked is no longer origin/main: no tag.
