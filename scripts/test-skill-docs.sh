@@ -2267,7 +2267,7 @@ has '退回本机时直接调用 `scripts/test-all.sh -j` 并以它的退出码�
   'MAINTAINING 第 66 条: the fallback runs test-all.sh -j and takes its exit code' "$ROOT/MAINTAINING.md"
 
 # --- "the checkout the script runs from" is not the main checkout (票 #226; 规格 #225) —
-# The main checkout is the checkout install.sh may write to — the platform layer's
+# The main checkout is the checkout install.sh may write from — the platform layer's
 # main working tree of a linked worktree, or the directory itself when it is not
 # one — while the checkout a script happens to run from is called "the checkout
 # the script runs from / 运行脚本的 checkout". GLOSSARY words the split, and the
@@ -2327,6 +2327,16 @@ has 'mainCheckout 是历史键名' \
   'install.sh: the --json shape marks mainCheckout as a historical key name' "$ROOT/install.sh"
 has '运行脚本的 checkout：%s' \
   'install.sh: the human output labels the checkout the script runs from' "$ROOT/install.sh"
+# The renamed installer and doctor wording (票 #227 selection A): each old phrase
+# is gone from the fixed points, so restoring it turns the matching check red.
+without '已指向主 checkout' \
+  'install.sh: the old "已指向主 checkout" wording is gone' "$ROOT/install.sh"
+without '（主 checkout 是 ${target}）' \
+  'install.sh: the old "（主 checkout 是 ${target}）" wording is gone' "$ROOT/install.sh"
+without '（主 checkout 是 ${target}）' \
+  'scripts/doctor.sh: the old "（主 checkout 是 ${target}）" wording is gone' "$ROOT/scripts/doctor.sh"
+without '(the main checkout is ${target})' \
+  'scripts/doctor.sh: the old "(the main checkout is ${target})" wording is gone' "$ROOT/scripts/doctor.sh"
 
 summary
 exit "$FAILED"
