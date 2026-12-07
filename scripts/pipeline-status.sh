@@ -508,6 +508,7 @@ function integrationBranch(number) {
 // The dispatch has to stop after the mode that matched: emit() exits from the
 // write callback (see above), so the branch returns to end the program without
 // falling through to the unknown-mode error.
+// main()'s body stays unindented on purpose, to keep the #232 diff minimal.
 function main() {
 if (mode === 'map-requests') {
   const issues = readJson(args[0]).filter((issue) => !issue.pull_request);
