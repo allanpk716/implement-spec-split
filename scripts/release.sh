@@ -592,7 +592,7 @@ release_graph_stderr_summary() { # file → cleaned first three lines, 「；」
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [ "$n" -le 3 ] || break
-    clean=$(printf '%s' "$line" | tr '\t' ' ' | LC_ALL=C tr -d '[:cntrl:]' |
+    clean=$(printf '%s' "$line" | LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -d '[:cntrl:]' |
       sed 's/^ *//; s/ *$//' | cut -c1-200)
     [ -n "$clean" ] || continue
     # Braces matter: bash 3.2 under `set -u` reads the multibyte «；» into the
