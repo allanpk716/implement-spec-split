@@ -103,9 +103,9 @@ info() { printf '%s: %s\n' "$PROG" "$1"; }
 # way forward; status is only `waiting` for a run still queued/in_progress at
 # the deadline, and a waiting line carries no category.
 unavailable() {
-  local cat=${2:-} status=${3:-unavailable} fields
+  local catg=${2:-} status=${3:-unavailable} fields
   fields="status=$status"
-  [ -n "$cat" ] && fields="$fields category=$cat"
+  [ -n "$catg" ] && fields="$fields category=$catg"
   printf '%s: %s reason=%s\n' "$PROG" "$fields" "$1"
   exit 2
 }
@@ -294,6 +294,43 @@ POLL_SECONDS=${ISS_PLATFORM_CI_POLL_SECONDS:-30}
 case "$POLL_SECONDS" in ''|*[!0-9]*) POLL_SECONDS=30 ;; esac
 [ "$POLL_SECONDS" -ge 1 ] 2>/dev/null || POLL_SECONDS=1
 
+# The one `gh run view` shape the command asks for: status, conclusion, head SHA,
+# and the jobs as name<TAB>status<TAB>conclusion lines. One jq program, one
+# helper, so every view (current run, each baseline candidate, a reused
+# baseline) asks the same question.
+RUN_VIEW_JQ='(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)'
+run_view() { # <run-id> -> the view text; nonzero when gh fails
+  ( cd "$REPO" && gh run view "$1" --json status,conclusion,headSha,jobs --jq "$RUN_VIEW_JQ" 2>/dev/null )
+}
+
+# The Windows job line of a view as `status<TAB>conclusion`, empty when absent.
+windows_job_of() { # <view-text>
+  printf '%s\n' "$1" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }'
+}
+
+# A baseline is usable when its Windows job is present, completed and not
+# cancelled (a red Windows job is still a valid baseline).
+baseline_view_ok() { # <view-text>
+  local win ws wconc
+  win=$(windows_job_of "$1")
+  [ -n "$win" ] || return 1
+  ws=${win%%$'\t'*}; wconc=${win#*$'\t'}
+  [ "$ws" = completed ] || return 1
+  [ "$wconc" != cancelled ] || return 1
+  return 0
+}
+
+# The explicit and reused baseline paths cannot skip a bad baseline: they name
+# it as evidence unavailable, with the first failing check's reason.
+baseline_check_or_unavailable() { # <label> <view-text>
+  local label=$1 win ws wconc
+  win=$(windows_job_of "$2")
+  [ -n "$win" ] || unavailable "$label 没有 Windows job" error
+  ws=${win%%$'\t'*}; wconc=${win#*$'\t'}
+  [ "$ws" = completed ] || unavailable "$label 的 Windows job 未完成：$ws" error
+  [ "$wconc" != cancelled ] || unavailable "$label 的 Windows job 取消" error
+}
+
 deadline=$(( $(date +%s) + TIMEOUT_SECONDS ))
 RUN_ID=
 RUN_URL=
@@ -320,7 +357,7 @@ while :; do
     sleep "$POLL_SECONDS"
     continue
   fi
-  if ! view=$( cd "$REPO" && gh run view "$RUN_ID" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ); then
+  if ! view=$(run_view "$RUN_ID"); then
     unavailable "gh 调用失败（gh run view $RUN_ID 出错），证据不可得" transient
   fi
   RUN_STATUS=$(printf '%s\n' "$view" | sed -n '1p')
@@ -427,22 +464,16 @@ EOF
 # --- baseline: re-query the newest qualifying main push run (or explicit) ----
 BASELINE_ID=
 BASELINE_SHA=
-BASELINE_URL=
 select_baseline() {
   if [ -n "$BASELINE_OVERRIDE" ]; then
-    local id=$BASELINE_OVERRIDE bview win ws wc hsha
-    bview=$( cd "$REPO" && gh run view "$id" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) ||
-      unavailable "基线 run $id 不可读（gh 调用失败）" transient
+    local id=$BASELINE_OVERRIDE bview hsha
+    bview=$(run_view "$id") || unavailable "基线 run $id 不可读（gh 调用失败）" transient
+    baseline_check_or_unavailable "基线 run $id" "$bview"
     hsha=$(printf '%s\n' "$bview" | sed -n '3p')
-    win=$(printf '%s\n' "$bview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
-    [ -n "$win" ] || unavailable "基线 run $id 没有 Windows job" error
-    ws=${win%%$'\t'*}; wc=${win#*$'\t'}
-    [ "$ws" = completed ] || unavailable "基线 run $id 的 Windows job 未完成：$ws" error
-    [ "$wc" != cancelled ] || unavailable "基线 run $id 的 Windows job 取消" error
-    BASELINE_ID=$id; BASELINE_SHA=$hsha; BASELINE_URL=
+    BASELINE_ID=$id; BASELINE_SHA=$hsha
     return 0
   fi
-  local list id sha branch status conclusion url bview win ws wc reuse_info rid rsha rview rwin rws rwc
+  local list id sha branch status conclusion url bview reuse_info rid rsha rview
   # Reuse the baseline this Ticket already recorded on a prior evidence comment
   # (each run is stateless; the comment is where the run id and SHA persist). A
   # first round has none, so it re-queries main below.
@@ -451,14 +482,9 @@ select_baseline() {
     rid=${reuse_info%%$'\t'*}
     rsha=${reuse_info#*$'\t'}
     if [ -n "$rid" ]; then
-      rview=$( cd "$REPO" && gh run view "$rid" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) ||
-        unavailable "复用的基线 run $rid 不可读（gh 调用失败）" transient
-      rwin=$(printf '%s\n' "$rview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
-      [ -n "$rwin" ] || unavailable "复用的基线 run $rid 没有 Windows job" error
-      rws=${rwin%%$'\t'*}; rwc=${rwin#*$'\t'}
-      [ "$rws" = completed ] || unavailable "复用的基线 run $rid 的 Windows job 未完成：$rws" error
-      [ "$rwc" != cancelled ] || unavailable "复用的基线 run $rid 的 Windows job 取消" error
-      BASELINE_ID=$rid; BASELINE_SHA=$rsha; BASELINE_URL=
+      rview=$(run_view "$rid") || unavailable "复用的基线 run $rid 不可读（gh 调用失败）" transient
+      baseline_check_or_unavailable "复用的基线 run $rid" "$rview"
+      BASELINE_ID=$rid; BASELINE_SHA=$rsha
       return 0
     fi
   fi
@@ -469,13 +495,9 @@ select_baseline() {
     [ -n "$id" ] || continue
     [ "$branch" = "$DEFAULT_BRANCH" ] || continue
     [ "$status" = completed ] || continue
-    bview=$( cd "$REPO" && gh run view "$id" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) || continue
-    win=$(printf '%s\n' "$bview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
-    [ -n "$win" ] || continue
-    ws=${win%%$'\t'*}; wc=${win#*$'\t'}
-    [ "$ws" = completed ] || continue
-    [ "$wc" != cancelled ] || continue
-    BASELINE_ID=$id; BASELINE_SHA=$sha; BASELINE_URL=$url
+    bview=$(run_view "$id") || continue
+    baseline_view_ok "$bview" || continue
+    BASELINE_ID=$id; BASELINE_SHA=$sha
     return 0
   done <<EOF
 $list
