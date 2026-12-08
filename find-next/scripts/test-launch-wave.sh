@@ -1126,11 +1126,7 @@ expect_has --json 'dry run asks pipeline for JSON' "$PIPELINE_LOG"
 expect_without 'reserve' 'dry run makes no claim' "$CLAIM_LOG"
 expect_without 'create' 'dry run creates no Orca worktree' "$ORCA_VIEW"
 expect_without 'run-create' 'dry run creates no Orca Run' "$ORCA_VIEW"
-expect_before 'status --json' 'worktree list --json' \
-  'dry run asks status before the worktree list' "$ORCA_VIEW"
-expect_count '' 2 'dry run asks Orca for its status and the worktree list, nothing else' "$ORCA_VIEW"
-expect_has 'status --json' 'dry run calls status' "$ORCA_VIEW"
-expect_has 'worktree list --json' 'dry run lists the worktrees' "$ORCA_VIEW"
+expect_calls "$(printf '%s\n' "$(call_line status --json)" "$(call_line worktree list --json)")" 'dry run asks Orca for its status and the worktree list, nothing else'
 cat > "$WORK/dry.expected" <<EOF
 开发顺序（同时 2 份，共 4 个 worker）
 先恢复：#222 #224 #238
