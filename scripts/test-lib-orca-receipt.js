@@ -165,8 +165,8 @@ testCase('no receipt at all is no messages', () => {
 // read. The decoder keeps "not timed out" (false) apart from "no receipt at
 // all" (null), as the fixed point did: the fixed-point expression threw only
 // on a null receipt (stage-dispatch exits 6 on that), and read a receipt
-// object with no result object as "not timed out" (exit 7 only on a readable
-// batch with no timeout).
+// object with no result object -- or a primitive root -- as "not timed out"
+// (exit 7 only on a readable batch with no timeout).
 
 testCase('a timed-out batch reads as timed out', () => {
   assert.strictEqual(receipt.checkTimedOut(fixture('check-timed-out.json')), true);
@@ -184,10 +184,12 @@ testCase('a receipt object with no result object reads as not timed out', () => 
   assert.strictEqual(receipt.checkTimedOut({result: 'not an object'}), false);
 });
 
-testCase('no receipt at all is neither true nor false', () => {
+testCase('only a null receipt is unreadable; a primitive root is not timed out', () => {
   assert.strictEqual(receipt.checkTimedOut(null), null);
   assert.strictEqual(receipt.checkTimedOut(undefined), null);
-  assert.strictEqual(receipt.checkTimedOut('not a receipt'), null);
+  assert.strictEqual(receipt.checkTimedOut('not a receipt'), false);
+  assert.strictEqual(receipt.checkTimedOut(7), false);
+  assert.strictEqual(receipt.checkTimedOut(true), false);
 });
 
 testCase('the module requires no other module and reads no environment', () => {

@@ -107,28 +107,30 @@ function checkMessages(receipt) {
 // It is three-valued:
 //
 //   true   result.timedOut === true
-//   false  a receipt object whose result is absent or not an object: the
-//          fixed-point expression -- result?.timedOut === true -- evaluated
-//          these as "not timed out", going on to the another-dispatch / retry
-//          verdict
-//   null   a receipt that is not an object at all (null, or a primitive
-//          root): the batch cannot be read, and stage-dispatch exits 6 as it
-//          did for a null receipt at the fixed point
+//   false  anything else that is readable: a receipt object whose result is
+//          absent or not an object, and a primitive root (a string, number or
+//          boolean receipt). The fixed-point expression --
+//          result?.timedOut === true -- evaluated all of these as "not timed
+//          out", going on to the another-dispatch / retry verdict
+//   null   a receipt of null (or undefined, which JSON cannot give): the
+//          batch cannot be read, and stage-dispatch exits 6 as it did for a
+//          null receipt at the fixed point
 //
 // The two callers read the third value their own way: stage-dispatch turns
 // null into exit 6 and false into exit 7 (or 0/8 when the batch carries mail),
 // and a Design session does not read null as a timeout, so it keeps waiting.
 function checkTimedOut(receipt) {
-  const root = receipt && typeof receipt === 'object' ? receipt : null;
-  if (!root) return null;
-  const result = root.result && typeof root.result === 'object' ? root.result : null;
+  if (receipt === null || receipt === undefined) return null;
+  const result = receipt && typeof receipt === 'object' && receipt.result && typeof receipt.result === 'object'
+    ? receipt.result
+    : null;
   return result ? result.timedOut === true : false;
 }
 
 // worker-show (票 #249): the one shape the release (stage-dispatch), the
-// session close (close-self) and the keeper read. workerShow takes the parsed
-// receipt the caller already got through lib-orca.sh's worker-show wrapper
-// (concise, or --full) and returns the fields those callers act on:
+// session close (close-self), the keeper and the sweep read. It takes the
+// parsed receipt the caller already got through lib-orca.sh's worker-show
+// wrapper (concise, or --full) and returns the fields those callers act on:
 //
 //   state          result.state, the concise receipt's state ("" when absent)
 //   stage          result.stage, the concise receipt's stage ("" when absent)
@@ -169,8 +171,8 @@ function workerShow(receipt) {
 }
 
 // worker-list (票 #250): one page of `orca orchestration worker-list --json`,
-// the shape both the session close (close-self) and the keeper walk. Workers
-// take the parsed receipt the caller already read and returns the rows those
+// the shape the session close (close-self), the keeper and the sweep walk. It
+// takes the parsed receipt the caller already read and returns the rows those
 // callers match on, or null for a page that cannot be read at all:
 //
 //   workers      one row per worker, in the page's order, each with
