@@ -185,11 +185,21 @@ expect_not_has '自测清单为空' 'a missing list file is not reported as an e
 # A flash session skips the V1 entry with its reason: codex-worker.sh refuses
 # there, so running it would fail every check (票 #112).
 printf 'bash scripts/selftest-codex.sh --only V1\n' > "$WORK/v1.list"
-FLASH_ORCHESTRATOR=1 TEST_ALL_LIST_FILE=$WORK/v1.list run_all "$WORK/flash.out" "$WORK/flash.err"
+FLASH_EV=$WORK/flash-evidence
+FLASH_ORCHESTRATOR=1 TEST_ALL_EVIDENCE_DIR=$FLASH_EV \
+  TEST_ALL_LIST_FILE=$WORK/v1.list run_all "$WORK/flash.out" "$WORK/flash.err"
 expect_exit 0 'a flash session skips the V1 entry and exits zero'
 expect_has 'SKIP  bash scripts/selftest-codex.sh --only V1' 'the flash skip names the V1 entry' "$WORK/flash.out"
 expect_has 'TEST_ALL_SKIPPED=1' 'the flash skip is counted as skipped, not passed' "$WORK/flash.out"
 expect_not_has 'PASS  bash scripts/selftest-codex.sh --only V1' 'the skipped V1 entry is not reported as a pass' "$WORK/flash.out"
+# The skipped entry's own index row comes from the production write_skip_record
+# (票 #261): SKIP with no exit code and no log, the terminal's skip reason, and
+# the run record counting it as skipped (票 #264 审查 Spec (a)2).
+expect_has '"result":"SKIP"' 'the flash skip writes its SKIP index row' "$FLASH_EV/results.jsonl"
+expect_has '"exit_code":null' 'the SKIP row carries a null exit code' "$FLASH_EV/results.jsonl"
+expect_has '"log":null' 'the SKIP row carries a null log' "$FLASH_EV/results.jsonl"
+expect_has '"skip_reason":"flash 会话' 'the SKIP row carries the skip reason' "$FLASH_EV/results.jsonl"
+expect_has '"skipped":1' 'the run record counts the skip' "$FLASH_EV/run.json"
 
 # A `python3` entry runs as `python` where that is the only name (Git Bash on
 # Windows runners); the list keeps one spelling. Tested on the helper, so the
