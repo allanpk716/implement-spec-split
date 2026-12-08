@@ -84,4 +84,49 @@ function checkMessages(receipt) {
   return normalized;
 }
 
-module.exports = {checkMessages};
+// worker-show (票 #249): the one shape the release (stage-dispatch), the
+// session close (close-self) and the keeper read. workerShow takes the parsed
+// receipt the caller already got through lib-orca.sh's worker-show wrapper
+// (concise, or --full) and returns the fields those callers act on:
+//
+//   state          result.state, the concise receipt's state ("" when absent)
+//   stage          result.stage, the concise receipt's stage ("" when absent)
+//   liveness       result.liveness ("" when absent)
+//   terminal       result.terminal, the handle Orca names now ("" when absent,
+//                  as for a terminal Orca has already released)
+//   terminalState  result.terminalState ("" when absent)
+//   providerModel  the model a full record's projection names, a string, or
+//                  null when no model can be read
+//
+// The concise and the full receipt are not the same shape. The settled tests
+// read the concise one, whose state and stage sit at result.state/result.stage.
+// A full record -- the one the provider model comes from -- keeps state and
+// stage under result.worker instead; those are deliberately not folded into
+// state/stage, because the callers' settled verdicts are the concise
+// receipt's, and this module must not hand them a new criterion. Only the
+// provider is read from a full record (result.projection.provider.model, or
+// the top-level projection.provider.model of an older or flatter receipt).
+// The verdicts themselves (settled, live, exited, released) stay in the
+// callers; this module only lays the fields out, as checkMessages does for mail.
+function workerShow(receipt) {
+  const root = receipt && typeof receipt === 'object' ? receipt : {};
+  const result = root.result && typeof root.result === 'object' ? root.result : {};
+  // A field Orca sent is its string form; a missing (or null) one is "".
+  const field = (value) => (value === undefined || value === null ? '' : String(value));
+  const projection = (holder) => (holder && typeof holder === 'object' ? holder.provider : undefined);
+  const provider = projection(result.projection) ?? projection(root.projection);
+  let providerModel = null;
+  if (provider && typeof provider === 'object' && provider.model !== undefined && provider.model !== null) {
+    providerModel = String(provider.model);
+  }
+  return {
+    state: field(result.state),
+    stage: field(result.stage),
+    liveness: field(result.liveness),
+    terminal: field(result.terminal),
+    terminalState: field(result.terminalState),
+    providerModel,
+  };
+}
+
+module.exports = {checkMessages, workerShow};
