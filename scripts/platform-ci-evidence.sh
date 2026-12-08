@@ -18,6 +18,19 @@
 #      a cancelled Windows job, or a rejected push
 #   64 usage error (no repository side effects at all)
 #
+# The exit-2 line carries the parking category the session must act on
+# (票 #264): `status=<...> category=transient|error reason=...`. The command
+# decides it, so a flash session never matches Chinese reason text: a missing or
+# expired artifact (a `run view --json artifacts` pre-check before each download)
+# and everything the Spec's closed category list calls `error` — a cancelled
+# Windows job, a window that ended without the exact run, a bad/missing baseline,
+# a missing result index or failure log — report `category=error`; a failed gh
+# call (network/auth) reports `category=transient`. The three places where the
+# session clears the state itself or a hand close is the way forward carry no
+# category: `工作区不干净`, `不在该分支`, and `规格未启用` (the manual-close path).
+# A still-running run reports `status=waiting` and no category: it is re-waited,
+# not parked.
+#
 # A Ticket is red when, with complete evidence, any of: a declared
 # `平台 CI 失败特征：<id>` line is still present in the current index; the
 # current index carries a failure signature the baseline did not; or this run's
@@ -79,10 +92,16 @@ usage_error() {
 
 info() { printf '%s: %s\n' "$PROG" "$1"; }
 
-# unavailable <reason> [waiting]: exit 2 with a machine-readable status line.
-# waiting is only for a run still queued/in_progress at the deadline.
+# unavailable <reason> [category] [status]: exit 2 with a machine-readable
+# status line. category is transient|error (the Spec's parking category) and is
+# left out where the session fixes the state itself or a hand close is the
+# way forward; status is only `waiting` for a run still queued/in_progress at
+# the deadline, and a waiting line carries no category.
 unavailable() {
-  printf '%s: status=%s reason=%s\n' "$PROG" "${2:-unavailable}" "$1"
+  local cat=${2:-} status=${3:-unavailable} fields
+  fields="status=$status"
+  [ -n "$cat" ] && fields="$fields category=$cat"
+  printf '%s: %s reason=%s\n' "$PROG" "$fields" "$1"
   exit 2
 }
 
@@ -175,7 +194,7 @@ DEFAULT_BRANCH=${GIT_DEFAULT_BRANCH:-main}
 
 # --- push safety: never main, only a spec-<n> integration branch -------------
 if [ "$BRANCH_ARG" = "$DEFAULT_BRANCH" ] || [ "$BRANCH_ARG" = main ] || [ "$BRANCH_ARG" = master ]; then
-  unavailable "拒绝推送 ${BRANCH_ARG}：只能推 spec-<n> 集成分支"
+  unavailable "拒绝推送 ${BRANCH_ARG}：只能推 spec-<n> 集成分支" error
 fi
 if ! printf '%s' "$BRANCH_ARG" | grep -Eq '^spec-[1-9][0-9]*$'; then
   usage_error "--branch must be a spec-<n> integration branch: $BRANCH_ARG"
@@ -189,27 +208,27 @@ CURRENT_BRANCH=$(git -C "$REPO" symbolic-ref --quiet --short HEAD 2>/dev/null ||
 DIRTY=$(git -C "$REPO" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
 [ "$DIRTY" = 0 ] || unavailable "工作区不干净，拒绝推送"
 
-command -v node >/dev/null 2>&1 || unavailable "node 不可用，读不了结果索引"
+command -v node >/dev/null 2>&1 || unavailable "node 不可用，读不了结果索引" error
 
-SHA=$(git -C "$REPO" rev-parse HEAD 2>/dev/null) || unavailable "取不到当前提交"
+SHA=$(git -C "$REPO" rev-parse HEAD 2>/dev/null) || unavailable "取不到当前提交" error
 
 # --- pre-push self-checks (read the spec body and the Ticket body) -----------
 spec_body=$( cd "$REPO" && gh issue view "$SPEC_NUMBER" --json body --jq .body 2>/dev/null ) ||
-  unavailable "规格 #$SPEC_NUMBER 正文不可读，证据不可得"
+  unavailable "规格 #$SPEC_NUMBER 正文不可读，证据不可得" transient
 if ! printf '%s\n' "$spec_body" | tr -d '\r' | grep -Fxq -- '平台 CI：Windows'; then
   unavailable "规格未启用：#$SPEC_NUMBER 正文没有独立一行 平台 CI：Windows"
 fi
 
 ticket_body=$( cd "$REPO" && gh issue view "$TICKET" --json body --jq .body 2>/dev/null ) ||
-  unavailable "执行票 #$TICKET 正文不可读，证据不可得"
+  unavailable "执行票 #$TICKET 正文不可读，证据不可得" transient
 FEATURES=$(printf '%s\n' "$ticket_body" | tr -d '\r' | sed -n 's/^平台 CI 失败特征：//p')
 if [ -z "$FEATURES" ] && [ "$SMOKE" != true ]; then
-  unavailable "未登记本族失败特征：执行票 #$TICKET 没有 平台 CI 失败特征： 行"
+  unavailable "未登记本族失败特征：执行票 #$TICKET 没有 平台 CI 失败特征： 行" error
 fi
 
 # --- fast-forward push (plain push, one ref, no retry elsewhere) -------------
 if ! push_out=$( cd "$REPO" && git push origin "HEAD:refs/heads/$BRANCH_ARG" 2>&1 ); then
-  unavailable "推送集成分支失败/被拒：$(printf '%s' "$push_out" | tail -n 1)"
+  unavailable "推送集成分支失败/被拒：$(printf '%s' "$push_out" | tail -n 1)" error
 fi
 info "pushed $BRANCH_ARG@$SHA"
 
@@ -228,7 +247,7 @@ RUN_STATUS=
 while :; do
   if [ -z "$RUN_ID" ]; then
     if ! list=$( cd "$REPO" && gh run list --workflow test.yml --branch "$BRANCH_ARG" --commit "$SHA" --event push --limit 1 --json databaseId,status,url,headSha,headBranch --jq 'if length == 0 then empty else .[0] | [.databaseId, .status, .url, .headSha, .headBranch] | @tsv end' 2>/dev/null ); then
-      unavailable "gh 调用失败（gh run list 出错），证据不可得"
+      unavailable "gh 调用失败（gh run list 出错），证据不可得" transient
     fi
     if [ -n "$list" ]; then
       rid=$(printf '%s\n' "$list" | awk -F'\t' '{ print $1 }')
@@ -243,12 +262,12 @@ while :; do
   fi
   if [ -z "$RUN_ID" ]; then
     now=$(date +%s)
-    [ "$now" -lt "$deadline" ] || unavailable "等待窗口内找不到精确 run（$BRANCH_ARG 上 $SHA 的 push run）"
+    [ "$now" -lt "$deadline" ] || unavailable "等待窗口内找不到精确 run（$BRANCH_ARG 上 $SHA 的 push run）" error
     sleep "$POLL_SECONDS"
     continue
   fi
   if ! view=$( cd "$REPO" && gh run view "$RUN_ID" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ); then
-    unavailable "gh 调用失败（gh run view $RUN_ID 出错），证据不可得"
+    unavailable "gh 调用失败（gh run view $RUN_ID 出错），证据不可得" transient
   fi
   RUN_STATUS=$(printf '%s\n' "$view" | sed -n '1p')
   JOBS_TSV=$(printf '%s\n' "$view" | sed -n '4,$p')
@@ -256,12 +275,12 @@ while :; do
     completed) break ;;
     queued|in_progress|waiting|requested|pending)
       now=$(date +%s)
-      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 仍在 ${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒）" waiting
+      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 仍在 ${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒）" "" waiting
       sleep "$POLL_SECONDS"
       ;;
     *)
       now=$(date +%s)
-      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 处于非等待状态：${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒）" waiting
+      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 处于非等待状态：${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒）" "" waiting
       sleep "$POLL_SECONDS"
       ;;
   esac
@@ -276,9 +295,9 @@ job_field() { # <name> <field 2|3> -> status/conclusion, empty when missing
 # unavailable (a cancelled Windows job is never red).
 WIN_STATUS=$(job_field "$WINDOWS_JOB" 2)
 WIN_CONCLUSION=$(job_field "$WINDOWS_JOB" 3)
-[ -n "$WIN_STATUS" ] || unavailable "Windows job 缺失，证据不可得"
-[ "$WIN_STATUS" = completed ] || unavailable "Windows job 未完成：${WIN_STATUS}，证据不可得"
-[ "$WIN_CONCLUSION" != cancelled ] || unavailable "Windows job 取消，证据不可得"
+[ -n "$WIN_STATUS" ] || unavailable "Windows job 缺失，证据不可得" error
+[ "$WIN_STATUS" = completed ] || unavailable "Windows job 未完成：${WIN_STATUS}，证据不可得" error
+[ "$WIN_CONCLUSION" != cancelled ] || unavailable "Windows job 取消，证据不可得" error
 
 # Ubuntu / macOS: not a success (including cancelled) makes the Ticket red.
 RED_REASONS=
@@ -299,12 +318,25 @@ ART_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/platform-ci-evidence.XXXXXX")
 cleanup() { rm -rf "$ART_ROOT"; }
 trap cleanup EXIT
 
+# artifact_precheck <run-id> <missing-reason>: query the run's artifact list
+# before downloading. A run whose artifact is absent or expired is the Spec's
+# `error` (产物缺失); a failed gh call is `transient` — the two causes a failed
+# `gh run download` alone cannot tell apart (票 #264).
+artifact_precheck() {
+  local names
+  names=$( cd "$REPO" && gh run view "$1" --json artifacts --jq '.artifacts[] | select((.expired // false) | not) | .name' 2>/dev/null ) ||
+    unavailable "gh 调用失败（gh run view $1 产物列表出错），证据不可得" transient
+  printf '%s\n' "$names" | grep -Fxq -- "$EVIDENCE_ARTIFACT" && return 0
+  unavailable "$2" error
+}
+
 ARTIFACT=$ART_ROOT/windows
+artifact_precheck "$RUN_ID" "Windows 产物缺失或已过期（${EVIDENCE_ARTIFACT}），证据不可得"
 if ! ( cd "$REPO" && gh run download "$RUN_ID" -n "$EVIDENCE_ARTIFACT" -D "$ARTIFACT" >/dev/null 2>&1 ); then
-  unavailable "Windows 产物下载失败（${EVIDENCE_ARTIFACT}），证据不可得"
+  unavailable "Windows 产物下载失败（${EVIDENCE_ARTIFACT}），证据不可得" transient
 fi
 RESULTS=$ARTIFACT/results.jsonl
-[ -f "$RESULTS" ] || unavailable "结果索引缺失（results.jsonl），证据不可得"
+[ -f "$RESULTS" ] || unavailable "结果索引缺失（results.jsonl），证据不可得" error
 
 CUR_SIGS=$ART_ROOT/current.sigs
 CUR_SKIPS=$ART_ROOT/current.skips
@@ -314,8 +346,8 @@ extract_index "$RESULTS" "$CUR_SIGS" "$CUR_SKIPS" "$CUR_SUITES" "$CUR_LOGS"
 while IFS= read -r lp; do
   [ -n "$lp" ] || continue
   case "$lp" in
-    /*) [ -f "$lp" ] || unavailable "失败日志缺失：${lp}，证据不可得" ;;
-    *) [ -f "$ARTIFACT/$lp" ] || unavailable "失败日志缺失：${lp}，证据不可得" ;;
+    /*) [ -f "$lp" ] || unavailable "失败日志缺失：${lp}，证据不可得" error ;;
+    *) [ -f "$ARTIFACT/$lp" ] || unavailable "失败日志缺失：${lp}，证据不可得" error ;;
   esac
 done <<EOF
 $(cat "$CUR_LOGS")
@@ -329,13 +361,13 @@ select_baseline() {
   if [ -n "$BASELINE_OVERRIDE" ]; then
     local id=$BASELINE_OVERRIDE bview win ws wc hsha
     bview=$( cd "$REPO" && gh run view "$id" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) ||
-      unavailable "基线 run $id 不可读（gh 调用失败）"
+      unavailable "基线 run $id 不可读（gh 调用失败）" transient
     hsha=$(printf '%s\n' "$bview" | sed -n '3p')
     win=$(printf '%s\n' "$bview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
-    [ -n "$win" ] || unavailable "基线 run $id 没有 Windows job"
+    [ -n "$win" ] || unavailable "基线 run $id 没有 Windows job" error
     ws=${win%%$'\t'*}; wc=${win#*$'\t'}
-    [ "$ws" = completed ] || unavailable "基线 run $id 的 Windows job 未完成：$ws"
-    [ "$wc" != cancelled ] || unavailable "基线 run $id 的 Windows job 取消"
+    [ "$ws" = completed ] || unavailable "基线 run $id 的 Windows job 未完成：$ws" error
+    [ "$wc" != cancelled ] || unavailable "基线 run $id 的 Windows job 取消" error
     BASELINE_ID=$id; BASELINE_SHA=$hsha; BASELINE_URL=
     return 0
   fi
@@ -350,18 +382,18 @@ select_baseline() {
     rsha=${reuse_info#*$'\t'}
     if [ -n "$rid" ]; then
       rview=$( cd "$REPO" && gh run view "$rid" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) ||
-        unavailable "复用的基线 run $rid 不可读（gh 调用失败）"
+        unavailable "复用的基线 run $rid 不可读（gh 调用失败）" transient
       rwin=$(printf '%s\n' "$rview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
-      [ -n "$rwin" ] || unavailable "复用的基线 run $rid 没有 Windows job"
+      [ -n "$rwin" ] || unavailable "复用的基线 run $rid 没有 Windows job" error
       rws=${rwin%%$'\t'*}; rwc=${rwin#*$'\t'}
-      [ "$rws" = completed ] || unavailable "复用的基线 run $rid 的 Windows job 未完成：$rws"
-      [ "$rwc" != cancelled ] || unavailable "复用的基线 run $rid 的 Windows job 取消"
+      [ "$rws" = completed ] || unavailable "复用的基线 run $rid 的 Windows job 未完成：$rws" error
+      [ "$rwc" != cancelled ] || unavailable "复用的基线 run $rid 的 Windows job 取消" error
       BASELINE_ID=$rid; BASELINE_SHA=$rsha; BASELINE_URL=
       return 0
     fi
   fi
   if ! list=$( cd "$REPO" && gh run list --workflow test.yml --branch "$DEFAULT_BRANCH" --event push --limit 20 --json databaseId,headSha,headBranch,status,conclusion,url --jq '.[] | [.databaseId, .headSha, .headBranch, .status, .conclusion, .url] | @tsv' 2>/dev/null ); then
-    unavailable "gh 调用失败（gh run list 基线查询出错），证据不可得"
+    unavailable "gh 调用失败（gh run list 基线查询出错），证据不可得" transient
   fi
   while IFS=$'\t' read -r id sha branch status conclusion url; do
     [ -n "$id" ] || continue
@@ -378,16 +410,17 @@ select_baseline() {
   done <<EOF
 $list
 EOF
-  unavailable "找不到合格的 main 基线 run（Windows job 已完成的 push run），证据不可得"
+  unavailable "找不到合格的 main 基线 run（Windows job 已完成的 push run），证据不可得" error
 }
 select_baseline
 
 BASE_ARTIFACT=$ART_ROOT/baseline
+artifact_precheck "$BASELINE_ID" "基线结果索引缺失（基线 run $BASELINE_ID 无 Windows 产物或已过期），证据不可得"
 if ! ( cd "$REPO" && gh run download "$BASELINE_ID" -n "$EVIDENCE_ARTIFACT" -D "$BASE_ARTIFACT" >/dev/null 2>&1 ); then
-  unavailable "基线结果索引缺失（基线 run $BASELINE_ID 的产物下载失败），证据不可得"
+  unavailable "基线结果索引缺失（基线 run $BASELINE_ID 的产物下载失败），证据不可得" transient
 fi
 BASE_RESULTS=$BASE_ARTIFACT/results.jsonl
-[ -f "$BASE_RESULTS" ] || unavailable "基线结果索引缺失（results.jsonl），证据不可得"
+[ -f "$BASE_RESULTS" ] || unavailable "基线结果索引缺失（results.jsonl），证据不可得" error
 BASE_SIGS=$ART_ROOT/baseline.sigs
 BASE_SKIPS=$ART_ROOT/baseline.skips
 BASE_SUITES=$ART_ROOT/baseline.suites
@@ -482,7 +515,7 @@ EOF
 } > "$COMMENT_FILE"
 
 if ! ( cd "$REPO" && gh issue comment "$TICKET" --body "$(cat "$COMMENT_FILE")" >/dev/null 2>&1 ); then
-  unavailable "证据评论回填失败（gh issue comment #$TICKET 出错），证据不可得"
+  unavailable "证据评论回填失败（gh issue comment #$TICKET 出错），证据不可得" transient
 fi
 info "commented #$TICKET"
 
