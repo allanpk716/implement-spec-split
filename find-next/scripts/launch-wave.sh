@@ -365,12 +365,13 @@ state_apart() {
 }
 
 state_auto_land() {
-  STATE_FILE_ACT="$LAUNCH_STATE_FILE" node -e '
+  STATE_FILE_ACT="$LAUNCH_STATE_FILE" ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
     const fs = require("fs");
+    const stateModel = require(process.env.ISS_LIB_STATE);
     let value = null;
     try { value = JSON.parse(fs.readFileSync(process.env.STATE_FILE_ACT, "utf8")); }
     catch (_) { process.exit(0); }
-    process.exit(value && value.auto_land === false ? 1 : 0);
+    process.exit(stateModel.isAutoLandAllowed(value) ? 0 : 1);
   '
 }
 

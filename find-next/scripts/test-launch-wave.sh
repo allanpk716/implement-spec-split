@@ -1377,6 +1377,35 @@ else
 fi
 unset LAUNCH_OMIT_WORKERS
 
+# Invalid JSON state is unreadable, so it defaults to authorized (d): only a
+# literal boolean false withholds unattended landing.
+printf '%s\n' 'not json {' > "$LAUNCH_STATE_FILE"
+: > "$PIPELINE_LOG"; : > "$CLAIM_LOG"; : > "$ORCA_LOG"
+run_launch "$WORK/invalid-json-next-wave.out" --next-wave --apply --only 237
+expect_exit 0 "invalid JSON state still runs the next wave"
+expect_has '--auto-land' 'invalid JSON state defaults to unattended landing' \
+  "$PIPELINE_LOG"
+
+# A non-boolean auto_land does not withhold landing either.
+cat > "$LAUNCH_STATE_FILE" <<'EOF'
+{"workers":4,"specs":2,"apart":[],"auto_land":"false","updated":"2000-01-01T00:00:00Z"}
+EOF
+: > "$PIPELINE_LOG"; : > "$CLAIM_LOG"; : > "$ORCA_LOG"
+run_launch "$WORK/string-false-next-wave.out" --next-wave --apply --only 237
+expect_exit 0 "string false auto_land still runs the next wave"
+expect_has '--auto-land' 'string "false" defaults to unattended landing' \
+  "$PIPELINE_LOG"
+
+# Numeric zero is not the literal boolean false, so it too allows landing.
+cat > "$LAUNCH_STATE_FILE" <<'EOF'
+{"workers":4,"specs":2,"apart":[],"auto_land":0,"updated":"2000-01-01T00:00:00Z"}
+EOF
+: > "$PIPELINE_LOG"; : > "$CLAIM_LOG"; : > "$ORCA_LOG"
+run_launch "$WORK/zero-auto-land-next-wave.out" --next-wave --apply --only 237
+expect_exit 0 "zero auto_land still runs the next wave"
+expect_has '--auto-land' 'numeric zero defaults to unattended landing' \
+  "$PIPELINE_LOG"
+
 # Invalid flags are rejected (e).
 run_launch "$WORK/next-wave-auto-land-conflict.out" --next-wave --auto-land
 expect_exit 1 "next-wave auto-land flag is rejected"
