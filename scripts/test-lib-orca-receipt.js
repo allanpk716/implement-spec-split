@@ -210,5 +210,87 @@ if (linkError && process.platform === 'win32') {
   });
 }
 
+// --- worker-show receipts (票 #249) ---------------------------------------
+// The fields the release (stage-dispatch), the session close (close-self) and
+// the keeper read, laid out by the one decoder. A concise record carries its
+// state and stage at result.state and result.stage; a full record -- the one
+// the provider model comes from -- keeps them under result.worker instead, and
+// this module does not fold those into state and stage: the callers' settled
+// tests only ever consume the concise receipt and must keep doing so. The
+// verdicts themselves (settled, live, exited, released) stay in the callers;
+// these cases pin only the fields they read.
+
+testCase('a settled receipt carries the state, stage and terminal the callers read', () => {
+  const show = receipt.workerShow(fixture('worker-show-settled.json'));
+  assert.strictEqual(show.state, 'succeeded');
+  assert.strictEqual(show.stage, 'settled');
+  assert.strictEqual(show.liveness, 'exited');
+  assert.strictEqual(show.terminal, 'term_settled');
+  assert.strictEqual(show.terminalState, 'retained');
+  assert.strictEqual(show.providerModel, null);
+});
+
+testCase('settled, succeeded and failed receipts all read as settled', () => {
+  for (const name of ['worker-show-settled.json', 'worker-show-succeeded.json', 'worker-show-failed.json']) {
+    const show = receipt.workerShow(fixture(name));
+    assert.ok(/settled|succeeded|failed/.test(`${show.stage} ${show.state}`), `${name} reads as settled`);
+  }
+  const live = receipt.workerShow(fixture('worker-show-live.json'));
+  assert.strictEqual(/settled|succeeded|failed/.test(`${live.stage} ${live.state}`), false);
+});
+
+testCase('live, exited and an unverifiable worker are told apart by liveness', () => {
+  assert.strictEqual(receipt.workerShow(fixture('worker-show-live.json')).liveness, 'live');
+  const exited = receipt.workerShow(fixture('worker-show-exited.json'));
+  assert.strictEqual(exited.liveness, 'exited');
+  assert.strictEqual(exited.terminal, 'term_exited');
+  const unknown = receipt.workerShow(fixture('worker-show-unverifiable.json'));
+  assert.strictEqual(unknown.liveness, 'unknown');
+  assert.strictEqual(unknown.terminal, '');
+  assert.strictEqual(unknown.terminalState, '');
+});
+
+testCase('a released terminal is an empty handle with terminalState released', () => {
+  const show = receipt.workerShow(fixture('worker-show-released-terminal.json'));
+  assert.strictEqual(show.terminal, '');
+  assert.strictEqual(show.terminalState, 'released');
+});
+
+testCase('a receipt naming no terminal and no state falls back to empty strings', () => {
+  const show = receipt.workerShow(fixture('worker-show-no-terminal-no-state.json'));
+  assert.strictEqual(show.state, '');
+  assert.strictEqual(show.stage, 'dispatched');
+  assert.strictEqual(show.terminal, '');
+  assert.strictEqual(show.terminalState, '');
+});
+
+testCase('a full record names the provider model; its worker state is not the concise state', () => {
+  const raw = fixture('worker-show-full-provider.json');
+  const show = receipt.workerShow(raw);
+  assert.strictEqual(show.providerModel, 'claude-opus-4-8');
+  // The full record keeps state and stage under result.worker: they are not
+  // folded into the concise fields the settled tests read.
+  assert.strictEqual(raw.result.worker.state, 'succeeded');
+  assert.strictEqual(show.state, '');
+  assert.strictEqual(show.stage, '');
+});
+
+testCase('a full record with no provider reads no model', () => {
+  assert.strictEqual(receipt.workerShow(fixture('worker-show-full-no-provider.json')).providerModel, null);
+});
+
+testCase('a top-level projection backs the provider model when result names none', () => {
+  assert.strictEqual(
+    receipt.workerShow(fixture('worker-show-full-top-level-provider.json')).providerModel,
+    'glm-5.4',
+  );
+});
+
+testCase('no receipt at all is empty fields and no model', () => {
+  const empty = {state: '', stage: '', liveness: '', terminal: '', terminalState: '', providerModel: null};
+  assert.deepStrictEqual(receipt.workerShow(null), empty);
+  assert.deepStrictEqual(receipt.workerShow({}), empty);
+});
+
 console.log(`Summary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;
