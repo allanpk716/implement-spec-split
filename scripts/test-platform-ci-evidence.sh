@@ -57,6 +57,10 @@ expect_remote_absent() { # <name>
     bad "$1" "remote $BRANCH exists: $(git -C "$ORIGIN" rev-parse "refs/heads/$BRANCH")"
   else ok "$1"; fi
 }
+expect_no_comment() { # <name> [ticket]
+  local f=$PCE/comment-${2:-262}.md
+  if [ -e "$f" ]; then bad "$1" "comment written: $(head -n 2 "$f")"; else ok "$1"; fi
+}
 
 # make_fixture <name> — a local bare origin with main, plus a work clone on
 # branch spec-252 with one commit past main. Sets ORIGIN, CLONE, BRANCH, SHA.
@@ -257,6 +261,14 @@ expect_exit 2 'a ticket with no failure feature exits 2'
 expect_has '未登记本族失败特征' 'the missing feature registration is named' "$WORK/s2.out"
 expect_remote_absent 'a ticket with no features pushes nothing'
 
+new_pce selfcheck2b
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：   '
+run_ev "$WORK/s2b.out" "$WORK/s2b.err" --branch spec-252 --ticket 262
+expect_exit 2 'a whitespace-only registered value exits 2'
+expect_has '未登记本族失败特征' 'a whitespace-only registered value registers nothing' "$WORK/s2b.out"
+expect_remote_absent 'a whitespace-only registration pushes nothing'
+
 new_pce selfcheck3
 write_spec_enabled
 write_ticket_body '没有失败特征行'
@@ -340,6 +352,32 @@ EVID_TIMEOUT=1 run_ev "$WORK/w3.out" "$WORK/w3.err" --branch spec-252 --ticket 2
 expect_exit 2 'a run never found within the window exits 2'
 expect_has '找不到精确 run' 'the missing run is named' "$WORK/w3.out"
 expect_has 'category=error' 'a window that ends without the exact run is an error' "$WORK/w3.out"
+
+# The exact-run answer is checked again on its head SHA: a run the query
+# returns but that was made from another commit is never taken as this
+# branch's evidence (票 #264 审查 Spec (c)9).
+new_pce w3sha
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：x:y'
+write_exact_run "$GREEN_RUN" completed "$GREEN_URL" 1111111111111111111111111111111111111111 "$BRANCH"
+EVID_TIMEOUT=1 run_ev "$WORK/w3sha.out" "$WORK/w3sha.err" --branch spec-252 --ticket 262
+expect_exit 2 'a run from another commit exits 2'
+expect_status unavailable 'a run from another commit is unavailable'
+expect_has '找不到精确 run' 'the head-SHA mismatch is named as no exact run' "$WORK/w3sha.out"
+expect_has 'category=error' 'the head-SHA mismatch parks with error' "$WORK/w3sha.out"
+expect_no_comment 'a head-SHA mismatch writes no evidence comment'
+
+# Same re-check on the head branch: a run of another branch is refused too.
+new_pce w3branch
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：x:y'
+write_exact_run "$GREEN_RUN" completed "$GREEN_URL" "$SHA" other-branch
+EVID_TIMEOUT=1 run_ev "$WORK/w3branch.out" "$WORK/w3branch.err" --branch spec-252 --ticket 262
+expect_exit 2 'a run from another branch exits 2'
+expect_status unavailable 'a run from another branch is unavailable'
+expect_has '找不到精确 run' 'the head-branch mismatch is named as no exact run' "$WORK/w3branch.out"
+expect_has 'category=error' 'the head-branch mismatch parks with error' "$WORK/w3branch.out"
+expect_no_comment 'a head-branch mismatch writes no evidence comment'
 
 # An unknown run status (action_required needs a human to approve the run) is
 # not re-hung forever: at the window's end it parks with error, not waiting.

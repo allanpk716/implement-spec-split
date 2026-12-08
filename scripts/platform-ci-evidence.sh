@@ -289,7 +289,15 @@ fi
 
 ticket_body=$( cd "$REPO" && gh issue view "$TICKET" --json body --jq .body 2>/dev/null ) ||
   unavailable "执行票 #$TICKET 正文不可读，证据不可得" transient
-FEATURES=$(printf '%s\n' "$ticket_body" | tr -d '\r' | sed -n 's/^平台 CI 失败特征：//p')
+# One registered feature per line, each stripped of leading/trailing whitespace
+# and blank lines dropped: a `平台 CI 失败特征：` line whose value is only
+# whitespace registers nothing, so the zero-registration gate below still names
+# it (instead of a value that no failure line could ever match, 票 #264 审查
+# Spec (c)10).
+FEATURES=$(printf '%s\n' "$ticket_body" | tr -d '\r' |
+  sed -n 's/^平台 CI 失败特征：//p' |
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' |
+  awk 'NF')
 if [ -z "$FEATURES" ] && [ "$SMOKE" != true ]; then
   unavailable "未登记本族失败特征：执行票 #$TICKET 没有 平台 CI 失败特征： 行" error
 fi
