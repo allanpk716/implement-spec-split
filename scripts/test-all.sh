@@ -310,7 +310,13 @@ first_failure_signature() { # <command> <logfile>
 
 attempt_json() { # <n> <exit code> <log> <command>
   local sigs=''
-  [ "$2" -ne 0 ] && sigs=$(signature_json_list "$4" "$3")
+  if [ "$2" -ne 0 ]; then
+    sigs=$(signature_json_list "$4" "$3")
+    # A failure with no recognisable line still enters the list, the same
+    # synthetic identity write_suite_record uses, so no FAIL can vanish from a
+    # diff (规格 #252 失败断言标识).
+    [ -n "$sigs" ] || sigs=$(json_string "$4:no-failure-line:exit=$2")
+  fi
   printf '{"attempt":%d,"exit_code":%d,"log":%s,"failure_signatures":[%s]}' \
     "$1" "$2" "$(json_string "$3")" "$sigs"
 }
@@ -323,7 +329,7 @@ attempt_json() { # <n> <exit code> <log> <command>
 write_suite_record() { # <index> <command> <rc> <log> <base>
   local index=$1 cmd=$2 rc=$3 log=$4 base=$5
   local result=PASS sig_json='null' sigs='' attempts='' skips='' skip_reason=''
-  local ev_logs='' ev_name skip_lines line first_rc='' first_log=''
+  local ev_logs='' ev_name skip_lines line first_rc='' first_log='' synthetic
   [ "$rc" -eq 0 ] || result=FAIL
   # Every SKIP line the entry printed, with its reason, enters the index (the
   # spec's SKIP rows go into the baseline diff too).
@@ -343,7 +349,13 @@ EOF
     if [ -n "$sigs" ]; then
       sig_json=$(json_string "$(first_failure_signature "$cmd" "$log")")
     else
-      sig_json=$(json_string "$cmd:no-failure-line:exit=$rc")
+      # No recognisable failure line: record the synthetic identity both as the
+      # single value and as the list's one element. The reader diffs the list,
+      # so a FAIL with only the scalar used to be judged an incomplete index
+      # (票 #264 审查 Spec (c)1).
+      synthetic="$cmd:no-failure-line:exit=$rc"
+      sig_json=$(json_string "$synthetic")
+      sigs=$(json_string "$synthetic")
     fi
   fi
   if [ -f "$base.first.rc" ]; then

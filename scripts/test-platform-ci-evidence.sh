@@ -152,6 +152,22 @@ add_suite() { # id index result command signature [skip_reason]
       ;;
   esac
 }
+# A FAIL suite with no recognisable failure line: the scalar carries the
+# synthetic identity, the list is empty — the shape real Windows indexes give
+# for e.g. `selftest-codex.sh --only V1` (票 #264 审查 Spec (c)1).
+add_synthetic_fail_suite() { # id index command signature
+  local d idx cmd sig
+  d=$(artifact_dir "$1"); idx=$2; cmd=$3; sig=$4
+  printf '{"type":"suite","index":%s,"command":"%s","result":"FAIL","exit_code":1,"log":"/tmp/x/%s.log","skip_reason":"","skips":[],"failure_signature":"%s","failure_signatures":[],"attempts":[],"evidence_logs":["logs/%s.log"],"finished_at":"2026-12-08T00:00:00Z"}\n' \
+    "$idx" "$cmd" "$idx" "$sig" "$idx" >> "$d/results.jsonl"
+  printf 'FAILED: suite had no parseable FAIL line\n' > "$d/logs/$idx.log"
+}
+# Make exactly one baseline candidate's `gh run view` fail (a gh error, not
+# "this candidate does not qualify").
+fail_baseline_view() { # id
+  mkdir -p "$PCE/view-$1"
+  : > "$PCE/view-$1/fail"
+}
 
 # A complete, green-shaped fixture: registered feature absent from the current
 # index, current failures already in the baseline, Ubuntu/macOS green, Windows
@@ -572,6 +588,44 @@ run_ev "$WORK/a11.out" "$WORK/a11.err" --branch spec-252 --ticket 262
 expect_exit 2 'a FAIL suite without a signature exits 2'
 expect_has 'failure_signatures' 'the unsigned FAIL suite is named' "$WORK/a11.out"
 expect_has 'category=error' 'an unsigned FAIL suite is a parked error' "$WORK/a11.out"
+
+# A FAIL suite whose only signature is the synthetic scalar (the real Windows
+# index shape with no recognisable failure line) is complete evidence: present in
+# the baseline with the same value, it stays green (票 #264 审查 Spec (c)1).
+make_fixture synthgreen
+new_pce synthgreen
+setup_green synthgreen
+add_synthetic_fail_suite "$GREEN_RUN" 4 'bash scripts/selftest-codex.sh --only V1' \
+  'bash scripts/selftest-codex.sh --only V1:no-failure-line:exit=1'
+add_synthetic_fail_suite "$BASE_RUN" 4 'bash scripts/selftest-codex.sh --only V1' \
+  'bash scripts/selftest-codex.sh --only V1:no-failure-line:exit=1'
+run_ev "$WORK/syng.out" "$WORK/syng.err" --branch spec-252 --ticket 262
+expect_exit 0 'a synthetic-only FAIL suite already in the baseline stays green'
+expect_has '三态结论：green' 'the synthetic-only green run comments its verdict' "$PCE/comment-262.md"
+expect_without 'no-failure-line' 'the synthetic-only baseline failure is not listed as new' "$WORK/syng.out"
+
+# The same synthetic-only suite absent from the baseline is a new failure, red —
+# the reader diffs the scalar it fell back to (票 #264 审查 Spec (c)1).
+make_fixture synthred
+new_pce synthred
+setup_green synthred
+add_synthetic_fail_suite "$GREEN_RUN" 4 'bash scripts/selftest-codex.sh --only V1' \
+  'bash scripts/selftest-codex.sh --only V1:no-failure-line:exit=1'
+run_ev "$WORK/synr.out" "$WORK/synr.err" --branch spec-252 --ticket 262
+expect_exit 1 'a synthetic-only FAIL suite absent from the baseline is red'
+expect_has '基线外新增失败' 'the new synthetic-only failure is named as new' "$WORK/synr.out"
+expect_has 'no-failure-line:exit=1' 'the new synthetic-only failure carries its synthetic identity' "$WORK/synr.out"
+
+# A ticket comment that merely quotes the evidence header inside its own text
+# must not count as an evidence comment, or the fix-round count inflates (票
+# #264 审查 次要).
+make_fixture quotecount
+new_pce quotecount
+setup_green quotecount
+printf '引用：## 平台 CI 证据（执行票 #262）\n' > "$PCE/issue-262.comments"
+run_ev "$WORK/qc.out" "$WORK/qc.err" --branch spec-252 --ticket 262
+expect_exit 0 'a quoting comment does not change the verdict'
+expect_has 'evidence_comments=1' 'a header quoted inside a comment is not counted as an evidence comment' "$WORK/qc.out"
 
 # The artifact list says the artifact exists but the download itself fails: a gh
 # failure, so transient (the artifact-missing case above is the error one).

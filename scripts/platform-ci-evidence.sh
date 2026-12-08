@@ -121,8 +121,11 @@ utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 #   L<TAB>command<TAB>evidence-log-path (FAIL suites only)
 #
 # The index is read fail-closed (票 #264 审查 Spec (c)1): a line that does not
-# parse, an index with no suite line at all, or a FAIL suite without a failure
-# signature exits nonzero with a one-line diagnostic on stderr. The caller turns
+# parse, an index with no suite line at all, or a FAIL suite with neither a
+# failure_signatures element nor a scalar failure_signature exits nonzero with a
+# one-line diagnostic on stderr. A FAIL whose list is empty but whose scalar is
+# set (a suite with no recognisable failure line) reads the scalar as the list's
+# one element, so that real index shape is complete, never unavailable. The caller turns
 # that into an unavailable `error`. Silently dropping such a line would let a
 # suite — and its failure signature — vanish from the diff, so a red could read
 # as green.
@@ -149,10 +152,20 @@ for (const line of text.split('\n')) {
   }
   if (o.type !== 'suite') continue;
   suites += 1;
-  const sigs = Array.isArray(o.failure_signatures) ? o.failure_signatures : [];
+  let sigs = Array.isArray(o.failure_signatures) ? o.failure_signatures : [];
   if (o.result === 'FAIL' && sigs.length === 0) {
-    process.stderr.write('第 ' + lineno + ' 行 FAIL 套件没有 failure_signatures\n');
-    process.exit(5);
+    // A suite whose log had no recognisable failure line keeps its synthetic
+    // identity in the scalar `failure_signature` and leaves the list empty
+    // (scripts/test-all.sh, "a failure can never drop"). Read that single value
+    // as the list's one element so the FAIL still enters the diff instead of
+    // making the whole index look incomplete (规格 #252 失败断言标识).
+    const scalar = o.failure_signature;
+    if (typeof scalar === 'string' && scalar.length > 0) {
+      sigs = [scalar];
+    } else {
+      process.stderr.write('第 ' + lineno + ' 行 FAIL 套件没有 failure_signatures\n');
+      process.exit(5);
+    }
   }
   out.push(['S', o.index == null ? '' : o.index, o.result == null ? '' : o.result,
     clean(o.command), clean(o.skip_reason == null ? '' : o.skip_reason)].join('\t'));

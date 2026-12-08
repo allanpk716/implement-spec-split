@@ -574,6 +574,8 @@ expect_has '"result":"PASS"' 'the index records a pass' "$EV/results.jsonl"
 expect_has '"result":"FAIL"' 'the index records a failure' "$EV/results.jsonl"
 expect_has '"exit_code":3' 'the index records the failing exit code' "$EV/results.jsonl"
 expect_has 'no-failure-line:exit=3' 'an unrecognisable failure gets the synthetic signature' "$EV/results.jsonl"
+expect_has '"failure_signatures":["bash '"$WORK"'/fail.sh:no-failure-line:exit=3"]' \
+  'the synthetic signature also enters the failure_signatures list' "$EV/results.jsonl"
 no_sig=$(grep -F '"result":"FAIL"' "$EV/results.jsonl" | grep -Fvc '"failure_signature":"' || true)
 if [ "${no_sig:-0}" = 0 ]; then
   record PASS 'every FAIL suite carries at least one failure signature'
