@@ -175,6 +175,15 @@ function gitCommonDir(dir) {
   return path.isAbsolute(value) ? value : path.resolve(dir, value);
 }
 
+// The form a native bash reads for a path this hook built: on Windows the
+// drive-letter form with forward slashes (the C:/... spelling the platform
+// library's platform_native_path gives through cygpath -m), unchanged
+// elsewhere. The path rules here and in scripts/lib-platform.sh are one rule;
+// change one side and the other must follow (票 #105, #266).
+function nativePathForBash(value) {
+  return platformIsWindows() ? value.replace(/\\/g, '/') : value;
+}
+
 function pidStartFor(pid) {
   const custom = process.env.ISS_PS_LSTART_CMD;
   try {
@@ -182,7 +191,9 @@ function pidStartFor(pid) {
       const output = run(custom, [String(pid)]);
       return output === null ? '' : output.trim();
     }
-    const script = path.join(SKILL_DIR, 'scripts', 'pid-start.sh');
+    const script = nativePathForBash(
+      path.join(SKILL_DIR, 'scripts', 'pid-start.sh')
+    );
     const output = run('bash', [script, String(pid)]);
     return output === null ? '' : output.trim();
   } catch (_error) {

@@ -117,8 +117,19 @@ mkdir -p "$BIN" "$OTHER" || exit 1
 REAL_UNAME=$(command -v uname)
 cat > "$BIN/uname" <<EOF
 #!/usr/bin/env bash
-if [ "\${1:-}" = "-s" ] && [ -n "\${ISS_TEST_UNAME_S:-}" ]; then
-  printf '%s\n' "\$ISS_TEST_UNAME_S"
+# A case that names a platform (ISS_TEST_UNAME_S) simulates Windows; every
+# other case stays on the non-Windows spelling even when this test runs on a
+# Git Bash host, so its exact POSIX expectations hold on every platform. The
+# Windows-named cases above are the ones that assert the C:/ form.
+if [ "\${1:-}" = "-s" ]; then
+  if [ -n "\${ISS_TEST_UNAME_S:-}" ]; then
+    printf '%s\n' "\$ISS_TEST_UNAME_S"
+    exit 0
+  fi
+  case "$("$REAL_UNAME" -s)" in
+    MINGW*|MSYS*) printf 'Linux\n' ;;
+    *) "$REAL_UNAME" -s ;;
+  esac
   exit 0
 fi
 exec "$REAL_UNAME" "\$@"
