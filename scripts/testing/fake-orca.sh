@@ -70,8 +70,10 @@
 #   71  supported address without scenario data
 #
 # Hooks are run as `bash <hook> <the call's full argv>` with
-# FAKE_ORCA_FIXTURE_DIR and FAKE_ORCA_RUN_DIR in the environment. The fake
-# itself runs no suite-specific side effect.
+# FAKE_ORCA_FIXTURE_DIR and FAKE_ORCA_RUN_DIR in the environment. Write a hook
+# path as an absolute path: a relative `before` / `after` path resolves against
+# the calling process's cwd, unlike `ref` (which resolves under the scenario
+# root). The fake itself runs no suite-specific side effect.
 #
 # The call log: every call appends exactly one line to
 # $FAKE_ORCA_RUN_DIR/calls.log, written with a single append. The line is the
