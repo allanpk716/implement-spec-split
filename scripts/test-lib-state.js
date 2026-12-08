@@ -2,10 +2,11 @@
 
 // Direct tests for scripts/lib-state.js (票 #224, 规格 #222): the one place
 // that defines a Pending ticket, the reading of the first wave's partial
-// Specs, and (票 #245, 规格 #241) the reading of `git worktree list --porcelain`
-// and the classification of `spec-<n>` branches. One fixture: a directory link
-// the module is required through. No network, no gh/git/Orca: the module is
-// pure, so the suite calls node on it directly (票 #224 acceptance).
+// Specs, (票 #245, 规格 #241) the reading of `git worktree list --porcelain`
+// and the classification of `spec-<n>` branches, and (票 #246, 规格 #241) the
+// recognizing, sorting and naming of a Spec Run root. One fixture: a directory
+// link the module is required through. No network, no gh/git/Orca: the module
+// is pure, so the suite calls node on it directly (票 #224 acceptance).
 
 const assert = require('assert');
 const fs = require('fs');
@@ -425,6 +426,76 @@ testCase('a detached worktree never matches a Spec branch', () => {
   assert.strictEqual(state.worktreeForSpec(identities, 1), null);
 });
 
+// --- Spec Run root names --------------------------------------------------
+//
+// A Run root is `<repo>-<spec>-<YYYYmmdd>-<HHMM>` (GLOSSARY.md "Spec Run
+// root"): an eight-digit date, a dash, then the time. Matching exactly those
+// eight digits before the '-' keeps a sibling repository's Run root out; the
+// date is still fixed width, so sorting by name stays the same. Without it,
+// repo `foo`'s spec 1 would match `runs/foo-1-8-<ts>` -- repo `foo-1`, spec 8
+// -- because `foo-1-` is a prefix (票 #246; 规格 #241).
+
+testCase('a Run root name parses into repo, spec and timestamp', () => {
+  assert.deepStrictEqual(state.runRootIdentity('repo-7-20261208-2317'),
+    {repo: 'repo', spec: 7, timestamp: '20261208-2317'});
+  assert.deepStrictEqual(state.runRootIdentity('implement-spec-split-241-20261208-2317'),
+    {repo: 'implement-spec-split', spec: 241, timestamp: '20261208-2317'});
+});
+
+testCase('a multi-digit Spec number parses', () => {
+  assert.deepStrictEqual(state.runRootIdentity('repo-370-20261208-2317'),
+    {repo: 'repo', spec: 370, timestamp: '20261208-2317'});
+});
+
+testCase('a sibling repository prefix is not this repository\'s Run root', () => {
+  // `foo-1-8-<ts>` is repo foo-1's spec 8, never repo foo's spec 1.
+  assert.deepStrictEqual(state.runRootIdentity('foo-1-8-20261208-2317'),
+    {repo: 'foo-1', spec: 8, timestamp: '20261208-2317'});
+  assert.deepStrictEqual(state.runRootNames(['foo-1-8-20261208-2317'], 'foo', 1), []);
+  assert.strictEqual(state.newestRunRoot(['foo-1-8-20261208-2317'], 'foo', 1), null);
+  assert.deepStrictEqual(state.runRootNames(['foo-1-8-20261208-2317'], 'foo-1', 8),
+    ['foo-1-8-20261208-2317']);
+});
+
+testCase('names that are not Run roots are not identities', () => {
+  assert.strictEqual(state.runRootIdentity('repo-7'), null);
+  assert.strictEqual(state.runRootIdentity('repo-7-notadate-2317'), null);
+  assert.strictEqual(state.runRootIdentity('repo-x-20261208-2317'), null);
+  assert.strictEqual(state.runRootIdentity('repo-7-2026120-2317'), null); // seven-digit date
+  assert.strictEqual(state.runRootIdentity('repo-7-202612081-2317'), null); // nine-digit date
+  assert.strictEqual(state.runRootIdentity('repo-07-20261208-2317'), null); // leading zero
+  assert.strictEqual(state.runRootIdentity(''), null);
+  assert.strictEqual(state.runRootIdentity(null), null);
+});
+
+testCase('Run roots for one repository and Spec sort by name, the newest last', () => {
+  const names = [
+    'repo-7-20261208-2317',
+    'repo-7-20260101-0000',
+    'repo-7-20261208-2300',
+    'repo-70-20261231-2359',
+  ];
+  assert.deepStrictEqual(state.runRootNames(names, 'repo', 7), [
+    'repo-7-20260101-0000',
+    'repo-7-20261208-2300',
+    'repo-7-20261208-2317',
+  ]);
+  assert.strictEqual(state.newestRunRoot(names, 'repo', 7), 'repo-7-20261208-2317');
+});
+
+testCase('an empty list has no Run root and no newest', () => {
+  assert.deepStrictEqual(state.runRootNames([], 'repo', 7), []);
+  assert.strictEqual(state.newestRunRoot([], 'repo', 7), null);
+  assert.deepStrictEqual(state.runRootNames(null, 'repo', 7), []);
+  assert.strictEqual(state.newestRunRoot(null, 'repo', 7), null);
+});
+
+testCase('a parsed Run root name round-trips through the name constructor', () => {
+  const name = 'repo-241-20261208-2317';
+  const identity = state.runRootIdentity(name);
+  assert.strictEqual(state.runRootName(identity.repo, identity.spec, identity.timestamp), name);
+});
+
 // The installed skill directory is a link to the checkout; the module must
 // load by the path relative to the calling script, as board.sh loads
 // board-render.js (票 #224 acceptance). Windows uses a junction -- what the
@@ -485,6 +556,10 @@ if (linkError && process.platform === 'win32') {
       assert.strictEqual(typeof loaded.specBranchNumber, 'function');
       assert.strictEqual(typeof loaded.worktreeForSpec, 'function');
       assert.strictEqual(typeof loaded.mainWorktree, 'function');
+      assert.strictEqual(typeof loaded.runRootIdentity, 'function');
+      assert.strictEqual(typeof loaded.runRootNames, 'function');
+      assert.strictEqual(typeof loaded.newestRunRoot, 'function');
+      assert.strictEqual(typeof loaded.runRootName, 'function');
       assert.strictEqual(loaded.claimStatus('free').state, 'free');
       assert.strictEqual(loaded.worktreeIdentities(mainAndSpec)[1].path, '/repo/spec-1');
     } finally {
