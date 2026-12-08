@@ -485,25 +485,27 @@ write_workers_page() { # file nextCursor worker records... (nextCursor empty: la
   esac
 }
 
-add_worker_list_page_entry() { # cursor file -> a worker-list entry for that cursor
-  local cursor=${1%.json} entry
-  WORKER_LIST_ENTRY_N=$((WORKER_LIST_ENTRY_N + 1))
-  entry=$ORCA_SCENARIO/orchestration/worker-list/entries/$WORKER_LIST_ENTRY_N
-  mkdir -p "$entry"
-  printf '%s\n' "$cursor" >"$entry/expect-cursor"
-  printf '%s\n' "$2" >"$entry/ref"
-}
-
-fail_worker_list() { # [times]: worker-list answers an unkeyed page by failing
-  local times=${1:-1} entry
-  while [ "$times" -gt 0 ]; do
+add_worker_list_page_entry() { # cursor file -> two worker-list entries for that cursor
+  local cursor=${1%.json} entry n
+  # Two answers per cursor: a case that runs a second round asks the same
+  # cursor again, and the second ask must not fall back to the first page.
+  for n in 1 2; do
     WORKER_LIST_ENTRY_N=$((WORKER_LIST_ENTRY_N + 1))
     entry=$ORCA_SCENARIO/orchestration/worker-list/entries/$WORKER_LIST_ENTRY_N
     mkdir -p "$entry"
-    printf 'orca offline\n' >"$entry/stderr"
-    printf '1\n' >"$entry/exit"
-    times=$((times - 1))
+    printf '%s\n' "$cursor" >"$entry/expect-cursor"
+    printf '%s\n' "$2" >"$entry/ref"
   done
+}
+
+fail_worker_list() { # [ignored times]: worker-list answers every unkeyed call by failing
+  local entry=$ORCA_SCENARIO/orchestration/worker-list/default
+  # The failure is the default answer, not a consumed entry (close-self's
+  # run_close does the same): an "Orca is down" case stays down for every
+  # round instead of turning into an empty first page once the queue runs out.
+  mkdir -p "$entry"
+  printf 'orca offline\n' >"$entry/stderr"
+  printf '1\n' >"$entry/exit"
 }
 
 write_workers() { # nextCursor worker records... -> the first page worker-list answers
