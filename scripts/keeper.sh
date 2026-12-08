@@ -351,20 +351,24 @@ worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
   ' "$WORK/worktrees.txt" "$1"
 }
 
-claim_worktree() { # claim record -> worktree, or nothing
-  CLAIM_RECORD=$1 node -e '
-    let value = {};
-    try { value = JSON.parse(process.env.CLAIM_RECORD || "{}"); } catch (_) {}
-    if (typeof value.worktree === "string") process.stdout.write(value.worktree);
-  '
-}
-
-claim_is_reserved() { # claim record -> 1 while a handoff reservation is live
-  CLAIM_RECORD=$1 node -e '
-    let value = {};
-    try { value = JSON.parse(process.env.CLAIM_RECORD || "{}"); } catch (_) {}
-    const until = Number(value.handoff_until_epoch || 0) * 1000;
-    process.stdout.write(value.handoff && until > Date.now() ? "1" : "0");
+# What the Spec's claim is right now, read once through the state model (票
+# #243): its state (free/active/interrupted, or unknown when the command said
+# nothing or a word the model does not know), the raw status word for the log,
+# the record's worktree, and whether a Handoff reservation is still live (the
+# current time is passed in, not read inside the model). Tab-separated fields.
+claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved
+  local spec=$1 line
+  line=$("$CLAIM" status "$spec" </dev/null 2>"$WORK/claim.err" | sed -n '1p')
+  CLAIM_LINE=$line CLAIM_NOW=$(date +%s) ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+    const {claimStatus, handoffReservationLive} = require(process.env.ISS_LIB_STATE);
+    const claim = claimStatus(process.env.CLAIM_LINE || "");
+    const record = claim.record || {};
+    process.stdout.write([
+      claim.state,
+      claim.word,
+      typeof record.worktree === "string" ? record.worktree : "",
+      handoffReservationLive(claim, Number(process.env.CLAIM_NOW)) ? "1" : "0",
+    ].join("\x1f"));
   '
 }
 
@@ -788,7 +792,7 @@ can_resume() { # spec -> 0 while under the 24h limit, else 1 after notifying onc
 }
 
 do_resume() { # spec reason
-  local spec=$1 reason=$2 out status=0 word
+  local spec=$1 reason=$2 out status=0 claim_state word
   if ! can_resume "$spec"; then
     return 0
   fi
@@ -807,8 +811,10 @@ do_resume() { # spec reason
   cat "$out" 2>/dev/null || true
   # launch-wave exits 0 even when --only names a Spec it cannot start; a real
   # resume leaves the claim active (a fresh launch reserves it).
-  word=$("$CLAIM" status "$spec" </dev/null 2>/dev/null | awk '{print $1}')
-  if [ "$status" -eq 0 ] && [ "$word" = active ]; then
+  IFS=$'\x1f' read -r claim_state word _ _ <<EOF
+$(claim_snapshot "$spec")
+EOF
+  if [ "$status" -eq 0 ] && [ "$claim_state" = active ]; then
     state_op add "$REPO#$spec" "$(date +%s)"
     log_line "$REPO" "#$spec" RESUME "$reason"
   elif [ "$status" -eq 0 ]; then
@@ -993,16 +999,15 @@ interrupted_check() { # spec worktree
 
 process_spec() { # spec title
   local spec=$1 title=$2
-  local claim_line claim_word claim_record worktree report
-  claim_line=$("$CLAIM" status "$spec" </dev/null 2>"$WORK/claim.err" | sed -n '1p')
-  claim_word=$(printf '%s' "$claim_line" | awk '{print $1}')
-  claim_record=$(printf '%s' "$claim_line" | cut -d' ' -f2-)
-  [ -n "$claim_word" ] || claim_word=free
+  local claim_state claim_worktree claim_reserved worktree report
+  IFS=$'\x1f' read -r claim_state _ claim_worktree claim_reserved <<EOF
+$(claim_snapshot "$spec")
+EOF
   worktree=$(worktree_for "$spec")
-  [ -n "$worktree" ] || worktree=$(claim_worktree "$claim_record")
+  [ -n "$worktree" ] || worktree=$claim_worktree
 
-  if [ "$claim_word" = active ]; then
-    if [ "$(claim_is_reserved "$claim_record")" = 1 ]; then
+  if [ "$claim_state" = active ]; then
+    if [ "$claim_reserved" = 1 ]; then
       log_line "$REPO" "#$spec" SKIP "claim 处于交接预留期，等待会话接管"
       return 0
     fi
@@ -1041,7 +1046,7 @@ EOF
     esac
     return 0
   fi
-  if [ "$claim_word" = interrupted ]; then
+  if [ "$claim_state" = interrupted ]; then
     interrupted_check "$spec" "$worktree"
   fi
 }

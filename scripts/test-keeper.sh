@@ -1194,6 +1194,24 @@ expect_count "" 0 "fresh: orca send not called" "$WORK/orca.log"
 expect_count "" 0 "fresh: Orca is not asked about any worker (the file times already say all is well)" "$WORK/orca-query.log"
 expect_without "launched" "fresh: launch-wave not called" "$WORK/launch.log"
 
+# --- handoff reservation: live waits, expired is judged as usual --------------
+# The reservation a launch writes has a null pid; its handoff_until_epoch is
+# what the state model compares against the time keeper passes in (票 #243).
+new_fixture handoff-live
+printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":null,"handoff":"fresh","handoff_until_epoch":%s}\n' \
+  "$WT" "$(( $(date +%s) + 600 ))" >>"$FIXTURE/claims.txt"
+run_keeper "$WORK/handoff-live.out"
+expect_exit 0 "a live handoff reservation exits 0"
+expect_has $'\tSKIP\tclaim 处于交接预留期，等待会话接管' "a live reservation is waited for" "$WORK/handoff-live.out"
+expect_without "launched" "a live reservation launches nothing" "$WORK/launch.log"
+
+new_fixture handoff-expired
+printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":null,"handoff":"fresh","handoff_until_epoch":%s}\n' \
+  "$WT" "$(( $(date +%s) - 60 ))" >>"$FIXTURE/claims.txt"
+run_keeper "$WORK/handoff-expired.out"
+expect_exit 0 "an expired handoff reservation exits 0"
+expect_without '交接预留期' "an expired reservation is no longer waited for" "$WORK/handoff-expired.out"
+
 # --- legacy reports: keyword fallback ----------------------------------------
 # These were written before the two lines existed and carry no category line at
 # all. A report that has a category line naming a retired word does not come
