@@ -210,5 +210,63 @@ if (linkError && process.platform === 'win32') {
   });
 }
 
+// --- the Design session's reading of a batch (票 #248) --------------------
+//
+// A Design session calls a message its worker_done when the receipt names a
+// report path; which path is its handoff is the caller's own exact-match test.
+// These cases pin the field the caller reads (namesReportPath) and the path,
+// for the shapes a Design session's wait has seen: its handoff, a wrong
+// handoff, an escalation or question that names none, a string payload that
+// will not parse, and a mixed batch.
+
+testCase('a report path names a path even when it is not this wait\'s handoff', () => {
+  const [mail] = receipt.checkMessages(fixture('check-design-wrong-report.json'));
+  assert.strictEqual(mail.namesReportPath, true);
+  assert.strictEqual(mail.reportPath, '/runs/other/handoff.md');
+});
+
+testCase('the snake_case report_path names a report path too', () => {
+  const [mail] = receipt.checkMessages(fixture('check-design-report-path-snake.json'));
+  assert.strictEqual(mail.namesReportPath, true);
+  assert.strictEqual(mail.reportPath, '/runs/design/handoff.md');
+  assert.strictEqual(mail.message.payload.report_path, '/runs/design/handoff.md');
+});
+
+testCase('an escalation that names no report path is no worker_done', () => {
+  const [mail] = receipt.checkMessages(fixture('check-design-escalation-no-report.json'));
+  assert.strictEqual(mail.namesReportPath, false);
+  assert.strictEqual(mail.reportPath, '');
+  assert.strictEqual(mail.kind, 'mail');
+});
+
+testCase('a question that names no report path is no worker_done', () => {
+  const [mail] = receipt.checkMessages(fixture('check-design-question-no-report.json'));
+  assert.strictEqual(mail.namesReportPath, false);
+  assert.strictEqual(mail.reportPath, '');
+  assert.strictEqual(mail.kind, 'mail');
+});
+
+testCase('a string payload that will not parse names no report path, as before', () => {
+  const [mail] = receipt.checkMessages(fixture('check-design-malformed-payload.json'));
+  assert.strictEqual(mail.payloadMalformed, true);
+  assert.deepStrictEqual(mail.payload, {});
+  assert.strictEqual(mail.namesReportPath, false);
+  assert.strictEqual(mail.reportPath, '');
+});
+
+testCase('a mixed Design session batch keeps each verdict apart', () => {
+  const messages = receipt.checkMessages(fixture('check-design-mixed-batch.json'));
+  assert.deepStrictEqual(messages.map((mail) => mail.namesReportPath), [true, false, false]);
+  assert.deepStrictEqual(messages.map((mail) => mail.payloadMalformed), [false, false, true]);
+  assert.deepStrictEqual(messages.map((mail) => mail.reportPath), ['/runs/design/handoff.md', '', '']);
+});
+
+testCase('the message is passed through as Orca gave it, for printing unchanged', () => {
+  const root = fixture('check-design-escalation-no-report.json');
+  const [mail] = receipt.checkMessages(root);
+  assert.strictEqual(mail.message, root.result.messages[0]);
+  assert.strictEqual(JSON.stringify(mail.message), JSON.stringify(root.result.messages[0]));
+});
+
 console.log(`Summary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

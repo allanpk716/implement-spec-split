@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_design_question",
+        "type": "question",
+        "payload": {
+          "dispatchId": "ctx_design_2",
+          "subject": "Which file?",
+          "body": "The Brief names two."
+        }
+      }
+    ]
+  }
+}
