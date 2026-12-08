@@ -250,14 +250,24 @@ normalize_failure_line() { # <line>
   local -a subs=()
   [ -n "${TMPDIR:-}" ] && tmp_root=${TMPDIR%/}
   subs+=(-e "s|$(sed_literal "$ROOT")|<REPO>|g")
-  [ -n "$tmp_root" ] && subs+=(-e "s|$(sed_literal "$tmp_root")|<TMP>|g")
+  # `$TMPDIR`'s root absorbs the one random directory `mktemp -d` puts under it,
+  # so a run's random salt never leaks into the signature (票 #264 审查 Spec
+  # (c)2). The repo-root patterns below run after it and cannot match a path it
+  # already replaced.
+  [ -n "$tmp_root" ] && subs+=(-e "s|$(sed_literal "$tmp_root")(/[^/ ]+)?|<TMP>|g")
   subs+=(
     -e 's|/Users/[A-Za-z0-9._-]+/work/[^ ]*|<REPO>|g'
     -e 's|/home/[A-Za-z0-9._-]+/work/[^ ]*|<REPO>|g'
+    # `${{ runner.temp }}` (D:\a\_temp) and the per-user Windows temp
+    # (`…\AppData\Local\Temp`) absorb the one random directory that follows them;
+    # without it the same assertion got a new identity every run (票 #264 审查
+    # Spec (c)2). The `_temp` form must come before the generic `[A-Za-z]:\a\`
+    # repo-root pattern, which would otherwise swallow the whole temp path.
+    -e 's|[A-Za-z]:[/\\]a[/\\]_temp([/\\][^\\/ ]+)?|<TMP>|g'
+    -e 's|[A-Za-z]:[/\\]Users[/\\][^ ]*[/\\]AppData[/\\]Local[/\\]Temp([/\\][^\\/ ]+)?|<TMP>|g'
     -e 's|[A-Za-z]:[/\\]a[/\\][^ ]*|<REPO>|g'
     -e 's|/[A-Za-z]/a/[^ ]*|<REPO>|g'
     -e 's|/c/Users/[^ ]*|<TMP>|g'
-    -e 's|[A-Za-z]:[/\\]Users[/\\][^ ]*[/\\]AppData[/\\]Local[/\\]Temp|<TMP>|g'
     -e 's|/(private/)?tmp/[A-Za-z0-9._-]+|<TMP>|g'
     -e 's|/var/folders/[A-Za-z0-9._/-]+|<TMP>|g'
     -e 's/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?Z?/<TS>/g'

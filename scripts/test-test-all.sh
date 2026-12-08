@@ -692,6 +692,8 @@ cat > "$WORK/norm-fail.sh" <<'EOF'
 printf 'FAIL normalize case: at %s in /tmp/norm-%s/x at /home/runner/work/repo/repo/hooks/a.js%s\n' "${NORM_TS:?}" "${NORM_SALT:?}" "${NORM_CR:-}"
 printf '\033[31mFAIL normalize ansi: at %s\033[0m\n' "$NORM_TS"
 printf '  spaced     out    tail   \n'
+printf 'FAIL drive backslash path C:\\Users\\runner\\AppData\\Local\\Temp\\norm-%s\\x\\a.js\n' "$NORM_SALT"
+printf 'FAIL drive forward path C:/Users/runner/AppData/Local/Temp/norm-%s/x/a.js\n' "$NORM_SALT"
 exit 1
 EOF
 chmod +x "$WORK/norm-fail.sh"
@@ -714,6 +716,37 @@ if [ "$sig1" = "bash $WORK/norm-fail.sh:FAIL normalize case: at <TS> in <TMP>/x 
   record PASS 'the signature drops the timestamp, ANSI, CRLF and temp path'
 else
   record FAIL 'the signature drops the timestamp, ANSI, CRLF and temp path' "[$sig1]"
+fi
+# A Windows temp path carries one random directory under `…\Temp` (both slash
+# styles) and must normalize to `<TMP>` plus that layer removed, so two runs with
+# different random salts keep the same identity (票 #264 审查 Spec (c)2).
+norm_sigs() { # <results.jsonl> -- one failure signature per line
+  node -e '
+    const fs = require("fs");
+    for (const l of fs.readFileSync(process.argv[1], "utf8").split("\n")) {
+      if (!l.trim()) continue;
+      const o = JSON.parse(l);
+      if (o.type === "suite") for (const s of (o.failure_signatures || [])) process.stdout.write(s + "\n");
+    }
+  ' "$1"
+}
+list1=$(norm_sigs "$WORK/evidence-norm1/results.jsonl")
+list2=$(norm_sigs "$WORK/evidence-norm2/results.jsonl")
+if [ -n "$list1" ] && [ "$list1" = "$list2" ]; then
+  record PASS 'the whole signature list is identical across runs (drive-letter temp dirs normalized)'
+else
+  record FAIL 'the whole signature list is identical across runs (drive-letter temp dirs normalized)' "$(printf '%s\n---\n%s' "$list1" "$list2" | tr '\n' '|')"
+fi
+if printf '%s\n' "$list1" | grep -Fq 'FAIL drive backslash path <TMP>\x\a.js' &&
+   printf '%s\n' "$list1" | grep -Fq 'FAIL drive forward path <TMP>/x/a.js'; then
+  record PASS 'a drive-letter temp path absorbs its random directory beside <TMP>'
+else
+  record FAIL 'a drive-letter temp path absorbs its random directory beside <TMP>' "$(printf '%s' "$list1" | tr '\n' '|')"
+fi
+if printf '%s\n' "$list1" | grep -Fq 'norm-aaa'; then
+  record FAIL 'the Windows temp random salt never reaches the signature' "$(printf '%s' "$list1" | tr '\n' '|')"
+else
+  record PASS 'the Windows temp random salt never reaches the signature'
 fi
 
 # A flaky suite's index keeps both attempts: the first failure and the rerun,
