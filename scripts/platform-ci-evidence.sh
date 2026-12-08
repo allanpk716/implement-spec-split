@@ -508,7 +508,11 @@ select_baseline() {
     [ -n "$id" ] || continue
     [ "$branch" = "$DEFAULT_BRANCH" ] || continue
     [ "$status" = completed ] || continue
-    bview=$(run_view "$id") || continue
+    # A gh failure on a candidate is a gh failure, not "this candidate does not
+    # qualify": skipping it would silently fall back to an older baseline (the
+    # spec wants the newest) or misreport "no qualifying baseline" as error. Park
+    # transient instead (规格 #252: gh 失败停 transient; 票 #264 审查 Spec (c)3).
+    bview=$(run_view "$id") || unavailable "基线候选 run $id 不可读（gh 调用失败），证据不可得" transient
     baseline_view_ok "$bview" || continue
     BASELINE_ID=$id; BASELINE_SHA=$sha
     return 0

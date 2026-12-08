@@ -39,7 +39,8 @@
 #                comment`. It records every call's full argv into
 #                PCE_GH_CALL_LOG and honours PCE_GH_RUN_LIST_FAIL,
 #                PCE_GH_RUN_VIEW_FAIL, PCE_GH_API_FAIL, PCE_GH_DOWNLOAD_FAIL,
-#                PCE_GH_ISSUE_VIEW_FAIL and PCE_GH_ISSUE_COMMENT_FAIL.
+#                PCE_GH_ISSUE_VIEW_FAIL and PCE_GH_ISSUE_COMMENT_FAIL. A
+#                `view-<id>/fail` file fails only that run's view.
 set -u
 
 if [ -n "${PCE_GH_DIR:-}" ]; then
@@ -79,6 +80,13 @@ if [ -n "${PCE_GH_DIR:-}" ]; then
       exit 1
     fi
     pce_id=${3:-}
+    # A per-id `view-<id>/fail` file fails only that run's view, so a test can
+    # make one baseline candidate's `gh run view` fail while the current run's
+    # view still answers (票 #264 审查 Spec (c)3).
+    if [ -f "$PCE_GH_DIR/view-$pce_id/fail" ]; then
+      printf 'fake gh: run view %s failed\n' "$pce_id" >&2
+      exit 1
+    fi
     if [ -d "$PCE_GH_DIR/view-$pce_id" ]; then
       pce_base=$PCE_GH_DIR/view-$pce_id
       pce_n=0

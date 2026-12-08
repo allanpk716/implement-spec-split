@@ -724,6 +724,22 @@ expect_exit 2 'no qualifying baseline exits 2'
 expect_has '基线' 'the missing baseline is named' "$WORK/b2.out"
 expect_has 'category=error' 'no qualifying baseline is an error' "$WORK/b2.out"
 
+# A `gh run view` failure on the newest baseline candidate is a gh failure, not
+# "this candidate does not qualify": it parks transient and names the candidate
+# instead of silently falling back to an older baseline or reporting no
+# qualifying baseline (规格 #252: gh 失败停 transient; 票 #264 审查 Spec (c)3).
+make_fixture baseviewfail
+new_pce baseviewfail
+setup_green baseviewfail
+: > "$PCE/baseline-list"
+write_baseline_line 4200 deadbeef main completed failure https://ci.example/runs/4200
+fail_baseline_view 4200
+run_ev "$WORK/bv.out" "$WORK/bv.err" --branch spec-252 --ticket 262
+expect_exit 2 'a gh failure on the first baseline candidate exits 2'
+expect_has '4200' 'the failing baseline candidate is named' "$WORK/bv.out"
+expect_has 'category=transient' 'a gh failure on a baseline candidate is transient' "$WORK/bv.out"
+expect_without '找不到合格' 'a gh failure is not reported as no qualifying baseline' "$WORK/bv.out"
+
 # Smoke mode: zero registrations allowed and the explicit baseline is honoured.
 make_fixture smoke
 new_pce smoke
