@@ -434,6 +434,13 @@
 
 79. **2026-12-07：把「主 checkout」的旧义改称「运行脚本的 checkout」，`mainCheckout` 保留为历史键名（规格 #225，票 #226/#227/#228）。** 起因：「主 checkout」在维护手册与安装流程里同时指两样东西——`install.sh` 可以写入的那份主工作树（护栏义，规格 #199），和运行脚本的那份 checkout——同一句里两种含义并存，读者容易混（第 60 条原文尤其如此）。决定（拍板 A，推进器自动拍板 2026-12-07，可推翻）：让旧义退出「主 checkout」一词，运行脚本的那份 checkout 一律改称「运行脚本的 checkout」（GLOSSARY `Main checkout` 词条），「主 checkout」只保留护栏义（`install.sh` 可写入的主工作树），同句两义时以新词条为准。选 A：只改措辞、注释和文案就能消掉两义，不动机器契约、可逆，新词又直接描述所指、不再与护栏义共用一个词。不选 B（在 A 之上给 `--json` 加一个含义准确的新键）：只为键名贴切就要动 doctor 与钉句；不选 C（只补词条、句子不改）：读不懂的句子还在。`install.sh --json` 的 `mainCheckout` 键是历史键名，名字、顺序与取值都不改，仍是读写该键的代码与断言的机器契约。第 60 条原文不回改，只在条目开头加日期注；带日期的冒烟记录与第 74 条原文保持原样。审计：`git grep -n -i -E '主 checkout|main checkout|main-checkout|mainCheckout' -- . ':(exclude)upstream'`，逐处归入护栏义、`mainCheckout` 历史键名（机器契约单列）与带日期记录三栏，票 #228 评论留档。
 
+80. **2026-12-08：Claim status 的文本协议收进状态模型 `scripts/lib-state.js`（规格 #240，票 #243）。** 起因：`claim.sh status` 的首行在完成报告、keeper、清扫和 launch-wave 各解析一份——取首个词、拆 record JSON、判 pid 与 Handoff 到期。这一刀把读取集中到第一刀（第 78 条）建立的纯 node 模块，不另起形状、不做 bash 库。决定：
+    - **唯一读取点**：`claimStatus(line)` 接收首行，归一化成 `free`/`active`/`interrupted`/`unknown` 与记录字段（`worktree`、`pid`、`handoff`、`handoff_until_epoch` 等）；`isClaimStarted`、`handoffReservationLive(claim, now)` 给派生事实。模块不做 I/O，不让模型自己读时钟——比较用的当前时间由调用方显式传入。
+    - **unknown 绝不折算 `free`**：空输出、命令没答上来的空行和不认识的状态词都是 `unknown`，与三种领域状态分开；四个调用方各自沿用原策略（完成报告保留 graph、keeper 继续报告/恢复、清扫保守保留并 exit 1、launch-wave 不误报已启动）。`claimStatus` 同时回带原始状态词，keeper `do_resume` 的 `claim=<词>` 文案因此逐字不变。
+    - **Handoff 预留按 `claim.sh` 的严格枚举**：只有 `handoff` 为 `fresh`/`resume` 且 `handoff_until_epoch` 是 safe integer、晚于传入时间才算有效，和 `lib-owner.sh` 的 alive 规则一致；空 pid 不算已启动。
+    - **加载方式**：四处 shell 都用 `ISS_LIB_STATE` 传按脚本目录解析的模块路径（完成报告 `$HERE`、keeper/sweep `$SCRIPT_DIR`、launch-wave `$SKILL_ROOT/scripts`），保住安装后技能目录的符号链接。
+    - **测试**：直测扩在 `scripts/test-lib-state.js`（时间显式注入），四个 workflow suite 只增断言；Claim record 磁盘格式、claim 命令文本协议和 Launch state 字段名都不变。
+
 ## flash 模式设计要点（2026-11-20 规格定稿，ADR 0001）
 
 三档分工：flash 主会话/规格会话（`claude-flash` = glm-5.3-flash，只执行与转述）、glm-5.4 子代理（全部源码修改与大量阅读）、官方 Opus（一切结论性判断）。（2026-11-28 注：glm-5.4 这一档自规格 #26 票 #45/#46 起不再是会话内子代理——实现、fix、冲突解算是经派发模块 `scripts/stage-dispatch.sh` 派出的 Orca worker，探索与 find-next 的起草 worker 是经 `scripts/codex-worker.sh` 的 headless 执行器；下文的「子代理」按此读，口径同第 47 条与下文「子代理放行」条的 11-28 注。）（2026-12-05 注：默认实现/调研起草路由已随规格 #167 第一段改用 glm-5.3；glm-5.4 仍在已验证目录里，一条 `use` 可以切回。）要点：
