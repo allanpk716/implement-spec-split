@@ -96,6 +96,14 @@ expect_no_dir() {
   if [ -d "$1" ]; then bad "$2" "unexpected directory [$1]"; else ok "$2"; fi
 }
 
+expect_file() {
+  if [ -f "$1" ]; then ok "$2"; else bad "$2" "missing file [$1]"; fi
+}
+
+expect_no_file() {
+  if [ -f "$1" ]; then bad "$2" "unexpected file [$1]"; else ok "$2"; fi
+}
+
 expect_before() { # text1 text2 name file: the first line with text1 comes before the first with text2
   first=$(grep -nF -- "$1" "$4" 2>/dev/null | head -n 1 | cut -d: -f1)
   second=$(grep -nF -- "$2" "$4" 2>/dev/null | head -n 1 | cut -d: -f1)
@@ -297,6 +305,11 @@ mkdir -p "$ORCA_FIXTURES/terminal/list/default" \
   "$ORCA_FIXTURES/orchestration/worker-release/default" \
   "$ORCA_FIXTURES/worktree/rm/default"
 
+# The worktree rm hook sources the platform library (platform_ppid, not a
+# hand-rolled `ps -o`); the suite writes its path into the scenario root so a
+# quoted heredoc hook can still find it.
+printf '%s\n' "$ROOT/scripts/lib-platform.sh" > "$ORCA_FIXTURES/platform-lib"
+
 # terminal list: the receipt comes from a ref; a case that wants Orca to fail
 # writes a nonzero exit and its stderr into the same entry's files.
 printf '%s\n' "$ORCA_DATA/terminal-list.json" > "$ORCA_FIXTURES/terminal/list/default/ref"
@@ -406,9 +419,15 @@ if [ "${SCENARIO_RM_BREAK_LOG:-0}" = 1 ] && [ -n "${ORCA_CLOSE_LOG:-}" ]; then
 fi
 if [ -n "${SCENARIO_RM_SIGNAL:-}" ]; then
   # The fake is this hook's parent; its parent is the close-self.sh that made
-  # the call (ps walks the parent portably across bash and Git Bash).
-  caller=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')
-  [ -n "$caller" ] && kill -s "$SCENARIO_RM_SIGNAL" "$caller" 2>/dev/null || true
+  # the call. The platform library's platform_ppid reads the one process table
+  # both walkers use (ps -o is not available on Git Bash); the suite writes the
+  # library path into the scenario root so this quoted heredoc stays unexpanded.
+  . "$(cat "$FAKE_ORCA_FIXTURE_DIR/platform-lib")"
+  if caller=$(platform_ppid "$PPID") && [ -n "$caller" ]; then
+    if kill -s "$SCENARIO_RM_SIGNAL" "$caller" 2>/dev/null; then
+      : > "$FAKE_ORCA_RUN_DIR/signal-sent"
+    fi
+  fi
   exit 0
 fi
 check_close_log worktree-rm "reason=about to run orca worktree rm"
@@ -1206,6 +1225,7 @@ SCENARIO_RM_SIGNAL=HUP
 run_close "$WORK/log-rm-hup.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_HUP"
 SCENARIO_RM_SIGNAL=
 expect_exit 0 "logging: a HUP during the removal is survived"
+expect_file "$ORCA_RUN/signal-sent" "logging: the HUP was actually sent to the caller"
 expect_has 'reason=about to run orca worktree rm (dispatch none)' "logging: the about-to-rm record survives a HUP" "$RUN_LOG/close-self.log"
 expect_has 'rc=0' "logging: after a HUP the rm exit code is written" "$RUN_LOG/close-self.log"
 
@@ -1216,6 +1236,7 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-log-kill.json
 SCENARIO_RM_SIGNAL=KILL
 run_close "$WORK/log-rm-kill.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_KILL"
 SCENARIO_RM_SIGNAL=
+expect_file "$ORCA_RUN/signal-sent" "logging: the SIGKILL was actually sent to the caller"
 expect_has 'reason=about to run orca worktree rm (dispatch none)' \
   "logging: the about-to-rm record is on disk after a SIGKILL" "$RUN_LOG/close-self.log"
 
