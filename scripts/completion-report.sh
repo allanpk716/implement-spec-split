@@ -553,14 +553,19 @@ spec_claimed() {
 # i.e. the holder pid still has its recorded start time or the handoff
 # reservation has not expired), interrupted (its exact (spec-N) or old-style
 # (spec-N-<role>, excluding -t<n>/-fix*) branch exists but the record is dead)
-# or free. Empty when the state could not be read.
+# or free. Empty when the state could not be read. The first line is read into
+# the state model (票 #243); a word it does not know is unknown, and the case
+# below leaves the graph's status alone for it, as it did before.
 spec_claim_state() {
-  local n=$1 state
+  local n=$1 line
   [ -x "$CLAIM_SH" ] || return 0
-  state=$( (
+  line=$( (
     cd "$REPO_ROOT" && bash "$CLAIM_SH" status "$n"
-  ) 2>/dev/null) || return 0
-  printf '%s' "${state%% *}"
+  ) 2>/dev/null | sed -n '1p') || return 0
+  [ -n "$line" ] || return 0
+  CLAIM_LINE=$line ISS_LIB_STATE="$HERE/lib-state.js" node -e '
+    process.stdout.write(require(process.env.ISS_LIB_STATE).claimStatus(process.env.CLAIM_LINE).state);
+  ' 2>/dev/null
 }
 
 # -------------------------------------------------------------- formatting
