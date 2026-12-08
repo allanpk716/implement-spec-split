@@ -285,7 +285,7 @@ printf 'terminal-value\n' > "$WC/entries/2/expect-terminal"
 printf 'from-terminal\n' > "$WC/entries/2/stdout"
 fake orchestration worker-start --cursor cursor-value --terminal terminal-value --json
 expect_out 'from-cursor' 'the first declared selector key wins when a call carries two'
-fake orchestration worker-start --cursor other --terminal terminal-value --json
+fake orchestration worker-start --terminal terminal-value --run r1 --json
 expect_out 'from-terminal' 'a call carrying the other declared key uses that table'
 fake orchestration worker-start --run r1 --json
 expect_rc 66 'an unkeyed call does not consume a keyed table or its default'
@@ -334,11 +334,11 @@ else
   bad 'the before hook receives the scenario root and the run directory' "got [$(cat "$RUN/hook-dirs")]"
 fi
 
+new_case
 cat > "$CASE/hook-after.sh" <<'HOOK'
 #!/usr/bin/env bash
 printf 'ran\n' > "$FAKE_ORCA_RUN_DIR/after-ran"
 HOOK
-new_case
 mkdir -p "$FIX/repo/list/default"
 printf 'answered\n' > "$FIX/repo/list/default/stdout"
 printf '%s\n' "$CASE/hook-after.sh" > "$FIX/repo/list/default/after"
@@ -351,11 +351,11 @@ else
   bad 'the after hook ran' 'marker file missing'
 fi
 
+new_case
 cat > "$CASE/hook-fail.sh" <<'HOOK'
 #!/usr/bin/env bash
 exit 7
 HOOK
-new_case
 mkdir -p "$FIX/repo/list/default"
 printf 'never printed\n' > "$FIX/repo/list/default/stdout"
 printf '%s\n' "$CASE/hook-fail.sh" > "$FIX/repo/list/default/before"
@@ -365,6 +365,10 @@ expect_out_empty 'a failing before hook answers nothing'
 expect_err_has 'hook-fail.sh' 'the failing hook is named on stderr'
 
 new_case
+cat > "$CASE/hook-fail.sh" <<'HOOK'
+#!/usr/bin/env bash
+exit 7
+HOOK
 mkdir -p "$FIX/repo/list/default"
 printf 'printed before the hook\n' > "$FIX/repo/list/default/stdout"
 printf '%s\n' "$CASE/hook-fail.sh" > "$FIX/repo/list/default/after"
