@@ -498,7 +498,8 @@ function integrationBranch(number) {
       .split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
     if (output.includes(exact)) return exact;
     return output.find((branch) => (
-      branch.startsWith(`${exact}-`) && !mergedIntoMain(branch)
+      branch !== exact && stateModel.specBranchNumber(branch) === number &&
+      !mergedIntoMain(branch)
     )) || null;
   } catch (_) {
     return null;
@@ -1190,11 +1191,9 @@ if (mode === 'collect') {
       const output = cp.execFileSync('git', ['worktree', 'list', '--porcelain'], {
         encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
       });
-      for (const line of output.split('\n')) {
-        if (!line.startsWith('worktree ')) continue;
-        const worktree = line.slice('worktree '.length);
-        paths.add(worktree);
-        try { paths.add(fs.realpathSync(worktree)); } catch (_) { /* keep the listed path */ }
+      for (const worktree of stateModel.worktreeIdentities(output)) {
+        paths.add(worktree.path);
+        try { paths.add(fs.realpathSync(worktree.path)); } catch (_) { /* keep the listed path */ }
       }
     } catch (_) {
       // Outside a git repository nothing counts as local.
@@ -1595,21 +1594,10 @@ if (mode === 'order') {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       });
-      const wanted = `refs/heads/spec-${specNumber}`;
-      let worktreePath = null;
-      for (const line of output.split(/\r?\n/)) {
-        if (line.startsWith('worktree ')) {
-          worktreePath = line.slice('worktree '.length);
-        } else if (line === `branch ${wanted}` && worktreePath) {
-          return worktreePath;
-        } else if (line === '') {
-          worktreePath = null;
-        }
-      }
+      return stateModel.worktreeForSpec(stateModel.worktreeIdentities(output), specNumber);
     } catch (_) {
       return null;
     }
-    return null;
   }
 
   function resumeWorktree(specNumber) {

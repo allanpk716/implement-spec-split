@@ -1,10 +1,11 @@
 'use strict';
 
 // Direct tests for scripts/lib-state.js (票 #224, 规格 #222): the one place
-// that defines a Pending ticket, and the reading of the first wave's partial
-// Specs. One fixture: a directory link the module is required through. No
-// network, no gh/git/Orca: the module is pure, so the suite calls node on it
-// directly (票 #224 acceptance).
+// that defines a Pending ticket, the reading of the first wave's partial
+// Specs, and (票 #245, 规格 #241) the reading of `git worktree list --porcelain`
+// and the classification of `spec-<n>` branches. One fixture: a directory link
+// the module is required through. No network, no gh/git/Orca: the module is
+// pure, so the suite calls node on it directly (票 #224 acceptance).
 
 const assert = require('assert');
 const fs = require('fs');
@@ -315,6 +316,115 @@ testCase('the reservation compares against the caller-supplied time, not a clock
   assert.strictEqual(state.handoffReservationLive(claim, 4000000000), false);
 });
 
+// --- worktree identities --------------------------------------------------
+//
+// `git worktree list --porcelain` is blocks of a `worktree <path>` line and,
+// unless the worktree is detached, a `branch <ref>` line, separated by a blank
+// line; git lists the main worktree first (票 #245; 规格 #241).
+
+function porcelain(...blocks) {
+  return blocks.length ? blocks.join('\n\n') + '\n' : '';
+}
+
+const mainAndSpec = porcelain(
+  'worktree /repo\nHEAD abc\nbranch refs/heads/main',
+  'worktree /repo/spec-1\nHEAD def\nbranch refs/heads/spec-1',
+);
+
+testCase('porcelain parses paths and branches, the first entry is main', () => {
+  assert.deepStrictEqual(state.worktreeIdentities(mainAndSpec), [
+    {path: '/repo', branch: 'refs/heads/main', isMain: true},
+    {path: '/repo/spec-1', branch: 'refs/heads/spec-1', isMain: false},
+  ]);
+});
+
+testCase('a Ticket branch parses like any other branch', () => {
+  assert.deepStrictEqual(
+    state.worktreeIdentities(porcelain('worktree /repo\nbranch refs/heads/spec-2-t3')),
+    [{path: '/repo', branch: 'refs/heads/spec-2-t3', isMain: true}],
+  );
+});
+
+testCase('a detached worktree has no branch and is not main when it comes later', () => {
+  const identities = state.worktreeIdentities(porcelain(
+    'worktree /repo\nbranch refs/heads/main',
+    'worktree /repo/detached\nHEAD abc\ndetached',
+  ));
+  assert.deepStrictEqual(identities[1], {path: '/repo/detached', branch: '', isMain: false});
+});
+
+testCase('an empty porcelain text has no identities', () => {
+  assert.deepStrictEqual(state.worktreeIdentities(''), []);
+  assert.deepStrictEqual(state.worktreeIdentities(null), []);
+});
+
+testCase('the main worktree is the first entry', () => {
+  assert.deepStrictEqual(
+    state.mainWorktree(state.worktreeIdentities(mainAndSpec)),
+    {path: '/repo', branch: 'refs/heads/main', isMain: true},
+  );
+  assert.strictEqual(state.mainWorktree([]), null);
+  assert.strictEqual(state.mainWorktree(null), null);
+});
+
+// --- branch identity ------------------------------------------------------
+
+testCase('a Spec branch is exactly spec-<n>', () => {
+  assert.deepStrictEqual(state.branchIdentity('refs/heads/spec-1'), {kind: 'spec', spec: 1, ticket: null});
+  assert.deepStrictEqual(state.branchIdentity('spec-42'), {kind: 'spec', spec: 42, ticket: null});
+});
+
+testCase('a Ticket branch is spec-<n>-t<m>', () => {
+  assert.deepStrictEqual(state.branchIdentity('refs/heads/spec-1-t2'), {kind: 'ticket', spec: 1, ticket: 2});
+});
+
+testCase('a leading zero is not a pipeline branch', () => {
+  assert.deepStrictEqual(state.branchIdentity('refs/heads/spec-01'), {kind: 'other', spec: null, ticket: null});
+});
+
+testCase('unrelated branch names are not pipeline branches', () => {
+  assert.deepStrictEqual(state.branchIdentity('refs/heads/main'), {kind: 'other', spec: null, ticket: null});
+  assert.deepStrictEqual(state.branchIdentity('refs/heads/feature/x'), {kind: 'other', spec: null, ticket: null});
+  assert.deepStrictEqual(state.branchIdentity(''), {kind: 'other', spec: null, ticket: null});
+});
+
+// --- which Spec a branch belongs to --------------------------------------
+
+testCase('a branch belongs to the Spec its name names', () => {
+  assert.strictEqual(state.specBranchNumber('spec-1'), 1);
+  assert.strictEqual(state.specBranchNumber('spec-1-t2'), 1);
+  assert.strictEqual(state.specBranchNumber('refs/heads/spec-370-old'), 370);
+});
+
+testCase('a branch outside spec-<n> belongs to no Spec', () => {
+  assert.strictEqual(state.specBranchNumber('spec-01'), null);
+  assert.strictEqual(state.specBranchNumber('main'), null);
+  assert.strictEqual(state.specBranchNumber('feature/x'), null);
+  assert.strictEqual(state.specBranchNumber(''), null);
+});
+
+// --- the worktree holding a Spec branch ----------------------------------
+
+testCase('the worktree holding a Spec branch is found by its exact branch', () => {
+  const identities = state.worktreeIdentities(porcelain(
+    'worktree /repo\nbranch refs/heads/main',
+    'worktree /repo/spec-1\nbranch refs/heads/spec-1',
+    'worktree /repo/spec-1-t2\nbranch refs/heads/spec-1-t2',
+  ));
+  assert.strictEqual(state.worktreeForSpec(identities, 1), '/repo/spec-1');
+});
+
+testCase('a Spec branch no worktree holds is not found', () => {
+  const identities = state.worktreeIdentities(porcelain('worktree /repo\nbranch refs/heads/main'));
+  assert.strictEqual(state.worktreeForSpec(identities, 1), null);
+  assert.strictEqual(state.worktreeForSpec(null, 1), null);
+});
+
+testCase('a detached worktree never matches a Spec branch', () => {
+  const identities = state.worktreeIdentities(porcelain('worktree /repo\nHEAD abc\ndetached'));
+  assert.strictEqual(state.worktreeForSpec(identities, 1), null);
+});
+
 // The installed skill directory is a link to the checkout; the module must
 // load by the path relative to the calling script, as board.sh loads
 // board-render.js (票 #224 acceptance). Windows uses a junction -- what the
@@ -370,7 +480,13 @@ if (linkError && process.platform === 'win32') {
       assert.strictEqual(typeof loaded.claimStatus, 'function');
       assert.strictEqual(typeof loaded.isClaimStarted, 'function');
       assert.strictEqual(typeof loaded.handoffReservationLive, 'function');
+      assert.strictEqual(typeof loaded.worktreeIdentities, 'function');
+      assert.strictEqual(typeof loaded.branchIdentity, 'function');
+      assert.strictEqual(typeof loaded.specBranchNumber, 'function');
+      assert.strictEqual(typeof loaded.worktreeForSpec, 'function');
+      assert.strictEqual(typeof loaded.mainWorktree, 'function');
       assert.strictEqual(loaded.claimStatus('free').state, 'free');
+      assert.strictEqual(loaded.worktreeIdentities(mainAndSpec)[1].path, '/repo/spec-1');
     } finally {
       cleanupLink();
     }

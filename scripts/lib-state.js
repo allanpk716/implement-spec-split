@@ -3,8 +3,10 @@
 // The state model module (票 #224; 规格 #222): the one place that defines a
 // Pending ticket, the one place that reads which first-wave Specs are only
 // partly blocked, the one place that decides whether a repository lands
-// unattended from its Launch state's `auto_land` (票 #244), and (票 #243;
-// 规格 #240) the one place that reads the first line of `claim.sh status`.
+// unattended from its Launch state's `auto_land` (票 #244), (票 #243;
+// 规格 #240) the one place that reads the first line of `claim.sh status`, and
+// (票 #245; 规格 #241) the one place that turns `git worktree list --porcelain`
+// into worktree identities and classifies a `spec-<n>` branch.
 // Pure functions over the values the callers already read: no I/O, no gh, git
 // or Orca, no other module. Callers require it by the path relative to their
 // own directory, the way board.sh requires board-render.js, so it loads from
@@ -126,6 +128,80 @@ function handoffReservationLive(claim, now) {
   return Number.isSafeInteger(until) && Number.isFinite(current) && current < until;
 }
 
+// A repository's worktrees, read in one place (票 #245; 规格 #241): each block
+// of `git worktree list --porcelain` is a `worktree <path>` line and, unless
+// the worktree is detached, a `branch <ref>` line, with blocks separated by a
+// blank line. `branch` is the full ref git prints (`refs/heads/...`), empty for
+// a detached worktree; git always lists the main worktree first, so the first
+// entry is the main one. Paths stay exactly as git prints them; realpath
+// normalization is the caller's, as running git is.
+function worktreeIdentities(text) {
+  const source = typeof text === 'string' ? text : '';
+  const identities = [];
+  let first = true;
+  for (const block of source.split(/\n\n+/)) {
+    const lines = block.split('\n');
+    const worktree = lines.find((line) => line.startsWith('worktree '));
+    if (!worktree) continue;
+    const branch = lines.find((line) => line.startsWith('branch '));
+    identities.push({
+      path: worktree.slice('worktree '.length),
+      branch: branch ? branch.slice('branch '.length) : '',
+      isMain: first,
+    });
+    first = false;
+  }
+  return identities;
+}
+
+// The main worktree (票 #245; 规格 #241): porcelain's first entry. The rule
+// lives here so launch-wave and the sweep both read it instead of each deciding
+// that the first `worktree ` line is the main one.
+function mainWorktree(worktrees) {
+  if (!Array.isArray(worktrees) || !worktrees.length) return null;
+  const first = worktrees[0];
+  return first && first.isMain === true ? first : null;
+}
+
+// A branch's identity in this pipeline (票 #245; 规格 #241): a Spec branch is
+// exactly `spec-<n>`, a Ticket branch is `spec-<n>-t<m>`, and anything else
+// does not belong to the pipeline. A leading zero (`spec-01`) is not a Spec
+// number; sweep's old regex and git's own branch names agree. Takes the ref as
+// git and Orca print it (`refs/heads/...`) and also the short form, so
+// pipeline-status's `%(refname:short)` names and sweep's full refs classify
+// alike. Sweep reads this on both its git porcelain lines and its Orca
+// workspace-list lines (the orphan-Ticket test).
+function branchIdentity(ref) {
+  const short = String(ref || '').replace(/^refs\/heads\//, '');
+  const spec = short.match(/^spec-([1-9][0-9]*)$/);
+  if (spec) return {kind: 'spec', spec: Number(spec[1]), ticket: null};
+  const ticket = short.match(/^spec-([1-9][0-9]*)-t([1-9][0-9]*)$/);
+  if (ticket) return {kind: 'ticket', spec: Number(ticket[1]), ticket: Number(ticket[2])};
+  return {kind: 'other', spec: null, ticket: null};
+}
+
+// Which Spec a branch belongs to (票 #245; 规格 #241): `spec-<n>` and every
+// `spec-<n>-…` variant (a Ticket branch, a fix branch, the legacy
+// `spec-<n>-old`) map to n; anything else maps to null. pipeline-status decides
+// exact-first and which variant still carries work; this only says whose branch
+// it is.
+function specBranchNumber(ref) {
+  const short = String(ref || '').replace(/^refs\/heads\//, '');
+  const match = short.match(/^spec-([1-9][0-9]*)(?:-|$)/);
+  return match ? Number(match[1]) : null;
+}
+
+// The worktree that holds a Spec's own branch (票 #245; 规格 #241): the
+// identity whose branch is exactly `refs/heads/spec-<n>`, or null. keeper's
+// worktree_for and pipeline-status's checkout lookup share this. A detached
+// worktree has an empty branch and never matches.
+function worktreeForSpec(worktrees, specNumber) {
+  if (!Array.isArray(worktrees)) return null;
+  const wanted = `refs/heads/spec-${specNumber}`;
+  const match = worktrees.find((worktree) => worktree && worktree.branch === wanted);
+  return match ? match.path : null;
+}
+
 module.exports = {
   isPending,
   partialSpecNumbers,
@@ -133,4 +209,9 @@ module.exports = {
   claimStatus,
   isClaimStarted,
   handoffReservationLive,
+  worktreeIdentities,
+  mainWorktree,
+  branchIdentity,
+  specBranchNumber,
+  worktreeForSpec,
 };
