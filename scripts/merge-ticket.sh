@@ -16,7 +16,7 @@
 #                   --no-ticket-worktree
 #   merge-ticket.sh --close-only --worktree <integration worktree>
 #                   --integration spec-<n> --close-ticket <n>...
-#                   [--evidence-sha <sha>] [--report <path> | --sidecar <path>]
+#                   --evidence-sha <sha> [--report <path> | --sidecar <path>]
 #
 # --worktree is the worktree that has the Integration branch checked out; the
 # merge and the test command both run there, and the script never checks out
@@ -158,8 +158,8 @@
 #      for item 6.
 #   1  a git command failed for none of the reasons below (stderr says which;
 #      the worktree is clean unless stderr says the abort failed); under
-#      --close-only, a named Ticket is not on the integration branch and nothing
-#      was closed
+#      --close-only, the evidence commit is not on the integration branch, or a
+#      named Ticket is not on the integration branch, and nothing was closed
 #   2  gate not met: nothing merged, tests not run, stderr says which check
 #   3  merge conflict: worktree restored, conflicted paths on stderr
 #   4  merged, but the test command failed (its output on stdout/stderr)
@@ -504,10 +504,10 @@ fi
 # must already be on the integration branch -- the same first-parent merge record
 # frontier.sh reads for "已合入", `spec-<n>-t<m>` in `git log --first-parent
 # --merges --format=%s spec-<n>` -- otherwise this refuses and closes nothing.
-# --evidence-sha <sha>, when the session passes the commit the evidence command
-# ran on (from its `status=green … sha=<sha>` line), pins the check further: that
-# commit must be on the integration branch, and the Ticket's merge must be in it,
-# so a stale evidence commit (the branch moved after that run) refuses too.
+# --evidence-sha <sha>, the commit the evidence command ran on (its
+# `status=green … sha=<sha>` line), pins the check further: that commit must be
+# on the integration branch, and the Ticket's merge must be in it, so a stale
+# evidence commit (the branch moved after that run) refuses too.
 close_only_gate_fail() {
   warn "$1"
   warn "nothing closed"
@@ -531,15 +531,13 @@ if [ -n "$CLOSE_ONLY" ]; then
   [ -n "$integration_n" ] ||
     usage_error "--close-only needs --integration to be spec-<n>: $INTEGRATION"
 
-  # The evidence commit, when named, must itself be on the integration branch.
-  if [ -n "$EVIDENCE_SHA" ]; then
-    git -C "$WORKTREE" merge-base --is-ancestor "$EVIDENCE_SHA" "refs/heads/$INTEGRATION" 2>/dev/null ||
-      { warn "evidence commit $EVIDENCE_SHA is not on $INTEGRATION: the evidence does not correspond to this branch, nothing closed"; exit 1; }
-  fi
+  # The evidence commit must itself be on the integration branch.
+  git -C "$WORKTREE" merge-base --is-ancestor "$EVIDENCE_SHA" "refs/heads/$INTEGRATION" 2>/dev/null ||
+    { warn "evidence commit $EVIDENCE_SHA is not on $INTEGRATION: the evidence does not correspond to this branch, nothing closed"; exit 1; }
 
   # Verify every Ticket is on the integration branch's first-parent merge record
-  # (and, with --evidence-sha, inside the evidence commit) before anything is
-  # closed; one that is not refuses the whole call.
+  # (and inside the evidence commit) before anything is closed; one that is not
+  # refuses the whole call.
   verified=
   missing=0
   while IFS= read -r number; do
@@ -552,8 +550,7 @@ if [ -n "$CLOSE_ONLY" ]; then
       missing=1
       continue
     fi
-    if [ -n "$EVIDENCE_SHA" ] &&
-      ! git -C "$WORKTREE" merge-base --is-ancestor "$merge_sha" "$EVIDENCE_SHA" 2>/dev/null; then
+    if ! git -C "$WORKTREE" merge-base --is-ancestor "$merge_sha" "$EVIDENCE_SHA" 2>/dev/null; then
       warn "ticket #$number merge $merge_sha is not in the evidence commit $EVIDENCE_SHA: the evidence predates the merge, nothing closed"
       missing=1
       continue
