@@ -470,19 +470,22 @@ ps_verdict() { # worktree realpath, its host
   esac
 }
 
-# Whether the Spec's newest run directory says the Spec is parked.
+# Whether the Spec's newest run directory says the Spec is parked. Which
+# directory is the newest is lib-state.js's run root rule (票 #246); reading
+# its run.json stays here.
 parked() { # repo name, spec -> 0 when parked
-  RUNS_ROOT=$RUNS_ROOT node -e '
+  RUNS_ROOT=$RUNS_ROOT ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
-    const prefix = process.argv[2] + "-" + process.argv[3] + "-";
-    let dirs = [];
+    const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
+    let names = [];
     try {
-      dirs = fs.readdirSync(process.env.RUNS_ROOT, {withFileTypes: true})
-        .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix)).map((entry) => entry.name).sort();
+      names = fs.readdirSync(process.env.RUNS_ROOT, {withFileTypes: true})
+        .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
     } catch (_) {}
-    if (!dirs.length) process.exit(1);
+    const newest = newestRunRoot(names, process.argv[2], process.argv[3]);
+    if (!newest) process.exit(1);
     try {
-      const value = JSON.parse(fs.readFileSync(path.join(process.env.RUNS_ROOT, dirs[dirs.length - 1], "run.json"), "utf8"));
+      const value = JSON.parse(fs.readFileSync(path.join(process.env.RUNS_ROOT, newest, "run.json"), "utf8"));
       process.exit(value.phase === "parked" ? 0 : 1);
     } catch (_) { process.exit(1); }
   ' x "$1" "$2"
