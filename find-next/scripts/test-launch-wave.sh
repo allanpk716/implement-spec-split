@@ -75,6 +75,11 @@ ORCA_CALLS=
 # to the Orca command families, which is what the Orca-only assertions read.
 CALLS_VIEW=$WORK/orca-calls.view
 ORCA_VIEW=$WORK/orca-calls.orca
+# The unit separator the shared fake writes between an argument and the next
+# (the raw log's field separator, 0x1f). The exact-call assertions read the
+# raw log through it so argument boundaries survive.
+US=$'\x1f'
+WAVE_OBJECTIVE='Spec sessions of the development wave for test/repo'
 # The scenario root the fake answers from (addresses under it are built once
 # below) and the data files a case rewrites, so a fresh run directory per case
 # always answers with that case's data.
@@ -217,18 +222,62 @@ expect_count() {
   fi
 }
 
-# The argument follows its marker inside one call line of the unified log view
-# (one line per call, argv space-joined): "--worktree path:<x>" is a run of
-# words in that line, not the next line of a multi-line log.
+# The raw unified log filtered to Orca calls, with the run's temporary dispatch
+# directory (where the spec files live) folded to <dispatch>, since that
+# directory's name changes from run to run. One line per call, argv fields
+# still separated by the unit separator: the old one-word-per-line log with its
+# bounds intact. Prints the normalized file's path.
+orca_calls_normalized() {
+  local normalized=$WORK/orca.normalized.calls
+  awk -F "$US" '$1 ~ /^(status|agent|repo|worktree|terminal|orchestration)$/' "$ORCA_CALLS" 2>/dev/null |
+    sed -E 's#[^[:cntrl:]]*/launch-wave-dispatch\.[^/]+/#<dispatch>/#g' > "$normalized"
+  printf '%s' "$normalized"
+}
+
+# One raw call line: the argv joined by the unit separator.
+call_line() { # <arg>...
+  local line= separator= argument
+  for argument in "$@"; do
+    line=${line}${separator}${argument}
+    separator=$US
+  done
+  printf '%s' "$line"
+}
+
+# <text> is the field right after <marker> in one raw call line: exactly one
+# argument, so a path with spaces that got split would no longer match.
+grep_arg_after() { # <file> <text> <marker>
+  local file=$1 text=$2 marker=$3
+  awk -F "$US" -v marker="$marker" -v value="$text" '
+    { for (i = 1; i < NF; i++) if ($i == marker && $(i + 1) == value) { found = 1; exit } }
+    END { exit(found ? 0 : 1) }
+  ' "$file" 2>/dev/null
+}
+
+# The argument follows its marker inside one call line, as an exact whole
+# field of the raw log (not a run of words in the space-joined view).
 expect_arg_after() {
   marker=$1
   value=$2
   name=$3
   file=$4
-  if accept_native_form "$file" "$marker $value" grep_has; then
+  if accept_native_form "$(orca_calls_normalized)" "$value" grep_arg_after "$marker"; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$marker $value]"
+  fi
+}
+
+# The whole Orca call log is exactly these calls, one per line with the raw
+# argument boundaries: the old whole-log compare, restored from the raw log.
+expect_calls() { # <expected-text> <name>
+  expected=$1
+  name=$2
+  normalized=$(orca_calls_normalized)
+  if [ "$(cat "$normalized" 2>/dev/null)" = "$expected" ]; then
+    record PASS "$name"
+  else
+    record FAIL "$name" "$(diff <(printf '%s\n' "$expected") "$normalized" 2>/dev/null | tail -n 6 | tr '\n' ' ')"
   fi
 }
 
@@ -655,13 +704,17 @@ for argument in "$@"; do
   [ "$previous" = --name ] && name=$argument
   previous=$argument
 done
-repo=$FAKE_ORCA_GIT_REPO
+repo=$LAUNCH_GIT_REPO
 printf '%s\n' "$name" > "$repo/.fake-orca-last-created"
 if [ "$(cat "$FAKE_ORCA_FIXTURE_DIR/config/create-branch" 2>/dev/null)" = 1 ]; then
   git -C "$repo" branch "$name" >/dev/null 2>&1 || true
 fi
-printf '{"result":{"worktree":{"path":"%s"}}}\n' "$repo/created/$name" \
-  > "$FAKE_ORCA_FIXTURE_DIR/worktree-create-answer.json"
+# Write the answer beside the shared file and rename it into place, so a
+# concurrent call's reader never sees a truncated file.
+answer=$FAKE_ORCA_FIXTURE_DIR/worktree-create-answer.json
+tmp=$(mktemp "$FAKE_ORCA_FIXTURE_DIR/.worktree-create-answer.XXXXXX")
+printf '{"result":{"worktree":{"path":"%s"}}}\n' "$repo/created/$name" > "$tmp"
+mv -f "$tmp" "$answer"
 HOOK
 
 cat > "$ORCA_HOOKS/rm.sh" <<'HOOK'
@@ -669,7 +722,7 @@ cat > "$ORCA_HOOKS/rm.sh" <<'HOOK'
 # worktree rm: the git side effect the real Orca would make (delete the branch
 # the create hook recorded), which the shared fake has none of.
 set -u
-repo=$FAKE_ORCA_GIT_REPO
+repo=$LAUNCH_GIT_REPO
 branch=$(cat "$repo/.fake-orca-last-created" 2>/dev/null || true)
 [ -z "$branch" ] || git -C "$repo" branch -D "$branch" >/dev/null 2>&1 || true
 HOOK
@@ -687,7 +740,7 @@ for argument in "$@"; do
   previous=$argument
 done
 [ -n "$spec_file" ] || exit 0
-cp "$spec_file" "$FAKE_ORCA_SPEC_COPY_DIR/${spec_file##*/}"
+cp "$spec_file" "$LAUNCH_SPEC_COPY_DIR/${spec_file##*/}"
 HOOK
 
 cat > "$ORCA_HOOKS/read.sh" <<'HOOK'
@@ -711,14 +764,18 @@ if [ "$retry" -eq 1 ]; then
   screen=$(cat "$FAKE_ORCA_FIXTURE_DIR/config/retry-screen" 2>/dev/null || true)
 fi
 [ -n "$screen" ] || screen=$(cat "$FAKE_ORCA_FIXTURE_DIR/config/screen" 2>/dev/null || true)
+# Write the answer beside the shared file and rename it into place, so a
+# concurrent call's reader never sees a truncated file.
+answer=$FAKE_ORCA_FIXTURE_DIR/terminal-read.json
+tmp=$(mktemp "$FAKE_ORCA_FIXTURE_DIR/.terminal-read.XXXXXX")
 if [ -n "$screen" ] && [ -f "$screen" ]; then
-  cat "$screen" > "$FAKE_ORCA_FIXTURE_DIR/terminal-read.json"
+  cat "$screen" > "$tmp"
 else
-  printf '%s\n' '{"result":{"terminal":{"status":"running","source":"screen","tail":[]}}}' \
-    > "$FAKE_ORCA_FIXTURE_DIR/terminal-read.json"
+  printf '%s\n' '{"result":{"terminal":{"status":"running","source":"screen","tail":[]}}}' > "$tmp"
 fi
+mv -f "$tmp" "$answer"
 if [ "$(cat "$FAKE_ORCA_FIXTURE_DIR/config/marks-claim" 2>/dev/null)" = 1 ]; then
-  : > "$FAKE_ORCA_CLAIM_MARK_DIR/spec-$spec"
+  : > "$LAUNCH_CLAIM_MARK_DIR/spec-$spec"
 fi
 HOOK
 
@@ -727,12 +784,16 @@ cat > "$ORCA_HOOKS/show.sh" <<'HOOK'
 # terminal show: answer with the case's preview file, or the empty running one.
 set -u
 show=$(cat "$FAKE_ORCA_FIXTURE_DIR/config/show" 2>/dev/null || true)
+# Write the answer beside the shared file and rename it into place, so a
+# concurrent call's reader never sees a truncated file.
+answer=$FAKE_ORCA_FIXTURE_DIR/terminal-show.json
+tmp=$(mktemp "$FAKE_ORCA_FIXTURE_DIR/.terminal-show.XXXXXX")
 if [ -n "$show" ] && [ -f "$show" ]; then
-  cat "$show" > "$FAKE_ORCA_FIXTURE_DIR/terminal-show.json"
+  cat "$show" > "$tmp"
 else
-  printf '%s\n' '{"result":{"terminal":{"status":"running","preview":""}}}' \
-    > "$FAKE_ORCA_FIXTURE_DIR/terminal-show.json"
+  printf '%s\n' '{"result":{"terminal":{"status":"running","preview":""}}}' > "$tmp"
 fi
+mv -f "$tmp" "$answer"
 HOOK
 chmod +x "$ORCA_HOOKS/create.sh" "$ORCA_HOOKS/rm.sh" "$ORCA_HOOKS/copy-spec.sh" \
   "$ORCA_HOOKS/read.sh" "$ORCA_HOOKS/show.sh"
@@ -1009,9 +1070,8 @@ run_launch() {
       FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" \
       FAKE_ORCA_RUN_DIR="$ORCA_RUN" \
       FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
-      FAKE_ORCA_GIT_REPO="$REPO" \
-      FAKE_ORCA_CLAIM_MARK_DIR="$CLAIM_MARK_DIR" \
-      FAKE_ORCA_SPEC_COPY_DIR="$SPEC_COPY_DIR" \
+      LAUNCH_GIT_REPO="$REPO" \
+      LAUNCH_SPEC_COPY_DIR="$SPEC_COPY_DIR" \
       ISS_STAGE_ROUTE_FILE="$STAGE_ROUTE_FILE" \
       ISS_CLAIM_WAIT="${ISS_CLAIM_WAIT_OVERRIDE:-0}" \
       ISS_CLAIM_POLL="${ISS_CLAIM_POLL_OVERRIDE:-0}" \
@@ -1301,14 +1361,13 @@ expect_before 'orchestration run-create' 'worktree create --repo' \
 expect_before 'worktree create --repo' 'orchestration worker-start' \
   'a single-Spec apply creates the child worktree before the dispatch' "$ORCA_VIEW"
 expect_count '' 5 'a single-Spec apply makes exactly these Orca calls' "$ORCA_VIEW"
-expect_has 'orchestration run-create --objective Spec sessions of the development wave for test/repo --json' \
-  'a single-Spec apply creates the Run with the wave objective' "$ORCA_VIEW"
-expect_has "worktree create --repo path:$MAIN_WORKTREE_PATH --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree path:$MAIN_WORKTREE_PATH --json" \
-  'a single-Spec apply creates the child worktree under the main worktree' "$ORCA_VIEW"
-expect_has "orchestration worker-start --run run_wave --worktree path:$CREATED_237 --agent openclaude --spec-file " \
-  'a single-Spec apply dispatches with the Run, the worktree and the agent slot' "$ORCA_VIEW"
-expect_has '/spec-237.md --json --timeout-ms 900000' \
-  'a single-Spec apply dispatches the spec file and Orca waits for the session' "$ORCA_VIEW"
+expect_calls "$(printf '%s\n' \
+  "$(call_line status --json)" \
+  "$(call_line worktree list --json)" \
+  "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
+  "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
+  'a single-Spec apply makes exactly these Orca calls with these arguments'
 
 rm -f "$LAUNCH_STATE_FILE"
 : > "$PIPELINE_LOG"
@@ -1380,10 +1439,13 @@ expect_before 'orchestration run-create' 'worktree create --repo' \
 expect_before 'worktree create --repo' 'orchestration worker-start' \
   'flash apply creates the child worktree before the dispatch' "$ORCA_VIEW"
 expect_count '' 5 'flash apply makes exactly these Orca calls' "$ORCA_VIEW"
-expect_has "orchestration worker-start --run run_wave --worktree path:$CREATED_237 --agent openclaude --spec-file " \
-  'flash apply dispatches into the created worktree' "$ORCA_VIEW"
-expect_has '/spec-237.md --json --timeout-ms 900000' \
-  'flash apply dispatches the spec file and waits for the session' "$ORCA_VIEW"
+expect_calls "$(printf '%s\n' \
+  "$(call_line status --json)" \
+  "$(call_line worktree list --json)" \
+  "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
+  "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
+  'flash apply makes exactly these Orca calls with these arguments'
 if node -e '
   const fs = require("fs");
   const value = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -1407,10 +1469,12 @@ expect_before 'status --json' 'orchestration run-create' \
 expect_before 'orchestration run-create' 'orchestration worker-start' \
   'flash resume creates the Run before the dispatch' "$ORCA_VIEW"
 expect_count '' 4 'flash resume makes exactly these Orca calls' "$ORCA_VIEW"
-expect_has "orchestration worker-start --run run_wave --worktree path:$WT222 --agent openclaude --spec-file " \
-  'flash resume dispatches into the reserved worktree' "$ORCA_VIEW"
-expect_has '/spec-222.md --json --timeout-ms 900000' \
-  'flash resume dispatches the spec file and waits for the session' "$ORCA_VIEW"
+expect_calls "$(printf '%s\n' \
+  "$(call_line status --json)" \
+  "$(call_line worktree list --json)" \
+  "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$WT222" --agent openclaude --spec-file "<dispatch>/spec-222.md" --json --timeout-ms 900000)")" \
+  'flash resume makes exactly these Orca calls with these arguments'
 
 # A resumed Spec whose worktree Orca does not list is dispatched into it the
 # same way: no terminal tab in the main worktree, no claude-flash command line.
@@ -1800,7 +1864,7 @@ expect_has '无可启动' 'next wave with nothing free says so' "$WORK/next-wave
 expect_has ' #222（中断，先恢复；--next-wave 不自动恢复）' \
   'next wave with nothing free only hints interrupted work' "$WORK/next-wave-empty.out"
 expect_without 'reserve' 'next wave with nothing free claims nothing' "$CLAIM_LOG"
-expect_without 'orca' 'next wave with nothing free launches nothing' "$ORCA_VIEW"
+expect_count '' 0 'next wave with nothing free launches nothing' "$ORCA_VIEW"
 expect_without 'max-workers' 'next wave with nothing free does not set worker limit' "$MAX_LOG"
 unset LAUNCH_OMIT_WORKERS
 
@@ -1813,7 +1877,7 @@ expect_exit 2 "next wave refuses a dependency cycle"
 expect_has '循环依赖：#222、#237，不自动启动。请运行 /find-next。' \
   'next wave cycle report names specs and next action' "$WORK/next-wave-cycle.out"
 expect_without 'reserve' 'next wave cycle claims nothing' "$CLAIM_LOG"
-expect_without 'orca' 'next wave cycle launches nothing' "$ORCA_VIEW"
+expect_count '' 0 'next wave cycle launches nothing' "$ORCA_VIEW"
 expect_without 'max-workers' 'next wave cycle does not set worker limit' "$MAX_LOG"
 unset LAUNCH_PLAN_FILE_OVERRIDE LAUNCH_PLAN_TEXT_FILE_OVERRIDE
 
@@ -1841,7 +1905,7 @@ expect_has 'could not acquire the launch-wave repository lock' \
   'occupied lock failure names launch-wave lock' "$WORK/occupied-launch.out.err"
 expect_without '--json' 'occupied lock never calculates an order' "$PIPELINE_LOG"
 expect_without 'reserve' 'occupied lock claims nothing' "$CLAIM_LOG"
-expect_without 'orca' 'occupied lock reaches no Orca' "$ORCA_VIEW"
+expect_count '' 0 'occupied lock reaches no Orca' "$ORCA_VIEW"
 (
   cd "$REPO" && bash "$ROOT/scripts/lock.sh" release launch-wave --scope repo --force
 ) >/dev/null 2>&1 || record FAIL 'test releases occupied launch-wave lock'
@@ -1978,7 +2042,7 @@ unset LAUNCH_CLAIM_FAIL_RESUME
 LAUNCH_REPO_OVERRIDE=other/repo run_launch "$WORK/mismatch.out" --apply
 expect_exit 1 "repo that is not this checkout's origin is refused"
 expect_has 'does not match' 'mismatch names the problem' "$WORK/mismatch.out.err"
-expect_without 'orca' 'mismatch never calls Orca' "$ORCA_VIEW"
+expect_count '' 0 'mismatch never calls Orca' "$ORCA_VIEW"
 unset LAUNCH_REPO_OVERRIDE
 
 # --- waiting for the claim ------------------------------------------------------
@@ -2076,14 +2140,17 @@ expect_before 'orchestration worker-start' 'orchestration worker-stop' 'the firs
 expect_before 'orchestration worker-stop' '--retry-of' 'the retry follows the stop' "$ORCA_VIEW"
 expect_arg_after '--dispatch' ctx_237 'the stop names the first dispatch' "$ORCA_VIEW"
 expect_count '' 9 'a retry makes exactly these Orca calls' "$ORCA_VIEW"
-expect_has 'terminal read --terminal term_237 --screen --json' \
-  'a retry reads the first terminal screen before deciding' "$ORCA_VIEW"
-expect_has 'terminal show --terminal term_237 --json' \
-  'a retry reads the first terminal preview when the screen is empty' "$ORCA_VIEW"
-expect_has 'orchestration worker-stop --dispatch ctx_237 --json' \
-  'a retry stops the first dispatch' "$ORCA_VIEW"
-expect_has "orchestration worker-start --run run_wave --worktree path:$CREATED_237 --agent openclaude --task task_237 --retry-of ctx_237 --json --timeout-ms 900000" \
-  'a retry redispatches with the task and the first dispatch' "$ORCA_VIEW"
+expect_calls "$(printf '%s\n' \
+  "$(call_line status --json)" \
+  "$(call_line worktree list --json)" \
+  "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
+  "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)" \
+  "$(call_line terminal read --terminal term_237 --screen --json)" \
+  "$(call_line terminal show --terminal term_237 --json)" \
+  "$(call_line orchestration worker-stop --dispatch ctx_237 --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --task task_237 --retry-of ctx_237 --json --timeout-ms 900000)")" \
+  'a retry makes exactly these Orca calls with these arguments'
 expect_without 'release' 'a retry keeps the reservation' "$CLAIM_LOG"
 orca_screen_clear
 orca_show_clear
