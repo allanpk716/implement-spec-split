@@ -1309,6 +1309,15 @@ ORCA_TEST_CHECK_JSON=$WORK/check-no-result.json
 run_module wait --sidecar "$SIDECAR_42" --timeout 1
 expect_exit 7 'a receipt with no result shell is no timeout: exit 7, not 6'
 
+# A primitive receipt root (a JSON string here) is no timeout either: the
+# fixed-point expression read it as "not timed out" too; only a null receipt
+# is unreadable (审查第 3 轮取舍 2-A, Spec 2).
+printf '%s\n' '"not a receipt"' > "$WORK/check-primitive-root.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-primitive-root.json
+: > "$ORCA_LOG"
+run_module wait --sidecar "$SIDECAR_42" --timeout 1
+expect_exit 7 'a primitive receipt root is no timeout: exit 7, not 6'
+
 # Woken by another dispatch's worker_done: that one is recorded, this wait
 # returns 7, and the other wait then returns at once.
 ORCA_TEST_DISPATCH_ID=ctx_43
@@ -2578,6 +2587,22 @@ if grep -vE '^\s*#' "$SCRIPT" | grep -Eq '(^|[;&|])\s*orca |\$\(\s*orca |exec\s+
 else
   record PASS 'stage-dispatch.sh starts no orca command itself'
 fi
+# Every script that loads the receipt decoder hands native node the script
+# directory through platform_native_path: under a Windows .cmd shim
+# (MSYS_NO_PATHCONV=1) a bare POSIX positional path is not translated for a
+# non-MSYS program, and require would look under C:\c\... (Rule 3,
+# lib-platform.sh; docs/orca-smoke-2026-12-06-windows.md:99-100).
+for name in stage-dispatch.sh design-session.sh close-self.sh keeper.sh sweep-worktrees.sh; do
+  if grep -Eq "^[[:space:]]*' .*\"\\\$(HERE|SCRIPT_DIR)\"" "$ROOT/scripts/$name"; then
+    record FAIL "$name loads the receipt decoder through platform_native_path" \
+      "a node positional argument takes a bare script directory"
+  elif ! grep -Eq 'platform_native_path "\$(HERE|SCRIPT_DIR)"' "$ROOT/scripts/$name"; then
+    record FAIL "$name loads the receipt decoder through platform_native_path" \
+      "no platform_native_path wrapper for the script directory"
+  else
+    record PASS "$name loads the receipt decoder through platform_native_path"
+  fi
+done
 expect_file_has 'bash scripts/test-stage-dispatch.sh' 'MAINTAINING registers the new test' "$ROOT/MAINTAINING.md"
 expect_file_has 'worker-show' 'MAINTAINING library entry names the new worker-show test' "$ROOT/MAINTAINING.md"
 expect_file_has 'worktree create` 带 `--parent-worktree' 'MAINTAINING library entry names the new child worktree form' "$ROOT/MAINTAINING.md"

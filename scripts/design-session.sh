@@ -180,6 +180,11 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Every Orca call goes through the library; this script has no Orca variable.
 . "$HERE/lib-orca.sh"
 
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+HERE_NATIVE=$(platform_native_path "$HERE")
+
 # The map prompt asks an early handoff (the user said 先到这) to open with this
 # line; the Orchestrator leaves find-next alone when it is reported on stderr.
 EARLY_HANDOFF_MARKER='提前交接：先到这'
@@ -565,7 +570,7 @@ session_messages() {
         message: mail.message,
       }) + "\n");
     }
-  ' "$HERE"
+  ' "$HERE_NATIVE"
 }
 
 matching_report_path() {
@@ -734,15 +739,17 @@ while :; do
   fi
 
   # The batch shell is read by the decoder, like the mail itself: a timeout is
-  # exit 5. A batch whose shell cannot be read (null, no result) is not read
-  # as a timeout; the wait goes on, as it did when its own parse failed.
+  # exit 5. A receipt of `null` is the only shell that cannot be read; it is
+  # not read as a timeout and the wait goes on, as it did when its own parse
+  # failed. A receipt object with no result shell is "not timed out" (the
+  # path stage-dispatch reports as exit 7), so the wait goes on too.
   if printf '%s\n' "$CHECK_JSON" | node -e '
     const fs = require("fs"), path = require("path");
     const {checkTimedOut} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let root;
     try { root = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
     process.exit(checkTimedOut(root) === true ? 0 : 1);
-  ' "$HERE"; then
+  ' "$HERE_NATIVE"; then
     wait_timed_out
   fi
 

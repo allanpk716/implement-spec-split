@@ -187,10 +187,16 @@ cat > "$WIN_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
 printf 'MINGW64_NT-10.0-19045\n'
 EOF
-cat > "$WIN_BIN/cygpath" <<'EOF'
+cat > "$WIN_BIN/cygpath" <<EOF
 #!/usr/bin/env bash
-if [ "${1:-}" = "-m" ]; then printf 'C:%s\n' "${2:-}"; exit 0; fi
-printf '%s\n' "${2:-}"
+# The design session loads the receipt decoder by the script directory, which
+# production converts for a native node (Rule 3, lib-platform.sh). The node in
+# this simulation is the POSIX one, so the repository's scripts directory stays
+# in MSYS form and node can read it; every other path converts as on Windows.
+if [ "\${1:-}" = "-m" ] && [ "\${2:-}" != "$ROOT/scripts" ]; then
+  printf 'C:%s\n' "\${2:-}"; exit 0
+fi
+printf '%s\n' "\${2:-}"
 EOF
 chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
 printf '%s\n' 'Spec #15, tickets #18.' > "$REPORT"

@@ -255,6 +255,11 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # shellcheck source=lib-json.sh
 . "$HERE/lib-json.sh"
 
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+HERE_NATIVE=$(platform_native_path "$HERE")
+
 usage() {
   cat <<'USAGE'
 Usage: stage-dispatch.sh dispatch --stage implementation --brief <file>
@@ -922,7 +927,7 @@ cmd_wait() {
     const timedOut = checkTimedOut(root);
     if (timedOut === null) process.exit(3);
     process.stdout.write(timedOut ? "1" : "0");
-  ' "$dispatch_dir/wait.json" "$HERE") || die 6 "orca orchestration check returned JSON that could not be read: $dispatch_dir/wait.json"
+  ' "$dispatch_dir/wait.json" "$HERE_NATIVE") || die 6 "orca orchestration check returned JSON that could not be read: $dispatch_dir/wait.json"
   if [ "$timed_out" = 1 ]; then
     die 5 "等待 ${dispatch_id} 的 worker_done 超时（${timeout} 秒）；由调用方决定再等一次还是按判活处理"
   fi
@@ -939,7 +944,7 @@ record_worker_done() { # wait_json run_dir
     const fs = require("fs"), path = require("path");
     const [waitJson, runDir, scriptDir] = process.argv.slice(1);
     // The mail batch is normalized by the one decoder module; this function
-    // keeps only what is the caller’s: which dispatch a mail belongs to, the
+    // keeps only what belongs to the caller: which dispatch a mail is for, the
     // sidecar write, and resolving a report path against its worktree.
     const {checkMessages} = require(path.join(scriptDir, "lib-orca-receipt.js"));
     let root;
@@ -956,7 +961,7 @@ record_worker_done() { # wait_json run_dir
     }
     const received = new Date().toISOString();
     for (const mail of messages) {
-      // stage-dispatch’s worker_done: the message type, or the untyped
+      // the worker_done of stage-dispatch: the message type, or the untyped
       // dispatchId+outcome fallback the decoder reports as dispatch_report.
       if (mail.kind !== "worker_done" && mail.kind !== "dispatch_report") {
         process.stdout.write(`other ${JSON.stringify(mail.message)}\n`);
@@ -985,7 +990,7 @@ record_worker_done() { # wait_json run_dir
       fs.renameSync(tmp, match.file);
       process.stdout.write(`recorded ${dispatchId} ${match.file}\n`);
     }
-  ' "$@" "$HERE" || return $?
+  ' "$@" "$HERE_NATIVE" || return $?
 }
 
 # --- release ----------------------------------------------------------------------
@@ -1090,7 +1095,7 @@ worker_show_receipt_fields() { # worker-show json file
     const {workerShow} = require(path.join(scriptDir, "lib-orca-receipt.js"));
     const show = workerShow(root);
     process.stdout.write([show.state, show.stage, show.liveness, show.terminal, show.terminalState].join("\x1f"));
-  ' "$1" "$HERE"
+  ' "$1" "$HERE_NATIVE"
 }
 
 # The terminal of a dispatch as Orca names it now, and that terminal's state:
@@ -1140,7 +1145,7 @@ provider_model() { # worker-show --full --json on stdin
     let root;
     try { root = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
     process.stdout.write(workerShow(root).providerModel ?? "");
-  ' "$HERE"
+  ' "$HERE_NATIVE"
 }
 
 # One reading of the model a dispatch's worker actually runs on: the status

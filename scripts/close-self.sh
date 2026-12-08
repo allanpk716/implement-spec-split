@@ -89,6 +89,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # shellcheck source=lib-orca.sh
 source "$SCRIPT_DIR/lib-orca.sh"
 
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+SCRIPT_DIR_NATIVE=$(platform_native_path "$SCRIPT_DIR")
+
 usage() {
   cat <<EOF
 usage: $SCRIPT_NAME [--run-dir <dir>] [--remove-worktree <path>] [--dry-run]
@@ -504,7 +509,7 @@ self_dispatch() { # prints the dispatch whose agent terminal is this session's
         worker.terminal === process.env.HANDLE && worker.terminalState !== "released");
       if (mine && mine.dispatchId) { process.stdout.write("dispatch\t" + mine.dispatchId + "\n"); process.exit(0); }
       process.stdout.write("cursor\t" + (page.nextCursor == null ? "" : String(page.nextCursor)) + "\n");
-    ' "$SCRIPT_DIR") || {
+    ' "$SCRIPT_DIR_NATIVE") || {
       warn 'could not parse orca orchestration worker-list --json output; closing this terminal as a plain one'
       return 0
     }
@@ -535,7 +540,7 @@ dispatch_settled() { # dispatch -> prints 1 when Orca reports it settled
     const show = workerShow(value);
     const words = show.stage + " " + show.state + " " + show.liveness;
     process.stdout.write(/settled|succeeded|failed/.test(words) ? "1" : "0");
-  ' "$SCRIPT_DIR" || printf 0
+  ' "$SCRIPT_DIR_NATIVE" || printf 0
 }
 
 # The last thing this script does. A dispatch's agent terminal is released:
