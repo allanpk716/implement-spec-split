@@ -215,6 +215,7 @@ printf 'dirty\n' >> "$CLONE/README.md"
 run_ev "$WORK/r2.out" "$WORK/r2.err" --branch spec-252 --ticket 262
 expect_exit 2 'a dirty worktree is refused with exit 2'
 expect_has '工作区不干净' 'the dirty refusal names the worktree' "$WORK/r2.out"
+expect_without 'category=' 'the session-fixed dirty refusal carries no category' "$WORK/r2.out"
 expect_no_calls 'the dirty refusal calls no gh'
 expect_remote_absent 'the dirty refusal pushes nothing'
 git -C "$CLONE" checkout -q -- README.md
@@ -227,6 +228,7 @@ write_ticket_body '平台 CI 失败特征：x:y'
 run_ev "$WORK/s1.out" "$WORK/s1.err" --branch spec-252 --ticket 262
 expect_exit 2 'a spec without the exact enable line exits 2'
 expect_has '规格未启用' 'the disabled spec is named' "$WORK/s1.out"
+expect_without 'category=' 'the manual-close 规格未启用 path carries no category' "$WORK/s1.out"
 expect_remote_absent 'a disabled spec pushes nothing'
 expect_without 'run list' 'a disabled spec queries no run' "$PCE/calls.log"
 
@@ -252,6 +254,7 @@ write_ticket_body '平台 CI 失败特征：x:y'
 PCE_GH_ISSUE_VIEW_FAIL=1 run_ev "$WORK/s4.out" "$WORK/s4.err" --branch spec-252 --ticket 262
 expect_exit 2 'an unreadable spec body exits 2'
 expect_has '不可读' 'the unreadable spec is named' "$WORK/s4.out"
+expect_has 'category=transient' 'the unreadable spec is a gh failure, transient' "$WORK/s4.out"
 
 # ================================================================ push rules
 make_fixture pushok
@@ -311,6 +314,7 @@ write_jobs failure
 EVID_TIMEOUT=1 run_ev "$WORK/w2.out" "$WORK/w2.err" --branch spec-252 --ticket 262
 expect_exit 2 'a run still in progress at the deadline exits 2'
 expect_status waiting 'the in-progress run is reported waiting'
+expect_without 'category=' 'a waiting run carries no parking category (it is re-hung, not parked)' "$WORK/w2.out"
 
 new_pce waiting3
 write_spec_enabled
@@ -318,6 +322,7 @@ write_ticket_body '平台 CI 失败特征：x:y'
 EVID_TIMEOUT=1 run_ev "$WORK/w3.out" "$WORK/w3.err" --branch spec-252 --ticket 262
 expect_exit 2 'a run never found within the window exits 2'
 expect_has '找不到精确 run' 'the missing run is named' "$WORK/w3.out"
+expect_has 'category=error' 'a window that ends without the exact run is an error' "$WORK/w3.out"
 
 # ================================================================ gh errors
 make_fixture gherr
@@ -327,6 +332,7 @@ setup_green gherr
 PCE_GH_RUN_LIST_FAIL=1 run_ev "$WORK/g1.out" "$WORK/g1.err" --branch spec-252 --ticket 262
 expect_exit 2 'a gh run list error exits 2'
 expect_has 'gh 调用失败' 'the gh run list error is named' "$WORK/g1.out"
+expect_has 'category=transient' 'a gh run list error is transient' "$WORK/g1.out"
 
 new_pce gherr2
 setup_green gherr2
@@ -334,6 +340,7 @@ setup_green gherr2
 PCE_GH_RUN_VIEW_FAIL=1 run_ev "$WORK/g2.out" "$WORK/g2.err" --branch spec-252 --ticket 262
 expect_exit 2 'a gh run view error exits 2'
 expect_has 'gh 调用失败' 'the gh run view error is named' "$WORK/g2.out"
+expect_has 'category=transient' 'a gh run view error is transient' "$WORK/g2.out"
 
 # ================================================================ judgement
 # Green: registered feature absent, no new failure, Ubuntu/macOS success, and a
@@ -359,6 +366,8 @@ expect_has 'no windows-skip' 'the comment carries the SKIP reason' "$PCE/comment
 expect_calls "run list --workflow test.yml --branch spec-252 --commit $SHA --event push" 'the exact run query pins branch, commit and event'
 expect_calls '--limit 1' 'the exact run query takes the latest one'
 expect_calls "run view $GREEN_RUN" 'the run is viewed by its exact id'
+expect_calls "run view $GREEN_RUN --json artifacts" 'the run artifact list is checked before the download'
+expect_calls "run view $BASE_RUN --json artifacts" 'the baseline artifact list is checked before the download'
 expect_calls "run download $GREEN_RUN -n test-evidence-windows-latest" 'the Windows artifact is downloaded by name'
 expect_calls 'run list --workflow test.yml --branch main --event push' 'the baseline is queried on the default branch'
 expect_calls 'issue view 252' 'the spec body is read'
@@ -435,6 +444,7 @@ run_ev "$WORK/j6.out" "$WORK/j6.err" --branch spec-252 --ticket 262
 expect_exit 2 'a cancelled Windows job exits 2'
 expect_status unavailable 'the cancelled Windows job is unavailable, not red'
 expect_has 'Windows job 取消' 'the Windows cancellation is named' "$WORK/j6.out"
+expect_has 'category=error' 'a cancelled Windows job is a parked error' "$WORK/j6.out"
 
 # ================================================================ artifacts
 make_fixture noartifact
@@ -444,6 +454,7 @@ rm -rf "$(artifact_dir "$GREEN_RUN")"
 run_ev "$WORK/a1.out" "$WORK/a1.err" --branch spec-252 --ticket 262
 expect_exit 2 'a missing Windows artifact exits 2'
 expect_has '产物' 'the missing artifact is named' "$WORK/a1.out"
+expect_has 'category=error' 'a missing artifact is a parked error (产物缺失)' "$WORK/a1.out"
 
 make_fixture noindex
 new_pce noindex
@@ -460,6 +471,32 @@ rm -f "$(artifact_dir "$GREEN_RUN")/logs/1.log"
 run_ev "$WORK/a3.out" "$WORK/a3.err" --branch spec-252 --ticket 262
 expect_exit 2 'a missing failure log exits 2'
 expect_has '失败日志' 'the missing failure log is named' "$WORK/a3.out"
+expect_has 'category=error' 'a missing failure log is a parked error (产物缺失)' "$WORK/a3.out"
+
+# The artifact list says the artifact exists but the download itself fails: a gh
+# failure, so transient (the artifact-missing case above is the error one).
+make_fixture dlfail
+new_pce dlfail
+setup_green dlfail
+: > "$PCE/calls.log"
+PCE_GH_DOWNLOAD_FAIL=1 run_ev "$WORK/a4.out" "$WORK/a4.err" --branch spec-252 --ticket 262
+expect_exit 2 'a failed artifact download exits 2'
+expect_has '下载失败' 'the failed download is named' "$WORK/a4.out"
+expect_has 'category=transient' 'a failed artifact download is a gh failure, transient' "$WORK/a4.out"
+
+# A qualifying baseline whose artifact is gone (the state of main before the
+# upload step landed): the baseline passes the selection rule, but its product
+# is missing, so the evidence is unavailable and names the baseline run.
+make_fixture baseartifact
+new_pce baseartifact
+setup_green baseartifact
+rm -rf "$(artifact_dir "$BASE_RUN")"
+run_ev "$WORK/a5.out" "$WORK/a5.err" --branch spec-252 --ticket 262
+expect_exit 2 'a qualifying baseline without its artifact exits 2'
+expect_status unavailable 'the missing baseline artifact leaves the evidence unavailable'
+expect_has "基线 run $BASE_RUN" 'the missing baseline artifact names the baseline run' "$WORK/a5.out"
+expect_has 'category=error' 'a missing baseline artifact is a parked error (产物缺失)' "$WORK/a5.out"
+expect_without 'issue comment 262' 'a missing baseline artifact writes no evidence comment' "$PCE/calls.log"
 
 # ================================================================ baseline
 # Auto selection skips a tag run, an incomplete run and a cancelled-Windows run,
@@ -520,6 +557,7 @@ setup_green nobaseline
 run_ev "$WORK/b2.out" "$WORK/b2.err" --branch spec-252 --ticket 262
 expect_exit 2 'no qualifying baseline exits 2'
 expect_has '基线' 'the missing baseline is named' "$WORK/b2.out"
+expect_has 'category=error' 'no qualifying baseline is an error' "$WORK/b2.out"
 
 # Smoke mode: zero registrations allowed and the explicit baseline is honoured.
 make_fixture smoke
@@ -545,6 +583,7 @@ setup_green commentfail
 PCE_GH_ISSUE_COMMENT_FAIL=1 run_ev "$WORK/c1.out" "$WORK/c1.err" --branch spec-252 --ticket 262
 expect_exit 2 'a failed ticket comment exits 2'
 expect_has '回填' 'the comment failure is named' "$WORK/c1.out"
+expect_has 'category=transient' 'a failed ticket comment is a gh failure, transient' "$WORK/c1.out"
 
 printf 'Summary: %d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'PLATFORM_CI_EVIDENCE_TEST_COUNT=%d\n' "$PASSED"
