@@ -2,8 +2,9 @@
 
 // The Orca receipt decoder (票 #247; 规格 #242): the one place that turns the
 // JSON of an Orca receipt into the stable internal shape its callers match on.
-// This file starts with the `orca orchestration check` mail batch; worker-show
-// and worker-list are later tickets (#249, #250) and add their own functions.
+// This file holds the `orca orchestration check` mail batch (#247), the
+// worker-show receipt (#249) and the worker-list page (#250), each its own
+// function.
 // Pure functions over the value a caller already read: no I/O, no gh, git or
 // Orca, no other module. A caller loads it by the path relative to its own
 // directory, the way board.sh loads board-render.js, so it also loads from the
@@ -129,4 +130,46 @@ function workerShow(receipt) {
   };
 }
 
-module.exports = {checkMessages, workerShow};
+// worker-list (票 #250): one page of `orca orchestration worker-list --json`,
+// the shape both the session close (close-self) and the keeper walk. Workers
+// take the parsed receipt the caller already read and returns the rows those
+// callers match on, or null for a page that cannot be read at all:
+//
+//   workers      one row per worker, in the page's order, each with
+//                  dispatchId     the dispatch, "" when the row names none
+//                  terminal       the agent terminal, "" when absent
+//                  terminalState  "" when absent; "released" is a worker
+//                                 Orca has already let go
+//                  workspace      the raw `<repo-id>::<path>` string, "" when
+//                                 absent -- splitting it and canonicalising the
+//                                 path are the keeper's own I/O and stay there
+//                A row that is not an object is skipped, as the callers'
+//                own loops skipped it; a row without a dispatchId stays, with
+//                an empty id, for the callers to skip or read as they did.
+//   nextCursor   result.nextCursor as Orca gave it (a string, or null on the
+//                last page); how many pages to walk stays the caller's cap
+//
+// A receipt whose result is absent and whose result.workers is not an array is
+// null: the callers each already treat an unreadable page that way (close-self
+// closes the terminal as a plain one, the keeper calls the worker unverifiable).
+// The verdicts themselves -- which terminal or worktree is the caller's, and
+// whether a list was cut short -- stay in the callers.
+function workerListPage(receipt) {
+  const root = receipt && typeof receipt === 'object' ? receipt : {};
+  const result = root.result && typeof root.result === 'object' ? root.result : null;
+  if (!result || !Array.isArray(result.workers)) return null;
+  const field = (value) => (value === undefined || value === null ? '' : String(value));
+  const workers = [];
+  for (const worker of result.workers) {
+    if (!worker || typeof worker !== 'object') continue;
+    workers.push({
+      dispatchId: field(worker.dispatchId),
+      terminal: field(worker.terminal),
+      terminalState: field(worker.terminalState),
+      workspace: field(worker.workspace),
+    });
+  }
+  return {workers, nextCursor: result.nextCursor ?? null};
+}
+
+module.exports = {checkMessages, workerShow, workerListPage};
