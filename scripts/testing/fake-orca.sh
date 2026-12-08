@@ -61,7 +61,8 @@
 # consume distinct entries without loss or duplication.
 #
 # Loud failures (fixed codes, stderr names the address):
-#   64  a required protocol variable is missing, or no command was given
+#   64  a required protocol variable is missing, no command was given, or the
+#       run directory, calls.log or queue state cannot be written
 #   66  the table is exhausted and no default/ is declared (stderr names the
 #       address, the key=value and how many calls were answered)
 #   67  a before/after hook exited nonzero (stderr names the hook and its code)
