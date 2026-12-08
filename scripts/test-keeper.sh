@@ -1052,7 +1052,7 @@ expect_has "liveness=live dispatch=ctx_19" "canonical workspace path: asks Orca 
 # it is one more thing keeper cannot conclude from, reported once like the rest.
 new_fixture orca-worker-list-down
 stall_spec_19
-fail_worker_list 2
+fail_worker_list
 STALL_MIN=0 run_keeper "$WORK/list-down-1.out"
 expect_exit 0 "orca worker-list down: exits 0"
 expect_has $'\tUNVERIFIABLE\t' "orca worker-list down: is unverifiable, not exited" "$WORK/list-down-1.out"
