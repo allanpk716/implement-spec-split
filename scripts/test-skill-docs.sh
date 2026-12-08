@@ -2426,8 +2426,10 @@ has 'with a Brief carrying the run id, the per-suite index, the failure-feature 
   'SKILL.md platform CI fix Brief carries the full evidence' "$SKILL"
 has 're-pushes one empty commit for a fresh run (that round counts)' \
   'SKILL.md platform CI fix re-pushes an empty commit for a suspected flake' "$SKILL"
-has 'At most 2 rounds per Ticket, and the count is the number of evidence comments on the Ticket; a resumed Run never resets it.' \
-  'SKILL.md platform CI loop is capped at 2 rounds, read from the evidence comments' "$SKILL"
+has 'At most 2 rounds per Ticket, and the rounds used are the evidence comments on the Ticket minus one (the first red comment is not a round' \
+  'SKILL.md platform CI loop is capped at 2 rounds, counted as evidence comments minus one' "$SKILL"
+has 'the evidence command'"'"'s `evidence_comments=<k>` line makes this k − 1' \
+  'SKILL.md names the evidence_comments field as the round source' "$SKILL"
 has 'A second red parks with category `error` and never a third round' \
   'SKILL.md a second red parks with error, never a third round' "$SKILL"
 has '建议：无建议：<原因>' \
@@ -2482,6 +2484,49 @@ has '不可得行带 `category=transient|error`（产物缺失为 error、gh 调
   'MAINTAINING 自测: the platform CI entry covers the category field' "$ROOT/MAINTAINING.md"
 has '落地收尾只删本机制推上去、已并入 `origin/main` 的远端 `spec-<n>`' \
   'MAINTAINING 自测: the close-self entry covers the remote branch cleanup' "$ROOT/MAINTAINING.md"
+
+# --- r1: review findings on the platform CI loop (规格 #252) ------------------
+# The deferred status line's no-spec-number exception, the failure-feature
+# registration rule, the exact evidence-command invocation and smoke exception,
+# the deferred-line/release disambiguation, the evidence-comment round count,
+# and the MAINTAINING date notes pointing entries 7/35 at 80/81. Each pin is on
+# text this round added.
+has '`reason=no-spec-number` carries no `spec=` field' \
+  'SKILL.md: the deferred status line names the no-spec-number exception' "$SKILL"
+has '其余不可得原因都由命令显式归类；万一出现不带 category 的新原因，会话按默认 `error` 停车' \
+  'MAINTAINING 第 81 条: the category examples are the command-typed default' "$ROOT/MAINTAINING.md"
+has 'add one rule to every implementer'"'"'s Brief: at the start of attribution, copy this family'"'"'s failure identifier verbatim from the baseline run'"'"'s Windows artifact `results.jsonl`' \
+  'SKILL.md: the failure-feature registration rule is written into every Brief' "$SKILL"
+has '平台 CI 失败特征：<标识>' \
+  'SKILL.md: the registration line form is named' "$SKILL"
+has '平台 CI 失败特征：<标识>' \
+  'find-next Brief template: the registration rule is carried' "$BRIEF_FIND_NEXT"
+has '平台 CI 失败特征：<标识>' \
+  'root Brief template: the registration rule is carried' "$BRIEF_ROOT_TEMPLATE"
+has 'bash scripts/platform-ci-evidence.sh --branch spec-<n> --ticket <m>' \
+  'SKILL.md: the exact evidence-command invocation is named' "$SKILL"
+has 'Run it in the clean integration worktree on `spec-<n>`' \
+  'SKILL.md: the evidence command runs in the clean integration worktree' "$SKILL"
+has 'In smoke mode (`--smoke`) zero failure-feature registrations are allowed, and a red smoke run is only recorded' \
+  'SKILL.md: smoke mode allows zero registrations and records a red without a fix role' "$SKILL"
+has 'invoked as `bash scripts/platform-ci-evidence.sh --branch spec-<n> --ticket <m>` in the clean integration worktree' \
+  'GLOSSARY: the evidence-command invocation is named' "$GLOSSARY"
+has 'In smoke mode (`--smoke`) zero failure-feature registrations are allowed and a red run is only recorded' \
+  'GLOSSARY: smoke mode is named' "$GLOSSARY"
+has 'the deferred line does not hold the implementer: read it, release the implementer as for `0` and go to step 6 at once' \
+  'SKILL.md: a deferred line releases the implementer before the evidence wait' "$SKILL"
+has 'the evidence wait is always a background hang (each wait ≤3000 seconds, re-armed' \
+  'SKILL.md: the evidence wait is always a background hang' "$SKILL"
+has 'the rounds used are the evidence comments on the Ticket minus one (the first red comment is not a round' \
+  'GLOSSARY: the round count is evidence comments minus one' "$GLOSSARY"
+has '已用轮数 = 票面证据评论条数 − 1（首条判红评论不算轮）' \
+  'MAINTAINING 第 81 条: the round count is evidence comments minus one' "$ROOT/MAINTAINING.md"
+has '（2026-12-08 注，规格 #252 票 #263/#264：启用规格（正文独立一行 `平台 CI：Windows`）下' \
+  'MAINTAINING 第 7 条: the enabled-Spec push exception points at 80/81' "$ROOT/MAINTAINING.md"
+has '2026-12-08 注（规格 #252 票 #263）：已合入集成分支但仍开着的执行票不进前沿' \
+  'MAINTAINING 第 35 条: the frontier merged-ticket note points at 80' "$ROOT/MAINTAINING.md"
+has '先查规格的原生 sub-issues（`gh api --paginate repos/{owner}/{repo}/issues/<n>/sub_issues`）' \
+  'MAINTAINING 第 81 条: the execution tickets come from sub-issues' "$ROOT/MAINTAINING.md"
 
 summary
 exit "$FAILED"
