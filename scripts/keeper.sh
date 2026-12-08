@@ -342,17 +342,13 @@ spec_list() { # open Spec issues: number<US>title
 }
 
 worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
-  node -e '
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs");
-    const wanted = "branch refs/heads/spec-" + process.argv[2];
+    const {worktreeIdentities, worktreeForSpec} = require(process.env.ISS_LIB_STATE);
     let text = "";
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
-    let worktree = null;
-    for (const line of text.split(/\r?\n/)) {
-      if (line.startsWith("worktree ")) worktree = line.slice("worktree ".length);
-      else if (line === wanted && worktree) { process.stdout.write(worktree); process.exit(0); }
-      else if (line === "") worktree = null;
-    }
+    const worktree = worktreeForSpec(worktreeIdentities(text), Number(process.argv[2]));
+    if (worktree) process.stdout.write(worktree);
   ' "$WORK/worktrees.txt" "$1"
 }
 
