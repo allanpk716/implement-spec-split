@@ -458,6 +458,20 @@ run_ev "$WORK/j5.out" "$WORK/j5.err" --branch spec-252 --ticket 262
 expect_exit 1 'a cancelled macOS job exits 1'
 expect_has 'macos-latest' 'the macOS red names the job' "$WORK/j5.out"
 
+# A missing Ubuntu/macOS job is evidence unavailable (exit 2, error), not the
+# Ticket's red: the evidence cannot judge "not a success" and a fix role could
+# change nothing about it.
+make_fixture nomacos
+new_pce nomacos
+setup_green nomacos
+printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n' > "$PCE/jobs"
+printf 'self-tests (windows-latest)\tcompleted\tfailure\n' >> "$PCE/jobs"
+run_ev "$WORK/j5b.out" "$WORK/j5b.err" --branch spec-252 --ticket 262
+expect_exit 2 'a missing macOS job exits 2'
+expect_status unavailable 'a missing macOS job is unavailable, not red'
+expect_has 'macos-latest' 'the missing macOS job is named' "$WORK/j5b.out"
+expect_has 'category=error' 'a missing Ubuntu/macOS job is a parked error' "$WORK/j5b.out"
+
 # Windows cancelled is unavailable, never red.
 make_fixture wincancel
 new_pce wincancel

@@ -312,7 +312,10 @@ for required in "$LINUX_JOB" "$MACOS_JOB"; do
   st=$(job_field "$required" 2)
   cc=$(job_field "$required" 3)
   if [ -z "$st" ]; then
-    add_red "$required 缺失"
+    # A missing Ubuntu/macOS job cannot judge "not a success": it is evidence
+    # unavailable (exit 2, error), like a missing Windows job, not the Ticket's
+    # red — a fix role can change nothing about it (票 #264 取舍 4A).
+    unavailable "$required 缺失，证据不可得" error
   elif [ "$st" != completed ] || [ "$cc" != success ]; then
     add_red "$required 非成功：${st}/${cc:-无结论}"
   fi
