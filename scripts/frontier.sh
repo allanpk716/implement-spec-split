@@ -28,14 +28,26 @@
 # Output:
 #   zero or more lines `#<t>` — the frontier, one ticket per line, ascending;
 #   then the sections `# blocked` (blocked tickets with their open blockers,
-#   and `shared-counter` tickets waiting for the one released:
-#   `（等共享计数器：#m）`), `# human` (ready-for-human tickets, never
+#   `shared-counter` tickets waiting for the one released:
+#   `（等共享计数器：#m）`, and an open execution ticket already merged into the
+#   integration branch but not closed, waiting for platform CI evidence:
+#   `（等平台 CI 证据）`), `# human` (ready-for-human tickets, never
 #   dispatched), `# decision` (Pending tickets: those without `ready-for-agent`
 #   or held by `needs-info` / `needs-triage` / `wontfix` beside it — never
 #   dispatched either), `# shelved` (shelved tickets) and `# source` (the loose
 #   source ticket). A ticket may appear in more than one of `# human`,
 #   `# shelved` and `# source`; one under `# decision` is in that section alone,
 #   and neither it nor the source ticket is asked for its blockers.
+#
+# A Ticket is "merged and waiting for platform CI evidence" when the integration
+# branch's first-parent merge subjects name its branch (`spec-<n>-t<m>` in
+# `git log --first-parent --merges --format=%s spec-<n>`, the same record step 9
+# reads for "已合入") and it is still open. Such a Ticket is moved out of the
+# frontier into `# blocked` with `（等平台 CI 证据）`; nothing is dispatched for it
+# until the evidence is green and the session closes it. When the integration
+# branch cannot be read here (a run outside the integration worktree, or no git),
+# nothing is added and the output is unchanged. landing-check.sh is not changed:
+# it still counts such a Ticket as `# open` and refuses to land.
 #
 # Exit codes:
 #   0  success
@@ -55,13 +67,39 @@ graph_parse_args "$@"
 graph_require_tools
 graph_load
 
+# The execution Tickets already merged into the integration branch and still
+# open wait for platform CI evidence (票 #263, 规格 #252): the first-parent merge
+# subjects name each ticket branch `spec-<n>-t<m>`, the same record step 9 reads
+# for "已合入". When the branch cannot be read here (a run outside the
+# integration worktree, or no git), the set stays empty and the output is as
+# before. The set reaches the node layer through the environment.
+integration_branch=spec-$GRAPH_SPEC
+merged_tickets=
+if merge_subjects=$(git log --first-parent --merges --format=%s "$integration_branch" 2>/dev/null); then
+  merged_tickets=$(printf '%s\n' "$merge_subjects" |
+    grep -o "spec-$GRAPH_SPEC-t[0-9][0-9]*" |
+    sed "s/^spec-$GRAPH_SPEC-t//" | sort -n -u)
+fi
+export ISS_FRONTIER_MERGED="$merged_tickets"
+
 graph_node <<'NODE'
+const merged = new Set(
+  String(process.env.ISS_FRONTIER_MERGED || '')
+    .split('\n')
+    .map((value) => value.trim())
+    .filter((value) => value !== '')
+    .map((value) => Number(value)),
+);
+
 const blockers = new Map();
 for (const ticket of open) {
   const number = Number(ticket.number);
   // The loose source ticket and a Ticket under `# decision` are listed, never
-  // dispatched: no blocker query for either.
+  // dispatched: no blocker query for either. A merged Ticket waiting for
+  // platform CI evidence is not dispatched either, so it is asked for no
+  // blockers (the evidence is the only thing it waits on).
   if (ticket.source === true || isPending(ticket)) continue;
+  if (merged.has(number) && ticket.shelved !== true && ticket.human !== true) continue;
   blockers.set(number, openBlockersOf(number));
 }
 
@@ -86,6 +124,12 @@ for (const ticket of open) {
   }
   if (isPending(ticket)) {
     pending.push(`${line}（待定）`);
+    continue;
+  }
+  // An open execution Ticket already merged into the integration branch is not
+  // dispatched: it waits for platform CI evidence, listed under `# blocked`.
+  if (merged.has(number) && ticket.shelved !== true && ticket.human !== true) {
+    blocked.push(`${line}（等平台 CI 证据）`);
     continue;
   }
   const openBlockers = blockers.get(number) || [];
