@@ -8,8 +8,10 @@
 #
 # Replacement variable: ISS_ORCA names the Orca executable (default `orca` on
 # PATH). It is the only one in this repository; tests fake Orca by setting it
-# to the shared fake under `scripts/testing/fake-orca.sh`, while the `orca` on
-# PATH is a guard that refuses every call.
+# to the shared fake under `scripts/testing/fake-orca.sh` (except the two legacy
+# suites `scripts/test-lib-orca.sh` and `scripts/test-sweep-worktrees.sh`, which
+# still put their own fake on PATH), while the `orca` on PATH is a guard that
+# refuses every call.
 #
 # Four groups:
 #   worktree       orca_repo_list, orca_worktree_list, orca_worktree_ps,
