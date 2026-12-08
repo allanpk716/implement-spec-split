@@ -490,16 +490,20 @@ write_launch_state() {
 # no launch, no launch-state write, no worktree created or removed.
 
 newest_run_root() { # <repo dir name> <n>: the newest Run root, by its timestamp
-  local dir
-  # A Run root is `<repo>-<spec>-<YYYYmmdd>-<HHMM>`: an eight-digit date, a
-  # dash, then the time. Matching exactly those eight digits before the '-'
-  # keeps a sibling repository's Run root out; the date is still fixed width, so
-  # sorting by name stays the same. Without it, repo `foo`'s spec 1 would match
-  # `runs/foo-1-8-<ts>` -- repo `foo-1`, spec 8 -- because `foo-1-` is a prefix.
-  for dir in "$WORKER_STATE_DIR/runs/$1-$2-"[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*; do
-    [ -d "$dir" ] || continue
-    printf '%s\n' "$dir"
-  done | LC_ALL=C sort | tail -n 1
+  # The Run root's name rule, with the eight-digit date anchor, and the newest
+  # selection are lib-state.js's (票 #246; 规格 #241); this only lists the runs
+  # directory and reads the answer.
+  RUNS_DIR_ACT="$WORKER_STATE_DIR/runs" ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+    const fs = require("fs");
+    const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
+    let names = [];
+    try {
+      names = fs.readdirSync(process.env.RUNS_DIR_ACT, {withFileTypes: true})
+        .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    } catch (_) {}
+    const newest = newestRunRoot(names, process.argv[1], process.argv[2]);
+    if (newest) process.stdout.write(process.env.RUNS_DIR_ACT + "/" + newest + "\n");
+  ' "$1" "$2"
 }
 
 last_mode_record() { # <log file>: the last line carrying a mode (exit or land)

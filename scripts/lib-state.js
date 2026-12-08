@@ -6,7 +6,9 @@
 // unattended from its Launch state's `auto_land` (票 #244), (票 #243;
 // 规格 #240) the one place that reads the first line of `claim.sh status`, and
 // (票 #245; 规格 #241) the one place that turns `git worktree list --porcelain`
-// into worktree identities and classifies a `spec-<n>` branch.
+// into worktree identities and classifies a `spec-<n>` branch, and (票 #246;
+// 规格 #241) the one place that recognizes a Spec Run root's name, sorts a
+// repository and Spec's Run roots by name and names a new Run root.
 // Pure functions over the values the callers already read: no I/O, no gh, git
 // or Orca, no other module. Callers require it by the path relative to their
 // own directory, the way board.sh requires board-render.js, so it loads from
@@ -202,6 +204,59 @@ function worktreeForSpec(worktrees, specNumber) {
   return match ? match.path : null;
 }
 
+// A Spec Run root's name, read in one place (票 #246; 规格 #241): a directory
+// name `<repo>-<spec>-<YYYYmmdd>-<HHMM>` turns into {repo, spec, timestamp},
+// anything else is not a Run root (null). A Run root is `<repo>-<spec>-
+// <YYYYmmdd>-<HHMM>`: an eight-digit date, a dash, then the time. Matching
+// exactly those eight digits before the '-' keeps a sibling repository's Run
+// root out; the date is still fixed width, so sorting by name stays the same.
+// Without it, repo `foo`'s spec 1 would match `runs/foo-1-8-<ts>` -- repo
+// `foo-1`, spec 8 -- because `foo-1-` is a prefix. The repository name may
+// contain dashes, so the split happens from the right: the spec is the digits
+// between the last dashes of the name and the date. Reading a directory stays
+// the caller's; this only parses a name it already has.
+function runRootIdentity(name) {
+  if (typeof name !== 'string') return null;
+  const match = name.match(/^(.+)-([1-9][0-9]*)-([0-9]{8}-.*)$/);
+  if (!match) return null;
+  return {repo: match[1], spec: Number(match[2]), timestamp: match[3]};
+}
+
+// One repository and Spec's Run roots, by name, newest last (票 #246; 规格
+// #241): the caller lists the names, this keeps the ones whose identity is
+// exactly that repository and Spec and sorts them. The date is fixed width,
+// so name order is time order; keeper walks this list backwards for its
+// newest-readable-run.json fallback instead of sorting a prefix match itself.
+function runRootNames(names, repo, spec) {
+  if (!Array.isArray(names)) return [];
+  const wantedRepo = String(repo);
+  const wantedSpec = Number(spec);
+  return names
+    .filter((name) => {
+      const identity = runRootIdentity(name);
+      return identity !== null && identity.repo === wantedRepo && identity.spec === wantedSpec;
+    })
+    .sort();
+}
+
+// A repository and Spec's newest Run root (票 #246; 规格 #241): the last of
+// runRootNames, or null when the repository and Spec have none. run-phase
+// creates a new Run root on null; keeper, the sweep and launch-wave read the
+// newest one's run.json. Reading that file stays the caller's.
+function newestRunRoot(names, repo, spec) {
+  const matches = runRootNames(names, repo, spec);
+  return matches.length ? matches[matches.length - 1] : null;
+}
+
+// The name of a new Run root (票 #246; 规格 #241): the one shape the writer,
+// run-phase, stamps, `<repo>-<spec>-<timestamp>`. The clock is the caller's:
+// it runs `date +%Y%m%d-%H%M` and passes the timestamp in, so this module
+// never reads the time itself and the name a caller builds parses back to the
+// identity it started from.
+function runRootName(repo, spec, timestamp) {
+  return `${repo}-${spec}-${timestamp}`;
+}
+
 module.exports = {
   isPending,
   partialSpecNumbers,
@@ -214,4 +269,8 @@ module.exports = {
   branchIdentity,
   specBranchNumber,
   worktreeForSpec,
+  runRootIdentity,
+  runRootNames,
+  newestRunRoot,
+  runRootName,
 };
