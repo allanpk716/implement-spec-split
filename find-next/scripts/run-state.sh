@@ -90,7 +90,7 @@ dir_mtime() {
 
 write_state() {
   local file=$1
-  STATE_FILE="$file" STATE_JSON="$2" node -e '
+  STATE_FILE="$(platform_native_path "$file")" STATE_JSON="$2" node -e '
     const fs = require("fs"), path = require("path");
     const file = process.env.STATE_FILE;
     const temporary = `${file}.${process.pid}.tmp`;
@@ -101,7 +101,7 @@ write_state() {
 
 read_state_field() {
   local file=$1 field=$2
-  STATE_FILE="$file" STATE_FIELD="$field" node -e '
+  STATE_FILE="$(platform_native_path "$file")" STATE_FIELD="$field" node -e '
     const fs = require("fs");
     try {
       const value = JSON.parse(fs.readFileSync(process.env.STATE_FILE, "utf8"));
@@ -116,7 +116,7 @@ read_state_field() {
 
 state_fields() {
   local file=$1
-  STATE_FILE="$file" node -e '
+  STATE_FILE="$(platform_native_path "$file")" node -e '
     const fs = require("fs");
     const clean = (value) => String(value ?? "").replace(/[\t\n\r]+/g, " ");
     try {
@@ -174,7 +174,7 @@ cmd_step() {
   local file="$run_dir/run-state.json"
   [ -f "$file" ] || die "no run-state.json in $run_dir (run init first)"
   local json
-  json=$(STATE_FILE="$file" STEP="$step" node -e '
+  json=$(STATE_FILE="$(platform_native_path "$file")" STEP="$step" node -e '
     const fs = require("fs");
     let value;
     try { value = JSON.parse(fs.readFileSync(process.env.STATE_FILE, "utf8")); }
@@ -192,7 +192,7 @@ cmd_finish() {
   [ -f "$file" ] || die "no run-state.json in $run_dir (run init first)"
   local now json
   now=$(now_iso)
-  json=$(STATE_FILE="$file" NOW="$now" ABORTED="$reason" node -e '
+  json=$(STATE_FILE="$(platform_native_path "$file")" NOW="$now" ABORTED="$reason" node -e '
     const fs = require("fs");
     let value;
     try { value = JSON.parse(fs.readFileSync(process.env.STATE_FILE, "utf8")); }
@@ -274,7 +274,9 @@ cmd_pending() {
 
   local dirs_text=""
   for dir in ${candidates[@]+"${candidates[@]}"}; do
-    dirs_text+="$dir"$'\n'
+    # The pending scan below reads each run directory with node's fs, a non-MSYS
+    # program, so it is handed the native form (Rule 3, lib-platform.sh).
+    dirs_text+="$(platform_native_path "$dir")"$'\n'
   done
   RUN_STATE_REPO="$repo" RUN_STATE_REPO_PATH="$repo_path" \
     RUN_STATE_RUNS_ROOT="$runs_root" RUN_STATE_JSON="$json" \
@@ -610,7 +612,7 @@ cmd_abandon() {
   now=$(now_iso)
   if [ -f "$file" ]; then
     local json
-    json=$(STATE_FILE="$file" NOW="$now" node -e '
+    json=$(STATE_FILE="$(platform_native_path "$file")" NOW="$now" node -e '
       const fs = require("fs");
       let value;
       try { value = JSON.parse(fs.readFileSync(process.env.STATE_FILE, "utf8")); }

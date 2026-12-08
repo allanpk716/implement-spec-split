@@ -93,7 +93,7 @@ claim_already_claimed() {
 }
 
 claim_record_line() {
-  CLAIM_FILE_ACT="$(printf '%s' "$CLAIM_FILE")" node -e '
+  CLAIM_FILE_ACT="$(platform_native_path "$CLAIM_FILE")" node -e '
     const fs = require("fs");
     try { process.stdout.write(fs.readFileSync(process.env.CLAIM_FILE_ACT, "utf8").trim()); }
     catch { process.stdout.write("none"); }
@@ -105,7 +105,7 @@ claim_owner_fields() {
 }
 
 claim_handoff_mode() {
-  CLAIM_FILE_ACT="$(printf '%s' "$CLAIM_FILE")" node -e '
+  CLAIM_FILE_ACT="$(platform_native_path "$CLAIM_FILE")" node -e '
     const fs = require("fs");
     try {
       const c = JSON.parse(fs.readFileSync(process.env.CLAIM_FILE_ACT, "utf8"));
@@ -245,7 +245,7 @@ claim_acquire_lock() {
 }
 
 claim_record_worktree() {
-  CLAIM_FILE_ACT="$(printf '%s' "$CLAIM_FILE")" node -e '
+  CLAIM_FILE_ACT="$(platform_native_path "$CLAIM_FILE")" node -e '
     const fs = require("fs");
     try {
       const c = JSON.parse(fs.readFileSync(process.env.CLAIM_FILE_ACT, "utf8"));

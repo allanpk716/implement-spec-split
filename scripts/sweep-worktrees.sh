@@ -191,7 +191,7 @@ HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
 # unattended; only those are swept.
 list_repos() { # prints repo<US>auto_land
   LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
-  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
     const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
@@ -255,7 +255,7 @@ origin_slug() { # path -> owner/name of origin, or nothing
 # is this repository's -- so a left-over registration git does not know is out
 # of reach.
 candidates() { # repo id
-  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  REPO_ID=${1:-} HERE_WT="${HERE_WT:+$(platform_native_path "$HERE_WT")}" ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
     const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
@@ -475,7 +475,7 @@ ps_verdict() { # worktree realpath, its host
 # root is the newest is lib-state.js's rule (票 #246); reading its run.json
 # stays here.
 parked() { # repo name, spec -> 0 when parked
-  RUNS_ROOT=$RUNS_ROOT ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  RUNS_ROOT="${RUNS_ROOT:+$(platform_native_path "$RUNS_ROOT")}" ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
     const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
     let names = [];
@@ -592,7 +592,7 @@ sweep_repo() { # repo path orca repo id
     fi
     claim=$(cd "$path" && "$CLAIM" status "$spec" 2>"$WORK/claim.err" </dev/null) || claim=
     claim_line=$(printf '%s\n' "$claim" | sed -n '1p')
-    word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+    word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
       const {claimStatus} = require(process.env.ISS_LIB_STATE);
       process.stdout.write(claimStatus(require("fs").readFileSync(0, "utf8")).state);
     ' 2>/dev/null)

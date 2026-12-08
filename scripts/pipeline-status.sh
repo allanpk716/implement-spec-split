@@ -104,6 +104,11 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PID_START="$HERE/pid-start.sh"
 # shellcheck source=lib-labels.sh
 source "$HERE/lib-labels.sh"
+# shellcheck source=lib-platform.sh
+source "$HERE/lib-platform.sh"
+# The state model is required by this script's node code, a non-MSYS program:
+# it reads the directory in native form (Rule 3, lib-platform.sh).
+HERE_NATIVE=$(platform_native_path "$HERE")
 
 REPO=
 ALL=0
@@ -221,7 +226,7 @@ pipeline_node() {
   shift
   ISS_PID_START_SCRIPT="$PID_START" ISS_LIB_ORCA="$HERE/lib-orca.sh" \
     ISS_HOLD_LABELS="${HOLD_LABELS[*]}" \
-    ISS_LIB_STATE="$HERE/lib-state.js" \
+    ISS_LIB_STATE="$HERE_NATIVE/lib-state.js" \
     node - "$mode" "$@" <<'NODE'
 const fs = require('fs');
 const path = require('path');

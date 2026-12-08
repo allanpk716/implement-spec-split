@@ -4,6 +4,8 @@
 # recorded start time. This prevents a recycled pid from looking like the old owner.
 
 OWNER_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$OWNER_LIB_DIR/lib-platform.sh"
 
 owner_trim() {
   local value="$1"
@@ -67,7 +69,7 @@ owner_start_for() {
 # callers must not use this for untrusted JSON presentation.
 owner_read() {
   local file="$1"
-  OWNER_FILE="$(printf '%s' "$file")" node -e '
+  OWNER_FILE="$(platform_native_path "$file")" node -e '
     const fs = require("fs");
     const clean = v => String(v ?? "").replace(/[\t\n\r]+/g, " ");
     try {
@@ -81,7 +83,7 @@ owner_read() {
 
 owner_record_line() {
   local file="$1"
-  OWNER_FILE="$(printf '%s' "$file")" node -e '
+  OWNER_FILE="$(platform_native_path "$file")" node -e '
     const fs = require("fs");
     try {
       const o = JSON.parse(fs.readFileSync(process.env.OWNER_FILE, "utf8"));
@@ -128,7 +130,7 @@ claim_record_alive() {
     return 0
   fi
 
-  CLAIM_RECORD_FILE="$(printf '%s' "$file")" \
+  CLAIM_RECORD_FILE="$(platform_native_path "$file")" \
   CLAIM_NOW_EPOCH="$(owner_epoch_now)" node -e '
     const fs = require("fs");
     try {
@@ -147,7 +149,7 @@ claim_record_alive() {
 
 claim_record_owner_fields() {
   local file="$1"
-  CLAIM_RECORD_FILE="$(printf '%s' "$file")" node -e '
+  CLAIM_RECORD_FILE="$(platform_native_path "$file")" node -e '
     const fs = require("fs");
     const clean = value => String(value ?? "").replace(/[\t\n\r]+/g, " ");
     try {

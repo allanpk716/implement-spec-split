@@ -51,6 +51,18 @@ die() {
   exit 1
 }
 
+# The node code re-enters this script through bash for each GitHub call; the
+# path it hands over is the native form a non-MSYS program carries (Rule 3,
+# lib-platform.sh). Resolve the script directory the same way the apply path
+# below does, so a bare or relative $0 still finds the platform library.
+case "$0" in
+  */*) PUBLISH_BATCH_SOURCE=$0 ;;
+  *) PUBLISH_BATCH_SOURCE=$(command -v -- "$0") || PUBLISH_BATCH_SOURCE=$0 ;;
+esac
+PUBLISH_BATCH_DIR=$(cd -- "${PUBLISH_BATCH_SOURCE%/*}" && pwd -P) || exit 1
+# shellcheck source=../../scripts/lib-platform.sh
+. "$PUBLISH_BATCH_DIR/../../scripts/lib-platform.sh"
+
 gh_api() {
   gh api "$@"
 }
@@ -1193,7 +1205,7 @@ try {
 NODE
 }
 
-export PUBLISH_SCRIPT=$0
+export PUBLISH_SCRIPT=$(platform_native_path "$0")
 if ! publish_node run "$REPO" "$APPLY" "$NO_ORDER" "$ONLY" -- "${MANIFESTS[@]}"; then
   die "batch publication failed"
 fi

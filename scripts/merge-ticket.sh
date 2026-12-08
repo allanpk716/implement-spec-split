@@ -191,6 +191,11 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # subjects, 票 #264 审查 Standards 3).
 # shellcheck source=lib-git.sh
 . "$HERE/lib-git.sh"
+# shellcheck source=lib-platform.sh
+. "$HERE/lib-platform.sh"
+# The state model is required by this script's node code, a non-MSYS program:
+# it reads the directory in native form (Rule 3, lib-platform.sh).
+HERE_NATIVE=$(platform_native_path "$HERE")
 
 usage() {
   cat <<EOF
@@ -264,7 +269,7 @@ gate_fail() {
 # care).
 spec_number_from_branch() { # branch -> spec number, or nothing
   local out rc
-  out=$(printf '%s' "$1" | ISS_LIB_STATE="$HERE/lib-state.js" node -e '
+  out=$(printf '%s' "$1" | ISS_LIB_STATE="$HERE_NATIVE/lib-state.js" node -e '
     const {branchIdentity} = require(process.env.ISS_LIB_STATE);
     let ref = "";
     try { ref = require("fs").readFileSync(0, "utf8"); } catch (_) {}
