@@ -8,7 +8,10 @@
 # Windows result index and failing-suite logs, re-reads (or reuses) a main
 # baseline, diffs it against the current index, and comments the full evidence
 # on the Ticket. It changes no code, pushes nothing but the integration branch,
-# closes no Ticket and makes no release decision.
+# closes no Ticket and makes no release decision. Its verdict line carries
+# `evidence_comments=<k>` (the Ticket's evidence-comment count) so the session
+# reads the fix-round count as k − 1; a resumed Run that lands on the same run
+# does not post its comment again, so the count never inflates (票 #264).
 #
 # Exit codes are the external contract:
 #   0  evidence complete and the Ticket is green
@@ -382,12 +385,11 @@ select_baseline() {
     BASELINE_ID=$id; BASELINE_SHA=$hsha; BASELINE_URL=
     return 0
   fi
-  local list id sha branch status conclusion url bview win ws wc reuse reuse_info rid rsha rview rwin rws rwc
+  local list id sha branch status conclusion url bview win ws wc reuse_info rid rsha rview rwin rws rwc
   # Reuse the baseline this Ticket already recorded on a prior evidence comment
   # (each run is stateless; the comment is where the run id and SHA persist). A
   # first round has none, so it re-queries main below.
-  reuse=$( cd "$REPO" && gh issue view "$TICKET" --json comments --jq '.comments[].body' 2>/dev/null ) || reuse=
-  reuse_info=$(printf '%s\n' "$reuse" | awk -F'（' '/^- 基线 run：/ { id=$1; sub(/^- 基线 run：/, "", id); sha=$2; sub(/）.*/, "", sha); print id "\t" sha; exit }')
+  reuse_info=$(printf '%s\n' "$TICKET_COMMENTS" | awk -F'（' '/^- 基线 run：/ { id=$1; sub(/^- 基线 run：/, "", id); sha=$2; sub(/）.*/, "", sha); print id "\t" sha; exit }')
   if [ -n "$reuse_info" ]; then
     rid=${reuse_info%%$'\t'*}
     rsha=${reuse_info#*$'\t'}
@@ -423,6 +425,13 @@ $list
 EOF
   unavailable "找不到合格的 main 基线 run（Windows job 已完成的 push run），证据不可得" error
 }
+
+# The Ticket's comments, read once: the baseline this Ticket already recorded
+# lives here, and so does the evidence comment count the session reads its fix
+# rounds off (轮数 = evidence_comments − 1; the first red comment is not a
+# round). A gh failure here is transient, like any other gh failure.
+TICKET_COMMENTS=$( cd "$REPO" && gh issue view "$TICKET" --json comments --jq '.comments[].body' 2>/dev/null ) ||
+  unavailable "执行票 #$TICKET 评论不可读（gh 调用失败），证据不可得" transient
 select_baseline
 
 BASE_ARTIFACT=$ART_ROOT/baseline
@@ -525,10 +534,25 @@ EOF
   printf '（完整失败日志在 CI 产物里，票面只链接不粘贴。）\n'
 } > "$COMMENT_FILE"
 
-if ! ( cd "$REPO" && gh issue comment "$TICKET" --body "$(cat "$COMMENT_FILE")" >/dev/null 2>&1 ); then
-  unavailable "证据评论回填失败（gh issue comment #$TICKET 出错），证据不可得" transient
+# Comment idempotency (票 #264 取舍 3A): a resumed Run reruns the command for
+# the same run, and re-posting the same evidence would inflate the fix-round
+# count. Count the Ticket's evidence comments (its header line, one per
+# comment) and skip the post when the latest one already names this run; the
+# status line still carries evidence_comments so the session never counts by
+# hand. A post makes the count one higher; a skip leaves it as read.
+EVIDENCE_HEADER="## 平台 CI 证据（执行票 #${TICKET}）"
+EVIDENCE_COMMENTS=$(printf '%s\n' "$TICKET_COMMENTS" | grep -Fc -- "$EVIDENCE_HEADER" || true)
+[ -n "$EVIDENCE_COMMENTS" ] || EVIDENCE_COMMENTS=0
+LAST_EVIDENCE_RUN=$(printf '%s\n' "$TICKET_COMMENTS" | awk -F'：' '/^- run：/ { v=$2; sub(/（.*/, "", v); sub(/[[:space:]]+$/, "", v); last=v } END { print last }')
+if [ "$LAST_EVIDENCE_RUN" = "$RUN_ID" ]; then
+  info "same run $RUN_ID already commented, not posting again"
+else
+  if ! ( cd "$REPO" && gh issue comment "$TICKET" --body "$(cat "$COMMENT_FILE")" >/dev/null 2>&1 ); then
+    unavailable "证据评论回填失败（gh issue comment #$TICKET 出错），证据不可得" transient
+  fi
+  EVIDENCE_COMMENTS=$((EVIDENCE_COMMENTS + 1))
+  info "commented #$TICKET"
 fi
-info "commented #$TICKET"
 
 # --- machine-readable verdict and exit --------------------------------------
 if [ -n "$RED_REASONS" ]; then
@@ -536,5 +560,5 @@ if [ -n "$RED_REASONS" ]; then
     [ -n "$r" ] && info "red_reason=$r"
   done
 fi
-info "status=$VERDICT run=$RUN_ID sha=$SHA branch=$BRANCH_ARG ticket=$TICKET"
+info "status=$VERDICT run=$RUN_ID sha=$SHA branch=$BRANCH_ARG ticket=$TICKET evidence_comments=$EVIDENCE_COMMENTS"
 exit "$EXIT_CODE"

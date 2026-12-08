@@ -373,6 +373,29 @@ expect_calls 'run list --workflow test.yml --branch main --event push' 'the base
 expect_calls 'issue view 252' 'the spec body is read'
 expect_calls 'issue view 262' 'the ticket body is read'
 expect_calls 'issue comment 262' 'the evidence is written to the ticket'
+expect_has 'evidence_comments=1' 'the verdict line carries the evidence-comment count' "$WORK/j1.out"
+
+# A resumed Run on the same run posts no second comment and keeps the count at
+# one: the evidence comment count is the fix-round source, so a duplicate would
+# burn a round (票 #264 取舍 3A).
+cp "$PCE/comment-262.md" "$PCE/issue-262.comments"
+: > "$PCE/calls.log"
+run_ev "$WORK/j1b.out" "$WORK/j1b.err" --branch spec-252 --ticket 262
+expect_exit 0 'a resumed run on the same run still exits 0'
+expect_status green 'the resumed same-run run is still green'
+expect_without 'issue comment 262' 'a resumed run on the same run posts no second comment' "$PCE/calls.log"
+expect_has 'evidence_comments=1' 'the resumed same-run line keeps the count at one' "$WORK/j1b.out"
+
+# A genuinely new run (a fix pushed a new commit) does post, and the count rises
+# to two — one fix round used (轮数 = evidence_comments − 1).
+NEW_RUN=5002
+cp -R "$(artifact_dir "$GREEN_RUN")" "$(artifact_dir "$NEW_RUN")"
+write_exact_run "$NEW_RUN" completed "$GREEN_URL" "$SHA" "$BRANCH"
+: > "$PCE/calls.log"
+run_ev "$WORK/j1c.out" "$WORK/j1c.err" --branch spec-252 --ticket 262
+expect_exit 0 'a new run still exits 0'
+expect_calls 'issue comment 262' 'a new run posts its evidence comment'
+expect_has 'evidence_comments=2' 'the new-run line counts the second evidence comment' "$WORK/j1c.out"
 
 # Red by a still-hit registered feature.
 make_fixture redfeature
