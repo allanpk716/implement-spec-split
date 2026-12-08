@@ -118,6 +118,7 @@ TESTS=(
   'python3 find-next/scripts/test_scan.py'
   'node hooks/test-ask-sanitize.js'
   'bash scripts/test-launchers.sh'
+  'node scripts/test-lib-orca-receipt.js'
 )
 
 # The serial group: full command strings that may write shared state (see the

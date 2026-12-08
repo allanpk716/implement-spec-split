@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_handoff",
+        "type": "handoff",
+        "payload": {
+          "reportPath": "/runs/handoff.md"
+        }
+      }
+    ]
+  }
+}

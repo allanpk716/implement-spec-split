@@ -930,10 +930,14 @@ cmd_wait() {
 record_worker_done() { # wait_json run_dir
   node -e '
     const fs = require("fs"), path = require("path");
-    const [waitJson, runDir] = process.argv.slice(1);
+    const [waitJson, runDir, scriptDir] = process.argv.slice(1);
+    // The mail batch is normalized by the one decoder module; this function
+    // keeps only what is the caller’s: which dispatch a mail belongs to, the
+    // sidecar write, and resolving a report path against its worktree.
+    const {checkMessages} = require(path.join(scriptDir, "lib-orca-receipt.js"));
     let root;
     try { root = JSON.parse(fs.readFileSync(waitJson, "utf8")); } catch { process.exit(2); }
-    const messages = root.result?.messages ?? root.messages ?? [];
+    const messages = checkMessages(root);
     const sidecars = [];
     for (const name of fs.readdirSync(runDir)) {
       if (!/^dispatch-.*\.json$/.test(name)) continue;
@@ -944,28 +948,28 @@ record_worker_done() { # wait_json run_dir
       } catch { /* not JSON: no sidecar of this module; every write here is atomic */ }
     }
     const received = new Date().toISOString();
-    for (const message of messages) {
-      let payload = message.payload;
-      if (typeof payload === "string") { try { payload = JSON.parse(payload); } catch { payload = {}; } }
-      payload = payload ?? {};
-      const type = message.type ?? payload.type;
-      const isDone = type === "worker_done" || (!type && payload.dispatchId && payload.outcome);
-      if (!isDone) { process.stdout.write(`other ${JSON.stringify(message)}\n`); continue; }
-      const dispatchId = String(payload.dispatchId ?? message.dispatchId ?? "");
+    for (const mail of messages) {
+      // stage-dispatch’s worker_done: the message type, or the untyped
+      // dispatchId+outcome fallback the decoder reports as dispatch_report.
+      if (mail.kind !== "worker_done" && mail.kind !== "dispatch_report") {
+        process.stdout.write(`other ${JSON.stringify(mail.message)}\n`);
+        continue;
+      }
+      const dispatchId = mail.dispatchId;
       const match = sidecars.find((item) => String(item.value.dispatch_id) === dispatchId);
       if (!match) {
         process.stdout.write(`unknown ${dispatchId || "(no dispatch id)"}\n`);
         continue;
       }
       // A worker may report its path relative to its worktree; resolve it.
-      let reportPath = String(payload.reportPath ?? payload.report_path ?? "");
+      let reportPath = mail.reportPath;
       if (reportPath && !path.isAbsolute(reportPath) && match.value.worktree) {
         reportPath = path.join(match.value.worktree, reportPath);
       }
       match.value.worker_done = {
-        outcome: String(payload.outcome ?? ""),
+        outcome: mail.outcome,
         report_path: reportPath,
-        message_id: String(message.id ?? message.messageId ?? ""),
+        message_id: mail.messageId,
         received_at: received,
       };
       // The same atomic write as json_set: a reader never sees half a sidecar.
@@ -974,7 +978,7 @@ record_worker_done() { # wait_json run_dir
       fs.renameSync(tmp, match.file);
       process.stdout.write(`recorded ${dispatchId} ${match.file}\n`);
     }
-  ' "$@" || return $?
+  ' "$@" "$HERE" || return $?
 }
 
 # --- release ----------------------------------------------------------------------

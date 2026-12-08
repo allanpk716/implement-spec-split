@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_ask_1",
+        "type": "ask",
+        "payload": {
+          "taskId": "task_impl_41",
+          "dispatchId": "ctx_other",
+          "subject": "which file?",
+          "body": "The Brief names two."
+        }
+      }
+    ]
+  }
+}
