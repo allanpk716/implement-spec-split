@@ -16,7 +16,7 @@
 #                   --no-ticket-worktree
 #   merge-ticket.sh --close-only --worktree <integration worktree>
 #                   --integration spec-<n> --close-ticket <n>...
-#                   [--report <path> | --sidecar <path>]
+#                   [--evidence-sha <sha>] [--report <path> | --sidecar <path>]
 #
 # --worktree is the worktree that has the Integration branch checked out; the
 # merge and the test command both run there, and the script never checks out
@@ -75,11 +75,14 @@
 # merge is on the integration branch (the same first-parent record frontier.sh
 # reads for "已合入": `spec-<n>-t<m>` in `git log --first-parent --merges
 # --format=%s spec-<n>`), then runs the item 6 guard and the close with the same
-# comment, one retry and failure naming. A Ticket that is not on the integration
-# branch refuses the whole call (exit 1, nothing closed), so the evidence cannot
-# be read as belonging to a Ticket that never merged. It takes --close-ticket
-# (repeatable), --worktree and --integration spec-<n>, and --report / --sidecar
-# for the item 6 guard; --ticket and --test are not needed.
+# comment, one retry and failure naming. --evidence-sha <sha>, from the evidence
+# command's `status=green … sha=<sha>` line, pins the check: that commit must be
+# on the integration branch and the Ticket's merge must be inside it, so a stale
+# evidence run refuses too. A Ticket that is not on the integration branch (or
+# not in the evidence commit) refuses the whole call (exit 1, nothing closed), so
+# the evidence cannot be read as belonging to a Ticket that never merged. It
+# takes --close-ticket (repeatable), --worktree and --integration spec-<n>, and
+# --evidence-sha / --report / --sidecar; --ticket and --test are not needed.
 #
 # --report <path> names the worker's report directly; --sidecar <path> names
 # that worker's dispatch sidecar and the merger reads the report path off its
@@ -192,7 +195,7 @@ usage: $SCRIPT_NAME --worktree <integration worktree> --integration <branch>
 
        $SCRIPT_NAME --close-only --worktree <integration worktree>
                    --integration spec-<n> --close-ticket <n>...
-                   [--report <path> | --sidecar <path>]
+                   [--evidence-sha <sha>] [--report <path> | --sidecar <path>]
 
 Merge the Ticket branch into the Integration branch in its worktree (a merge
 commit, --no-ff), then run the test command there through bash -c. Nothing is
@@ -212,8 +215,9 @@ close after the tests pass: it prints a machine-readable
 `merge-ticket: platform_ci=deferred spec=<n> ticket=<m> reason=<enabled|
 body-unreadable|no-spec-number>` line per Ticket and exits 0 without closing;
 --close-only then closes a Ticket the evidence command judged green, verifying
-first that the Ticket's merge is on the integration branch. A not-enabled Spec
-closes as before. --report / --sidecar point at the worker's report, or at the
+first that the Ticket's merge is on the integration branch (and, with
+--evidence-sha <sha> from the evidence command's `status=green … sha=<sha>`
+line, inside that evidence commit). A not-enabled Spec closes as before. --report / --sidecar point at the worker's report, or at the
 dispatch sidecar that names it: when the report's item 6 (待主人做的验收) is
 not 无, exit 0 closes none of them and prints one line on stderr and stdout (the
 session opens a ready-for-human follow-up Ticket and closes the original after).
@@ -246,6 +250,7 @@ REPORT=
 SIDECAR=
 NO_TICKET_WORKTREE=
 CLOSE_ONLY=
+EVIDENCE_SHA=
 NL=$'\n'
 
 while [ $# -gt 0 ]; do
@@ -316,6 +321,13 @@ while [ $# -gt 0 ]; do
       CLOSE_ONLY=1
       shift
       ;;
+    --evidence-sha)
+      [ $# -ge 2 ] || usage_error '--evidence-sha requires a commit'
+      [ -n "$2" ] || usage_error '--evidence-sha requires a commit'
+      [ -z "$EVIDENCE_SHA" ] || usage_error '--evidence-sha may only be given once'
+      EVIDENCE_SHA=$2
+      shift 2
+      ;;
     -h|--help)
       usage
       exit 0
@@ -333,6 +345,7 @@ if [ -n "$CLOSE_ONLY" ]; then
 else
   [ -n "$TICKET" ] || usage_error '--ticket is required'
   [ -n "$TEST_CMD" ] || usage_error '--test is required'
+  [ -z "$EVIDENCE_SHA" ] || usage_error '--evidence-sha is only for --close-only'
 fi
 
 # --- report entry --------------------------------------------------------------
@@ -479,6 +492,10 @@ fi
 # must already be on the integration branch -- the same first-parent merge record
 # frontier.sh reads for "已合入", `spec-<n>-t<m>` in `git log --first-parent
 # --merges --format=%s spec-<n>` -- otherwise this refuses and closes nothing.
+# --evidence-sha <sha>, when the session passes the commit the evidence command
+# ran on (from its `status=green … sha=<sha>` line), pins the check further: that
+# commit must be on the integration branch, and the Ticket's merge must be in it,
+# so a stale evidence commit (the branch moved after that run) refuses too.
 close_only_gate_fail() {
   warn "$1"
   warn "nothing closed"
@@ -502,8 +519,15 @@ if [ -n "$CLOSE_ONLY" ]; then
   [ -n "$integration_n" ] ||
     usage_error "--close-only needs --integration to be spec-<n>: $INTEGRATION"
 
+  # The evidence commit, when named, must itself be on the integration branch.
+  if [ -n "$EVIDENCE_SHA" ]; then
+    git -C "$WORKTREE" merge-base --is-ancestor "$EVIDENCE_SHA" "refs/heads/$INTEGRATION" 2>/dev/null ||
+      { warn "evidence commit $EVIDENCE_SHA is not on $INTEGRATION: the evidence does not correspond to this branch, nothing closed"; exit 1; }
+  fi
+
   # Verify every Ticket is on the integration branch's first-parent merge record
-  # before anything is closed; one that is not refuses the whole call.
+  # (and, with --evidence-sha, inside the evidence commit) before anything is
+  # closed; one that is not refuses the whole call.
   verified=
   missing=0
   while IFS= read -r number; do
@@ -513,6 +537,12 @@ if [ -n "$CLOSE_ONLY" ]; then
       awk -v p="$branch" 'index($0, p) { print $1; exit }')
     if [ -z "$merge_sha" ]; then
       warn "ticket #$number ($branch) is not in the first-parent merge history of $INTEGRATION: the evidence cannot correspond to a merged ticket, nothing closed"
+      missing=1
+      continue
+    fi
+    if [ -n "$EVIDENCE_SHA" ] &&
+      ! git -C "$WORKTREE" merge-base --is-ancestor "$merge_sha" "$EVIDENCE_SHA" 2>/dev/null; then
+      warn "ticket #$number merge $merge_sha is not in the evidence commit $EVIDENCE_SHA: the evidence predates the merge, nothing closed"
       missing=1
       continue
     fi

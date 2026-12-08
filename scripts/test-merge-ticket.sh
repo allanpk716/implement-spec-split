@@ -1967,6 +1967,32 @@ expect_exit 0 "--close-only --sidecar exits 0"
 expect_gh_calls 1 "--close-only --sidecar closes the ticket through the sidecar's report"
 expect_has 'merge-ticket: closed #77' "--close-only --sidecar reports the close" "$WORK/close-only-sidecar.out"
 
+# --evidence-sha pins the evidence commit: the Ticket's merge must be inside it.
+new_hitl_ticket 78
+run_merge "$WORK/pre-78.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t78 --test 'fake-test'
+EVIDENCE78=$(git -C "$INTEGRATION" rev-parse HEAD)
+: > "$GH_LOG"
+run_merge "$WORK/close-only-evidence.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 78 --evidence-sha "$EVIDENCE78" --report "$WORK/report-74.md"
+expect_exit 0 "--close-only with --evidence-sha closes a ticket inside the evidence commit"
+expect_gh_calls 1 "--close-only with --evidence-sha makes one gh close call"
+expect_has 'merge-ticket: closed #78' "--close-only with --evidence-sha reports the close" "$WORK/close-only-evidence.out"
+
+# A stale evidence commit (the branch moved before the Ticket merged) refuses:
+# the merge is not inside it.
+new_hitl_ticket 79
+EVIDENCE79=$(git -C "$INTEGRATION" rev-parse HEAD)
+run_merge "$WORK/pre-79.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t79 --test 'fake-test'
+: > "$GH_LOG"
+run_merge "$WORK/close-only-stale.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 79 --evidence-sha "$EVIDENCE79" --report "$WORK/report-74.md"
+expect_exit 1 "--close-only refuses a stale evidence commit"
+expect_has 'is not in the evidence commit' \
+  "--close-only names the stale evidence commit" "$WORK/close-only-stale.out.err"
+expect_gh_none "--close-only closes nothing on a stale evidence commit"
+
 # A Ticket not on the integration branch: refuse the whole call, close nothing.
 : > "$GH_LOG"
 run_merge "$WORK/close-only-unmerged.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
