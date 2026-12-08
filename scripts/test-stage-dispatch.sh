@@ -1444,6 +1444,39 @@ expect_exit 0 'a worker_done with a relative report path exits 0'
 expect_stdout "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the relative path is resolved against the worktree'
 expect_json "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the sidecar records the resolved path' "$SIDECAR_48" worker_done.report_path
 
+# The other mouth of stage-dispatch's worker_done contract (票 #247): no type,
+# but a dispatchId and an outcome. It is recorded exactly as a typed
+# worker_done is.
+ORCA_TEST_DISPATCH_ID=ctx_56
+dispatch_ticket 56
+SIDECAR_56=$RUN_DIR/dispatch-implement-56.json
+printf '%s\n' 'worker 56 report' > "$RUN_DIR/implement-56/report.md"
+printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_untyped_56","payload":{"dispatchId":"ctx_56","outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-56/report.md"}}]}}' \
+  > "$WORK/check-56.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-56.json
+run_module wait --sidecar "$SIDECAR_56" --timeout 1
+expect_exit 0 'a worker_done with no type but a dispatchId and an outcome exits 0'
+expect_stdout "$RUN_DIR/implement-56/report.md" 'it prints the report path the untyped worker_done named'
+expect_json succeeded 'the sidecar records the untyped outcome' "$SIDECAR_56" worker_done.outcome
+expect_json "$RUN_DIR/implement-56/report.md" 'the sidecar records the untyped report path' "$SIDECAR_56" worker_done.report_path
+expect_json msg_untyped_56 'the sidecar records the untyped message id' "$SIDECAR_56" worker_done.message_id
+
+# The fallback is for messages without a type alone: a typed message that also
+# carries a dispatchId and an outcome is still mail to handle (exit 8).
+ORCA_TEST_DISPATCH_ID=ctx_57
+dispatch_ticket 57
+SIDECAR_57=$RUN_DIR/dispatch-implement-57.json
+printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_ask_57","type":"ask","payload":{"dispatchId":"ctx_57","outcome":"succeeded"}}]}}' \
+  > "$WORK/check-57.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-57.json
+run_module wait --sidecar "$SIDECAR_57" --timeout 1
+expect_exit 8 'a typed message with a dispatchId and an outcome is still no worker_done'
+if json_field "$SIDECAR_57" worker_done >/dev/null; then
+  record FAIL 'the typed message records no worker_done'
+else
+  record PASS 'the typed message records no worker_done'
+fi
+
 # Orca failing, and sidecars wait cannot use.
 ORCA_TEST_FAIL='orchestration check'
 ORCA_TEST_DISPATCH_ID=ctx_46
