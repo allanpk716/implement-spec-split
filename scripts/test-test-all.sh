@@ -581,6 +581,33 @@ else
   record FAIL 'every FAIL suite carries at least one failure signature' "$no_sig without one"
 fi
 expect_has '"skip_reason":"permission check (Windows chmod semantics)"' 'the index carries a SKIP reason' "$EV/results.jsonl"
+
+# A SKIP line can carry a tab or a CR (a CRLF suite log). The index row must
+# still be valid JSON: the escape turns them into \t / \r rather than embedding
+# raw control bytes (票 #264 审查 Spec (c)1).
+cat > "$WORK/skip-ctrl.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'SKIP reason with\ttab and CR\r\n'
+exit 0
+EOF
+chmod +x "$WORK/skip-ctrl.sh"
+printf 'bash %s/skip-ctrl.sh\n' "$WORK" > "$WORK/skip-ctrl.list"
+EVSC=$WORK/evidence-skip-ctrl
+TEST_ALL_EVIDENCE_DIR=$EVSC TEST_ALL_LIST_FILE=$WORK/skip-ctrl.list run_all \
+  "$WORK/skip-ctrl.out" "$WORK/skip-ctrl.err" -j 1
+expect_exit 0 'a SKIP line with control characters still passes'
+if node -e '
+  const fs = require("fs");
+  for (const line of fs.readFileSync(process.argv[1], "utf8").split("\n")) {
+    if (line.trim()) JSON.parse(line);
+  }
+' "$EVSC/results.jsonl"; then
+  record PASS 'a SKIP line with control characters keeps the index row valid JSON'
+else
+  record FAIL 'a SKIP line with control characters keeps the index row valid JSON' "invalid results.jsonl"
+fi
+expect_has 'with\ttab' 'the index escapes the tab in the SKIP line' "$EVSC/results.jsonl"
+expect_has 'and CR\r"' 'the index escapes the CR in the SKIP line' "$EVSC/results.jsonl"
 if [ -f "$EV/logs/03.log" ]; then
   record PASS "a failing suite's full log is copied into the evidence dir"
 else

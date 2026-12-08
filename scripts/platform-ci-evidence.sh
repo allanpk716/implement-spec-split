@@ -119,33 +119,82 @@ utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 #   F<TAB>command<TAB>failure-signature
 #   K<TAB>command<TAB>skip-line
 #   L<TAB>command<TAB>evidence-log-path (FAIL suites only)
-index_records() { # <results.jsonl>
+#
+# The index is read fail-closed (票 #264 审查 Spec (c)1): a line that does not
+# parse, an index with no suite line at all, or a FAIL suite without a failure
+# signature exits nonzero with a one-line diagnostic on stderr. The caller turns
+# that into an unavailable `error`. Silently dropping such a line would let a
+# suite — and its failure signature — vanish from the diff, so a red could read
+# as green.
+index_records() { # <results.jsonl> -> TSV; exits 3 bad line / 4 no suites / 5 FAIL without signature
   node - "$1" <<'NODE'
 const fs = require('fs');
 const file = process.argv[2];
-let text = '';
-try { text = fs.readFileSync(file, 'utf8'); } catch { process.exit(0); }
+let text;
+try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+  process.stderr.write('读不到 ' + file + '：' + e.message + '\n');
+  process.exit(3);
+}
 const clean = (v) => String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' ');
 const out = [];
+let suites = 0;
+let lineno = 0;
 for (const line of text.split('\n')) {
+  lineno += 1;
   if (!line.trim()) continue;
   let o;
-  try { o = JSON.parse(line); } catch { continue; }
+  try { o = JSON.parse(line); } catch (e) {
+    process.stderr.write('第 ' + lineno + ' 行不是合法 JSON: ' + e.message + '\n');
+    process.exit(3);
+  }
   if (o.type !== 'suite') continue;
+  suites += 1;
+  const sigs = Array.isArray(o.failure_signatures) ? o.failure_signatures : [];
+  if (o.result === 'FAIL' && sigs.length === 0) {
+    process.stderr.write('第 ' + lineno + ' 行 FAIL 套件没有 failure_signatures\n');
+    process.exit(5);
+  }
   out.push(['S', o.index == null ? '' : o.index, o.result == null ? '' : o.result,
     clean(o.command), clean(o.skip_reason == null ? '' : o.skip_reason)].join('\t'));
-  for (const sig of (o.failure_signatures || [])) out.push(['F', clean(o.command), clean(sig)].join('\t'));
+  for (const sig of sigs) out.push(['F', clean(o.command), clean(sig)].join('\t'));
   for (const sk of (o.skips || [])) out.push(['K', clean(o.command), clean(sk)].join('\t'));
   if (o.result === 'FAIL') {
     for (const lp of (o.evidence_logs || [])) out.push(['L', clean(o.command), clean(lp)].join('\t'));
   }
 }
-if (out.length) process.stdout.write(out.join('\n') + '\n');
+if (suites === 0) {
+  process.stderr.write('结果索引没有一条 suite 行\n');
+  process.exit(4);
+}
+process.stdout.write(out.join('\n') + '\n');
 NODE
 }
 
+# The run record must exist and say the run finished: status `completed` and
+# `incomplete` false. A run that died after creating the index but before its
+# first suite ended leaves a zero-row index with a running record; treating
+# that as complete evidence would read as zero failures (票 #264 审查 Spec (c)1).
+check_run_record() { # <run.json> <label>
+  local f=$1 label=$2
+  [ -f "$f" ] || unavailable "${label}缺少 run.json，证据不可得" error
+  if ! node - "$f" <<'NODE'
+const fs = require('fs');
+let o;
+try { o = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')); } catch { process.exit(1); }
+if (o.status !== 'completed' || o.incomplete !== false) process.exit(1);
+NODE
+  then
+    unavailable "${label}的 run.json 未完成（status=completed、incomplete=false 才算完整），证据不可得" error
+  fi
+}
+
 extract_index() { # <results> <sigs-out> <skips-out> <suites-out> <logs-out>
-  local results=$1 sigs=$2 skips=$3 suites=$4 logsout=$5 kind a b c d
+  local results=$1 sigs=$2 skips=$3 suites=$4 logsout=$5 kind a b c d raw rc
+  raw=$(index_records "$results" 2>"$ART_ROOT/index.read.err")
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    unavailable "结果索引不完整：$(tr '\n' ' ' < "$ART_ROOT/index.read.err" | sed 's/[[:space:]]*$//')，证据不可得" error
+  fi
   : > "$sigs"; : > "$skips"; : > "$suites"; : > "$logsout"
   while IFS=$'\t' read -r kind a b c d; do
     case "$kind" in
@@ -155,7 +204,7 @@ extract_index() { # <results> <sigs-out> <skips-out> <suites-out> <logs-out>
       L) printf '%s\n' "$b" >> "$logsout" ;;
     esac
   done <<EOF
-$(index_records "$results")
+$raw
 EOF
 }
 
@@ -354,6 +403,7 @@ if ! ( cd "$REPO" && gh run download "$RUN_ID" -n "$EVIDENCE_ARTIFACT" -D "$ARTI
 fi
 RESULTS=$ARTIFACT/results.jsonl
 [ -f "$RESULTS" ] || unavailable "结果索引缺失（results.jsonl），证据不可得" error
+check_run_record "$ARTIFACT/run.json" "结果索引"
 
 CUR_SIGS=$ART_ROOT/current.sigs
 CUR_SKIPS=$ART_ROOT/current.skips
@@ -444,6 +494,7 @@ if ! ( cd "$REPO" && gh run download "$BASELINE_ID" -n "$EVIDENCE_ARTIFACT" -D "
 fi
 BASE_RESULTS=$BASE_ARTIFACT/results.jsonl
 [ -f "$BASE_RESULTS" ] || unavailable "基线结果索引缺失（results.jsonl），证据不可得" error
+check_run_record "$BASE_ARTIFACT/run.json" "基线结果索引"
 BASE_SIGS=$ART_ROOT/baseline.sigs
 BASE_SKIPS=$ART_ROOT/baseline.skips
 BASE_SUITES=$ART_ROOT/baseline.suites

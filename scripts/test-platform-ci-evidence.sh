@@ -130,7 +130,7 @@ begin_artifact() { # id
   local d
   d=$(artifact_dir "$1")
   mkdir -p "$d/logs"
-  printf '{"type":"run","status":"completed","total":1,"passed":1,"failed":0,"skipped":0}\n' > "$d/run.json"
+  printf '{"type":"run","status":"completed","incomplete":false,"total":1,"passed":1,"failed":0,"skipped":0}\n' > "$d/run.json"
   : > "$d/results.jsonl"
 }
 add_suite() { # id index result command signature [skip_reason]
@@ -509,6 +509,55 @@ run_ev "$WORK/a3.out" "$WORK/a3.err" --branch spec-252 --ticket 262
 expect_exit 2 'a missing failure log exits 2'
 expect_has '失败日志' 'the missing failure log is named' "$WORK/a3.out"
 expect_has 'category=error' 'a missing failure log is a parked error (产物缺失)' "$WORK/a3.out"
+
+# The index is read fail-closed (票 #264 审查 Spec (c)1): a missing or unfinished
+# run record, an unparsable line, an index with no suite row, and a FAIL suite
+# with no signature are all evidence unavailable — never a silent zero-failure
+# green.
+make_fixture norunjson
+new_pce norunjson
+setup_green norunjson
+rm -f "$(artifact_dir "$GREEN_RUN")/run.json"
+run_ev "$WORK/a7.out" "$WORK/a7.err" --branch spec-252 --ticket 262
+expect_exit 2 'a missing run.json exits 2'
+expect_has 'run.json' 'the missing run record is named' "$WORK/a7.out"
+expect_has 'category=error' 'a missing run.json is a parked error' "$WORK/a7.out"
+
+make_fixture incomplete
+new_pce incomplete
+setup_green incomplete
+printf '{"type":"run","status":"in_progress","incomplete":true}\n' > "$(artifact_dir "$GREEN_RUN")/run.json"
+run_ev "$WORK/a8.out" "$WORK/a8.err" --branch spec-252 --ticket 262
+expect_exit 2 'an unfinished run.json exits 2'
+expect_has 'run.json' 'the unfinished run record is named' "$WORK/a8.out"
+expect_has 'category=error' 'an unfinished run.json is a parked error' "$WORK/a8.out"
+
+make_fixture badline
+new_pce badline
+setup_green badline
+printf 'this is not json\n' >> "$(artifact_dir "$GREEN_RUN")/results.jsonl"
+run_ev "$WORK/a9.out" "$WORK/a9.err" --branch spec-252 --ticket 262
+expect_exit 2 'an unparsable index line exits 2'
+expect_has '结果索引不完整' 'the unparsable index line is named' "$WORK/a9.out"
+expect_has 'category=error' 'an unparsable index line is a parked error' "$WORK/a9.out"
+
+make_fixture nosuites
+new_pce nosuites
+setup_green nosuites
+: > "$(artifact_dir "$GREEN_RUN")/results.jsonl"
+run_ev "$WORK/a10.out" "$WORK/a10.err" --branch spec-252 --ticket 262
+expect_exit 2 'an index with no suite row exits 2'
+expect_has '没有一条 suite 行' 'the empty index is named' "$WORK/a10.out"
+expect_has 'category=error' 'an index with no suite row is a parked error' "$WORK/a10.out"
+
+make_fixture failsig
+new_pce failsig
+setup_green failsig
+printf '{"type":"suite","index":1,"command":"x","result":"FAIL","failure_signatures":[],"evidence_logs":[]}\n' > "$(artifact_dir "$GREEN_RUN")/results.jsonl"
+run_ev "$WORK/a11.out" "$WORK/a11.err" --branch spec-252 --ticket 262
+expect_exit 2 'a FAIL suite without a signature exits 2'
+expect_has 'failure_signatures' 'the unsigned FAIL suite is named' "$WORK/a11.out"
+expect_has 'category=error' 'an unsigned FAIL suite is a parked error' "$WORK/a11.out"
 
 # The artifact list says the artifact exists but the download itself fails: a gh
 # failure, so transient (the artifact-missing case above is the error one).

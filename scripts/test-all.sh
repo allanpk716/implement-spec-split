@@ -223,7 +223,14 @@ RUN_FINALISED=0
 utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 json_escape() { # <text> -- escape for a JSON string body
-  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+  # Control characters are escaped or dropped so an index line is always valid
+  # JSON: a SKIP line taken verbatim from a suite log may carry a tab or a CR
+  # (a CRLF log), and JSON forbids raw control bytes inside a string. Tab and CR
+  # become \t and \r; the other C0 controls (and DEL) are dropped.
+  local tab=$'\t' cr=$'\r'
+  printf '%s' "$1" \
+    | tr -d '\000-\010\013\014\016-\037\177' \
+    | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/${tab}/\\\\t/g" -e "s/${cr}/\\\\r/g"
 }
 json_string() { # <text> -- a quoted JSON string (values are single lines)
   printf '"%s"' "$(json_escape "$1")"
