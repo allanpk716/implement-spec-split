@@ -1354,6 +1354,7 @@ git -C "$WT_RMD" push --quiet origin spec-205
 printf '规格 #205\n\n实现票：#505\n' > "$GH_FIXTURE/issue-205.body"
 printf '## 平台 CI 证据（执行票 #505）\n' > "$GH_FIXTURE/issue-505.comments"
 write_orca_fixture "$WORK/orca-rmd.json" "$WT_RMD"
+ORCA_FIXTURE=$WORK/orca-rmd.json
 run_close "$WORK/rm-dry.out" --remove-worktree "$WT_RMD" --dry-run
 ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "remote: --dry-run exits 0"
