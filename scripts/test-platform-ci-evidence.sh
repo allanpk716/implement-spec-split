@@ -366,8 +366,8 @@ expect_has 'no windows-skip' 'the comment carries the SKIP reason' "$PCE/comment
 expect_calls "run list --workflow test.yml --branch spec-252 --commit $SHA --event push" 'the exact run query pins branch, commit and event'
 expect_calls '--limit 1' 'the exact run query takes the latest one'
 expect_calls "run view $GREEN_RUN" 'the run is viewed by its exact id'
-expect_calls "run view $GREEN_RUN --json artifacts" 'the run artifact list is checked before the download'
-expect_calls "run view $BASE_RUN --json artifacts" 'the baseline artifact list is checked before the download'
+expect_calls "actions/runs/$GREEN_RUN/artifacts" 'the run artifact list is checked before the download'
+expect_calls "actions/runs/$BASE_RUN/artifacts" 'the baseline artifact list is checked before the download'
 expect_calls "run download $GREEN_RUN -n test-evidence-windows-latest" 'the Windows artifact is downloaded by name'
 expect_calls 'run list --workflow test.yml --branch main --event push' 'the baseline is queried on the default branch'
 expect_calls 'issue view 252' 'the spec body is read'
@@ -483,6 +483,17 @@ PCE_GH_DOWNLOAD_FAIL=1 run_ev "$WORK/a4.out" "$WORK/a4.err" --branch spec-252 --
 expect_exit 2 'a failed artifact download exits 2'
 expect_has '下载失败' 'the failed download is named' "$WORK/a4.out"
 expect_has 'category=transient' 'a failed artifact download is a gh failure, transient' "$WORK/a4.out"
+
+# The artifact-list query itself failing is a gh failure (transient), told apart
+# from a missing/expired artifact (error).
+make_fixture listfail
+new_pce listfail
+setup_green listfail
+: > "$PCE/calls.log"
+PCE_GH_API_FAIL=1 run_ev "$WORK/a6.out" "$WORK/a6.err" --branch spec-252 --ticket 262
+expect_exit 2 'a failed artifact-list query exits 2'
+expect_has '产物列表' 'the failed artifact list is named' "$WORK/a6.out"
+expect_has 'category=transient' 'a failed artifact-list query is a gh failure, transient' "$WORK/a6.out"
 
 # A qualifying baseline whose artifact is gone (the state of main before the
 # upload step landed): the baseline passes the selection rule, but its product

@@ -21,7 +21,7 @@
 # The exit-2 line carries the parking category the session must act on
 # (票 #264): `status=<...> category=transient|error reason=...`. The command
 # decides it, so a flash session never matches Chinese reason text: a missing or
-# expired artifact (a `run view --json artifacts` pre-check before each download)
+# expired artifact (a `gh api …/artifacts` pre-check before each download)
 # and everything the Spec's closed category list calls `error` — a cancelled
 # Windows job, a window that ended without the exact run, a bad/missing baseline,
 # a missing result index or failure log — report `category=error`; a failed gh
@@ -324,10 +324,19 @@ trap cleanup EXIT
 # before downloading. A run whose artifact is absent or expired is the Spec's
 # `error` (产物缺失); a failed gh call is `transient` — the two causes a failed
 # `gh run download` alone cannot tell apart (票 #264).
+#
+# The list comes from the REST endpoint `repos/{owner}/{repo}/actions/runs/<id>/
+# artifacts`, not `gh run view --json artifacts`: the real `gh` (2.103.0) has no
+# `artifacts` field on `run view` and answers `Unknown JSON field`, so every real
+# push used to park as `transient` before any verdict (票 #265 冒烟). The
+# `{owner}/{repo}` placeholders are gh's supported form (the same shape
+# completion-report.sh and release.sh use); gh resolves them from the repository
+# it runs in, whose origin `git remote get-url origin` names.
 artifact_precheck() {
   local names
-  names=$( cd "$REPO" && gh run view "$1" --json artifacts --jq '.artifacts[] | select((.expired // false) | not) | .name' 2>/dev/null ) ||
-    unavailable "gh 调用失败（gh run view $1 产物列表出错），证据不可得" transient
+  names=$( cd "$REPO" && gh api --paginate "repos/{owner}/{repo}/actions/runs/$1/artifacts" \
+    --jq '.artifacts[] | select((.expired // false) | not) | .name' 2>/dev/null ) ||
+    unavailable "gh 调用失败（gh api 产物列表 $1 出错），证据不可得" transient
   printf '%s\n' "$names" | grep -Fxq -- "$EVIDENCE_ARTIFACT" && return 0
   unavailable "$2" error
 }

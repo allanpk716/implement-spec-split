@@ -32,12 +32,13 @@
 #                test-platform-ci-evidence.sh). It serves the exact `run list`
 #                (when --commit is present), the baseline `run list` (no
 #                --commit), `run view` (per-id view-<id>/ fixtures when present,
-#                else the generic run-status/conclusion/head-sha/jobs; with
-#                `--json artifacts` the artifact names artifact-<id>/ implies),
-#                `run download` (artifact-<id>/fixtures), `issue view` and
-#                `issue comment`. It records every call's full argv into
+#                else the generic run-status/conclusion/head-sha/jobs), the
+#                artifact-list pre-check `api repos/{owner}/{repo}/actions/runs/
+#                <id>/artifacts` (the names artifact-<id>/ implies), `run
+#                download` (artifact-<id>/fixtures), `issue view` and `issue
+#                comment`. It records every call's full argv into
 #                PCE_GH_CALL_LOG and honours PCE_GH_RUN_LIST_FAIL,
-#                PCE_GH_RUN_VIEW_FAIL, PCE_GH_DOWNLOAD_FAIL,
+#                PCE_GH_RUN_VIEW_FAIL, PCE_GH_API_FAIL, PCE_GH_DOWNLOAD_FAIL,
 #                PCE_GH_ISSUE_VIEW_FAIL and PCE_GH_ISSUE_COMMENT_FAIL.
 set -u
 
@@ -77,19 +78,6 @@ if [ -n "${PCE_GH_DIR:-}" ]; then
       printf 'fake gh: run view failed\n' >&2
       exit 1
     fi
-    # The artifact-list pre-check (票 #264): `run view <id> --json artifacts`
-    # answers the artifact names this run's fixture directory holds, so a run
-    # whose artifact-<id> directory was removed looks like a missing/expired
-    # artifact without a download attempt.
-    case " $* " in
-      *' --json artifacts '*)
-        pce_id=${3:-}
-        if [ -d "$PCE_GH_DIR/artifact-$pce_id" ]; then
-          printf '%s\n' "${PCE_GH_ARTIFACT_NAME:-test-evidence-windows-latest}"
-        fi
-        exit 0
-        ;;
-    esac
     pce_id=${3:-}
     if [ -d "$PCE_GH_DIR/view-$pce_id" ]; then
       pce_base=$PCE_GH_DIR/view-$pce_id
@@ -186,6 +174,29 @@ if [ -n "${PCE_GH_DIR:-}" ]; then
     done
     printf '%s' "$pce_body" > "$PCE_GH_DIR/comment-$pce_n.md"
     exit 0
+  fi
+  if [ "$pce_cmd1" = api ]; then
+    pce_log "$*"
+    # The artifact-list pre-check (票 #264/#265): `gh api …/actions/runs/<id>/
+    # artifacts` answers the artifact names this run's fixture directory holds,
+    # so a run whose artifact-<id> directory was removed looks like a
+    # missing/expired artifact without a download attempt. PCE_GH_API_FAIL
+    # simulates a gh/network failure (the transient path).
+    case " $* " in
+      *'/actions/runs/'*'/artifacts'*)
+        if [ "${PCE_GH_API_FAIL:-0}" = 1 ]; then
+          printf 'fake gh: artifact list failed\n' >&2
+          exit 1
+        fi
+        pce_id=$(printf '%s\n' "$*" | sed -n 's#.*/actions/runs/\([0-9][0-9]*\)/artifacts.*#\1#p')
+        if [ -d "$PCE_GH_DIR/artifact-$pce_id" ]; then
+          printf '%s\n' "${PCE_GH_ARTIFACT_NAME:-test-evidence-windows-latest}"
+        fi
+        exit 0
+        ;;
+    esac
+    printf 'fake gh: unsupported PCE api invocation: %s\n' "$*" >&2
+    exit 2
   fi
   if [ "$pce_cmd1" = repo ] && [ "$pce_cmd2" = view ]; then
     pce_log "$*"
