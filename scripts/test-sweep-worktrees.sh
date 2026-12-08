@@ -848,6 +848,22 @@ expect_has 'auto_land=false' "auto_land=false is reported" "$OUT"
 expect_without 'worktree rm' "auto_land=false removes nothing" "$ORCA_LOG"
 expect_dir "$WT_22" "auto_land=false leaves the worktree"
 
+# Unreadable or non-boolean auto_land keeps the default of sweeping the
+# repository: only the literal boolean false withholds it (票 #244).
+new_fixture
+printf '%s\n' 'not json {' > "$LAUNCH/test__repo.json"
+run_sweep "$WORK/invalid-json.out" --dry-run
+expect_exit 0 "invalid JSON state exits 0"
+expect_without 'auto_land=false' "invalid JSON state is not skipped as auto_land=false" "$OUT"
+expect_line would-remove "$WT_22" "invalid JSON state still sweeps the repository"
+
+new_fixture
+printf '%s\n' '{"workers": 4, "specs": 2, "apart": [], "auto_land": "false", "updated": "2026-11-28T00:00:00Z"}' > "$LAUNCH/test__repo.json"
+run_sweep "$WORK/string-false.out" --dry-run
+expect_exit 0 "string false auto_land exits 0"
+expect_without 'auto_land=false' "string false auto_land is not skipped" "$OUT"
+expect_line would-remove "$WT_22" "string false auto_land still sweeps the repository"
+
 # --- the worktree the sweep runs in is never removed --------------------------
 new_fixture
 RUN_CWD=$WT_22
