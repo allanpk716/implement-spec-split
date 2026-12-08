@@ -2105,6 +2105,20 @@ expect_exit 0 "an unloadable lib-state still merges and exits 0"
 expect_gh_none "an unloadable lib-state calls no close"
 expect_has 'merge-ticket: platform_ci=deferred ticket=81 reason=no-spec-number' \
   "an unloadable lib-state defers with no-spec-number instead of closing" "$WORK/defer-nonode.out"
+expect_has 'node exited 1 reading the Spec number through lib-state.js' \
+  "an unloadable lib-state names node's failure on stderr" "$WORK/defer-nonode.out.err"
+
+# The same failure on the --close-only path: the usage gate still exits 64 and
+# closes nothing, and stderr carries node's real cause before the usage message,
+# so an environment failure is not mistaken for a non-spec branch name.
+: > "$GH_LOG"
+EVIDENCE_NONODE=$(git -C "$INTEGRATION" rev-parse HEAD)
+run_merge "$WORK/close-only-nonode.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 81 --evidence-sha "$EVIDENCE_NONODE"
+expect_exit 64 "--close-only with an unloadable lib-state exits 64"
+expect_gh_none "--close-only with an unloadable lib-state closes nothing"
+expect_has 'node exited 1 reading the Spec number through lib-state.js' \
+  "--close-only names node's failure on stderr" "$WORK/close-only-nonode.out.err"
 rm -f "$BIN/node"
 
 expect_clean "the deferral and --close-only cases leave a clean worktree"

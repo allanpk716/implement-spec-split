@@ -253,18 +253,29 @@ gate_fail() {
 # matched nothing else -- yields n; anything else yields nothing. An unreadable
 # module (node not on PATH, or lib-state.js failed to load) yields nothing too,
 # and each caller handles that empty value as it always has: the platform-CI
-# check defers the close with reason=no-spec-number rather than guess. Reading
-# the input stays `printf '%s'` with no trailing newline: branchIdentity anchors
-# its `spec-<n>` match on the end of the string, so a newline would read as no
-# match (the old sed read line by line and did not care).
+# check defers the close with reason=no-spec-number rather than guess, and
+# --close-only refuses the call as bad usage (exit 64, nothing closed). When
+# node exits nonzero the helper says so on stderr, so an environment failure is
+# not read as a bad branch name; stdout still carries only the number or
+# nothing, and the deferral line, the reason set and the exit codes do not
+# change. Reading the input stays `printf '%s'` with no trailing newline:
+# branchIdentity anchors its `spec-<n>` match on the end of the string, so a
+# newline would read as no match (the old sed read line by line and did not
+# care).
 spec_number_from_branch() { # branch -> spec number, or nothing
-  printf '%s' "$1" | ISS_LIB_STATE="$HERE/lib-state.js" node -e '
+  local out rc
+  out=$(printf '%s' "$1" | ISS_LIB_STATE="$HERE/lib-state.js" node -e '
     const {branchIdentity} = require(process.env.ISS_LIB_STATE);
     let ref = "";
     try { ref = require("fs").readFileSync(0, "utf8"); } catch (_) {}
     const identity = branchIdentity(ref);
     if (identity.kind === "spec") process.stdout.write(String(identity.spec));
-  ' 2>/dev/null
+  ' 2>/dev/null)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    warn "node exited $rc reading the Spec number through lib-state.js"
+  fi
+  printf '%s' "$out"
 }
 
 WORKTREE=
