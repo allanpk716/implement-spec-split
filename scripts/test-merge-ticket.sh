@@ -1903,8 +1903,9 @@ cat > "$WORK/report-74.md" <<'EOF'
 EOF
 : > "$GH_LOG"
 : > "$TEST_LOG"
+EVIDENCE74=$(git -C "$INTEGRATION" rev-parse HEAD)
 run_merge "$WORK/close-only-ok.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
-  --close-ticket 74 --report "$WORK/report-74.md"
+  --close-ticket 74 --evidence-sha "$EVIDENCE74" --report "$WORK/report-74.md"
 expect_exit 0 "--close-only closes a merged ticket and exits 0"
 expect_test_not_run "--close-only runs no tests"
 expect_gh_calls 1 "--close-only makes one gh close call"
@@ -1919,8 +1920,9 @@ new_hitl_ticket 75
 run_merge "$WORK/pre-75.out" --worktree "$INTEGRATION" --integration spec-102 \
   --ticket spec-102-t75 --test 'fake-test'
 : > "$GH_LOG"
+EVIDENCE75=$(git -C "$INTEGRATION" rev-parse HEAD)
 run_merge "$WORK/close-only-hitl.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
-  --close-ticket 75 --report "$WORK/report-53.md"
+  --close-ticket 75 --evidence-sha "$EVIDENCE75" --report "$WORK/report-53.md"
 expect_exit 0 "--close-only with item 6 not 无 exits 0"
 expect_gh_none "--close-only with item 6 not 无 closes nothing"
 expect_has '开 ready-for-human 跟进票后由会话关原票' \
@@ -1937,8 +1939,9 @@ run_merge "$WORK/pre-76.out" --worktree "$INTEGRATION" --integration spec-102 \
 : > "$GH_LOG"
 : > "$GH_LOG.sleep"
 rm -f "$GH_LOG.failed-once-76"
+EVIDENCE76=$(git -C "$INTEGRATION" rev-parse HEAD)
 GH_FAIL_CLOSE_ONCE=76 run_merge "$WORK/close-only-retry.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
-  --close-ticket 76 --report "$WORK/report-74.md"
+  --close-ticket 76 --evidence-sha "$EVIDENCE76" --report "$WORK/report-74.md"
 expect_exit 0 "--close-only retries a failed close and exits 0"
 expect_gh_calls 2 "--close-only retries a failed close once"
 expect_has 'merge-ticket: closed #76 (on the second try)' \
@@ -1961,8 +1964,9 @@ cat > "$WORK/dispatch-77.json" <<EOF
 }
 EOF
 : > "$GH_LOG"
+EVIDENCE77=$(git -C "$INTEGRATION" rev-parse HEAD)
 run_merge "$WORK/close-only-sidecar.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
-  --close-ticket 77 --sidecar "$WORK/dispatch-77.json"
+  --close-ticket 77 --evidence-sha "$EVIDENCE77" --sidecar "$WORK/dispatch-77.json"
 expect_exit 0 "--close-only --sidecar exits 0"
 expect_gh_calls 1 "--close-only --sidecar closes the ticket through the sidecar's report"
 expect_has 'merge-ticket: closed #77' "--close-only --sidecar reports the close" "$WORK/close-only-sidecar.out"
@@ -1995,17 +1999,49 @@ expect_gh_none "--close-only closes nothing on a stale evidence commit"
 
 # A Ticket not on the integration branch: refuse the whole call, close nothing.
 : > "$GH_LOG"
+EVIDENCE999=$(git -C "$INTEGRATION" rev-parse HEAD)
 run_merge "$WORK/close-only-unmerged.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
-  --close-ticket 999 --report "$WORK/report-74.md"
+  --close-ticket 999 --evidence-sha "$EVIDENCE999" --report "$WORK/report-74.md"
 expect_exit 1 "--close-only refuses a ticket not merged on the integration branch"
 expect_has 'is not in the first-parent merge history of spec-102' \
   "--close-only names the ticket that is not merged" "$WORK/close-only-unmerged.out.err"
 expect_gh_none "--close-only closes nothing when the ticket is not merged"
 
-# Bad usage: --close-only needs a --close-ticket.
+# Bad usage: --close-only needs a --close-ticket and a --evidence-sha, and it
+# does not silently ignore the merge-path flags (the two directions are both
+# usage errors; 票 #263 审查 Spec (a)5 / #264 审查 次要).
 run_merge "$WORK/close-only-no-ticket.out" --close-only --worktree "$INTEGRATION" --integration spec-102
 expect_exit 64 "--close-only without --close-ticket exits 64"
 expect_has '--close-only requires --close-ticket' "--close-only without --close-ticket says so" "$WORK/close-only-no-ticket.out.err"
+
+: > "$GH_LOG"
+run_merge "$WORK/close-only-no-evidence.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 74
+expect_exit 64 "--close-only without --evidence-sha exits 64"
+expect_has '--close-only requires --evidence-sha' "--close-only without --evidence-sha says so" "$WORK/close-only-no-evidence.out.err"
+expect_gh_none "--close-only without --evidence-sha closes nothing"
+
+run_merge "$WORK/close-only-ticket-flag.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 74 --evidence-sha "$EVIDENCE74" --ticket spec-102-t74
+expect_exit 64 "--close-only with --ticket exits 64"
+expect_has '--ticket is not used with --close-only' "--close-only with --ticket says the flag is not used" "$WORK/close-only-ticket-flag.out.err"
+expect_gh_none "--close-only with --ticket closes nothing"
+
+# The "已合入" match is anchored on the ticket number's boundary: branch
+# spec-102-t261 must not count as ticket 26 (票 #264 审查 Spec (c)5).
+new_hitl_ticket 261
+run_merge "$WORK/pre-261.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t261 --test 'fake-test'
+expect_exit 0 "ticket 261 merges and stays open"
+EVIDENCE261=$(git -C "$INTEGRATION" rev-parse HEAD)
+: > "$GH_LOG"
+run_merge "$WORK/close-only-prefix.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 26 --evidence-sha "$EVIDENCE261" --report "$WORK/report-74.md"
+expect_exit 1 "--close-only does not treat spec-102-t261 as ticket 26"
+expect_has 'is not in the first-parent merge history of spec-102' \
+  "--close-only names ticket 26 as not merged beside its prefix 261" "$WORK/close-only-prefix.out.err"
+expect_gh_none "--close-only closes nothing for the prefix-numbered ticket"
+
 expect_clean "the deferral and --close-only cases leave a clean worktree"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"

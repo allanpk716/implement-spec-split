@@ -76,9 +76,12 @@ graph_load
 integration_branch=spec-$GRAPH_SPEC
 merged_tickets=
 if merge_subjects=$(git log --first-parent --merges --format=%s "$integration_branch" 2>/dev/null); then
+  # The ticket number is anchored on its right boundary: `spec-<n>-t26` must not
+  # match `spec-<n>-t261`, so two tickets of one Spec whose numbers are prefixes
+  # of each other are told apart (票 #264 审查 Spec (c)5).
   merged_tickets=$(printf '%s\n' "$merge_subjects" |
-    grep -o "spec-$GRAPH_SPEC-t[0-9][0-9]*" |
-    sed "s/^spec-$GRAPH_SPEC-t//" | sort -n -u)
+    grep -oE "spec-$GRAPH_SPEC-t[0-9]+([^0-9]|$)" |
+    sed -E "s/^spec-$GRAPH_SPEC-t([0-9]+).*/\1/" | sort -n -u)
 fi
 export ISS_FRONTIER_MERGED="$merged_tickets"
 

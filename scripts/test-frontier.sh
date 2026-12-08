@@ -380,6 +380,28 @@ else
     "$(sed -n '/^# blocked$/,/^# human$/p' "$WORK/merged.out" | tr '\n' ' ')"
 fi
 
+# A ticket number is anchored on its right boundary: only branch spec-10-t121 is
+# merged, so neither #12 nor #121 is treated as merged by mistake — #12 stays in
+# the frontier (票 #264 审查 Spec (c)5).
+PREFIX_REPO=$WORK/prefix-repo
+make_repo "$PREFIX_REPO"
+git -C "$PREFIX_REPO" branch spec-10
+git -C "$PREFIX_REPO" checkout --quiet spec-10
+git -C "$PREFIX_REPO" checkout --quiet -b spec-10-t121
+printf '%s\n' 'ticket one hundred twenty one' > "$PREFIX_REPO/feature121.txt"
+git -C "$PREFIX_REPO" add feature121.txt
+git -C "$PREFIX_REPO" commit --quiet -m 'ticket 121 work'
+git -C "$PREFIX_REPO" checkout --quiet spec-10
+git -C "$PREFIX_REPO" merge --quiet --no-ff --no-edit spec-10-t121
+cd "$PREFIX_REPO" || exit 1
+run_frontier "$WORK/prefix.out" FIXTURE_DIR="$FIXTURE"
+cd "$WORK" || exit 1
+expect_exit 0 'a prefix-numbered merged branch: scan succeeds'
+awk '/^# /{exit} {print}' "$WORK/prefix.out" > "$WORK/prefix-frontier.out"
+expect_has '#12' 'ticket 12 stays in the frontier when only ticket 121 merged' "$WORK/prefix-frontier.out"
+expect_without '#12 Ready ticket（等平台 CI 证据）' \
+  'ticket 12 is not mistaken for the merged ticket 121' "$WORK/prefix.out"
+
 # No integration branch to read (a repository without spec-10): nothing is added
 # and the output is byte-for-byte what it was.
 NOBRANCH_REPO=$WORK/nobranch-repo
