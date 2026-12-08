@@ -488,6 +488,31 @@ expect_without '4100' 'the tag run is not used as the baseline' "$PCE/comment-26
 expect_without '4101' 'the incomplete run is not used as the baseline' "$PCE/comment-262.md"
 expect_without '4102' 'the cancelled-Windows run is not used as the baseline' "$PCE/comment-262.md"
 
+# A later round reuses the baseline recorded on the Ticket's evidence comment,
+# instead of re-picking the newest main run.
+make_fixture reuse
+new_pce reuse
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：bash scripts/known.sh:FAIL old'
+write_exact_run "$GREEN_RUN" completed "$GREEN_URL" "$SHA" "$BRANCH"
+view_generic completed success "$SHA"
+write_jobs failure
+begin_artifact "$GREEN_RUN"
+add_suite "$GREEN_RUN" 1 FAIL 'bash scripts/other.sh' 'bash scripts/other.sh:FAIL existing'
+printf '%s\n' '- 基线 run：4001（baseline0000）' > "$PCE/issue-262.comments"
+write_baseline_view 4001 baseline0000 failure
+begin_artifact 4001
+add_suite 4001 1 FAIL 'bash scripts/other.sh' 'bash scripts/other.sh:FAIL existing'
+write_baseline_line 4999 deadbeef main completed failure https://ci.example/runs/4999
+write_baseline_view 4999 deadbeef failure
+begin_artifact 4999
+add_suite 4999 1 FAIL 'bash scripts/other.sh' 'bash scripts/other.sh:FAIL existing'
+run_ev "$WORK/b3.out" "$WORK/b3.err" --branch spec-252 --ticket 262
+expect_exit 0 'a reused baseline still reaches green'
+expect_has '基线 run：4001' 'the recorded baseline is reused across rounds' "$PCE/comment-262.md"
+expect_without '4999' 'a fresh main query does not replace a recorded baseline' "$PCE/comment-262.md"
+expect_calls 'issue view 262 --json comments' 'the ticket comments are read for a recorded baseline'
+
 make_fixture nobaseline
 new_pce nobaseline
 setup_green nobaseline

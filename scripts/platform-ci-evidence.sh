@@ -339,7 +339,27 @@ select_baseline() {
     BASELINE_ID=$id; BASELINE_SHA=$hsha; BASELINE_URL=
     return 0
   fi
-  local list id sha branch status conclusion url bview win ws wc
+  local list id sha branch status conclusion url bview win ws wc reuse reuse_info rid rsha rview rwin rws rwc
+  # Reuse the baseline this Ticket already recorded on a prior evidence comment
+  # (each run is stateless; the comment is where the run id and SHA persist). A
+  # first round has none, so it re-queries main below.
+  reuse=$( cd "$REPO" && gh issue view "$TICKET" --json comments --jq '.comments[].body' 2>/dev/null ) || reuse=
+  reuse_info=$(printf '%s\n' "$reuse" | awk -F'（' '/^- 基线 run：/ { id=$1; sub(/^- 基线 run：/, "", id); sha=$2; sub(/）.*/, "", sha); print id "\t" sha; exit }')
+  if [ -n "$reuse_info" ]; then
+    rid=${reuse_info%%$'\t'*}
+    rsha=${reuse_info#*$'\t'}
+    if [ -n "$rid" ]; then
+      rview=$( cd "$REPO" && gh run view "$rid" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) ||
+        unavailable "复用的基线 run $rid 不可读（gh 调用失败）"
+      rwin=$(printf '%s\n' "$rview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
+      [ -n "$rwin" ] || unavailable "复用的基线 run $rid 没有 Windows job"
+      rws=${rwin%%$'\t'*}; rwc=${rwin#*$'\t'}
+      [ "$rws" = completed ] || unavailable "复用的基线 run $rid 的 Windows job 未完成：$rws"
+      [ "$rwc" != cancelled ] || unavailable "复用的基线 run $rid 的 Windows job 取消"
+      BASELINE_ID=$rid; BASELINE_SHA=$rsha; BASELINE_URL=
+      return 0
+    fi
+  fi
   if ! list=$( cd "$REPO" && gh run list --workflow test.yml --branch "$DEFAULT_BRANCH" --event push --limit 20 --json databaseId,headSha,headBranch,status,conclusion,url --jq '.[] | [.databaseId, .headSha, .headBranch, .status, .conclusion, .url] | @tsv' 2>/dev/null ); then
     unavailable "gh 调用失败（gh run list 基线查询出错），证据不可得"
   fi

@@ -142,6 +142,12 @@ if [ -n "${PCE_GH_DIR:-}" ]; then
       exit 1
     fi
     pce_n=${3:-}
+    case "$*" in
+      *comments*)
+        [ -f "$PCE_GH_DIR/issue-$pce_n.comments" ] && cat "$PCE_GH_DIR/issue-$pce_n.comments"
+        exit 0
+        ;;
+    esac
     if [ ! -f "$PCE_GH_DIR/issue-$pce_n.body" ]; then
       printf 'fake gh: no such issue %s\n' "$pce_n" >&2
       exit 1
