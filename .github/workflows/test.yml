@@ -61,6 +61,11 @@ jobs:
 
       - name: Run the unified test entry
         shell: bash
+        env:
+          # test-all.sh writes its per-suite result index (and, when something
+          # failed, those suites' full logs) to this fixed directory (票 #261);
+          # the upload step below takes it whatever this step's outcome is.
+          TEST_ALL_EVIDENCE_DIR: ${{ runner.temp }}/test-evidence
         # Parallelism is computed from the runner's cores here, not left to
         # test-all.sh's `-j` default (half the cores): macos-latest has 3 vCPU,
         # so half would be 1 — the old serial path — and CI would not speed up.
@@ -85,3 +90,21 @@ jobs:
           case "$cores" in ''|*[!0-9]*) cores=2 ;; esac
           [ "$cores" -ge 2 ] || cores=2
           bash scripts/test-all.sh -j "$cores"
+
+      # The evidence the unified entry leaves: the machine-readable result index
+      # on every run, and the failing suites' full logs (first failure and retry
+      # when there was a rerun) only when something failed (票 #261; 规格 #252
+      # 结果索引). `if: always()` is the point of the step: a red Windows job is
+      # exactly the run whose evidence must survive, and without it the upload
+      # would be skipped whenever the test step failed. The artifact name
+      # carries the platform because the evidence command takes the Windows
+      # artifact by name.
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/test-evidence
+          # A run cancelled before the test step starts leaves no directory;
+          # that is not worth reddening the job over.
+          if-no-files-found: warn
