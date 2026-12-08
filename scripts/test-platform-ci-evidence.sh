@@ -324,6 +324,20 @@ expect_exit 2 'a run never found within the window exits 2'
 expect_has '找不到精确 run' 'the missing run is named' "$WORK/w3.out"
 expect_has 'category=error' 'a window that ends without the exact run is an error' "$WORK/w3.out"
 
+# An unknown run status (action_required needs a human to approve the run) is
+# not re-hung forever: at the window's end it parks with error, not waiting.
+new_pce waiting4
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：x:y'
+write_exact_run "$GREEN_RUN" action_required "$GREEN_URL" "$SHA" "$BRANCH"
+view_generic action_required '' "$SHA"
+write_jobs failure
+EVID_TIMEOUT=1 run_ev "$WORK/w4.out" "$WORK/w4.err" --branch spec-252 --ticket 262
+expect_exit 2 'an unknown run status at the deadline exits 2'
+expect_status unavailable 'an unknown run status is unavailable, not waiting'
+expect_has 'category=error' 'an unknown run status parks with error, not an endless waiting' "$WORK/w4.out"
+expect_without 'status=waiting' 'an unknown run status is never reported waiting' "$WORK/w4.out"
+
 # ================================================================ gh errors
 make_fixture gherr
 new_pce gherr

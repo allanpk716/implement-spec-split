@@ -333,8 +333,12 @@ while :; do
       sleep "$POLL_SECONDS"
       ;;
     *)
+      # An unknown status (e.g. `action_required`, which needs a human to
+      # approve the run) is not a normal wait: re-hanging forever would never
+      # resolve it, so at the window's end it parks with `error` instead of
+      # `waiting` (票 #264 取舍 6A).
       now=$(date +%s)
-      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 处于非等待状态：${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒）" "" waiting
+      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 处于非等待状态：${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒），证据不可得" error
       sleep "$POLL_SECONDS"
       ;;
   esac
