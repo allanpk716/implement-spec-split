@@ -450,6 +450,7 @@
     - **attended / unattended**：attended Run 第一次推集成分支前先问用户，拒绝时不推、不收证据、不关票、只报告；无人值守 Run 由规格正文启用行授权本机制的所有集成分支推送，但不授权推 main。
     - **恢复**：恢复后的 Run 对已合入待证据的票重跑证据命令并按三态走同一条路。
     - **远端分支收尾**：落地收尾只删本机制推上去且已并入 `origin/main` 的 `origin/spec-<n>`——判据是本规格执行票上的平台 CI 证据评论（不是规格带启用行）且 `git merge-base --is-ancestor origin/spec-<n> origin/main` 成立，执行非 force 的 `git push origin --delete spec-<n>`；执行票按 SKILL.md 的取票规则找：先查规格的原生 sub-issues（`gh api --paginate repos/{owner}/{repo}/issues/<n>/sub_issues`），再并上正文 `实现票：` 行（正则对齐 `pipeline-status.sh` 的 lineReferences；地图规格正文没有这一行）；正文、sub-issues 或某张票的评论任一步读不到都保留远端分支、记 `remote_branch=kept … reason=<body-unreadable|subissues-unreadable|comments-unreadable>`、不中断 close-self。历史遗留远端分支不触碰，删除失败写进 close-self 日志与输出、不吞错。
+    - **产物布局**：真实 run `48070679538` 只读下载实测（2026-12-09）：`gh run download <id> -n test-evidence-windows-latest -D <dir>` 后 `results.jsonl`、`run.json`、`logs/` 都在产物根下（没有多一层 `test-evidence/`），证据命令按根层读取的路径正确，无需兼容嵌套布局（复审取舍 1A，零代码改动）。
     - **证据评论**：run id 与 URL、Windows/Ubuntu/macOS 三个 job 的状态/结论及各自 `<run URL>/job/<id>` 链接都写进评论（规格 #252 US3 的 job URLs，复审取舍 2A）。
     - **文档与测试**：根 `SKILL.md` 新增「Platform CI red-green loop」小节，`GLOSSARY.md` 新增同名词条，`docs/agents/issue-tracker.md` 的 Close 条补一句；`scripts/test-skill-docs.sh` 新增独立钉句块。`scripts/platform-ci-evidence.sh` 与 `scripts/test-platform-ci-evidence.sh` 按拍板乙例外改动（category 字段、产物列表预查、基线产物缺失用例），三态判定、推送、回填、冒烟模式不动；`scripts/close-self.sh` 与 `scripts/test-close-self.sh` 增加远端分支收尾。均为本票自测清单里既有条目的扩展，命令未变。
 

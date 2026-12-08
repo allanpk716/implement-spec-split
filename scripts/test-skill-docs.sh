@@ -2377,8 +2377,8 @@ has 'merge-ticket.sh --close-only --worktree <integration worktree> --integratio
   'SKILL.md step 5 gives the --close-only invocation with --evidence-sha' "$SKILL"
 has 'the frontier lists it under `# blocked` as `（等平台 CI 证据）`' \
   'SKILL.md says the frontier lists a merged-but-open Ticket under # blocked' "$SKILL"
-has 'a merged Ticket the merger deferred is not hand-closed either' \
-  'SKILL.md step 5 does not hand-close a deferred Ticket' "$SKILL"
+has 'a merged Ticket is not hand-closed, however it merged' \
+  'SKILL.md step 5 does not hand-close any merged Ticket on an enabled Spec' "$SKILL"
 has 'a merged Ticket under `# open` waits for platform CI evidence' \
   'SKILL.md step 9 does not hand-close a merged Ticket waiting for evidence' "$SKILL"
 has 'Closed tickets count as already merged; only the open ones form the frontier. An open Ticket already merged into the integration branch' \
@@ -2567,6 +2567,24 @@ has 'attended Run'"'"'s landing leaves `origin/spec-<n>` for the user to delete 
   'GLOSSARY: an attended landing leaves the remote branch for the user' "$GLOSSARY"
 has 'then park with category `error`, and the Ticket stays merged and unclosed' \
   'SKILL.md: a rejected attended push parks with error, Ticket stays merged' "$SKILL"
+
+# --- r3: review findings on the platform CI loop (规格 #252) ------------------
+# A `3` or `4` that merged on an enabled Spec waits for evidence, not the hand
+# close; the exception covers every merge path; a background evidence wait is
+# something in flight at step 9, not a parking reason; and a --close-only that
+# exits 1 or 2 has a named recovery. Each pin is on text this round added.
+has 'and step 6. On an enabled Spec the Ticket then waits for platform CI evidence instead of the hand close' \
+  'SKILL.md step 5 `3` row: an enabled Spec waits for evidence, not the hand close' "$SKILL"
+has 'then park. On an enabled Spec the Ticket then waits for platform CI evidence instead of the hand close' \
+  'SKILL.md step 5 `4` row: an enabled Spec waits for evidence, not the hand close' "$SKILL"
+has 'a merged Ticket is not hand-closed, however it merged' \
+  'SKILL.md step 5: every enabled-Spec merge path skips the hand close' "$SKILL"
+has 'That background wait is something in flight' \
+  'SKILL.md step 9: an evidence wait is in flight, not a parking reason' "$SKILL"
+has 'a second `1` parks with category `error`' \
+  'SKILL.md platform CI: a second --close-only 1 parks with error' "$SKILL"
+has '`--close-only` exiting `1` (a stale evidence commit, or a Ticket not on the integration branch'"'"'s merge record) or `2` (its worktree gate) closes nothing' \
+  'SKILL.md platform CI: a --close-only 1 or 2 closes nothing and is recovered' "$SKILL"
 
 summary
 exit "$FAILED"
