@@ -304,8 +304,11 @@ candidates() { # repo id
 }
 
 # Every worker Orca lists, page by page, as realpath<TAB>dispatchId rows kept
-# in WORKERS; SCOPE is what the list said it covers. Exits 1 when Orca fails,
-# 2 when a page cannot be read, 3 when the list was cut short at SWEEP_PAGES.
+# in WORKERS; SCOPE is what the list said it covers. The page is normalized by
+# the one decoder (workerListPage); result.scope.source is not part of the
+# page that module lays out, so sweep reads it from the raw receipt itself.
+# Exits 1 when Orca fails, 2 when a page cannot be read, 3 when the list was
+# cut short at SWEEP_PAGES.
 walk_workers() {
   local cursor= page=0 list rows line next
   WORKERS=
@@ -314,22 +317,26 @@ walk_workers() {
     page=$((page + 1))
     list=$(orca_orchestration_worker_list ${cursor:+--cursor "$cursor"} 2>"$WORK/worker-list.err") || return 1
     rows=$(printf '%s' "$list" | node -e '
-      const fs = require("fs");
+      const fs = require("fs"), path = require("path");
+      const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
       const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
       let value;
       try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
-      const result = value && value.result;
-      if (!result || !Array.isArray(result.workers)) process.exit(2);
-      const out = ["scope\t" + String((result.scope && result.scope.source) || "")];
-      for (const worker of result.workers) {
-        if (!worker || !worker.dispatchId) continue;
-        const workspace = String(worker.workspace || "");
+      const page = workerListPage(value);
+      if (!page) process.exit(2);
+      // scope.source stays the caller’s: the decoder’s page contract does not
+      // carry it, and only sweep’s scope witness reads it.
+      const scope = value.result && value.result.scope && value.result.scope.source;
+      const out = ["scope\t" + String(scope || "")];
+      for (const worker of page.workers) {
+        if (!worker.dispatchId) continue;
+        const workspace = worker.workspace;
         const cut = workspace.indexOf("::");
-        out.push(real(cut >= 0 ? workspace.slice(cut + 2) : workspace) + "\t" + String(worker.dispatchId));
+        out.push(real(cut >= 0 ? workspace.slice(cut + 2) : workspace) + "\t" + worker.dispatchId);
       }
-      out.push("cursor\t" + (result.nextCursor == null ? "" : String(result.nextCursor)));
+      out.push("cursor\t" + (page.nextCursor == null ? "" : String(page.nextCursor)));
       process.stdout.write(out.join("\n") + "\n");
-    ') || return 2
+    ' "$SCRIPT_DIR") || return 2
     next=
     while IFS= read -r line; do
       case "$line" in
@@ -346,17 +353,19 @@ walk_workers() {
 
 # What the workers of one worktree are, each asked of worker-show (never of
 # the list): none | exited | live<TAB>dispatch | unverifiable<TAB>evidence.
+# The liveness is read through the one decoder (workerShow).
 worker_verdict() { # worktree realpath
   local want=$1 dispatches dispatch liveness evidence= verdict=exited
   dispatches=$(printf '%s\n' "$WORKERS" | awk -F'\t' -v w="$want" '$1 == w { print $2 }')
   [ -n "$dispatches" ] || { printf 'none'; return 0; }
   for dispatch in $dispatches; do
     liveness=$(orca_orchestration_worker_show "$dispatch" 2>"$WORK/worker-show.err" | node -e '
-      const fs = require("fs");
+      const fs = require("fs"), path = require("path");
+      const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
       let value;
       try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
-      process.stdout.write(String(((value && value.result) || {}).liveness || ""));
-    ') || liveness=
+      process.stdout.write(workerShow(value).liveness);
+    ' "$SCRIPT_DIR") || liveness=
     case "$liveness" in
       live) printf 'live\t%s' "$dispatch"; return 0 ;;
       exited) ;;

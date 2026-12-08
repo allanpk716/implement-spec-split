@@ -106,6 +106,7 @@
 - `worker_done` 的分类有两种口径：`stage-dispatch.sh:947` 按 type / dispatchId / outcome 判定；`design-session.sh:585` 则把「带报告路径的消息」当作 worker_done。
 - worker-show 的 stage / state / liveness 由 close-self 和 keeper 各解析一份。
 - worker-list 的分页也是 close-self 和 keeper 各写一套。
+  （2026-12-08，规格 #242 落地：`sweep-worktrees.sh` 也是这三类回执的第五个解析点，本轮一并迁到 `scripts/lib-orca-receipt.js` 的 `workerListPage` / `workerShow`；它另外需要的 `result.scope.source` 不在 worker-list 页契约里，留在 sweep 自己读。规格正文写四个调用方，实际五个。）
 
 **删除测试**：删掉分散在各处的 receipt 解析后，复杂度会在 4 个调用方重新出现，说明这部分该上移，而不是简单删除。
 
