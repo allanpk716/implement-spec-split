@@ -2,8 +2,9 @@
 # Isolated fake-Orca tests for scripts/lib-orca.sh, the Orca public library.
 # Each test sources the library in a child shell, calls one library function
 # and checks what the fake orca received: its command and every argument. The
-# fake sits on PATH the way test-design-session.sh does it; a second fake off
-# PATH is reachable only through ISS_ORCA. No real Orca, no network.
+# fake sits on PATH for this isolated suite; the migrated suites install the
+# shared fake off PATH instead. A second fake off PATH is reachable only
+# through ISS_ORCA. No real Orca, no network.
 
 set -u
 

@@ -7,8 +7,9 @@
 # the one function that starts nothing, writing only the script a terminal runs.
 #
 # Replacement variable: ISS_ORCA names the Orca executable (default `orca` on
-# PATH). It is the only one in this repository; tests fake Orca by setting it,
-# or by putting a fake `orca` on PATH the way test-design-session.sh does.
+# PATH). It is the only one in this repository; tests fake Orca by setting it
+# to the shared fake under `scripts/testing/fake-orca.sh`, while the `orca` on
+# PATH is a guard that refuses every call.
 #
 # Four groups:
 #   worktree       orca_repo_list, orca_worktree_list, orca_worktree_ps,
