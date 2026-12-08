@@ -225,6 +225,17 @@ expect_orca_called() { # address name
   fi
 }
 
+# Whether some call carries <flag> as one whole argv field of the raw call log,
+# so `--run` is not satisfied by a longer flag such as `--run-id`.
+expect_call_arg() { # flag name
+  if [ -f "$ORCA_CALLS" ] &&
+     awk -F "$US" -v want="$1" '{ for (i = 1; i <= NF; i++) if ($i == want) { found = 1; exit } } END { exit found ? 0 : 1 }' "$ORCA_CALLS"; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "no [$1] argument in $(basename "${ORCA_CALLS:-none}")"
+  fi
+}
+
 # Sets the design route through the real table script, the way /grill-router does.
 set_design_route() { # <profile>/<model>/<effort>
   "$ROOT/scripts/stage-route.sh" use "design=$1" >/dev/null 2>&1
@@ -356,18 +367,12 @@ orca_entry() { # address entry-subdir
   printf '%s\n' "$ORCA_SCENARIO/$1/$2"
 }
 
-# How many ordered check answers the queue has consumed: the fake claims one
-# entry per answered call by creating a numbered directory under
-# <run>/queues/<address>/<key>. The unkeyed table's key id is the unit
-# separator alone.
+# How many ordered check answers the queue has consumed: one answered call per
+# `orchestration check` line in the unified call log (CHECK_LOG is that view of
+# it, rendered with the rest of the assertions). The fake's private queue layout
+# stays out of the suite.
 check_answers_consumed() {
-  address_id=$(printf '%s' 'orchestration/check' | cksum | cut -d' ' -f1)
-  key_id=$(printf '%s' "$US" | cksum | cut -d' ' -f1)
-  count=0
-  for entry in "$ORCA_RUNTIME"/queues/"$address_id"/"$key_id"/[0-9]*; do
-    [ -d "$entry" ] && count=$((count + 1))
-  done
-  printf '%s' "$count"
+  grep -c '^orchestration check ' "$CHECK_LOG" 2>/dev/null || true
 }
 
 expect_check_answers() { # expected name
@@ -599,13 +604,13 @@ else
   record FAIL 'Orca is called once each, in order: run-create, create, worker-start, wait, check, switch, close' \
     "sequence=[$SEQUENCE]"
 fi
-expect_file_has '--objective' 'Run creation has an objective' "$ORCA_LOG"
+expect_call_arg '--objective' 'Run creation has an objective'
 expect_file_has 'Design session handoff for implement-spec-split' 'Run creation names the repository' "$ORCA_LOG"
-expect_file_has '--json' 'Run creation emits JSON' "$ORCA_LOG"
+expect_call_arg '--json' 'Run creation emits JSON'
 expect_file_has 'path:' 'the terminal is opened in the repository checkout' "$ORCA_LOG"
-expect_file_has '--title' 'the Design session terminal gets a title' "$ORCA_LOG"
+expect_call_arg '--title' 'the Design session terminal gets a title'
 expect_file_has 'Design session feature' 'the title names the kind' "$ORCA_LOG"
-expect_file_has '--focus' 'the Design session tab is focused' "$ORCA_LOG"
+expect_call_arg '--focus' 'the Design session tab is focused'
 # The official claude profile skips permission prompts like every other
 # profile (MAINTAINING entry 69), so the session never falls into auto mode.
 expect_terminal_bash 'the terminal command is one bash invocation of launch.sh'
@@ -614,14 +619,14 @@ expect_launch_script 'claude --dangerously-skip-permissions --model opus --effor
 expect_launch_exit_code 'launch.sh records the launcher exit code in the run directory'
 expect_file_without 'claude --dangerously-skip-permissions' \
   'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
-expect_file_has '--terminal' 'worker-start names the terminal' "$ORCA_LOG"
+expect_call_arg '--terminal' 'worker-start names the terminal'
 expect_file_has 'term_glm' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
-expect_file_has '--run' 'worker-start names its Run' "$ORCA_LOG"
+expect_call_arg '--run' 'worker-start names its Run'
 expect_file_has 'run_test_design' 'worker-start targets the created Run id' "$ORCA_LOG"
-expect_file_has '--spec-file' 'worker-start reads the Task from a file' "$ORCA_LOG"
+expect_call_arg '--spec-file' 'worker-start reads the Task from a file'
 expect_file_has '/prompt.txt' 'the Task file is the run directory prompt' "$ORCA_LOG"
-expect_file_has '--timeout-ms' 'worker-start has a timeout' "$ORCA_LOG"
-if orca_called 'agent launch' || orca_called 'agent show'; then
+expect_call_arg '--timeout-ms' 'worker-start has a timeout'
+if orca_called 'agent launch' || orca_called 'agent show' || orca_called 'terminal show'; then
   record FAIL 'agent launch and agent show are no longer called'
 else
   record PASS 'agent launch and agent show are no longer called'
@@ -1149,7 +1154,7 @@ if grep -Fq 'Design session 已结束' "$RUN_STDERR"; then
 else
   record FAIL 'session exit message is reported' "stderr=$(cat "$RUN_STDERR")"
 fi
-if orca_called 'agent show'; then
+if orca_called 'agent show' || orca_called 'terminal show'; then
   record FAIL 'a session exit is not watched through agent show' "log=$(cat "$ORCA_LOG")"
 else
   record PASS 'a session exit is not watched through agent show'
