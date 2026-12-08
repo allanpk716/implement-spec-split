@@ -268,8 +268,10 @@ state_op() { # count|add|seen|notify key [value...]
 }
 
 list_repos() { # prints repo<US>auto_land<US>flash
-  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} node -e '
+  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
+    const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
     const want = process.env.ONLY_REPO.toLowerCase();
     const rows = [];
@@ -282,7 +284,7 @@ list_repos() { # prints repo<US>auto_land<US>flash
       if (want && repo.toLowerCase() !== want) continue;
       let value = null;
       try { value = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")); } catch (_) {}
-      const autoLand = !(value && value.auto_land === false);
+      const autoLand = stateModel.isAutoLandAllowed(value);
       const flash = Boolean(value && value.flash === true);
       rows.push([repo, autoLand ? "1" : "0", flash ? "1" : "0"].join("\x1f"));
     }
