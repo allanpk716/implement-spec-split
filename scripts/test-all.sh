@@ -52,6 +52,23 @@
 # one command split on whitespace, blank and `#` lines skipped. An empty list is
 # an error in both modes, never a run of nothing that reports success.
 #
+# Every run also leaves a machine-readable result index beside its logs, with
+# no change to what the terminal prints: one JSON line per suite in
+# results.jsonl (command, PASS/FAIL/SKIP, exit code, SKIP reason, log location,
+# failure signature, attempts with the first failure and the rerun when there
+# was one) and one run record in run.json (start/end, cancelled/completed,
+# counts). TEST_ALL_EVIDENCE_DIR moves both to a fixed directory and copies the
+# failing suites' full logs there (first failure and retry when there was a
+# rerun; a passing suite's log is not copied), so CI can upload the same paths
+# every run. The index file exists from the start of the run, and a cancelled
+# run keeps the rows it already wrote. The failure signature is
+# `<command>:<normalized failure line>`: the first shell `FAIL `, python
+# unittest `FAIL:`/`ERROR:` or node `AssertionError` line in the log, normalized
+# so timestamps, ANSI, CRLF, whitespace runs and temp/runner paths do not change
+# it; a FAIL suite with no recognised line gets
+# `<command>:no-failure-line:exit=<rc>` (票 #261, 规格 #252 结果索引 /
+# 失败断言标识).
+#
 # A list entry that starts with `python3` runs under `python` where this shell
 # has no `python3` but has `python` (Git Bash on Windows runners spells it that
 # way): platform_python_command in scripts/lib-platform.sh makes the call, so
@@ -173,6 +190,212 @@ default_jobs() {
   half=$(( $(cpu_count) / 2 ))
   [ "$half" -ge 1 ] || half=1
   printf '%s' "$half"
+}
+
+# --- 票 #261: the per-suite result index ------------------------------------
+# Every run leaves a machine-readable index next to its logs (or, when
+# TEST_ALL_EVIDENCE_DIR names a directory, there instead, with the failing
+# suites' full logs copied in): one JSON line per suite in results.jsonl and
+# one run record in run.json. The terminal output is not affected — the index
+# is a second reader of what the run already knows (规格 #252 结果索引).
+#
+# The terminal PASS/FAIL/SKIP judgement stays the only one: a suite exits 0 or
+# it does not, and only a flash wrapper-level skip counts as SKIP. A suite that
+# prints SKIP lines and exits 0 is a PASS with those lines recorded in the
+# index too.
+#
+# The failure signature is `<command>:<normalized failure line>`: the command
+# is the stable suite id (never the random scratch path), and the line is
+# normalized so that the same assertion on the same platform gives the same
+# signature on every run (no timestamp, ANSI, CRLF, whitespace-run or
+# temp/runner-path difference). The failure line is the first one the log
+# carries in any of the three forms the spec names — a shell line starting
+# `FAIL `, a python unittest `FAIL:` / `ERROR:`, a node `AssertionError` — in
+# file order, so a node suite's `FAIL <name>` line wins over the stack below
+# it. A FAIL suite with no recognised line still gets one signature, the
+# synthetic `<command>:no-failure-line:exit=<rc>`, so a failure can never drop
+# out of a diff for lack of a parseable line (规格 #252 失败断言标识).
+ESC_CHAR=$(printf '\033')
+BEL_CHAR=$(printf '\007')
+RUN_FINALISED=0
+
+utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+json_escape() { # <text> -- escape for a JSON string body
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+json_string() { # <text> -- a quoted JSON string (values are single lines)
+  printf '"%s"' "$(json_escape "$1")"
+}
+
+sed_literal() { # <text> -- make text safe inside a sed |...| pattern
+  printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
+}
+
+# One failure line, normalized: ANSI/OSC and control characters out, CRLF
+# unified, the repository and the known temp/runner roots replaced by stable
+# placeholders, timestamps replaced by `<TS>`, whitespace runs collapsed and
+# the ends trimmed. The same platform therefore keeps one identity for one
+# assertion across runs (规格 #252 失败断言标识).
+normalize_failure_line() { # <line>
+  local line=$1 tmp_root=''
+  local -a subs=()
+  [ -n "${TMPDIR:-}" ] && tmp_root=${TMPDIR%/}
+  subs+=(-e "s|$(sed_literal "$ROOT")|<REPO>|g")
+  [ -n "$tmp_root" ] && subs+=(-e "s|$(sed_literal "$tmp_root")|<TMP>|g")
+  subs+=(
+    -e 's|/Users/[A-Za-z0-9._-]+/work/[^ ]*|<REPO>|g'
+    -e 's|/home/[A-Za-z0-9._-]+/work/[^ ]*|<REPO>|g'
+    -e 's|[A-Za-z]:[/\\]a[/\\][^ ]*|<REPO>|g'
+    -e 's|/[A-Za-z]/a/[^ ]*|<REPO>|g'
+    -e 's|/c/Users/[^ ]*|<TMP>|g'
+    -e 's|[A-Za-z]:[/\\]Users[/\\][^ ]*[/\\]AppData[/\\]Local[/\\]Temp|<TMP>|g'
+    -e 's|/(private/)?tmp/[A-Za-z0-9._-]+|<TMP>|g'
+    -e 's|/var/folders/[A-Za-z0-9._/-]+|<TMP>|g'
+    -e 's/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?Z?/<TS>/g'
+    -e 's/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?/<TS>/g'
+    -e 's/[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?/<TS>/g'
+    -e 's/[[:space:]]+/ /g'
+    -e 's/^ //'
+    -e 's/ $//'
+  )
+  printf '%s' "$line" |
+    sed -E -e "s/${ESC_CHAR}\][^${BEL_CHAR}]*${BEL_CHAR}//g" \
+      -e "s/${ESC_CHAR}\[[0-9;?]*[A-Za-z]//g" |
+    tr -d '\000-\010\013-\037\177' |
+    sed -E "${subs[@]}"
+}
+
+# The lines of a failing log that look like a failure assertion, in file order,
+# across the three families the spec names (规格 #252 失败断言标识).
+failure_lines_from_log() { # <logfile>
+  LC_ALL=C grep -aE '^(FAIL|ERROR): |^AssertionError|^FAIL ' "$1" 2>/dev/null |
+    head -n 20 || true
+}
+
+# The signatures of one failing log, one per line, deduplicated and bounded.
+failure_signatures_for() { # <command> <logfile>
+  local cmd=$1 log=$2 line norm
+  failure_lines_from_log "$log" | while IFS= read -r line; do
+    norm=$(normalize_failure_line "$line")
+    [ -n "$norm" ] || continue
+    printf '%s:%s\n' "$cmd" "$norm"
+  done | awk '!seen[$0]++' | head -n 10
+}
+
+signature_json_list() { # <command> <logfile> -- comma-separated JSON strings
+  local line out='' first=1
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    [ "$first" -eq 1 ] || out="$out,"
+    out="$out$(json_string "$line")"
+    first=0
+  done <<EOF
+$(failure_signatures_for "$1" "$2")
+EOF
+  printf '%s' "$out"
+}
+
+first_failure_signature() { # <command> <logfile>
+  failure_signatures_for "$1" "$2" | head -n 1
+}
+
+attempt_json() { # <n> <exit code> <log> <command>
+  local sigs=''
+  [ "$2" -ne 0 ] && sigs=$(signature_json_list "$4" "$3")
+  printf '{"attempt":%d,"exit_code":%d,"log":%s,"failure_signatures":[%s]}' \
+    "$1" "$2" "$(json_string "$3")" "$sigs"
+}
+
+# One suite's record, written as soon as the suite ends so a parallel or
+# cancelled run keeps every result it already has. A failing suite also leaves
+# its full log (first failure and retry when there was a rerun) in the evidence
+# directory; a passing suite's log stays only in the scratch directory, which
+# is what "full logs only when it failed" means (票 #261).
+write_suite_record() { # <index> <command> <rc> <log> <base>
+  local index=$1 cmd=$2 rc=$3 log=$4 base=$5
+  local result=PASS sig_json='null' sigs='' attempts='' skips='' skip_reason=''
+  local ev_logs='' ev_name skip_lines line first_rc='' first_log=''
+  [ "$rc" -eq 0 ] || result=FAIL
+  # Every SKIP line the entry printed, with its reason, enters the index (the
+  # spec's SKIP rows go into the baseline diff too).
+  skip_lines=$(grep -aE '^SKIP' "$log" 2>/dev/null | head -n 10 || true)
+  if [ -n "$skip_lines" ]; then
+    while IFS= read -r line; do
+      skips="$skips${skips:+,}$(json_string "$line")"
+    done <<EOF
+$skip_lines
+EOF
+    skip_reason=$(printf '%s\n' "$skip_lines" | head -n 1)
+    skip_reason=${skip_reason#SKIP}
+    skip_reason=${skip_reason# }
+  fi
+  if [ "$result" = FAIL ]; then
+    sigs=$(signature_json_list "$cmd" "$log")
+    if [ -n "$sigs" ]; then
+      sig_json=$(json_string "$(first_failure_signature "$cmd" "$log")")
+    else
+      sig_json=$(json_string "$cmd:no-failure-line:exit=$rc")
+    fi
+  fi
+  if [ -f "$base.first.rc" ]; then
+    first_rc=$(cat "$base.first.rc" 2>/dev/null || printf '1')
+    first_log=$base.first.log
+    attempts="$(attempt_json 1 "$first_rc" "$first_log" "$cmd"),$(attempt_json 2 "$rc" "$log" "$cmd")"
+  else
+    attempts="$(attempt_json 1 "$rc" "$log" "$cmd")"
+  fi
+  if [ -n "$EVIDENCE_DIR" ] && [ "$result" = FAIL ]; then
+    ev_name=$(printf '%02d' "$index")
+    if [ -n "$first_log" ]; then
+      cp "$first_log" "$EVIDENCE_DIR/logs/$ev_name.first.log" 2>/dev/null || true
+      cp "$log" "$EVIDENCE_DIR/logs/$ev_name.retry.log" 2>/dev/null || true
+      ev_logs="$(json_string "logs/$ev_name.first.log"),$(json_string "logs/$ev_name.retry.log")"
+    else
+      cp "$log" "$EVIDENCE_DIR/logs/$ev_name.log" 2>/dev/null || true
+      ev_logs=$(json_string "logs/$ev_name.log")
+    fi
+  fi
+  printf '{"type":"suite","index":%d,"command":%s,"result":"%s","exit_code":%d,"log":%s,"skip_reason":%s,"skips":[%s],"failure_signature":%s,"failure_signatures":[%s],"attempts":[%s],"evidence_logs":[%s],"finished_at":%s}\n' \
+    "$index" "$(json_string "$cmd")" "$result" "$rc" "$(json_string "$log")" \
+    "$(json_string "$skip_reason")" "$skips" "$sig_json" "$sigs" "$attempts" "$ev_logs" \
+    "$(json_string "$(utc_now)")" >> "$RESULTS_FILE"
+}
+
+# The one entry a flash session skips never runs; it still gets its SKIP row in
+# the index, recorded where the terminal prints it (票 #261).
+write_skip_record() { # <index> <command>
+  printf '{"type":"suite","index":%d,"command":%s,"result":"SKIP","exit_code":null,"log":null,"skip_reason":%s,"skips":[%s],"failure_signature":null,"failure_signatures":[],"attempts":[],"evidence_logs":[],"finished_at":%s}\n' \
+    "$1" "$(json_string "$2")" "$(json_string "$FLASH_SKIP_REASON")" \
+    "$(json_string "$FLASH_SKIP_REASON")" "$(json_string "$(utc_now)")" >> "$RESULTS_FILE"
+}
+
+index_count() { # <result>
+  local n
+  n=$(grep -c "\"result\":\"$1\"" "$RESULTS_FILE" 2>/dev/null || true)
+  [ -n "$n" ] || n=0
+  printf '%s' "$n"
+}
+
+# The run record is rewritten whole (atomically: a temp file then mv), so a
+# reader never sees half a record; the counts come from the index itself, one
+# source for the terminal summary and this file (票 #261).
+write_run_record() { # <status> <incomplete> [ended_at]
+  local status=$1 incomplete=$2 ended=${3:-} tmp=$RUN_FILE.tmp ended_json='null' ev='null'
+  [ -n "$ended" ] && ended_json=$(json_string "$ended")
+  [ -n "$EVIDENCE_DIR" ] && ev=$(json_string "$EVIDENCE_DIR")
+  {
+    printf '{"type":"run","status":"%s","incomplete":%s,"started_at":%s,"ended_at":%s,"jobs":%d,"mode":"%s","total":%d,"passed":%d,"failed":%d,"skipped":%d,"results":%s,"evidence_dir":%s}\n' \
+      "$status" "$incomplete" "$(json_string "$RUN_STARTED_AT")" "$ended_json" \
+      "$JOBS" "$RUN_MODE" "$total" "$(index_count PASS)" "$(index_count FAIL)" \
+      "$(index_count SKIP)" "$(json_string "$RESULTS_FILE")" "$ev"
+  } > "$tmp" && mv "$tmp" "$RUN_FILE"
+}
+
+finalise_run() { # <status> <incomplete> -- once per run, whichever path got here
+  [ "$RUN_FINALISED" -eq 1 ] && return 0
+  RUN_FINALISED=1
+  write_run_record "$1" "$2" "$(utc_now)"
 }
 
 usage() {
@@ -327,10 +550,37 @@ run_suite() { # <index> <command>
   fi
   printf '%d' "$rc" > "$base.rc"
   printf '%s' "$log" > "$base.logpath"
+  # The per-suite index row, written here, right where the rc and the log path
+  # are known: a run that is interrupted later keeps every result so far
+  # (票 #261).
+  write_suite_record "$index" "$cmd" "$rc" "$log" "$base"
 }
 
 LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/test-all.XXXXXX")
 total=${#ACTIVE_TESTS[@]}
+RUN_MODE=parallel
+[ "$JOBS" -eq 1 ] && RUN_MODE=serial
+
+# TEST_ALL_EVIDENCE_DIR pins the index (and the failing suites' full logs) to a
+# stable directory for CI to upload; it changes no terminal output. Unset, the
+# index lives with the scratch logs as before. The index file exists from the
+# start, so even a run cancelled before its first suite finishes leaves one
+# (票 #261).
+EVIDENCE_DIR=''
+RESULTS_FILE=$LOG_DIR/results.jsonl
+RUN_FILE=$LOG_DIR/run.json
+if [ -n "${TEST_ALL_EVIDENCE_DIR:-}" ]; then
+  EVIDENCE_DIR=$TEST_ALL_EVIDENCE_DIR
+  if ! mkdir -p "$EVIDENCE_DIR/logs"; then
+    printf 'test-all.sh: 证据目录建不出来：%s\n' "$EVIDENCE_DIR" >&2
+    exit 1
+  fi
+  RESULTS_FILE=$EVIDENCE_DIR/results.jsonl
+  RUN_FILE=$EVIDENCE_DIR/run.json
+fi
+RUN_STARTED_AT=$(utc_now)
+: > "$RESULTS_FILE"
+write_run_record running false
 
 # Ctrl-C or a CI timeout kill must not leave a background suite running as an
 # orphan: kill every suite still running on exit or on INT / TERM (票 #193 审查
@@ -349,9 +599,17 @@ cleanup_children() {
     [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
   done
 }
-trap cleanup_children EXIT
-trap 'cleanup_children; exit 130' INT
-trap 'cleanup_children; exit 143' TERM
+# The run record is closed on every exit path: the normal end marks it
+# completed before exiting; anything else — INT, TERM, an unexpected exit — is
+# cancelled and incomplete, with the index rows already written left in place
+# (票 #261).
+cancel_run() {
+  cleanup_children
+  finalise_run cancelled true
+}
+trap 'cleanup_children; finalise_run cancelled true' EXIT
+trap 'cancel_run; exit 130' INT
+trap 'cancel_run; exit 143' TERM
 
 # The per-entry printing, shared by both run paths (票 #193 审查 Spec (c)2,
 # 取舍 2 选 A). Under -j 1 it is called right after each entry ends, restoring
@@ -369,6 +627,7 @@ print_result() { # <index> <command>
   # #112, MAINTAINING 第 66 条 (e)).
   if is_flash_skipped "$cmd"; then
     skipped=$((skipped + 1))
+    write_skip_record "$index" "$cmd"
     printf '[%d/%d] SKIP  %s（%s）\n' "$index" "$total" "$cmd" "$FLASH_SKIP_REASON"
     return 0
   fi
@@ -526,4 +785,7 @@ printf 'TEST_ALL_COUNT=%d\n' "$passed"
 [ "$skipped" -eq 0 ] || printf 'TEST_ALL_SKIPPED=%d\n' "$skipped"
 [ "$failed" -eq 0 ] || printf 'TEST_ALL_FAILED=%d\n' "$failed"
 printf 'Scratch retained: %s\n' "$LOG_DIR"
+# The summary is printed; the run record closes as completed with every index
+# row in place (票 #261). A failure is still a completed run.
+finalise_run completed false
 [ "$failed" -eq 0 ]
