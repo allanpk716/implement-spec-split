@@ -18,9 +18,9 @@
 #      anything else (a feature branch, a detached worktree) is not this
 #      pipeline's and is skipped;
 #   3. it is neither the main worktree nor the worktree this command runs in;
-#   4. its Spec is not parked: the newest run directory of the Spec
-#      (<runs>/<name>-<n>-*/run.json) does not say phase parked (the worktree
-#      keeps the unlanded work for Recovery);
+#   4. its Spec is not parked: the newest Spec Run root of the Spec
+#      (<runs>/<name>-<n>-<YYYYmmdd>-<HHMM>/run.json) does not say phase
+#      parked (the worktree keeps the unlanded work for Recovery);
 #   5. its Spec is not claimed: `claim.sh status <n>` prints free (active and
 #      interrupted both keep it);
 #   6. no live worker is in it: the workers worker-list lists for its workspace
@@ -76,7 +76,7 @@
 #   SWEEP_LAUNCH_STATE_DIR  Launch state directory (default
 #                          $ISS_LAUNCH_STATE_DIR, else
 #                          ~/.cache/implement-spec-split/launch)
-#   SWEEP_RUNS_DIR          root of the run directories (default
+#   SWEEP_RUNS_DIR          the parent of the Spec Run roots (default
 #                          $ISS_STATE_DIR/runs, else
 #                          ~/.cache/implement-spec-split/runs)
 #   SWEEP_PAGES             pages of the worker list walked at most (default 10)

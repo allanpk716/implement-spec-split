@@ -498,8 +498,7 @@ function integrationBranch(number) {
       .split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
     if (output.includes(exact)) return exact;
     return output.find((branch) => (
-      branch !== exact && stateModel.specBranchNumber(branch) === number &&
-      !mergedIntoMain(branch)
+      stateModel.specBranchNumber(branch) === number && !mergedIntoMain(branch)
     )) || null;
   } catch (_) {
     return null;

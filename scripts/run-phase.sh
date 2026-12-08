@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Write run.json (phase, wave, ticket counts, updated) into a Spec-level Run directory.
+# Write run.json (phase, wave, ticket counts, updated) into a Spec Run root.
 # Display-only for the Progress board: Recovery never reads it. A failed write only warns.
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1

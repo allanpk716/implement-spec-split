@@ -168,6 +168,13 @@ function mainWorktree(worktrees) {
   return first && first.isMain === true ? first : null;
 }
 
+// The short form of a ref (票 #245; 规格 #241): git porcelain and Orca print
+// `refs/heads/...`, while pipeline-status prints `%(refname:short)`. Shared by
+// branchIdentity and specBranchNumber so both read the same form.
+function shortRef(ref) {
+  return String(ref || '').replace(/^refs\/heads\//, '');
+}
+
 // A branch's identity in this pipeline (票 #245; 规格 #241): a Spec branch is
 // exactly `spec-<n>`, a Ticket branch is `spec-<n>-t<m>`, and anything else
 // does not belong to the pipeline. A leading zero (`spec-01`) is not a Spec
@@ -177,7 +184,7 @@ function mainWorktree(worktrees) {
 // alike. Sweep reads this on both its git porcelain lines and its Orca
 // workspace-list lines (the orphan-Ticket test).
 function branchIdentity(ref) {
-  const short = String(ref || '').replace(/^refs\/heads\//, '');
+  const short = shortRef(ref);
   const spec = short.match(/^spec-([1-9][0-9]*)$/);
   if (spec) return {kind: 'spec', spec: Number(spec[1]), ticket: null};
   const ticket = short.match(/^spec-([1-9][0-9]*)-t([1-9][0-9]*)$/);
@@ -191,7 +198,7 @@ function branchIdentity(ref) {
 // exact-first and which variant still carries work; this only says whose branch
 // it is.
 function specBranchNumber(ref) {
-  const short = String(ref || '').replace(/^refs\/heads\//, '');
+  const short = shortRef(ref);
   const match = short.match(/^spec-([1-9][0-9]*)(?:-|$)/);
   return match ? Number(match[1]) : null;
 }
