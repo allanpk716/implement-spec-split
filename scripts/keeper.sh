@@ -342,17 +342,13 @@ spec_list() { # open Spec issues: number<US>title
 }
 
 worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
-  node -e '
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs");
-    const wanted = "branch refs/heads/spec-" + process.argv[2];
+    const {worktreeIdentities, worktreeForSpec} = require(process.env.ISS_LIB_STATE);
     let text = "";
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
-    let worktree = null;
-    for (const line of text.split(/\r?\n/)) {
-      if (line.startsWith("worktree ")) worktree = line.slice("worktree ".length);
-      else if (line === wanted && worktree) { process.stdout.write(worktree); process.exit(0); }
-      else if (line === "") worktree = null;
-    }
+    const worktree = worktreeForSpec(worktreeIdentities(text), Number(process.argv[2]));
+    if (worktree) process.stdout.write(worktree);
   ' "$WORK/worktrees.txt" "$1"
 }
 
@@ -378,11 +374,11 @@ claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved
 }
 
 run_state() { # repo name, spec -> phase<US>updated<US>run mtime<US>worker mtime
-  RUNS_ROOT=$RUNS_ROOT CODEX_RUNS=$CODEX_RUNS node -e '
+  RUNS_ROOT=$RUNS_ROOT CODEX_RUNS=$CODEX_RUNS ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
+    const {runRootNames} = require(process.env.ISS_LIB_STATE);
     const runs = process.env.RUNS_ROOT, codex = process.env.CODEX_RUNS;
     const name = process.argv[1], spec = process.argv[2];
-    const prefix = name + "-" + spec + "-";
     const newest = (root) => {
       let latest = 0;
       const walk = (dir) => {
@@ -406,8 +402,7 @@ run_state() { # repo name, spec -> phase<US>updated<US>run mtime<US>worker mtime
     let phase = "", updated = "", runMtime = 0;
     let entries = [];
     try { entries = fs.readdirSync(runs, {withFileTypes: true}); } catch (_) {}
-    const dirs = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix))
-      .map((e) => e.name).sort();
+    const dirs = runRootNames(entries.filter((e) => e.isDirectory()).map((e) => e.name), name, spec);
     for (const dir of dirs) runMtime = Math.max(runMtime, newest(path.join(runs, dir)));
     for (let i = dirs.length - 1; i >= 0; i--) {
       try {

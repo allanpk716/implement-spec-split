@@ -15,7 +15,7 @@
 | # | 候选 | 强度 | 状态 | 票 |
 |---|---|---|---|---|
 | 0 | 现症 bug：`next_wave.wave` / `wave1` 漂移 | bug | 已拍板 | 规格 #222，票 #223 |
-| 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 已拍板（第一刀已出规格；第二、三刀待写规格） | 规格 #222，票 #224；#218、#219 |
+| 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 已落地 | 规格 #222，票 #224；规格 #240（原 #218）、规格 #241（原 #219） |
 | 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；已出规格） | 规格 #242（原 #220） |
 | 3 | Worker harness module（codex / claude adapter） | Strong | 已拍板（做；待写规格，排在 2、4 与地图 #209 收敛规格落地之后） | #237 |
 | 4 | 测试用 fake-orca / fake-gh harness | Worth exploring | 已拍板（排在 2 之后；待写规格） | #221 |
@@ -69,7 +69,7 @@
 - Pending ticket 谓词有 3 份副本：`pipeline-status.sh:273` 用 camelCase（`readyForAgent`），`lib-graph.sh:229` 和 `board-render.js:222` 用 snake_case（`ready_for_agent`），而且「是不是 open」的判断留给了调用方。
 - Claim record 的文本协议有 4 处解析：completion-report、keeper、sweep、launch-wave。
 - Launch state 的 `auto_land` 默认值写在 3 处：launch-wave、keeper、sweep。
-- worktree porcelain 和 `spec-<n>` 的解析散在 pipeline、keeper、sweep、launch-wave 四个脚本。
+- worktree porcelain 和 `spec-<n>` 的解析散在 pipeline、keeper、sweep、launch-wave 四个脚本。（2026-12-09，规格 #241 落地：worktree 身份、分支分类与 Spec Run root 的识别 / 排序 / 命名收进 `scripts/lib-state.js` 的 `worktreeIdentities` / `mainWorktree` / `worktreeForSpec` / `branchIdentity` / `specBranchNumber` / `runRootIdentity` / `runRootNames` / `newestRunRoot` / `runRootName`，四个脚本与 run-phase 只保留各自的 I/O。）
 - 候选 0 的漂移就是这种形状直接造成的。
 
 **删除测试**：如果删掉完整的状态模型，至少 8 个脚本要重写标签、Claim、Launch state、worktree 的解析。说明这个 module 能挣钱，复杂度应该集中到它这里。
@@ -96,7 +96,7 @@
 - （Q3）`--graph` JSON 字段名是公共 interface，保持 snake_case 原样；camelCase 只在模型内部，入口处转换；新增字段沿用 snake_case。
 - （Q4）分三刀，各一张票：① Pending 谓词合一（3 份副本 → 1 份）+ `next_wave` 读取收口；② Claim / Launch state；③ worktree / Run root。第一刀回归网 = test-pipeline-status / test-board / test-frontier / test-completion-report。
 
-**票**：第一刀 = 规格 #222，票 B #224（被 #223 阻塞）；第二刀 #218（被 #217 阻塞）；第三刀 #219（被 #218 阻塞）。
+**票**：第一刀 = 规格 #222，票 B #224（被 #223 阻塞）；第二刀 = 规格 #240（原 #218，被 #217 阻塞）；第三刀 = 规格 #241（原 #219，被 #218／现 #240 阻塞）。
 
 ## 2. Orca worker 生命周期 module — Strong
 
@@ -229,3 +229,4 @@
 - design-session 和 stage-dispatch 的 worker_done 口径差异，可能是有意设计的。
 - 文档断言的统计来自静态解析和 `git log`，没有执行测试。
 - Windows 的 launcher 有一部分依赖 MSYS 的隐式路径转换，没有在真机上验证。
+- `ISS_LIB_STATE` 经环境变量把 POSIX 路径交给 node，在 `install.sh` 生成的 `.cmd` 垫片会话（`MSYS_NO_PATHCONV=1`，`install.sh:975`）下是否被转换，没有实证；这是第 78 条的既有加载方式（MAINTAINING），规格 #241 把它扩到了原本纯 bash 的 `scripts/run-phase.sh`。

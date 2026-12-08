@@ -18,9 +18,9 @@
 #      anything else (a feature branch, a detached worktree) is not this
 #      pipeline's and is skipped;
 #   3. it is neither the main worktree nor the worktree this command runs in;
-#   4. its Spec is not parked: the newest run directory of the Spec
-#      (<runs>/<name>-<n>-*/run.json) does not say phase parked (the worktree
-#      keeps the unlanded work for Recovery);
+#   4. its Spec is not parked: the newest Spec Run root of the Spec
+#      (<runs>/<name>-<n>-<YYYYmmdd>-<HHMM>/run.json) does not say phase
+#      parked (the worktree keeps the unlanded work for Recovery);
 #   5. its Spec is not claimed: `claim.sh status <n>` prints free (active and
 #      interrupted both keep it);
 #   6. no live worker is in it: the workers worker-list lists for its workspace
@@ -76,7 +76,7 @@
 #   SWEEP_LAUNCH_STATE_DIR  Launch state directory (default
 #                          $ISS_LAUNCH_STATE_DIR, else
 #                          ~/.cache/implement-spec-split/launch)
-#   SWEEP_RUNS_DIR          root of the run directories (default
+#   SWEEP_RUNS_DIR          the parent of the Spec Run roots (default
 #                          $ISS_STATE_DIR/runs, else
 #                          ~/.cache/implement-spec-split/runs)
 #   SWEEP_PAGES             pages of the worker list walked at most (default 10)
@@ -241,12 +241,13 @@ origin_slug() { # path -> owner/name of origin, or nothing
 
 # The candidates of one repository: git's worktrees plus Orca's entries for it,
 # joined on the real path. One row per worktree: path<US>branch<US>isMain
-# <US>orphan<US>exists<US>inOrca<US>here<US>host (US is the unit separator,
-# \x1f: a detached worktree has an empty branch column, which a tab would
-# collapse and so shift every flag one column left). host is the execution host
-# Orca's list gives the worktree; a git worktree Orca does not list takes the
-# host of the repository's checkout (its main worktree), since it sits on the
-# same machine -- empty only when the checkout itself is not listed. A Ticket
+# <US>orphan<US>exists<US>inOrca<US>here<US>host<US>spec (US is the unit
+# separator, \x1f: a detached worktree has an empty branch column, which a tab
+# would collapse and so shift every flag one column left). host is the execution
+# host Orca's list gives the worktree; a git worktree Orca does not list takes
+# the host of the repository's checkout (its main worktree), since it sits on
+# the same machine -- empty only when the checkout itself is not listed. spec is
+# the branch's Spec number, empty when the branch is not this pipeline. A Ticket
 # branch Orca lists with no parent is an orphan. Orca's list is filtered by the
 # repository's id; when Orca's repo list did not give one (the checkout was
 # found through ~/orca) the list is every repository's, and an entry counts
@@ -254,8 +255,9 @@ origin_slug() { # path -> owner/name of origin, or nothing
 # is this repository's -- so a left-over registration git does not know is out
 # of reach.
 candidates() { # repo id
-  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} node -e '
+  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs");
+    const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
     const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
     const hostOf = (item) => String(item.hostId || (item.identity && item.identity.executionHostId) || "");
     const rows = new Map();
@@ -270,14 +272,8 @@ candidates() { # repo id
     };
     let porcelain = "";
     try { porcelain = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
-    let first = true;
-    for (const block of porcelain.split(/\n\n+/)) {
-      const lines = block.split("\n");
-      const worktree = lines.find((line) => line.startsWith("worktree "));
-      if (!worktree) continue;
-      const branch = (lines.find((line) => line.startsWith("branch ")) || "").slice("branch ".length);
-      add(worktree.slice("worktree ".length), branch, first ? ["isMain"] : []);
-      first = false;
+    for (const worktree of worktreeIdentities(porcelain)) {
+      add(worktree.path, worktree.branch, worktree.isMain ? ["isMain"] : []);
     }
     let value = null;
     try { value = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch (_) {}
@@ -289,10 +285,10 @@ candidates() { # repo id
       // only when git already lists its path (the path is the evidence).
       if (repoId ? String(item.repoId || "") !== repoId : !rows.has(real(item.path))) continue;
       const branch = String(item.branch || "");
-      const ticket = /^refs\/heads\/spec-[1-9][0-9]*-t[1-9][0-9]*$/.test(branch);
+      const identity = branchIdentity(branch);
       const flags = ["inOrca"];
       if (item.isMainWorktree === true) flags.push("isMain");
-      if (ticket && item.parentWorktreeId == null) flags.push("orphan");
+      if (identity.kind === "ticket" && item.parentWorktreeId == null) flags.push("orphan");
       add(item.path, branch, flags);
       const row = rows.get(real(item.path));
       if (row && !row.host) row.host = hostOf(item);
@@ -303,7 +299,11 @@ candidates() { # repo id
     const here = process.env.HERE_WT ? real(process.env.HERE_WT) : "";
     for (const row of rows.values()) {
       const marks = [row.isMain, row.orphan, row.exists, row.inOrca, here && row.path === here ? 1 : 0];
-      process.stdout.write([row.path, row.branch, ...marks, row.host || anchor].join("\x1f") + "\n");
+      // The Spec number of the branch (empty when the branch is not this
+      // pipeline); the candidate loop reads it instead of parsing the ref.
+      const identity = branchIdentity(row.branch);
+      const spec = identity.kind === "other" ? "" : String(identity.spec);
+      process.stdout.write([row.path, row.branch, ...marks, row.host || anchor, spec].join("\x1f") + "\n");
     }
   ' "$WORK/worktrees.txt" "$WORK/orca-worktrees.json"
 }
@@ -471,19 +471,22 @@ ps_verdict() { # worktree realpath, its host
   esac
 }
 
-# Whether the Spec's newest run directory says the Spec is parked.
+# Whether the Spec is parked, read from its newest Spec Run root. Which Run
+# root is the newest is lib-state.js's rule (票 #246); reading its run.json
+# stays here.
 parked() { # repo name, spec -> 0 when parked
-  RUNS_ROOT=$RUNS_ROOT node -e '
+  RUNS_ROOT=$RUNS_ROOT ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
-    const prefix = process.argv[2] + "-" + process.argv[3] + "-";
-    let dirs = [];
+    const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
+    let names = [];
     try {
-      dirs = fs.readdirSync(process.env.RUNS_ROOT, {withFileTypes: true})
-        .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix)).map((entry) => entry.name).sort();
+      names = fs.readdirSync(process.env.RUNS_ROOT, {withFileTypes: true})
+        .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
     } catch (_) {}
-    if (!dirs.length) process.exit(1);
+    const newest = newestRunRoot(names, process.argv[2], process.argv[3]);
+    if (!newest) process.exit(1);
     try {
-      const value = JSON.parse(fs.readFileSync(path.join(process.env.RUNS_ROOT, dirs[dirs.length - 1], "run.json"), "utf8"));
+      const value = JSON.parse(fs.readFileSync(path.join(process.env.RUNS_ROOT, newest, "run.json"), "utf8"));
       process.exit(value.phase === "parked" ? 0 : 1);
     } catch (_) { process.exit(1); }
   ' x "$1" "$2"
@@ -560,7 +563,7 @@ sweep_repo() { # repo path orca repo id
     fi
   fi
   [ "$witness" != none ] || judgement=1
-  while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost; do
+  while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost cspec; do
     [ -n "$cpath" ] || continue
     if [ "$cisMain" = 1 ]; then
       emit "$repo" keep "$cpath" '主工作区，绝不删'
@@ -568,9 +571,10 @@ sweep_repo() { # repo path orca repo id
       continue
     fi
     # A Spec branch spec-<n> or a Ticket branch spec-<n>-t<m>: both are the
-    # Spec <n>'s.
-    if [[ "$cbranch" =~ ^refs/heads/spec-([1-9][0-9]*)(-t[1-9][0-9]*)?$ ]]; then
-      spec=${BASH_REMATCH[1]}
+    # Spec <n>'s. The identity is classified once, in the state model, for git
+    # porcelain lines and Orca workspace rows alike.
+    if [ -n "$cspec" ]; then
+      spec=$cspec
     else
       emit "$repo" skip "$cpath" "不是规格分支 spec-<n> 或票分支 spec-<n>-t<m>，不属于本流水线，不处理"
       skip=$((skip + 1))
