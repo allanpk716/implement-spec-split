@@ -643,14 +643,15 @@ workers_in_page() { # worktree
 # terminal is empty for a terminal Orca has already released.
 worker_show_fields() { # stdin: worker-show --json -> liveness<US>terminal<US>terminalState
   node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
     const result = value && value.result && typeof value.result === "object" ? value.result : null;
     if (!result) process.exit(2);
-    process.stdout.write([String(result.liveness || ""), String(result.terminal || ""),
-      String(result.terminalState || "")].join("\x1f"));
-  '
+    const show = workerShow(value);
+    process.stdout.write([show.liveness, show.terminal, show.terminalState].join("\x1f"));
+  ' "$SCRIPT_DIR"
 }
 
 # Asks Orca for the worker(s) of the Spec worktree and concludes one of

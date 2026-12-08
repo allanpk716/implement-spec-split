@@ -527,13 +527,14 @@ SELF_DISPATCH=$(self_dispatch)
 # settled, succeeded or failed), else 0.
 dispatch_settled() { # dispatch -> prints 1 when Orca reports it settled
   orca_orchestration_worker_show "$1" 2>"$ERR_FILE" | node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
-    const result = (value && value.result) || {};
-    const words = String(result.stage || "") + " " + String(result.state || "") + " " + String(result.liveness || "");
+    const show = workerShow(value);
+    const words = show.stage + " " + show.state + " " + show.liveness;
     process.stdout.write(/settled|succeeded|failed/.test(words) ? "1" : "0");
-  ' || printf 0
+  ' "$SCRIPT_DIR" || printf 0
 }
 
 # The last thing this script does. A dispatch's agent terminal is released:

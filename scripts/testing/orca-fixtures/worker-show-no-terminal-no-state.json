@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "result": {
+    "dispatchId": "ctx_bare",
+    "stage": "dispatched",
+    "liveness": "unknown"
+  }
+}
