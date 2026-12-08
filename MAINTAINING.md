@@ -447,6 +447,9 @@
     - **`--full` 记录的 `result.worker.state/stage` 不折进简洁回执的 `state/stage`**：`workerShow` 的 `state`/`stage` 只读简洁回执的 `result.state`/`result.stage`；`--full` 记录只用来看 `result.projection.provider.model`（或顶层 `projection.provider.model`）。理由：三个调用方的 settled / released 判定吃的是简洁回执，把 full 记录的 worker 字段折进来等于给它们换判据；要读 full 的调用方自己读 `result.worker`。`keeper.sh` 里「`result` 不是对象就退出 2」的外壳判断也留在调用方，它是 keeper 自己的「回执不可读」结论，不是字段读取。
     - **`kind` 固定四值、两种 worker_done 口径留在调用方**：`checkMessages` 只出 `worker_done` / `dispatch_report` / `report` / `mail`，不代调用方下结论。stage-dispatch 把 `worker_done` 与 `dispatch_report` 都算 worker_done（后者的无类型兜底只认 payload 里的 `dispatchId` 与 `outcome`，消息顶层的 `dispatchId` 只进归一化字段、不作兜底依据）；Design session 按 `namesReportPath` 判「带报告路径就是 worker_done」。两种口径是有意保留的交接契约，不要在模块里合并成一种。
     - **fixture「一份文件一份原始回执」**：`scripts/testing/orca-fixtures/` 下每个 `.json` 是 Orca 原样给出的一份回执（按命令家族与场景命名），直测逐份喂给 decoder，不在 fixture 里拼装或裁剪；新增场景就新增一份文件，同一文件不挂多个用途。
+    - **`checkTimedOut` 三态、两条等待路径各自的处置**：批次外壳的 `result.timedOut` 由 decoder 读成三态，与固定点表达式 `result?.timedOut === true` 一致——`true`；receipt 是对象但 `result` 缺失或不是对象 → `false`（固定点当时也读作「未超时」）；只有 receipt 本身是 `null` → `null`（固定点在这里抛错）。stage-dispatch 的 `wait` 对 `null` 落 exit 6、对 `false` 落 exit 7（批里有本派发 worker_done 落 0、有其他邮件落 8），恢复 #247 之前的退出码；design-session 把 `null` 与 `false` 都只当「没有超时」，继续等。审查第 2 轮取舍 1-B。
+    - **调用方实为五个**：规格正文与票 #249/#250 只点名 stage-dispatch、design-session、close-self、keeper 四个，`sweep-worktrees.sh` 是同三类回执（check 邮件、worker-show、worker-list 页）的第五个解析点，本轮一并迁到 decoder 的 `workerListPage` / `workerShow`；它另外需要的 `result.scope.source` 不在 worker-list 页契约里，由 sweep 从原始回执自己读，别扩 decoder 的页契约。审查第 2 轮取舍 3-A。
+    - **加载方式**：调用方把脚本目录作为位置参数传给 `node -e`，再 `require(path.join(<脚本目录>, "lib-orca-receipt.js"))`（stage-dispatch 用 `$HERE`，其余用 `$SCRIPT_DIR`），与 `lib-state.js` 经 `ISS_LIB_STATE` 传模块路径的方式不同；「统一」时不要改错。审查 Standards S-B。
 
 ## flash 模式设计要点（2026-11-20 规格定稿，ADR 0001）
 
@@ -688,7 +691,7 @@
 - **扫描件**：`python3 find-next/scripts/test_scan.py`。unittest 入口，测扫描脚本的不存在地图退出 2 等用例，不需要模型（票 #112 起纳入统一入口；Windows Git Bash 上没有 `python3` 时按 `python` 运行）。
 - **ask 净化**：`node hooks/test-ask-sanitize.js`。测 ask 载荷净化 hook，只要求 `node`，不需要模型（票 #112 起纳入统一入口）。
 - **启动器**：`bash scripts/test-launchers.sh`。用假 `claude` 测四个启动器的参数与环境变量，不需要模型（票 #112 起纳入统一入口）。
-- **Orca 回执解码**：`node scripts/test-lib-orca-receipt.js`。直接调用纯回执解码模块 `scripts/lib-orca-receipt.js`，用 `scripts/testing/orca-fixtures/` 的原始 check 回执测邮件归一化（typed worker_done、无 type 带 dispatchId/outcome、带 reportPath 的邮件、其他邮件、字符串 payload 解析失败、空批次、顶层 messages、字符串 payload、message 顶层 dispatchId、混合批次），以及经软链的技能目录加载模块；不访问网络，不依赖 gh / git / Orca。该 suite 同时覆盖 #249、#250 加进同一个 suite 的 worker-show 与 worker-list 契约用例（审查 S7，2026-12-08）。
+- **Orca 回执解码**：`node scripts/test-lib-orca-receipt.js`。直接调用纯回执解码模块 `scripts/lib-orca-receipt.js`，用 `scripts/testing/orca-fixtures/` 的原始 check 回执测邮件归一化（typed worker_done、无 type 带 dispatchId/outcome、带 reportPath 的邮件、其他邮件、字符串 payload 解析失败、非对象消息行、空批次、顶层 messages、result.messages 优先、字符串 payload、message 顶层 dispatchId、混合批次），批次超时位 `checkTimedOut`（timedOut:true、可读批次未超时、无 `result` 外壳按未超时、`null` 回执为 `null`），以及经软链的技能目录加载模块；不访问网络，不依赖 gh / git / Orca。该 suite 同时覆盖 #249、#250 加进同一个 suite 的 worker-show 与 worker-list 契约用例（审查 S7，2026-12-08）。
 
 ## 安装方式
 
