@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | 0 | 现症 bug：`next_wave.wave` / `wave1` 漂移 | bug | 已拍板 | 规格 #222，票 #223 |
 | 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 已拍板（第一刀已出规格；第二、三刀待写规格） | 规格 #222，票 #224；#218、#219 |
-| 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；待写规格） | #220 |
+| 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；已出规格） | 规格 #242（原 #220） |
 | 3 | Worker harness module（codex / claude adapter） | Strong | 迷雾（等 2、4 拍板后再定做不做） | 地图 #214 |
 | 4 | 测试用 fake-orca / fake-gh harness | Worth exploring | 已拍板（排在 2 之后；待写规格） | #221 |
 | 5 | Supported platform 路径 module 补齐 | Worth exploring | 迷雾 | 地图 #214 |
@@ -124,7 +124,7 @@
 
 **决定**：两种口径都保留，作为交接契约。新建 `scripts/lib-orca-receipt.js` 只做归一化（{kind, dispatchId, reportPath, outcome}，外加 worker-show 和 worker-list 分页），匹配策略留在调用方。lib-orca.sh 仍然是进程 seam。先于候选 4 做，契约测试用 `scripts/testing/orca-fixtures/`。
 
-**票**：地图实现票 #220（待写规格）。
+**票**：规格 #242（由原地图实现票 #220 落地）。
 
 ## 3. Worker harness module（codex / claude 两个 adapter）— Strong
 
