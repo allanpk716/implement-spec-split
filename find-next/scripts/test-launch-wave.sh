@@ -521,9 +521,15 @@ case "${1:-}" in
       *) pid=4242 ;;
     esac
     [ -e "${LAUNCH_CLAIM_MARK_DIR:-/nonexistent}/spec-$spec" ] && pid=4242
+    # A recorded holder named here has died: the branch and pid remain, the
+    # record does not read as alive, and status says interrupted.
+    state=active
+    case " ${LAUNCH_CLAIM_INTERRUPTED:-} " in
+      *" $spec "*) state=interrupted ;;
+    esac
     until=$(( $(date +%s) + ${LAUNCH_CLAIM_HANDOFF_LEFT:-1800} ))
-    printf 'active {"spec":%s,"branch":"spec-%s","worktree":null,"pid":%s,"pid_start":"","claimed_at":"2026-11-21T00:00:00+0000","handoff":"fresh","handoff_until_epoch":%s}\n' \
-      "$spec" "$spec" "$pid" "$until"
+    printf '%s {"spec":%s,"branch":"spec-%s","worktree":null,"pid":%s,"pid_start":"","claimed_at":"2026-11-21T00:00:00+0000","handoff":"fresh","handoff_until_epoch":%s}\n' \
+      "$state" "$spec" "$spec" "$pid" "$until"
     exit 0
     ;;
   reserve)
@@ -1713,6 +1719,23 @@ expect_has '已启动 1 份，跳过 0 份，失败 0 份。' 'a late claim coun
 expect_without 'worker-stop' 'a working session is not stopped' "$ORCA_LOG"
 expect_without '--retry-of' 'a working session is not redispatched' "$ORCA_LOG"
 unset ISS_CLAIM_WAIT_OVERRIDE LAUNCH_ORCA_READ_MARKS_CLAIM LAUNCH_ORCA_SCREEN_FILE
+
+# An interrupted record that still carries a positive pid did claim: a session
+# that claimed and then died reads started, exactly as before the state model
+# (票 #243).
+LAUNCH_CLAIM_UNCLAIMED=
+LAUNCH_CLAIM_INTERRUPTED=237
+export LAUNCH_CLAIM_UNCLAIMED LAUNCH_CLAIM_INTERRUPTED
+: > "$CLAIM_LOG"; : > "$ORCA_LOG"; : > "$SEQUENCE_LOG"
+run_launch "$WORK/interrupted-started.out" --apply --only 237
+expect_exit 0 "an interrupted claim with a pid starts"
+expect_has "#237 已启动：${CREATED_237}（Run run_wave，dispatch ctx_237）" \
+  'the interrupted record with a pid reads started' "$WORK/interrupted-started.out"
+expect_has '已启动 1 份，跳过 0 份，失败 0 份。' 'the interrupted claim counts as started' "$WORK/interrupted-started.out"
+expect_without 'worker-stop' 'an interrupted claim is not stopped' "$ORCA_LOG"
+unset LAUNCH_CLAIM_INTERRUPTED
+LAUNCH_CLAIM_UNCLAIMED=237
+export LAUNCH_CLAIM_UNCLAIMED
 
 # --- the wait runs out: not started -> stop, retry once -------------------------
 # The process exited (the read is empty and only the preview is left): the

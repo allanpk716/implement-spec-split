@@ -1154,24 +1154,32 @@ claim_status_line() { # spec
   claim_main status "$1" 2>/dev/null | sed -n '1p'
 }
 
-# A field of the Spec's claim record once status prints one (active or
-# interrupted: a session that claimed and then died did claim); nothing when
-# the record is free or has no such field. The pid is what a session running
-# claim.sh take writes; the Handoff reservation launch-wave writes has null.
+# The pid of a started claim (票 #243): the state model says a record starts
+# a session only when it carries a positive integer pid. The Handoff
+# reservation launch-wave writes has a null pid and is not a started claim.
+claim_started_pid() { # spec
+  local line
+  line=$(claim_status_line "$1") || return 1
+  printf '%s' "$line" | ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+    const fs = require("fs");
+    const {claimStatus, isClaimStarted} = require(process.env.ISS_LIB_STATE);
+    const claim = claimStatus(fs.readFileSync(0, "utf8"));
+    if (isClaimStarted(claim)) process.stdout.write(String(claim.record.pid));
+  '
+}
+
+# A positive integer field of the Spec's claim record, or nothing: the state
+# model normalizes the record (free and unknown have none), and the same guard
+# the record fields always had keeps zero, negatives and non-integers out.
 claim_record_field() { # spec field
   local line
   line=$(claim_status_line "$1") || return 1
-  printf '%s\n' "$line" | FIELD=$2 node -e '
+  printf '%s' "$line" | FIELD=$2 ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
     const fs = require("fs");
-    let line = "";
-    try { line = fs.readFileSync(0, "utf8").trim().split("\n")[0]; } catch (_) {}
-    const match = /^(active|interrupted)\s+(\{.*\})\s*$/.exec(line);
-    if (!match) process.exit(0);
-    try {
-      const record = JSON.parse(match[2]);
-      const value = record[process.env.FIELD];
-      if (Number.isSafeInteger(value) && value > 0) process.stdout.write(String(value));
-    } catch (_) {}
+    const {claimStatus} = require(process.env.ISS_LIB_STATE);
+    const record = claimStatus(fs.readFileSync(0, "utf8")).record || {};
+    const value = record[process.env.FIELD];
+    if (Number.isSafeInteger(value) && value > 0) process.stdout.write(String(value));
   '
 }
 
@@ -1336,7 +1344,7 @@ while [ "${#PENDING[@]}" -gt 0 ]; do
     # A deadline that did not survive the trip counts as passed: the loop must
     # always end, and the timeout branch is what ends it.
     valid_non_negative "${deadline:-}" || deadline=$now
-    if [ -n "$(claim_record_field "$spec" pid || true)" ]; then
+    if [ -n "$(claim_started_pid "$spec" || true)" ]; then
       printf '#%s 已启动：%s（Run %s，dispatch %s）\n' "$spec" "$path" "$RUN_ID" "$dispatch"
       started=$((started + 1))
       continue
