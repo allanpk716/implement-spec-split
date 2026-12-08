@@ -10,6 +10,8 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib-platform.sh
+source "$HERE/lib-platform.sh"
 # shellcheck source=lib-owner.sh
 source "$HERE/lib-owner.sh"
 
@@ -59,7 +61,9 @@ lock_validate_nonnegative() {
 # exists, 2 on another error. See the header for why this is not `mkdir`.
 lock_mkdir() {
   local dir="$1"
-  LOCK_MKDIR="$dir" node -e '
+  # A path reaches node through the platform library: MSYS does not translate
+  # environment values, so a raw `/…` would land on another drive (Rule 3).
+  LOCK_MKDIR="$(platform_native_path "$dir")" node -e '
     try {
       require("fs").mkdirSync(process.env.LOCK_MKDIR);
     } catch (e) {
@@ -90,8 +94,8 @@ lock_write_owner() {
   local dir="$1" pid="$2" pid_start="$3" cwd acquired_at
   cwd=$(pwd)
   acquired_at=$(owner_iso_now)
-  OWNER_DIR="$(printf '%s' "$dir")" OWNER_PID="$pid" OWNER_START="$pid_start" \
-  OWNER_CWD="$cwd" OWNER_AT="$acquired_at" OWNER_TEMP="owner.json.$$" node -e '
+  OWNER_DIR="$(platform_native_path "$dir")" OWNER_PID="$pid" OWNER_START="$pid_start" \
+  OWNER_CWD="$(platform_native_path "$cwd")" OWNER_AT="$acquired_at" OWNER_TEMP="owner.json.$$" node -e '
     const fs = require("fs"), path = require("path");
     const e = process.env;
     const value = JSON.stringify({
