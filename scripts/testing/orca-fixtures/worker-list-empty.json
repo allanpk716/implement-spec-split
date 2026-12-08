@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "result": {
+    "workers": [],
+    "scope": {"source": "all"},
+    "nextCursor": null
+  }
+}

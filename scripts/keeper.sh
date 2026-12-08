@@ -618,24 +618,25 @@ report_info() { # spec number -> kind<US>id<US>url<US>category<US>recover_at<US>
 # writes the canonical one, git may not.
 workers_in_page() { # worktree
   WORKTREE_WANT=$1 node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
-    const result = value && value.result && typeof value.result === "object" ? value.result : null;
-    if (!result || !Array.isArray(result.workers)) process.exit(2);
+    const page = workerListPage(value);
+    if (!page) process.exit(2);
     const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
     const wanted = real(process.env.WORKTREE_WANT);
     const rows = [];
-    for (const worker of result.workers) {
-      if (!worker || !worker.dispatchId) continue;
-      const workspace = String(worker.workspace || "");
+    for (const worker of page.workers) {
+      if (!worker.dispatchId) continue;
+      const workspace = worker.workspace;
       const cut = workspace.indexOf("::");
       if (real(cut >= 0 ? workspace.slice(cut + 2) : workspace) !== wanted) continue;
-      rows.push(String(worker.dispatchId));
+      rows.push(worker.dispatchId);
     }
-    rows.push("cursor\t" + (result.nextCursor == null ? "" : String(result.nextCursor)));
+    rows.push("cursor\t" + (page.nextCursor == null ? "" : String(page.nextCursor)));
     process.stdout.write(rows.join("\n") + "\n");
-  '
+  ' "$SCRIPT_DIR"
 }
 
 # The three fields of a worker-show receipt keeper acts on, joined with the
