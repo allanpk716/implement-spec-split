@@ -96,7 +96,7 @@
 - （Q3）`--graph` JSON 字段名是公共 interface，保持 snake_case 原样；camelCase 只在模型内部，入口处转换；新增字段沿用 snake_case。
 - （Q4）分三刀，各一张票：① Pending 谓词合一（3 份副本 → 1 份）+ `next_wave` 读取收口；② Claim / Launch state；③ worktree / Run root。第一刀回归网 = test-pipeline-status / test-board / test-frontier / test-completion-report。
 
-**票**：第一刀 = 规格 #222，票 B #224（被 #223 阻塞）；第二刀 #218（被 #217 阻塞）；第三刀 #219（被 #218 阻塞）。
+**票**：第一刀 = 规格 #222，票 B #224（被 #223 阻塞）；第二刀 = 规格 #240（原 #218，被 #217 阻塞）；第三刀 = 规格 #241（原 #219，被 #218／现 #240 阻塞）。
 
 ## 2. Orca worker 生命周期 module — Strong
 
