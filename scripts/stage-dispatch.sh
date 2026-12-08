@@ -1021,7 +1021,7 @@ cmd_release() {
     die 2 "release refused: the report of dispatch $dispatch_id is not on disk ($report); release only once the report has landed"
   orca_orchestration_worker_show "$dispatch_id" > "$dispatch_dir/worker-show.json" 2> "$dispatch_dir/worker-show.err" ||
     die 6 "orca orchestration worker-show failed for $dispatch_id: $(cat "$dispatch_dir/worker-show.err")"
-  fields=$(worker_show_fields "$dispatch_dir/worker-show.json") || fields=
+  fields=$(worker_show_receipt_fields "$dispatch_dir/worker-show.json") || fields=
   IFS=$'\x1f' read -r state stage _ <<< "$fields"
   case "$stage $state" in
     *settled*|*succeeded*|*failed*) ;;
@@ -1081,7 +1081,7 @@ cmd_release() {
 # out by the one decoder (票 #249): state<US>stage<US>liveness<US>terminal<US>
 # terminalState. Exits 2 when the file is not JSON, as json_get did; each caller
 # decides whether that is a refusal or an empty field.
-worker_show_fields() { # worker-show json file
+worker_show_receipt_fields() { # worker-show json file
   node -e '
     const fs = require("fs"), path = require("path");
     const [file, scriptDir] = process.argv.slice(1);
@@ -1102,7 +1102,7 @@ worker_show_fields() { # worker-show json file
 # it empty, which is not released.
 receipt_terminal() { # worker-show receipt sidecar
   local fields
-  if fields=$(worker_show_fields "$1"); then
+  if fields=$(worker_show_receipt_fields "$1"); then
     IFS=$'\x1f' read -r _ _ _ TERMINAL TERMINAL_STATE <<< "$fields"
   else
     TERMINAL= TERMINAL_STATE=
