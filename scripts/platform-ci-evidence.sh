@@ -80,7 +80,9 @@ the evidence on the execution Ticket.
   --baseline <id>    smoke-only explicit baseline run id (default: re-query main)
 
 Exit 0 evidence complete and green; 1 evidence complete and red; 2 evidence
-unavailable (status=waiting when a run is still queued/in_progress); 64 usage.
+unavailable — status=waiting when a run is still queued/in_progress, otherwise a
+category=transient|error field names the parking category (the session-fixed
+reasons and 规格未启用 carry none); 64 usage.
 USAGE
 }
 
