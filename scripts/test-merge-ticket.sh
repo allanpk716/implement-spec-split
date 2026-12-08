@@ -2042,6 +2042,71 @@ expect_has 'is not in the first-parent merge history of spec-102' \
   "--close-only names ticket 26 as not merged beside its prefix 261" "$WORK/close-only-prefix.out.err"
 expect_gh_none "--close-only closes nothing for the prefix-numbered ticket"
 
+# --- branch number through lib-state.js (票 #252 冲突复审收编) -----------------
+# merge-ticket reads a branch's Spec number from lib-state.js's branchIdentity
+# (票 #245; 规格 #241), not from a local sed copy. The helper keeps the old
+# sed's exact-match behaviour: `spec-<n>` yields n, and nothing else yields
+# anything. These cases pin both ends of that rule and the failure direction.
+
+# spec-252 -> 252, end to end: an enabled Spec's deferred line carries the
+# number the helper read, so a wrong parse would show up as a different spec=.
+SPEC252=$WORK/spec-252-wt
+git -C "$MAIN" worktree add --quiet -b spec-252 "$SPEC252" main
+SPEC252=$(cd "$SPEC252" && pwd -P)
+T252=$WORK/spec-252-t1
+git -C "$MAIN" worktree add --quiet -b spec-252-t1 "$T252" spec-252
+printf '%s\n' 'spec 252 ticket work' > "$T252/t252.txt"
+git -C "$T252" add t252.txt
+git -C "$T252" commit --quiet -m 'ticket 1 for spec 252'
+cat > "$SPEC_BODIES/252.body" <<'EOF'
+## Problem Statement
+Some spec text.
+
+平台 CI：Windows
+EOF
+: > "$GH_LOG"
+GH_SPEC_BODY_DIR="$SPEC_BODIES" run_merge "$WORK/spec-252-defer.out" --worktree "$SPEC252" --integration spec-252 \
+  --ticket spec-252-t1 --test 'fake-test' --close-ticket 501
+expect_exit 0 "a spec-252 integration branch merges and defers its enabled close"
+expect_gh_none "a spec-252 integration branch calls no close"
+expect_has 'merge-ticket: platform_ci=deferred spec=252 ticket=501 reason=enabled' \
+  "branchIdentity reads spec-252 as spec 252" "$WORK/spec-252-defer.out"
+
+# main -> empty, at the same usage gate the sed fed. (The platform-CI deferral
+# path's reason=no-spec-number for a non-spec branch is covered above with
+# feature-x; this pins the exact `main` name the brief calls out.)
+run_merge "$WORK/close-only-main.out" --close-only --worktree "$MAIN" --integration main \
+  --close-ticket 74 --evidence-sha "$(git -C "$INTEGRATION" rev-parse HEAD)"
+expect_exit 64 "--close-only with --integration main exits 64"
+expect_has '--close-only needs --integration to be spec-<n>: main' \
+  "branchIdentity reads main as no Spec number" "$WORK/close-only-main.out.err"
+expect_gh_none "--close-only on main closes nothing"
+
+# An unreadable module (node missing, or lib-state.js failed to load) yields
+# nothing, the way keeper and run-phase leave their node reads empty: the merge
+# still happens and the close defers with reason=no-spec-number instead of
+# guessing. A failing `node` on PATH stands in for the missing module.
+new_hitl_ticket 81
+cat > "$SPEC_BODIES/102.body" <<'EOF'
+## Problem Statement
+Some spec text.
+
+平台 CI：Windows
+EOF
+cat > "$BIN/node" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+chmod +x "$BIN/node"
+: > "$GH_LOG"
+GH_SPEC_BODY_DIR="$SPEC_BODIES" run_merge "$WORK/defer-nonode.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t81 --test 'fake-test' --close-ticket 81
+expect_exit 0 "an unloadable lib-state still merges and exits 0"
+expect_gh_none "an unloadable lib-state calls no close"
+expect_has 'merge-ticket: platform_ci=deferred ticket=81 reason=no-spec-number' \
+  "an unloadable lib-state defers with no-spec-number instead of closing" "$WORK/defer-nonode.out"
+rm -f "$BIN/node"
+
 expect_clean "the deferral and --close-only cases leave a clean worktree"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"

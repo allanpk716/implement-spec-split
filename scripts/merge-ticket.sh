@@ -247,6 +247,26 @@ gate_fail() {
   exit 2
 }
 
+# The Spec number of an integration branch, read through the state model's
+# branchIdentity (票 #245; 规格 #241: a branch's classification lives in one
+# place). Exactly `spec-<n>` -- the form both callers require, the old sed
+# matched nothing else -- yields n; anything else yields nothing. An unreadable
+# module (node not on PATH, or lib-state.js failed to load) yields nothing too,
+# and each caller handles that empty value as it always has: the platform-CI
+# check defers the close with reason=no-spec-number rather than guess. Reading
+# the input stays `printf '%s'` with no trailing newline: branchIdentity anchors
+# its `spec-<n>` match on the end of the string, so a newline would read as no
+# match (the old sed read line by line and did not care).
+spec_number_from_branch() { # branch -> spec number, or nothing
+  printf '%s' "$1" | ISS_LIB_STATE="$HERE/lib-state.js" node -e '
+    const {branchIdentity} = require(process.env.ISS_LIB_STATE);
+    let ref = "";
+    try { ref = require("fs").readFileSync(0, "utf8"); } catch (_) {}
+    const identity = branchIdentity(ref);
+    if (identity.kind === "spec") process.stdout.write(String(identity.spec));
+  ' 2>/dev/null
+}
+
 WORKTREE=
 INTEGRATION=
 TICKET=
@@ -531,7 +551,7 @@ if [ -n "$CLOSE_ONLY" ]; then
   [ "$current" = "$INTEGRATION" ] ||
     close_only_gate_fail "$WORKTREE is on branch '$current', not the integration branch $INTEGRATION"
 
-  integration_n=$(printf '%s\n' "$INTEGRATION" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p')
+  integration_n=$(spec_number_from_branch "$INTEGRATION")
   [ -n "$integration_n" ] ||
     usage_error "--close-only needs --integration to be spec-<n>: $INTEGRATION"
 
@@ -872,7 +892,7 @@ printf 'merge-ticket: tests passed\n'
 # no --close-ticket there is no close to defer, so gh is not asked.
 if [ -n "$CLOSE_TICKETS" ]; then
   defer_reason=
-  spec_n=$(printf '%s\n' "$INTEGRATION" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p')
+  spec_n=$(spec_number_from_branch "$INTEGRATION")
   if [ -z "$spec_n" ]; then
     defer_reason=no-spec-number
   elif spec_body=$( cd -P -- "$WORKTREE" && gh issue view "$spec_n" --json body --jq .body 2>/dev/null ); then
