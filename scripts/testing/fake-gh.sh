@@ -32,7 +32,8 @@
 #                test-platform-ci-evidence.sh). It serves the exact `run list`
 #                (when --commit is present), the baseline `run list` (no
 #                --commit), `run view` (per-id view-<id>/ fixtures when present,
-#                else the generic run-status/conclusion/head-sha/jobs),
+#                else the generic run-status/conclusion/head-sha/jobs; with
+#                `--json artifacts` the artifact names artifact-<id>/ implies),
 #                `run download` (artifact-<id>/fixtures), `issue view` and
 #                `issue comment`. It records every call's full argv into
 #                PCE_GH_CALL_LOG and honours PCE_GH_RUN_LIST_FAIL,
@@ -76,6 +77,19 @@ if [ -n "${PCE_GH_DIR:-}" ]; then
       printf 'fake gh: run view failed\n' >&2
       exit 1
     fi
+    # The artifact-list pre-check (票 #264): `run view <id> --json artifacts`
+    # answers the artifact names this run's fixture directory holds, so a run
+    # whose artifact-<id> directory was removed looks like a missing/expired
+    # artifact without a download attempt.
+    case " $* " in
+      *' --json artifacts '*)
+        pce_id=${3:-}
+        if [ -d "$PCE_GH_DIR/artifact-$pce_id" ]; then
+          printf '%s\n' "${PCE_GH_ARTIFACT_NAME:-test-evidence-windows-latest}"
+        fi
+        exit 0
+        ;;
+    esac
     pce_id=${3:-}
     if [ -d "$PCE_GH_DIR/view-$pce_id" ]; then
       pce_base=$PCE_GH_DIR/view-$pce_id

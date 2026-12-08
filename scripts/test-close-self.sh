@@ -25,6 +25,11 @@ WT_MISMATCH=$WORK/wt-mismatch
 ORCA_LOG=$WORK/orca.log
 GUARD_LOG=$WORK/orca-guard.log
 SHOW_DIR=$WORK/show
+# The remote-branch cleanup (票 #264) reads the Spec body and its execution
+# tickets' comments through gh; the fake gh sits on PATH (so the real one is
+# never reached) and answers from GH_FIXTURE when a test sets it up.
+GH_LOG=$WORK/gh.log
+GH_FIXTURE=$WORK/gh-fixture
 PASSED=0
 FAILED=0
 RUN_EXIT=
@@ -189,13 +194,14 @@ run_close() { # OUT [arguments]
       ORCA_RM_BREAK_LOG="${ORCA_RM_BREAK_LOG:-}" \
       ORCA_CLOSE_LOG="${ORCA_CLOSE_LOG:-}" ORCA_ORDER_LOG="${ORCA_ORDER_LOG:-}" \
       CLOSE_SELF_STAGE_DISPATCH="${CLOSE_SELF_STAGE_DISPATCH:-}" \
+      GH_LOG="$GH_LOG" GH_FIXTURE_DIR="${GH_FIXTURE_DIR:-$GH_FIXTURE}" \
       ISS_ORCA="$ORCA_EXE" \
       PATH="$BIN:$PATH" \
       bash "$SCRIPT" "$@" > "$out" 2> "$out.err"
   RUN_EXIT=$?
 }
 
-mkdir -p "$BIN" "$ORCA_BIN" "$SHOW_DIR" "$MAIN" || exit 1
+mkdir -p "$BIN" "$ORCA_BIN" "$SHOW_DIR" "$MAIN" "$GH_FIXTURE" || exit 1
 
 # The fake Orca, outside PATH: every call is logged as one line with all its
 # arguments. terminal list answers with $ORCA_FIXTURE (or fails when
@@ -315,6 +321,33 @@ printf 'test-close-self: orca on PATH was called instead of ISS_ORCA\n' >&2
 exit 99
 EOF
 chmod +x "$BIN/orca"
+
+# The fake gh: only the two reads close-self.sh makes — a Spec's body and a
+# Ticket's comments — answered from GH_FIXTURE_DIR. Anything else, or a fixture
+# file that is absent, exits 1 so the real gh is never reached. Every call is
+# one line in GH_LOG.
+cat > "$BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+set -u
+printf '%s\n' "$*" >> "${GH_LOG:-/dev/null}"
+dir=${GH_FIXTURE_DIR:-}
+if [ "${1:-}" = issue ] && [ "${2:-}" = view ]; then
+  n=${3:-}
+  case "$*" in
+    *comments*)
+      [ -n "$dir" ] && [ -f "$dir/issue-$n.comments" ] && cat "$dir/issue-$n.comments"
+      exit 0
+      ;;
+    *body*)
+      [ -n "$dir" ] && [ -f "$dir/issue-$n.body" ] || exit 1
+      cat "$dir/issue-$n.body"
+      exit 0
+      ;;
+  esac
+fi
+exit 1
+EOF
+chmod +x "$BIN/gh"
 
 # A repository with a bare origin, so origin/HEAD and origin/main both exist.
 git init --quiet --initial-branch=main "$MAIN"
@@ -1241,6 +1274,123 @@ rm -f "$RUN_PARK/close-self.log"
 run_close "$WORK/log-land-park.out" --run-dir "$RUN_PARK"
 expect_exit 0 "land: a parked close exits 0"
 expect_without 'land=' "land: a parked close records no land-<n> line" "$RUN_PARK/close-self.log"
+
+# --- the remote integration branch at landing (规格 #252, 票 #264) -------------
+# A landing close deletes origin/spec-<n> only when this mechanism pushed it —
+# an evidence comment on one of the Spec's execution tickets — and its commits
+# are already in origin/main, with a non-force `git push origin --delete`. A
+# historical remote branch without an evidence comment and a branch not yet in
+# main are left alone; a failed delete is reported and changes nothing else.
+RUN_RM=$WORK/run-log-remote
+mkdir -p "$RUN_RM"
+
+# 1. Evidenced and in main: deleted.
+new_spec_worktree 201 WT_RMC
+git -C "$WT_RMC" push --quiet origin spec-201
+printf '规格 #201\n\n实现票：#501\n' > "$GH_FIXTURE/issue-201.body"
+printf '## 平台 CI 证据（执行票 #501）\n- 三态结论：green（退出码 0）\n' > "$GH_FIXTURE/issue-501.comments"
+write_orca_fixture "$WORK/orca-rmc.json" "$WT_RMC"
+rm -f "$GH_LOG" "$ORCA_LOG" "$RUN_RM/close-self.log"
+ORCA_FIXTURE=$WORK/orca-rmc.json
+run_close "$WORK/rm-evidence.out" --run-dir "$RUN_RM" --remove-worktree "$WT_RMC"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "remote: a landing close with an evidenced remote branch exits 0"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-201 >/dev/null; then
+  bad "remote: the evidenced remote branch already in main is deleted" "refs/heads/spec-201 still exists"
+else
+  ok "remote: the evidenced remote branch already in main is deleted"
+fi
+expect_has 'remote_branch=deleted spec=201' "remote: the delete is recorded in the close log" "$RUN_RM/close-self.log"
+expect_has 'issue view 201 --json body' "remote: the spec body is read to find its execution tickets" "$GH_LOG"
+expect_has 'issue view 501 --json comments' "remote: the execution ticket's comments are read" "$GH_LOG"
+
+# 2. No evidence comment: a historical leftover remote branch is not touched.
+new_spec_worktree 202 WT_RMK
+git -C "$WT_RMK" push --quiet origin spec-202
+printf '规格 #202\n\n实现票：#502\n' > "$GH_FIXTURE/issue-202.body"
+printf '普通评论，没有平台 CI 证据\n' > "$GH_FIXTURE/issue-502.comments"
+write_orca_fixture "$WORK/orca-rmk.json" "$WT_RMK"
+rm -f "$RUN_RM/close-self.log"
+ORCA_FIXTURE=$WORK/orca-rmk.json
+run_close "$WORK/rm-noevidence.out" --run-dir "$RUN_RM" --remove-worktree "$WT_RMK"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "remote: a historical branch without evidence lands cleanly"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-202 >/dev/null; then
+  ok "remote: a historical remote branch without evidence is not touched"
+else
+  bad "remote: a historical remote branch without evidence is not touched" "refs/heads/spec-202 was deleted"
+fi
+expect_has 'remote_branch=kept spec=202' "remote: the untouched branch is recorded" "$RUN_RM/close-self.log"
+expect_has 'no-evidence-comment' "remote: the record says the evidence comment is missing" "$RUN_RM/close-self.log"
+
+# 3. Evidenced but not yet in main: kept.
+new_spec_worktree 203 WT_RMNC
+git -C "$WT_RMNC" push --quiet origin spec-203
+printf '规格 #203\n\n实现票：#503\n' > "$GH_FIXTURE/issue-203.body"
+printf '## 平台 CI 证据（执行票 #503）\n' > "$GH_FIXTURE/issue-503.comments"
+OTHER=$WORK/rm-other
+git clone --quiet "$ORIGIN" "$OTHER" 2>/dev/null
+git -C "$OTHER" config user.name other
+git -C "$OTHER" config user.email other@example.invalid
+( cd "$OTHER" && git checkout --quiet spec-203 && printf 'unlanded\n' > unlanded.txt &&
+  git add unlanded.txt && git commit --quiet -m unlanded && git push --quiet origin spec-203 )
+write_orca_fixture "$WORK/orca-rmnc.json" "$WT_RMNC"
+rm -f "$RUN_RM/close-self.log"
+ORCA_FIXTURE=$WORK/orca-rmnc.json
+run_close "$WORK/rm-notinmain.out" --run-dir "$RUN_RM" --remove-worktree "$WT_RMNC"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "remote: an evidenced branch not in main lands cleanly"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-203 >/dev/null; then
+  ok "remote: a remote branch not yet in main is kept"
+else
+  bad "remote: a remote branch not yet in main is kept" "refs/heads/spec-203 was deleted"
+fi
+expect_has 'remote_branch=kept spec=203' "remote: the not-in-main keep is recorded" "$RUN_RM/close-self.log"
+expect_has 'not-in-main' "remote: the record says the branch is not in main" "$RUN_RM/close-self.log"
+
+# 4. --dry-run prints the non-force delete and runs it nowhere.
+new_spec_worktree 205 WT_RMD
+git -C "$WT_RMD" push --quiet origin spec-205
+printf '规格 #205\n\n实现票：#505\n' > "$GH_FIXTURE/issue-205.body"
+printf '## 平台 CI 证据（执行票 #505）\n' > "$GH_FIXTURE/issue-505.comments"
+write_orca_fixture "$WORK/orca-rmd.json" "$WT_RMD"
+ORCA_FIXTURE=$WORK/orca-rmd.json
+run_close "$WORK/rm-dry.out" --remove-worktree "$WT_RMD" --dry-run
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "remote: --dry-run exits 0"
+expect_has "dry-run: git -C $WT_RMD push origin --delete spec-205" \
+  "remote: --dry-run prints the non-force delete" "$WORK/rm-dry.out"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-205 >/dev/null; then
+  ok "remote: --dry-run deletes nothing"
+else
+  bad "remote: --dry-run deletes nothing" "refs/heads/spec-205 was deleted"
+fi
+
+# 5. A failed delete is reported, not swallowed, and the landing still exits 0.
+new_spec_worktree 204 WT_RMF
+git -C "$WT_RMF" push --quiet origin spec-204
+printf '规格 #204\n\n实现票：#504\n' > "$GH_FIXTURE/issue-204.body"
+printf '## 平台 CI 证据（执行票 #504）\n' > "$GH_FIXTURE/issue-504.comments"
+cat > "$ORIGIN/hooks/pre-receive" <<'EOF'
+#!/bin/sh
+# The delete-failure case: reject every ref update.
+exit 1
+EOF
+chmod +x "$ORIGIN/hooks/pre-receive"
+write_orca_fixture "$WORK/orca-rmf.json" "$WT_RMF"
+rm -f "$RUN_RM/close-self.log"
+ORCA_FIXTURE=$WORK/orca-rmf.json
+run_close "$WORK/rm-fail.out" --run-dir "$RUN_RM" --remove-worktree "$WT_RMF"
+ORCA_FIXTURE=$WORK/orca-clean.json
+rm -f "$ORIGIN/hooks/pre-receive"
+expect_exit 0 "remote: a failed delete still lands (exit 0)"
+expect_has 'could not delete origin/spec-204' "remote: the failed delete is reported" "$WORK/rm-fail.out.err"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-204 >/dev/null; then
+  ok "remote: a failed delete leaves the remote branch"
+else
+  bad "remote: a failed delete leaves the remote branch" "refs/heads/spec-204 is gone"
+fi
+expect_has 'remote_branch=failed spec=204' "remote: the failed delete is recorded in the close log" "$RUN_RM/close-self.log"
 
 # --- the orca on PATH was never used ------------------------------------------
 if [ -s "$GUARD_LOG" ]; then

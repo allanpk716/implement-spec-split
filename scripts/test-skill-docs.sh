@@ -2398,5 +2398,90 @@ has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI
 has '`frontier.sh` 把已合入待证据的票列在 `# blocked` 并注明「等平台 CI 证据」' \
   'GLOSSARY Unattended landing notes the frontier blocked line' "$GLOSSARY"
 
+# --- 票 #264: the platform CI red-green loop and its cleanup (规格 #252) ------
+# A red evidence run goes to one fix role (step 8's form) that attributes the red
+# from the evidence first and may re-push an empty commit for a flake; at most 2
+# rounds per Ticket, the count read from the Ticket's evidence comments, and a
+# second red parks with `error`. A still-running run is re-hung under the
+# session idle cap (≤3000 s, no `nohup`). An unavailable run carries
+# `category=transient|error`, with the session-fixed and hand-close reasons
+# exempt and everything else defaulting to `error`. A baseline without its
+# artifact parks with `error` (产物缺失). Attended Runs ask before the first
+# push; Unattended landings take the enable line, never for main. Fix commits are
+# reviewed once before landing, a resumed Run reruns the evidence command, and
+# the landing cleanup deletes only an evidenced, already-in-main remote branch,
+# non-force. Each pin is on a sentence this ticket added.
+has 'dispatch one fix role in the step-8 form' \
+  'SKILL.md platform CI red: one fix role in step 8 form' "$SKILL"
+has 'its exit code and its machine-readable line decide the next move, never a local result' \
+  'SKILL.md the evidence exit code decides, never a local result' "$SKILL"
+has 'no `--ticket`, the integration worktree and the integration branch' \
+  'SKILL.md the platform CI fix role has no ticket and works on the integration branch' "$SKILL"
+has 'the parking report lists each round'"'"'s run id, feature hits and new failures' \
+  'SKILL.md the second-red parking report lists the rounds' "$SKILL"
+has 'the session sets the same-level 3000-second fallback wake-up' \
+  'SKILL.md the platform CI wait sets the same-level fallback wake-up' "$SKILL"
+without 'concurrency:' 'test.yml: no concurrency group, so an in-progress Windows run never blocks another branch'"'"'s merge' "$TEST_WORKFLOW"
+has 'with a Brief carrying the run id, the per-suite index, the failure-feature hits, the baseline diff and the complete failure-log artifact link' \
+  'SKILL.md platform CI fix Brief carries the full evidence' "$SKILL"
+has 're-pushes one empty commit for a fresh run (that round counts)' \
+  'SKILL.md platform CI fix re-pushes an empty commit for a suspected flake' "$SKILL"
+has 'At most 2 rounds per Ticket, and the count is the number of evidence comments on the Ticket; a resumed Run never resets it.' \
+  'SKILL.md platform CI loop is capped at 2 rounds, read from the evidence comments' "$SKILL"
+has 'A second red parks with category `error` and never a third round' \
+  'SKILL.md a second red parks with error, never a third round' "$SKILL"
+has '建议：无建议：<原因>' \
+  'SKILL.md the platform CI parking item carries no recommendation' "$SKILL"
+has 'One wait lasts at most 3000 seconds and is re-armed after it exits' \
+  'SKILL.md the platform CI wait obeys the 3000-second session idle cap' "$SKILL"
+has '`nohup` never detaches the wait from the session' \
+  'SKILL.md the platform CI wait forbids nohup' "$SKILL"
+has 'while a Ticket waits for evidence, other execution Tickets keep merging and each pushes its own run' \
+  'SKILL.md other Tickets keep merging while evidence is awaited' "$SKILL"
+has 'while a platform CI fix role is live, no other Ticket is merged' \
+  'SKILL.md no Ticket merges while a platform CI fix role is live' "$SKILL"
+has 'park by the `category=` field on the unavailable line' \
+  'SKILL.md an unavailable run parks by the category field' "$SKILL"
+has 'Any other reason with no `category=` falls to the same default: `error`.' \
+  'SKILL.md the category fallback default is error' "$SKILL"
+has 'a baseline whose Windows artifact or result index is missing parks with category `error` (产物缺失)' \
+  'SKILL.md a baseline without its artifact parks with error (产物缺失)' "$SKILL"
+has 'the recovery is to rerun the evidence command once main has a qualifying push run with a Windows artifact' \
+  'SKILL.md the baseline artifact recovery is named' "$SKILL"
+has 'ask the user before the first push of the integration branch' \
+  'SKILL.md an attended Run asks before the first platform CI push' "$SKILL"
+has 'it never authorises a push to main' \
+  'SKILL.md the enable line never authorises a push to main' "$SKILL"
+has 'Platform CI fix commits are reviewed once before they land' \
+  'SKILL.md platform CI fix commits are reviewed once before landing' "$SKILL"
+has 'A resumed Run reruns the evidence command for every merged Ticket still waiting for evidence' \
+  'SKILL.md a resumed Run reruns the evidence command' "$SKILL"
+has 'Landing cleanup deletes `origin/spec-<n>` only when the Spec'"'"'s execution tickets carry an evidence comment' \
+  'SKILL.md the remote branch cleanup needs an evidence comment' "$SKILL"
+has 'with a non-force `git push origin --delete spec-<n>`' \
+  'SKILL.md the remote branch delete is non-force' "$SKILL"
+has 'a historical remote branch without an evidence comment is never touched' \
+  'SKILL.md a historical remote branch is never touched' "$SKILL"
+has '**Platform CI red-green loop (平台 CI 红绿闭环)**:' \
+  'GLOSSARY defines the platform CI red-green loop' "$GLOSSARY"
+has 'a red run goes to one fix role, at most 2 rounds per Ticket' \
+  'GLOSSARY: the red loop goes to a fix role, 2 rounds' "$GLOSSARY"
+has 'an exit 2 with `status=waiting` is re-hung, never parked' \
+  'GLOSSARY: waiting is re-hung, never parked' "$GLOSSARY"
+has 'the delete is non-force and only when the branch is already in `origin/main`' \
+  'GLOSSARY: the remote branch cleanup is non-force and only when in main' "$GLOSSARY"
+has 'Evidence that is red or unavailable never closes a Ticket' \
+  'issue-tracker Close: red or unavailable evidence never closes a Ticket' "$TRACKER_DOC"
+has '81. **2026-12-08：平台 CI 红绿闭环' \
+  'MAINTAINING 第 81 条: the red-green loop decision is recorded' "$ROOT/MAINTAINING.md"
+has '不可得行带 `category=transient|error`' \
+  'MAINTAINING 第 81 条: the category field is recorded' "$ROOT/MAINTAINING.md"
+has '落地收尾只删本机制推上去且已并入 `origin/main` 的 `origin/spec-<n>`' \
+  'MAINTAINING 第 81 条: the remote branch cleanup is recorded' "$ROOT/MAINTAINING.md"
+has '不可得行带 `category=transient|error`（产物缺失为 error、gh 调用失败为 transient）' \
+  'MAINTAINING 自测: the platform CI entry covers the category field' "$ROOT/MAINTAINING.md"
+has '落地收尾只删本机制推上去、已并入 `origin/main` 的远端 `spec-<n>`' \
+  'MAINTAINING 自测: the close-self entry covers the remote branch cleanup' "$ROOT/MAINTAINING.md"
+
 summary
 exit "$FAILED"
