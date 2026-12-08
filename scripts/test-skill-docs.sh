@@ -2373,8 +2373,8 @@ has '**On an enabled Spec** — one whose body carries a standalone `平台 CI�
   'SKILL.md step 5 says the merger reads an enabled Spec body itself' "$SKILL"
 has 'merge-ticket: platform_ci=deferred spec=<n> ticket=<m> reason=<enabled|body-unreadable|no-spec-number>' \
   'SKILL.md step 5 quotes the deferred status format' "$SKILL"
-has 'merge-ticket.sh --close-only --worktree <integration worktree> --integration spec-<n> --close-ticket <m> --sidecar <its sidecar>' \
-  'SKILL.md step 5 gives the --close-only invocation' "$SKILL"
+has 'merge-ticket.sh --close-only --worktree <integration worktree> --integration spec-<n> --close-ticket <m> --sidecar <its sidecar> --evidence-sha <sha>' \
+  'SKILL.md step 5 gives the --close-only invocation with --evidence-sha' "$SKILL"
 has 'the frontier lists it under `# blocked` as `（等平台 CI 证据）`' \
   'SKILL.md says the frontier lists a merged-but-open Ticket under # blocked' "$SKILL"
 has 'a merged Ticket the merger deferred is not hand-closed either' \
@@ -2387,12 +2387,12 @@ has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI
   'MAINTAINING 第 55 条: the close is deferred for an enabled Spec' "$ROOT/MAINTAINING.md"
 has '80. **2026-12-08：平台 CI 证据接入关票——merger 延迟关票、共用关票路径与前沿口径' \
   'MAINTAINING 第 80 条: the platform CI close decision is recorded' "$ROOT/MAINTAINING.md"
-has '`--close-only`（`merge-ticket.sh --close-only --worktree <集成工作区>' \
-  'MAINTAINING 第 80 条: the --close-only invocation is recorded' "$ROOT/MAINTAINING.md"
+has '`--close-only`（`merge-ticket.sh --close-only --worktree <集成工作区> --integration spec-<n> --close-ticket <m> --sidecar <该票 sidecar>`，`--close-ticket` 可重复，`--report` 亦可替代 `--sidecar`；必传 `--evidence-sha <sha>`' \
+  'MAINTAINING 第 80 条: the --close-only invocation carries the required --evidence-sha' "$ROOT/MAINTAINING.md"
 has 'On an enabled Spec (a standalone `平台 CI：Windows` line in the Spec body) the merger closes nothing as it merges' \
   'issue-tracker Close: the merger defers on an enabled Spec' "$TRACKER_DOC"
-has '`scripts/merge-ticket.sh --close-only --integration spec-<n> --close-ticket <m> --sidecar <path>`' \
-  'issue-tracker Close: the close-only path is named' "$TRACKER_DOC"
+has '`scripts/merge-ticket.sh --close-only --worktree <integration worktree> --integration spec-<n> --close-ticket <m> --sidecar <path> --evidence-sha <sha>`' \
+  'issue-tracker Close: the close-only path is named with --evidence-sha and --worktree' "$TRACKER_DOC"
 has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI：Windows`）下' \
   'GLOSSARY Unattended landing notes the enabled-Spec deferral' "$GLOSSARY"
 has '`frontier.sh` 把已合入待证据的票列在 `# blocked` 并注明「等平台 CI 证据」' \
@@ -2527,6 +2527,46 @@ has '2026-12-08 注（规格 #252 票 #263）：已合入集成分支但仍开�
   'MAINTAINING 第 35 条: the frontier merged-ticket note points at 80' "$ROOT/MAINTAINING.md"
 has '先查规格的原生 sub-issues（`gh api --paginate repos/{owner}/{repo}/issues/<n>/sub_issues`）' \
   'MAINTAINING 第 81 条: the execution tickets come from sub-issues' "$ROOT/MAINTAINING.md"
+
+# --- r2: review findings on the platform CI loop (规格 #252) ------------------
+# --close-only requires --evidence-sha in all three call forms; the three
+# session-fixed/hand-close exceptions are aligned in the tracker doc; the
+# merger's enabled-Spec exception reaches docs/ai-agents.md; a red arriving
+# while a fix role runs is recorded, not dispatched; the remote branch is deleted
+# only in the unattended close and an abandoned pushed Run needs a manual
+# delete; a rejected attended push parks with error.
+has '`--evidence-sha <sha>` is required, not optional' \
+  'SKILL.md: --evidence-sha is required, not optional' "$SKILL"
+has 'exits 64 and closes no Ticket' \
+  'SKILL.md: a close-only without --evidence-sha exits 64 and closes nothing' "$SKILL"
+has '`--evidence-sha <sha>` is required, not optional' \
+  'issue-tracker Close: --evidence-sha is required, not optional' "$TRACKER_DOC"
+has 'exits 64 and closes no Ticket' \
+  'issue-tracker Close: a close-only without --evidence-sha exits 64 and closes nothing' "$TRACKER_DOC"
+has '必传 `--evidence-sha <sha>`（证据命令输出' \
+  'MAINTAINING 第 80 条: --evidence-sha is required' "$ROOT/MAINTAINING.md"
+without '可传 `--evidence-sha <sha>`' \
+  'MAINTAINING 第 80 条: the old optional --evidence-sha wording is gone' "$ROOT/MAINTAINING.md"
+has 'except the three reasons that carry none: `工作区不干净` and `不在该分支` are the session'"'"'s own to clear, and `规格未启用` takes the hand-close path' \
+  'issue-tracker Close: the three uncategorised reasons do not park' "$TRACKER_DOC"
+has 'On an enabled Spec (a standalone `平台 CI：Windows` line in the Spec body) the merger closes nothing as it merges and prints `merge-ticket: platform_ci=deferred' \
+  'docs/ai-agents.md: the merger defers on an enabled Spec' "$ROOT/docs/ai-agents.md"
+has 'closes the Ticket through `merge-ticket.sh --close-only … --evidence-sha <sha>`' \
+  'docs/ai-agents.md: the enabled-Spec close goes through --close-only' "$ROOT/docs/ai-agents.md"
+has 'A red that reaches the session while a platform CI fix role is running is only recorded, not dispatched' \
+  'SKILL.md: a red during a fix role is recorded, not dispatched' "$SKILL"
+has 'rerun the evidence command for each recorded Ticket at the new tip and take that three-way result' \
+  'SKILL.md: recorded reds are judged at the new tip after the fix role' "$SKILL"
+has 'This delete runs only in the unattended landing'"'"'s close (`close-self.sh --remove-worktree`)' \
+  'SKILL.md: the remote branch delete runs only in the unattended close' "$SKILL"
+has 'abandoning a pushed Run needs the old remote branch deleted by hand too, or the new Run'"'"'s first evidence push is rejected non-fast-forward' \
+  'SKILL.md: an abandoned pushed Run needs the old remote branch deleted' "$SKILL"
+has 'run only in the unattended landing'"'"'s close (`close-self.sh --remove-worktree`)' \
+  'GLOSSARY: the remote branch delete runs only in the unattended close' "$GLOSSARY"
+has 'attended Run'"'"'s landing leaves `origin/spec-<n>` for the user to delete after confirming' \
+  'GLOSSARY: an attended landing leaves the remote branch for the user' "$GLOSSARY"
+has 'then park with category `error`, and the Ticket stays merged and unclosed' \
+  'SKILL.md: a rejected attended push parks with error, Ticket stays merged' "$SKILL"
 
 summary
 exit "$FAILED"
