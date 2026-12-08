@@ -309,10 +309,11 @@ case "$POLL_SECONDS" in ''|*[!0-9]*) POLL_SECONDS=30 ;; esac
 [ "$POLL_SECONDS" -ge 1 ] 2>/dev/null || POLL_SECONDS=1
 
 # The one `gh run view` shape the command asks for: status, conclusion, head SHA,
-# and the jobs as name<TAB>status<TAB>conclusion lines. One jq program, one
-# helper, so every view (current run, each baseline candidate, a reused
-# baseline) asks the same question.
-RUN_VIEW_JQ='(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)'
+# and the jobs as name<TAB>status<TAB>conclusion<TAB>databaseId lines. One jq
+# program, one helper, so every view (current run, each baseline candidate, a
+# reused baseline) asks the same question. The job id is the fourth field: the
+# evidence comment links each job as `<run URL>/job/<id>` (规格 #252 US3).
+RUN_VIEW_JQ='(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion, (.databaseId // 0)] | @tsv)'
 run_view() { # <run-id> -> the view text; nonzero when gh fails
   ( cd "$REPO" && gh run view "$1" --json status,conclusion,headSha,jobs --jq "$RUN_VIEW_JQ" 2>/dev/null )
 }
@@ -595,9 +596,9 @@ COMMENT_FILE=$ART_ROOT/comment.md
   printf -- '- 集成分支：%s\n' "$BRANCH_ARG"
   printf -- '- 提交：%s\n' "$SHA"
   printf -- '- run：%s（%s）\n' "$RUN_ID" "$RUN_URL"
-  printf -- '- Windows job：%s / %s\n' "$WIN_STATUS" "$WIN_CONCLUSION"
-  printf -- '- Ubuntu job：%s / %s\n' "$(job_field "$LINUX_JOB" 2)" "$(job_field "$LINUX_JOB" 3)"
-  printf -- '- macOS job：%s / %s\n' "$(job_field "$MACOS_JOB" 2)" "$(job_field "$MACOS_JOB" 3)"
+  printf -- '- Windows job：%s / %s（%s/job/%s）\n' "$WIN_STATUS" "$WIN_CONCLUSION" "$RUN_URL" "$(job_field "$WINDOWS_JOB" 4)"
+  printf -- '- Ubuntu job：%s / %s（%s/job/%s）\n' "$(job_field "$LINUX_JOB" 2)" "$(job_field "$LINUX_JOB" 3)" "$RUN_URL" "$(job_field "$LINUX_JOB" 4)"
+  printf -- '- macOS job：%s / %s（%s/job/%s）\n' "$(job_field "$MACOS_JOB" 2)" "$(job_field "$MACOS_JOB" 3)" "$RUN_URL" "$(job_field "$MACOS_JOB" 4)"
   printf -- '- 三态结论：%s（退出码 %s）\n' "$VERDICT" "$EXIT_CODE"
   printf -- '- 证据时间：%s\n\n' "$(utc_now)"
   printf '### 基线\n'

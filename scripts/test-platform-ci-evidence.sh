@@ -103,9 +103,10 @@ write_exact_run() { # id status url sha branch
   printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" > "$PCE/exact-run"
 }
 write_jobs() { # windows_conclusion [linux_conclusion] [macos_conclusion]
-  printf 'self-tests (ubuntu-latest)\tcompleted\t%s\n' "${2:-success}" > "$PCE/jobs"
-  printf 'self-tests (macos-latest)\tcompleted\t%s\n' "${3:-success}" >> "$PCE/jobs"
-  printf 'self-tests (windows-latest)\tcompleted\t%s\n' "${1:-failure}" >> "$PCE/jobs"
+  # The fourth column is the job's databaseId, the evidence comment's job link.
+  printf 'self-tests (ubuntu-latest)\tcompleted\t%s\t9101\n' "${2:-success}" > "$PCE/jobs"
+  printf 'self-tests (macos-latest)\tcompleted\t%s\t9102\n' "${3:-success}" >> "$PCE/jobs"
+  printf 'self-tests (windows-latest)\tcompleted\t%s\t9103\n' "${1:-failure}" >> "$PCE/jobs"
 }
 view_generic() { # status conclusion sha
   printf '%s\n' "$1" > "$PCE/run-status"
@@ -121,9 +122,9 @@ write_baseline_view() { # id sha windows_conclusion
   printf 'completed\n' > "$d/run-status"
   printf 'failure\n' > "$d/run-conclusion"
   printf '%s\n' "$2" > "$d/head-sha"
-  printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n' > "$d/jobs"
-  printf 'self-tests (macos-latest)\tcompleted\tsuccess\n' >> "$d/jobs"
-  printf 'self-tests (windows-latest)\tcompleted\t%s\n' "$3" >> "$d/jobs"
+  printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\t9201\n' > "$d/jobs"
+  printf 'self-tests (macos-latest)\tcompleted\tsuccess\t9202\n' >> "$d/jobs"
+  printf 'self-tests (windows-latest)\tcompleted\t%s\t9203\n' "$3" >> "$d/jobs"
 }
 artifact_dir() { printf '%s/artifact-%s' "$PCE" "$1"; }
 begin_artifact() { # id
@@ -385,6 +386,9 @@ expect_has 'comment' 'the evidence is commented on the ticket' "$WORK/j1.out"
 expect_has 'spec-252' 'the comment names the integration branch' "$PCE/comment-262.md"
 expect_has "$SHA" 'the comment names the commit' "$PCE/comment-262.md"
 expect_has "$GREEN_URL" 'the comment names the run URL' "$PCE/comment-262.md"
+expect_has "$GREEN_URL/job/9103" 'the comment links the Windows job' "$PCE/comment-262.md"
+expect_has "$GREEN_URL/job/9101" 'the comment links the Ubuntu job' "$PCE/comment-262.md"
+expect_has "$GREEN_URL/job/9102" 'the comment links the macOS job' "$PCE/comment-262.md"
 expect_has 'test-evidence-windows-latest' 'the comment names the artifact' "$PCE/comment-262.md"
 expect_has "$BASE_RUN" 'the comment names the baseline run' "$PCE/comment-262.md"
 expect_has '基线外新增 SKIP' 'the comment carries the new-SKIP section' "$PCE/comment-262.md"
@@ -470,9 +474,9 @@ expect_has 'bash scripts/new.sh:FAIL regression' 'the red names the new failure'
 make_fixture redlinux
 new_pce redlinux
 setup_green redlinux
-printf 'self-tests (ubuntu-latest)\tcompleted\tfailure\n' > "$PCE/jobs"
-printf 'self-tests (macos-latest)\tcompleted\tsuccess\n' >> "$PCE/jobs"
-printf 'self-tests (windows-latest)\tcompleted\tfailure\n' >> "$PCE/jobs"
+printf 'self-tests (ubuntu-latest)\tcompleted\tfailure\t9101\n' > "$PCE/jobs"
+printf 'self-tests (macos-latest)\tcompleted\tsuccess\t9102\n' >> "$PCE/jobs"
+printf 'self-tests (windows-latest)\tcompleted\tfailure\t9103\n' >> "$PCE/jobs"
 run_ev "$WORK/j4.out" "$WORK/j4.err" --branch spec-252 --ticket 262
 expect_exit 1 'a failing Ubuntu job exits 1'
 expect_has 'ubuntu-latest' 'the Ubuntu red names the job' "$WORK/j4.out"
@@ -481,9 +485,9 @@ expect_has 'ubuntu-latest' 'the Ubuntu red names the job' "$WORK/j4.out"
 make_fixture redmacos
 new_pce redmacos
 setup_green redmacos
-printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n' > "$PCE/jobs"
-printf 'self-tests (macos-latest)\tcompleted\tcancelled\n' >> "$PCE/jobs"
-printf 'self-tests (windows-latest)\tcompleted\tfailure\n' >> "$PCE/jobs"
+printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\t9101\n' > "$PCE/jobs"
+printf 'self-tests (macos-latest)\tcompleted\tcancelled\t9102\n' >> "$PCE/jobs"
+printf 'self-tests (windows-latest)\tcompleted\tfailure\t9103\n' >> "$PCE/jobs"
 run_ev "$WORK/j5.out" "$WORK/j5.err" --branch spec-252 --ticket 262
 expect_exit 1 'a cancelled macOS job exits 1'
 expect_has 'macos-latest' 'the macOS red names the job' "$WORK/j5.out"
@@ -494,8 +498,8 @@ expect_has 'macos-latest' 'the macOS red names the job' "$WORK/j5.out"
 make_fixture nomacos
 new_pce nomacos
 setup_green nomacos
-printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n' > "$PCE/jobs"
-printf 'self-tests (windows-latest)\tcompleted\tfailure\n' >> "$PCE/jobs"
+printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\t9101\n' > "$PCE/jobs"
+printf 'self-tests (windows-latest)\tcompleted\tfailure\t9103\n' >> "$PCE/jobs"
 run_ev "$WORK/j5b.out" "$WORK/j5b.err" --branch spec-252 --ticket 262
 expect_exit 2 'a missing macOS job exits 2'
 expect_status unavailable 'a missing macOS job is unavailable, not red'

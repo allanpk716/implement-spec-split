@@ -113,9 +113,9 @@ if [ -n "${PCE_GH_DIR:-}" ]; then
     if [ -f "$pce_jf" ]; then
       cat "$pce_jf"
     else
-      printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
-      printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
-      printf 'self-tests (windows-latest)\tcompleted\tsuccess\n'
+      printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\t7001\n'
+      printf 'self-tests (macos-latest)\tcompleted\tsuccess\t7002\n'
+      printf 'self-tests (windows-latest)\tcompleted\tsuccess\t7003\n'
     fi
     exit 0
   fi
@@ -337,13 +337,13 @@ if [ "${1:-}" = run ] && [ "${2:-}" = view ]; then
       cat "$jobs_file"
       exit 0
     fi
-    printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
-    printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
+    printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\t7001\n'
+    printf 'self-tests (macos-latest)\tcompleted\tsuccess\t7002\n'
     exit 0
   fi
   printf '%s\n' "${FAKE_GH_RUN_STATUS:-completed}"
-  printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
-  printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
+  printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\t7001\n'
+  printf 'self-tests (macos-latest)\tcompleted\tsuccess\t7002\n'
   exit 0
 fi
 
