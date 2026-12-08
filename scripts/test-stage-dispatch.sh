@@ -8,7 +8,9 @@
 # queue (agent_unconfigured's first-n refusals are n failure entries ahead of the
 # success entry). The side effects the product depends on are scenario hooks:
 # worktree create makes the child directory it reports and worker-start records
-# the Task file it was given. Every call lands in the fake's one call log, which
+# the Task file it was given. Answers come only from the entry (stdout, or ref);
+# a hook owns its side effect and writes no answer content to stdout/stderr.
+# Every call lands in the fake's one call log, which
 # the assertions read rendered rather than through the old inline ARG-line log.
 # The shared guard `orca` on the tests' PATH refuses every call and logs any it
 # gets, so a wrapper that stops going through ISS_ORCA fails here instead of
@@ -159,10 +161,8 @@ expect_log_arg() { # word name
 # The argv word after the n-th occurrence of a flag in the current run's raw
 # call log, or nothing. The raw log separates arguments with the unit
 # separator, so a value that itself contains spaces (the terminal command)
-# survives; the rendered view could not tell those words apart. The third
-# argument (the rendered log path) is accepted and ignored, so the call sites
-# read the same.
-value_after() { # flag n rendered-log(ignored)
+# survives; the rendered view could not tell those words apart.
+value_after() { # flag n
   [ -f "$ORCA_CALLS" ] || return 0
   awk -F "$US" -v flag="$1" -v want="${2:-1}" '{
     for (i = 1; i < NF; i++) if ($i == flag) { seen++; if (seen == want) { print $(i + 1); exit } }
@@ -170,7 +170,7 @@ value_after() { # flag n rendered-log(ignored)
 }
 
 # The command the fake orca was last told to run in a terminal.
-terminal_command() { value_after --command 1 "$ORCA_LOG"; }
+terminal_command() { value_after --command 1; }
 
 # The launch.sh path that command names (`bash "<path>"`), or nothing. Since
 # ADR 0005 the terminal command is one bash invocation of the generated script.
@@ -299,6 +299,8 @@ cat > "$ORCA_HOOKS/create-worktree.sh" <<'EOF'
 #!/usr/bin/env bash
 # worktree create makes the child directory it reports, under the create root
 # the scenario names, titled by --name, as Orca leaves a new worktree on disk.
+# The answer is written to the entry's ref file (never to stdout): the fake owns
+# the answer, the hook owns the side effect.
 set -u
 name=
 previous=
@@ -308,7 +310,10 @@ for argument in "$@"; do
 done
 root=$(cat "$FAKE_ORCA_FIXTURE_DIR/create-root")
 mkdir -p "$root/$name"
-printf '%s\n' '{"ok":true,"result":{"worktree":{"path":"'"$root/$name"'"}}}'
+answer=$FAKE_ORCA_FIXTURE_DIR/create-answer.json
+tmp=$(mktemp "$FAKE_ORCA_FIXTURE_DIR/.create-answer.XXXXXX")
+printf '{"ok":true,"result":{"worktree":{"path":"%s"}}}\n' "$root/$name" > "$tmp"
+mv -f "$tmp" "$answer"
 EOF
 
 cat > "$ORCA_HOOKS/capture-spec.sh" <<'EOF'
@@ -372,8 +377,12 @@ build_worker_start() {
 }
 
 # worker-show: the concise receipt (unkeyed, empty when a case sets none, so
-# release/verify fall back to the sidecar handle) and the full record (keyed on
-# --full, whose value is the --json that always follows it).
+# release/verify fall back to the sidecar handle) and the full record. The full
+# record is keyed on --full, whose selector value is the --json that always
+# follows it: the protocol has no "present means selected" key, so a boolean flag
+# borrows the next word. If the argument order ever changed, the keyed table would
+# miss and the call would fall silently to the address-level default (the concise
+# receipt), and the read-model cases would go red.
 build_worker_show() {
   local entry n
   mkdir -p "$ORCA_SCENARIO/orchestration/worker-show"
@@ -417,11 +426,13 @@ build_orca_case() {
   mkdir -p "$ORCA_SCENARIO" "$ORCA_RUNTIME"
   printf '%s\n' "$CASE_CREATE_ROOT" > "$ORCA_SCENARIO/create-root"
   printf '%s\n' "$SPEC_LOG" > "$ORCA_SCENARIO/spec-log"
-  # worktree create: the child directory the hook makes; rm always answers.
+  # worktree create: the hook makes the child directory and writes the answer to
+  # the ref file the entry names; rm always answers.
   entry=$(orca_entry worktree/create default)
   if [ "$CASE_FAIL" = 'worktree create' ]; then
     fail_answer "$entry" 'worktree create'
   else
+    printf '%s\n' "$ORCA_SCENARIO/create-answer.json" > "$entry/ref"
     printf '%s\n' "$ORCA_HOOKS/create-worktree.sh" > "$entry/before"
   fi
   entry=$(orca_entry worktree/rm default)
@@ -878,23 +889,23 @@ expect_log_arg '--parent-worktree' 'the child worktree hangs under the Spec work
 expect_file_has "path:$SPEC_WT" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
 expect_file_has '--name' 'the child worktree gets the Ticket name' "$ORCA_LOG"
 expect_file_has 'spec-26-t41' 'the worktree, the branch and the title all name spec-<n>-t<m>' "$ORCA_LOG"
-expect_file_has '--branch' 'the child gets its own branch' "$ORCA_LOG"
+expect_log_arg '--branch' 'the child gets its own branch'
 expect_file_has '--base-branch' 'the child is based on the Integration branch' "$ORCA_LOG"
 expect_file_has 'spec-26' 'the base branch is spec-<n>' "$ORCA_LOG"
 expect_file_has '--issue' 'the child worktree is filed under the ticket' "$ORCA_LOG"
 expect_log_arg 41 'the issue is the ticket number'
-if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:$REPO" ]; then
+if [ "$(value_after --repo 1)" = "path:$REPO" ]; then
   record PASS 'the repository is the main checkout the Spec worktree belongs to'
 else
-  record FAIL 'the repository is the main checkout the Spec worktree belongs to' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
+  record FAIL 'the repository is the main checkout the Spec worktree belongs to' "repo=[$(value_after --repo 1)]"
 fi
 expect_file_without '--agent' 'no agent is started by worktree create' "$ORCA_LOG"
 expect_file_without '--prompt' 'no prompt is passed to worktree create' "$ORCA_LOG"
 expect_file_without '--no-parent' 'the child is not created parentless' "$ORCA_LOG"
-if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$TICKET_WT" ]; then
+if [ "$(value_after --worktree 1)" = "path:$TICKET_WT" ]; then
   record PASS 'the terminal opens in the child worktree Orca created'
 else
-  record FAIL 'the terminal opens in the child worktree Orca created' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
+  record FAIL 'the terminal opens in the child worktree Orca created' "worktree=[$(value_after --worktree 1)]"
 fi
 expect_file_has 'spec-26 t41' 'the terminal title is spec-<n> t<m>' "$ORCA_LOG"
 expect_file_without '--focus' 'the worker terminal opens in the background' "$ORCA_LOG"
@@ -1165,10 +1176,10 @@ if [ "$SEQUENCE" = 'create worker-start ' ]; then
 else
   record FAIL 'a fix dispatch creates no worktree: only the terminal and the adoption' "sequence=[$SEQUENCE]"
 fi
-if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$SPEC_WT" ]; then
+if [ "$(value_after --worktree 1)" = "path:$SPEC_WT" ]; then
   record PASS 'the fix terminal opens in the Spec worktree'
 else
-  record FAIL 'the fix terminal opens in the Spec worktree' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
+  record FAIL 'the fix terminal opens in the Spec worktree' "worktree=[$(value_after --worktree 1)]"
 fi
 expect_file_has 'spec-26 fix' 'the fix terminal title is spec-<n> fix' "$ORCA_LOG"
 expect_json fix 'the fix sidecar names the role' "$RUN_DIR/dispatch-fix.json" role
@@ -1332,10 +1343,10 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
   --repo "$WORK/another-checkout"
 expect_exit 0 'a dispatch with --repo exits 0'
-if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:$WORK/another-checkout" ]; then
+if [ "$(value_after --repo 1)" = "path:$WORK/another-checkout" ]; then
   record PASS '--repo is passed to Orca as the repository'
 else
-  record FAIL '--repo is passed to Orca as the repository' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
+  record FAIL '--repo is passed to Orca as the repository' "repo=[$(value_after --repo 1)]"
 fi
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 46 \
@@ -1420,7 +1431,7 @@ expect_file_has '--types' 'the check wakes on the message type it waits for' "$O
 expect_file_has 'worker_done' 'the check waits for worker_done alone' "$ORCA_LOG"
 expect_file_has '--wait' 'the check is a blocking wait' "$ORCA_LOG"
 expect_file_has '--timeout-ms' 'the wait has a timeout' "$ORCA_LOG"
-expect_file_has '1000' 'the timeout is converted to milliseconds' "$ORCA_LOG"
+expect_log_arg 1000 'the timeout is converted to milliseconds'
 expect_file_without '--peek' 'the coordinator takes rather than peeks' "$ORCA_LOG"
 expect_json succeeded 'the sidecar records the outcome' "$SIDECAR" worker_done.outcome
 expect_json "$DISPATCH_DIR/report.md" 'the sidecar records the report path' "$SIDECAR" worker_done.report_path
@@ -1755,10 +1766,10 @@ expect_count 'ctx_50' 2 'both address the sidecar dispatch id' "$ORCA_LOG"
 expect_file_has '--terminal' 'the terminal this module opened is closed explicitly' "$ORCA_LOG"
 expect_file_has 'term_impl' 'a receipt that names no terminal: the sidecar handle is the one closed' "$ORCA_LOG"
 expect_file_has '--tab' 'the whole tab goes' "$ORCA_LOG"
-if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$WORK/wt/case-$CASE_N/spec-26-t50" ]; then
+if [ "$(value_after --worktree 1)" = "path:$WORK/wt/case-$CASE_N/spec-26-t50" ]; then
   record PASS 'the child worktree is removed'
 else
-  record FAIL 'the child worktree is removed' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
+  record FAIL 'the child worktree is removed' "worktree=[$(value_after --worktree 1)]"
 fi
 expect_file_has '--delete-branch' 'the child worktree branch is deleted with it' "$ORCA_LOG"
 expect_stdout "released ctx_50 ($WORK/wt/case-$CASE_N/spec-26-t50 removed)" 'release names the dispatch and the worktree it removed'
@@ -2332,10 +2343,10 @@ if [ "$SEQUENCE" = 'worker-show read ' ]; then
 else
   record FAIL 'verify asks worker-show first, then reads the screen of the terminal the receipt names' "sequence=[$SEQUENCE]"
 fi
-if [ "$(value_after --terminal 1 "$ORCA_LOG")" = term_now ]; then
+if [ "$(value_after --terminal 1)" = term_now ]; then
   record PASS 'the screen read is on the handle of the receipt, not the sidecar'
 else
-  record FAIL 'the screen read is on the handle of the receipt, not the sidecar' "handle=[$(value_after --terminal 1 "$ORCA_LOG")]"
+  record FAIL 'the screen read is on the handle of the receipt, not the sidecar' "handle=[$(value_after --terminal 1)]"
 fi
 expect_count 'term_impl' 0 'the sidecar handle is not reused while the receipt names one' "$ORCA_LOG"
 expect_json 'glm-5.3[1m]' 'the reading comes off the screen of that terminal' "$SIDECAR_60" actual_model.model
@@ -2397,11 +2408,11 @@ if [ "$SEQUENCE" = 'worker-show read worker-release close rm ' ]; then
 else
   record FAIL 'the settled receipt is reused: worker-show, read, worker-release, close, rm' "sequence=[$SEQUENCE]"
 fi
-if [ "$(value_after --terminal 1 "$ORCA_LOG")" = term_now ] && [ "$(value_after --terminal 2 "$ORCA_LOG")" = term_now ]; then
+if [ "$(value_after --terminal 1)" = term_now ] && [ "$(value_after --terminal 2)" = term_now ]; then
   record PASS 'both the reading and the close take the handle of the receipt'
 else
   record FAIL 'both the reading and the close take the handle of the receipt' \
-    "handles=[$(value_after --terminal 1 "$ORCA_LOG")] [$(value_after --terminal 2 "$ORCA_LOG")]"
+    "handles=[$(value_after --terminal 1)] [$(value_after --terminal 2)]"
 fi
 expect_count 'term_impl' 0 'the sidecar handle, which may have drifted to another terminal, is never addressed' "$ORCA_LOG"
 expect_json 'glm-5.3[1m]' 'the reading was taken off the receipt terminal screen' "$SIDECAR_63" actual_model.model
@@ -2696,10 +2707,10 @@ expect_file_has 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\]
 expect_file_has "$RUN_DIR/implement-57/exit-code" \
   'the launch script records the exit code at the MSYS path the dispatch reads' \
   "$RUN_DIR/implement-57/launch.sh"
-if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:C:$REPO" ]; then
+if [ "$(value_after --repo 1)" = "path:C:$REPO" ]; then
   record PASS 'the repository path: argument is converted to the C:/ form'
 else
-  record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
+  record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1)]"
 fi
 expect_file_has "path:C:$SPEC_WT" 'the parent worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
 expect_file_has "path:C:$CASE_CREATE_ROOT/spec-26-t57" \
