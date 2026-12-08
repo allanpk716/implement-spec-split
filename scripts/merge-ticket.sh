@@ -14,6 +14,9 @@
 #   merge-ticket.sh --worktree <integration worktree> --integration spec-<n>
 #                   --ticket origin/<main branch> --test '<command>'
 #                   --no-ticket-worktree
+#   merge-ticket.sh --close-only --worktree <integration worktree>
+#                   --integration spec-<n> --close-ticket <n>...
+#                   [--report <path> | --sidecar <path>]
 #
 # --worktree is the worktree that has the Integration branch checked out; the
 # merge and the test command both run there, and the script never checks out
@@ -53,6 +56,30 @@
 # Ticket and closes the original after. Item 5
 # (未执行的放宽项) never triggers this; a report without item 6 counts as 无,
 # and so does passing no report at all.
+#
+# Platform CI (票 #263, 规格 #252). An enabled Spec closes no Ticket as it
+# merges: after the tests pass the merger reads the Spec body itself (`gh issue
+# view <spec> --json body --jq .body`) and, when the body carries a standalone
+# line `平台 CI：Windows`, defers every --close-ticket: one machine-readable line
+# per Ticket on stdout — `merge-ticket: platform_ci=deferred spec=<n> ticket=<m>
+# reason=enabled` — and exit 0, no `gh issue close`. A body it cannot read, or an
+# --integration that is not spec-<n>, defers too with reason=body-unreadable /
+# reason=no-spec-number (without `spec=` in the last case): the session reruns
+# the evidence command and goes by its exit code, never closes on a guess. A
+# readable body without that line closes exactly as before. A session that
+# forgets a flag cannot make the merger close an enabled Spec's Ticket early,
+# since the merger reads the body and not the session.
+#
+# --close-only closes a Ticket the platform CI evidence command has judged green,
+# through the same path: it merges and tests nothing, but verifies the Ticket's
+# merge is on the integration branch (the same first-parent record frontier.sh
+# reads for "已合入": `spec-<n>-t<m>` in `git log --first-parent --merges
+# --format=%s spec-<n>`), then runs the item 6 guard and the close with the same
+# comment, one retry and failure naming. A Ticket that is not on the integration
+# branch refuses the whole call (exit 1, nothing closed), so the evidence cannot
+# be read as belonging to a Ticket that never merged. It takes --close-ticket
+# (repeatable), --worktree and --integration spec-<n>, and --report / --sidecar
+# for the item 6 guard; --ticket and --test are not needed.
 #
 # --report <path> names the worker's report directly; --sidecar <path> names
 # that worker's dispatch sidecar and the merger reads the report path off its
@@ -118,9 +145,16 @@
 #      by hand), or skipped on purpose because the worker's report (item 6,
 #      待主人做的验收) is not 无: then nothing is closed and stderr and stdout
 #      each carry one line on how to go on (the session opens a ready-for-human
-#      follow-up Ticket and closes the original after)
+#      follow-up Ticket and closes the original after); for an enabled Spec the
+#      merger closes nothing and prints one `merge-ticket: platform_ci=deferred
+#      spec=<n> ticket=<m> reason=<enabled|body-unreadable|no-spec-number>` line
+#      per Ticket instead. Under --close-only, 0 means each named Ticket was on
+#      the integration branch and is now either closed, or skipped on purpose
+#      for item 6.
 #   1  a git command failed for none of the reasons below (stderr says which;
-#      the worktree is clean unless stderr says the abort failed)
+#      the worktree is clean unless stderr says the abort failed); under
+#      --close-only, a named Ticket is not on the integration branch and nothing
+#      was closed
 #   2  gate not met: nothing merged, tests not run, stderr says which check
 #   3  merge conflict: worktree restored, conflicted paths on stderr
 #   4  merged, but the test command failed (its output on stdout/stderr)
@@ -156,6 +190,10 @@ usage: $SCRIPT_NAME --worktree <integration worktree> --integration <branch>
                    [--counter <path>]... [--close-ticket <n>]... [--no-ticket-worktree]
                    [--report <path> | --sidecar <path>]
 
+       $SCRIPT_NAME --close-only --worktree <integration worktree>
+                   --integration spec-<n> --close-ticket <n>...
+                   [--report <path> | --sidecar <path>]
+
 Merge the Ticket branch into the Integration branch in its worktree (a merge
 commit, --no-ff), then run the test command there through bash -c. Nothing is
 merged unless the Ticket branch has new commits, both worktrees are clean and
@@ -167,11 +205,18 @@ leaves the worktree as it was. --no-ticket-worktree lets --ticket be a ref
 nobody has checked out (step 9.1: origin/<main branch>) and skips the Ticket
 worktree checks; --counter adds a version-like file to the built-ins;
 --close-ticket closes an issue once the merge and the test command have both
-passed (exit 0 only; repeatable). --report / --sidecar point at the worker's
-report, or at the dispatch sidecar that names it: when the report's item 6
-(待主人做的验收) is not 无, exit 0 closes none of them and prints one line on
-stderr and stdout (the session opens a ready-for-human follow-up Ticket and
-closes the original after).
+passed (exit 0 only; repeatable).
+
+An enabled Spec (a standalone `平台 CI：Windows` line in its body) defers every
+close after the tests pass: it prints a machine-readable
+`merge-ticket: platform_ci=deferred spec=<n> ticket=<m> reason=<enabled|
+body-unreadable|no-spec-number>` line per Ticket and exits 0 without closing;
+--close-only then closes a Ticket the evidence command judged green, verifying
+first that the Ticket's merge is on the integration branch. A not-enabled Spec
+closes as before. --report / --sidecar point at the worker's report, or at the
+dispatch sidecar that names it: when the report's item 6 (待主人做的验收) is
+not 无, exit 0 closes none of them and prints one line on stderr and stdout (the
+session opens a ready-for-human follow-up Ticket and closes the original after).
 EOF
 }
 
@@ -200,6 +245,7 @@ CLOSE_TICKETS=
 REPORT=
 SIDECAR=
 NO_TICKET_WORKTREE=
+CLOSE_ONLY=
 NL=$'\n'
 
 while [ $# -gt 0 ]; do
@@ -266,6 +312,10 @@ while [ $# -gt 0 ]; do
       NO_TICKET_WORKTREE=1
       shift
       ;;
+    --close-only)
+      CLOSE_ONLY=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -278,8 +328,12 @@ done
 
 [ -n "$WORKTREE" ] || usage_error '--worktree is required'
 [ -n "$INTEGRATION" ] || usage_error '--integration is required'
-[ -n "$TICKET" ] || usage_error '--ticket is required'
-[ -n "$TEST_CMD" ] || usage_error '--test is required'
+if [ -n "$CLOSE_ONLY" ]; then
+  [ -n "$CLOSE_TICKETS" ] || usage_error '--close-only requires --close-ticket <n>'
+else
+  [ -n "$TICKET" ] || usage_error '--ticket is required'
+  [ -n "$TEST_CMD" ] || usage_error '--test is required'
+fi
 
 # --- report entry --------------------------------------------------------------
 # The worker's report, or the dispatch sidecar that names it. Everything here
@@ -311,6 +365,97 @@ report_acceptance() { # report_file
   ' "$1"
 }
 
+# --- closing a Ticket (shared by the merge path and --close-only) ---------------
+# Defined here, before either path, so the merge path and the --close-only path
+# close through the same comment, the same one retry and the same failure naming.
+
+# Closes issue <n> with the comment of the header and reports it on stdout. A
+# close that fails is tried once more, 5 seconds later: gh fails for a moment
+# now and then, and a Ticket left open is the thing --close-ticket exists to
+# prevent. gh's own message of each failure is already on stderr. Returns 1,
+# naming the hand action, when gh could not close it the second time either:
+# the exit stays 0 all the same, and closing it by hand is all that is left.
+close_ticket() { # n
+  local n body failures
+  n=$1
+  body="由 scripts/merge-ticket.sh 关闭：票分支 \`${TICKET}\` 已合入 \`${INTEGRATION}\`（${AFTER:0:7}），测试命令通过。"
+  failures=0
+  until ( cd -P -- "$WORKTREE" && gh issue close "$n" --comment "$body" --reason completed ); do
+    failures=$((failures + 1))
+    if [ "$failures" -ge 2 ]; then
+      warn "could not close #$n: close it by hand (gh issue close $n); the merge $AFTER stands"
+      return 1
+    fi
+    warn "could not close #$n on the first try; trying once more after 5 seconds"
+    sleep 5
+  done
+  if [ "$failures" -eq 0 ]; then
+    printf 'merge-ticket: closed #%s\n' "$n"
+  else
+    printf 'merge-ticket: closed #%s (on the second try)\n' "$n"
+  fi
+}
+
+# Strips the trailing sentence marks (。 . ！ ？ ；) from $1 and prints the rest.
+# The item-6 check runs it both before and after taking off a 「」 or “” quote
+# pair, so a mark inside the quotes (「无。」, “无。”) counts as 无 too.
+strip_trailing_marks() { # text
+  local text=$1
+  while :; do
+    case $text in
+      *。) text=${text%。} ;;
+      *.) text=${text%.} ;;
+      *！) text=${text%！} ;;
+      *？) text=${text%？} ;;
+      *；) text=${text%；} ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$text"
+}
+
+# Reads report item 6 (待主人做的验收) through report_acceptance and sets HITL and
+# HITL_NOTE: HITL=1 when the owner still has acceptance to do by hand (anything
+# but 无, including an empty item and a missing report item), 0 otherwise. Item
+# 5 (未执行的放宽项) never triggers it; a report without item 6 counts as 无, and
+# so does passing no report at all.
+HITL=0
+HITL_NOTE=
+evaluate_acceptance() {
+  local body found compact core
+  HITL=0
+  HITL_NOTE=
+  [ -n "$REPORT_FILE" ] || return 0
+  body=$(report_acceptance "$REPORT_FILE")
+  found=$?
+  [ "$found" -eq 0 ] || return 0
+  compact=$(printf '%s' "$body" | tr -d '[:space:]')
+  if [ -z "$compact" ]; then
+    HITL=1
+    HITL_NOTE="（worker 未填第 6 项，见报告 ${REPORT_FILE}）"
+    return 0
+  fi
+  core=$(strip_trailing_marks "$compact")
+  # Strip a surrounding quote pair (「」 or “”) after the trailing marks, then
+  # the marks again: only 无 in those shapes counts as none; any other text, a
+  # blank item included, is acceptance the owner must do.
+  case $core in
+    「*」) core=${core#「}; core=${core%」} ;;
+    “*”) core=${core#“}; core=${core%”} ;;
+  esac
+  core=$(strip_trailing_marks "$core")
+  [ "$core" = "无" ] || HITL=1
+}
+
+# Says how to go on when item 6 leaves acceptance to the owner: the session opens
+# a ready-for-human follow-up Ticket and closes the original after. One line on
+# stderr and one on stdout, the same both paths print.
+emit_hitl_note() {
+  local note="开 ready-for-human 跟进票后由会话关原票${HITL_NOTE}"
+  warn "$note"
+  printf 'merge-ticket: %s\n' "$note"
+}
+
 REPORT_FILE=
 if [ -n "$SIDECAR" ]; then
   [ -f "$SIDECAR" ] && [ -r "$SIDECAR" ] || usage_error "--sidecar cannot be read: $SIDECAR"
@@ -323,6 +468,74 @@ if [ -n "$SIDECAR" ]; then
 elif [ -n "$REPORT" ]; then
   [ -f "$REPORT" ] && [ -r "$REPORT" ] || usage_error "--report cannot be read: $REPORT"
   REPORT_FILE=$REPORT
+fi
+
+# --- close-only (票 #263; 规格 #252) -------------------------------------------
+# After the platform CI evidence command has judged the Ticket green, the session
+# closes it through this path instead of a bare `gh issue close`: the merge and
+# the test command already passed, so nothing is merged or run here, but the
+# close reuses the comment, the one retry and the failure naming of the merge
+# path, and the report's item 6 (待主人做的验收) guard still holds. The Ticket
+# must already be on the integration branch -- the same first-parent merge record
+# frontier.sh reads for "已合入", `spec-<n>-t<m>` in `git log --first-parent
+# --merges --format=%s spec-<n>` -- otherwise this refuses and closes nothing.
+close_only_gate_fail() {
+  warn "$1"
+  warn "nothing closed"
+  exit 2
+}
+
+if [ -n "$CLOSE_ONLY" ]; then
+  [ -d "$WORKTREE" ] || close_only_gate_fail "worktree $WORKTREE does not exist"
+  WORKTREE=$(cd -P -- "$WORKTREE" && pwd -P) || close_only_gate_fail "could not resolve the worktree path $WORKTREE"
+  top=$(git -C "$WORKTREE" rev-parse --show-toplevel 2>/dev/null) ||
+    close_only_gate_fail "$WORKTREE is not a git worktree"
+  top=$(cd -P -- "$top" && pwd -P)
+  [ "$top" = "$WORKTREE" ] ||
+    close_only_gate_fail "$WORKTREE is not the top level of its git worktree ($top is)"
+  current=$(git -C "$WORKTREE" symbolic-ref --quiet --short HEAD 2>/dev/null) ||
+    close_only_gate_fail "$WORKTREE has a detached HEAD, not the integration branch $INTEGRATION"
+  [ "$current" = "$INTEGRATION" ] ||
+    close_only_gate_fail "$WORKTREE is on branch '$current', not the integration branch $INTEGRATION"
+
+  integration_n=$(printf '%s\n' "$INTEGRATION" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p')
+  [ -n "$integration_n" ] ||
+    usage_error "--close-only needs --integration to be spec-<n>: $INTEGRATION"
+
+  # Verify every Ticket is on the integration branch's first-parent merge record
+  # before anything is closed; one that is not refuses the whole call.
+  verified=
+  missing=0
+  while IFS= read -r number; do
+    [ -n "$number" ] || continue
+    branch="spec-$integration_n-t$number"
+    merge_sha=$(git -C "$WORKTREE" log --first-parent --merges --format='%H %s' "refs/heads/$INTEGRATION" 2>/dev/null |
+      awk -v p="$branch" 'index($0, p) { print $1; exit }')
+    if [ -z "$merge_sha" ]; then
+      warn "ticket #$number ($branch) is not in the first-parent merge history of $INTEGRATION: the evidence cannot correspond to a merged ticket, nothing closed"
+      missing=1
+      continue
+    fi
+    verified="${verified:+$verified$NL}$number $merge_sha"
+  done <<EOF
+$(printf '%s\n' "$CLOSE_TICKETS" | awk 'NF && !seen[$0]++')
+EOF
+  [ "$missing" -eq 0 ] || exit 1
+
+  evaluate_acceptance
+  if [ "$HITL" -eq 1 ]; then
+    emit_hitl_note
+    exit 0
+  fi
+  while read -r number merge_sha; do
+    [ -n "$number" ] || continue
+    AFTER=$merge_sha
+    TICKET=spec-$integration_n-t$number
+    close_ticket "$number"
+  done <<EOF
+$verified
+EOF
+  exit 0
 fi
 
 # --- shared counters -----------------------------------------------------------
@@ -605,6 +818,41 @@ if [ "$test_rc" -ne 0 ]; then
 fi
 printf 'merge-ticket: tests passed\n'
 
+# --- platform CI deferral (票 #263; 规格 #252) ---------------------------------
+# An enabled Spec (a standalone line `平台 CI：Windows` in its body) closes no
+# Ticket as it merges: the platform CI evidence command must judge the Ticket
+# green first, and the session then calls this script again with --close-only.
+# The merger reads the Spec body itself, so a session that forgets a flag cannot
+# close an enabled Spec's Ticket early. A body that cannot be read, or an
+# --integration that is not spec-<n>, defers too and says why: the session reruns
+# the evidence command and goes by its exit code, never closes on a guess. With
+# no --close-ticket there is no close to defer, so gh is not asked.
+if [ -n "$CLOSE_TICKETS" ]; then
+  defer_reason=
+  spec_n=$(printf '%s\n' "$INTEGRATION" | sed -n 's/^spec-\([1-9][0-9]*\)$/\1/p')
+  if [ -z "$spec_n" ]; then
+    defer_reason=no-spec-number
+  elif spec_body=$( cd -P -- "$WORKTREE" && gh issue view "$spec_n" --json body --jq .body 2>/dev/null ); then
+    if printf '%s\n' "$spec_body" | tr -d '\r' | grep -Fxq -- '平台 CI：Windows'; then
+      defer_reason=enabled
+    fi
+  else
+    defer_reason=body-unreadable
+  fi
+  if [ -n "$defer_reason" ]; then
+    printf '%s\n' "$CLOSE_TICKETS" | awk 'NF && !seen[$0]++' |
+      while IFS= read -r number; do
+        [ -n "$number" ] || continue
+        if [ -z "$spec_n" ]; then
+          printf 'merge-ticket: platform_ci=deferred ticket=%s reason=%s\n' "$number" "$defer_reason"
+        else
+          printf 'merge-ticket: platform_ci=deferred spec=%s ticket=%s reason=%s\n' "$spec_n" "$number" "$defer_reason"
+        fi
+      done
+    exit 0
+  fi
+fi
+
 # --- tickets -------------------------------------------------------------------
 # Only on this path: on every other exit nothing touches an issue (the header
 # says why). gh runs in the integration worktree, so it resolves the repository
@@ -612,85 +860,9 @@ printf 'merge-ticket: tests passed\n'
 # changes the exit code: the merge and the test run did pass. A report whose
 # item 6 (待主人做的验收) is not 无 skips every close below: the merger says so
 # on stderr and stdout and exits 0 without calling gh.
-
-# Closes issue <n> with the comment of the header and reports it on stdout. A
-# close that fails is tried once more, 5 seconds later: gh fails for a moment
-# now and then, and a Ticket left open is the thing --close-ticket exists to
-# prevent. gh's own message of each failure is already on stderr. Returns 1,
-# naming the hand action, when gh could not close it the second time either:
-# the exit stays 0 all the same, and closing it by hand is all that is left.
-close_ticket() { # n
-  local n body failures
-  n=$1
-  body="由 scripts/merge-ticket.sh 关闭：票分支 \`${TICKET}\` 已合入 \`${INTEGRATION}\`（${AFTER:0:7}），测试命令通过。"
-  failures=0
-  until ( cd -P -- "$WORKTREE" && gh issue close "$n" --comment "$body" --reason completed ); do
-    failures=$((failures + 1))
-    if [ "$failures" -ge 2 ]; then
-      warn "could not close #$n: close it by hand (gh issue close $n); the merge $AFTER stands"
-      return 1
-    fi
-    warn "could not close #$n on the first try; trying once more after 5 seconds"
-    sleep 5
-  done
-  if [ "$failures" -eq 0 ]; then
-    printf 'merge-ticket: closed #%s\n' "$n"
-  else
-    printf 'merge-ticket: closed #%s (on the second try)\n' "$n"
-  fi
-}
-
-# Strips the trailing sentence marks (。 . ！ ？ ；) from $1 and prints the rest.
-# The item-6 check runs it both before and after taking off a 「」 or “” quote
-# pair, so a mark inside the quotes (「无。」, “无。”) counts as 无 too.
-strip_trailing_marks() { # text
-  local text=$1
-  while :; do
-    case $text in
-      *。) text=${text%。} ;;
-      *.) text=${text%.} ;;
-      *！) text=${text%！} ;;
-      *？) text=${text%？} ;;
-      *；) text=${text%；} ;;
-      *) break ;;
-    esac
-  done
-  printf '%s' "$text"
-}
-
-# A report whose item 6 (待主人做的验收) is anything but 无 means the owner
-# still has to accept the work by hand: the session opens a ready-for-human
-# follow-up Ticket and closes the original after. Nothing below runs then; the
-# note goes to stderr and stdout whether or not --close-ticket named an issue
-# (item 6 is the owner's either way, and the session still needs the follow-up).
-hitl=0
-hitl_note=
-if [ -n "$REPORT_FILE" ]; then
-  body=$(report_acceptance "$REPORT_FILE")
-  acceptance_found=$?
-  if [ "$acceptance_found" -eq 0 ]; then
-    compact=$(printf '%s' "$body" | tr -d '[:space:]')
-    if [ -z "$compact" ]; then
-      hitl=1
-      hitl_note="（worker 未填第 6 项，见报告 ${REPORT_FILE}）"
-    else
-      core=$(strip_trailing_marks "$compact")
-      # Strip a surrounding quote pair (「」 or “”) after the trailing marks,
-      # then the marks again: only 无 in those shapes counts as none; any other
-      # text, a blank item included, is acceptance the owner must do.
-      case $core in
-        「*」) core=${core#「}; core=${core%」} ;;
-        “*”) core=${core#“}; core=${core%”} ;;
-      esac
-      core=$(strip_trailing_marks "$core")
-      [ "$core" = "无" ] || hitl=1
-    fi
-  fi
-fi
-if [ "$hitl" -eq 1 ]; then
-  note="开 ready-for-human 跟进票后由会话关原票${hitl_note}"
-  warn "$note"
-  printf 'merge-ticket: %s\n' "$note"
+evaluate_acceptance
+if [ "$HITL" -eq 1 ]; then
+  emit_hitl_note
   exit 0
 fi
 
