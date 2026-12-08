@@ -337,6 +337,82 @@ else
   record FAIL 'no shared-counter ticket and no Ticket under # decision: output is byte-identical' "$(diff "$WORK/main.expected" "$WORK/main.out")"
 fi
 
+# --- 票 #263: a merged-but-open Ticket waits for platform CI evidence ----------
+# The integration branch's first-parent merge subjects name the ticket branches,
+# the same record step 9 reads for "已合入". #12 is merged and still open, so it
+# moves out of the frontier into `# blocked` with `（等平台 CI 证据）`; #13 is not
+# merged and stays in the frontier. The fixture is the main one (spec 10), run
+# from inside a git repository so the first-parent record is readable.
+make_repo() { # dir
+  git init --quiet --initial-branch=main "$1"
+  git -C "$1" config user.name 'Frontier Test'
+  git -C "$1" config user.email 'frontier@example.invalid'
+  git -C "$1" config commit.gpgsign false
+  printf '%s\n' 'root' > "$1/README.md"
+  git -C "$1" add README.md
+  git -C "$1" commit --quiet -m 'initial commit'
+}
+
+MERGED_REPO=$WORK/merged-repo
+make_repo "$MERGED_REPO"
+git -C "$MERGED_REPO" branch spec-10
+git -C "$MERGED_REPO" checkout --quiet spec-10
+git -C "$MERGED_REPO" checkout --quiet -b spec-10-t12
+printf '%s\n' 'ticket twelve' > "$MERGED_REPO/feature12.txt"
+git -C "$MERGED_REPO" add feature12.txt
+git -C "$MERGED_REPO" commit --quiet -m 'ticket twelve work'
+git -C "$MERGED_REPO" checkout --quiet spec-10
+git -C "$MERGED_REPO" merge --quiet --no-ff --no-edit spec-10-t12
+cd "$MERGED_REPO" || exit 1
+run_frontier "$WORK/merged.out" FIXTURE_DIR="$FIXTURE"
+cd "$WORK" || exit 1
+expect_exit 0 'a merged-but-open ticket: scan succeeds'
+awk '/^# /{exit} {print}' "$WORK/merged.out" > "$WORK/merged-frontier.out"
+expect_without '#12' 'a merged-but-open ticket is not in the frontier' "$WORK/merged-frontier.out"
+expect_has '#13' 'an unmerged ticket stays in the frontier' "$WORK/merged-frontier.out"
+expect_has '#12 Ready ticket（等平台 CI 证据）' \
+  'a merged-but-open ticket is listed under # blocked waiting for evidence' "$WORK/merged.out"
+expect_without '#12 Ready ticket（阻塞' 'a merged-but-open ticket carries no blocker reason' "$WORK/merged.out"
+if sed -n '/^# blocked$/,/^# human$/p' "$WORK/merged.out" | grep -Fxq '#12 Ready ticket（等平台 CI 证据）'; then
+  record PASS 'the merged-but-open ticket sits in the blocked section'
+else
+  record FAIL 'the merged-but-open ticket sits in the blocked section' \
+    "$(sed -n '/^# blocked$/,/^# human$/p' "$WORK/merged.out" | tr '\n' ' ')"
+fi
+
+# A ticket number is anchored on its right boundary: only branch spec-10-t121 is
+# merged, so neither #12 nor #121 is treated as merged by mistake — #12 stays in
+# the frontier (票 #264 审查 Spec (c)5).
+PREFIX_REPO=$WORK/prefix-repo
+make_repo "$PREFIX_REPO"
+git -C "$PREFIX_REPO" branch spec-10
+git -C "$PREFIX_REPO" checkout --quiet spec-10
+git -C "$PREFIX_REPO" checkout --quiet -b spec-10-t121
+printf '%s\n' 'ticket one hundred twenty one' > "$PREFIX_REPO/feature121.txt"
+git -C "$PREFIX_REPO" add feature121.txt
+git -C "$PREFIX_REPO" commit --quiet -m 'ticket 121 work'
+git -C "$PREFIX_REPO" checkout --quiet spec-10
+git -C "$PREFIX_REPO" merge --quiet --no-ff --no-edit spec-10-t121
+cd "$PREFIX_REPO" || exit 1
+run_frontier "$WORK/prefix.out" FIXTURE_DIR="$FIXTURE"
+cd "$WORK" || exit 1
+expect_exit 0 'a prefix-numbered merged branch: scan succeeds'
+awk '/^# /{exit} {print}' "$WORK/prefix.out" > "$WORK/prefix-frontier.out"
+expect_has '#12' 'ticket 12 stays in the frontier when only ticket 121 merged' "$WORK/prefix-frontier.out"
+expect_without '#12 Ready ticket（等平台 CI 证据）' \
+  'ticket 12 is not mistaken for the merged ticket 121' "$WORK/prefix.out"
+
+# No integration branch to read (a repository without spec-10): nothing is added
+# and the output is byte-for-byte what it was.
+NOBRANCH_REPO=$WORK/nobranch-repo
+make_repo "$NOBRANCH_REPO"
+cd "$NOBRANCH_REPO" || exit 1
+run_frontier "$WORK/nobranch.out" FIXTURE_DIR="$FIXTURE"
+cd "$WORK" || exit 1
+expect_exit 0 'without the integration branch: scan succeeds'
+expect_output "$WORK/main.expected" "$WORK/nobranch.out" \
+  'without the integration branch the output is unchanged'
+
 # A `shared-counter` ticket bumps a shared counter (GLOSSARY.md). Among such
 # tickets that pass the other frontier conditions frontier.sh releases only the
 # lowest-numbered one; the rest wait in `# blocked`, naming it. A `shared-counter`
