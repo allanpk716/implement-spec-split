@@ -139,6 +139,182 @@ testCase('spec numbers come back as numbers', () => {
   assert.deepStrictEqual([...state.partialSpecNumbers(wave({spec: '51', partial: true}))], [51]);
 });
 
+// --- Launch state auto_land default --------------------------------------
+//
+// A registered repository lands unattended unless its Launch state says the
+// literal boolean false (票 #244). A missing field, state that could not be
+// read or parsed (the caller passes null), or any other value keeps the
+// default of landing unattended.
+
+testCase('a literal false auto_land withholds unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: false}), false);
+});
+
+testCase('an explicit true auto_land allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: true}), true);
+});
+
+testCase('a Launch state without auto_land allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({workers: 4, specs: 2, apart: []}), true);
+});
+
+testCase('unreadable or unparseable Launch state (null) allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed(null), true);
+  assert.strictEqual(state.isAutoLandAllowed(undefined), true);
+});
+
+testCase('a non-boolean auto_land does not withhold unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: 'false'}), true);
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: 0}), true);
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: null}), true);
+});
+
+testCase('a non-object Launch state allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed('false'), true);
+  assert.strictEqual(state.isAutoLandAllowed(0), true);
+});
+
+// --- Claim status ---------------------------------------------------------
+
+// claim.sh status prints, on its first line, `free`, `active <record JSON>`
+// or `interrupted <record JSON|none|raw>`; an empty record prints
+// `interrupted ` with a trailing space. claimStatus reads that one line only.
+
+testCase('free normalizes to the free state with no record', () => {
+  const claim = state.claimStatus('free');
+  assert.strictEqual(claim.state, 'free');
+  assert.strictEqual(claim.word, 'free');
+  assert.strictEqual(claim.record, null);
+});
+
+testCase('active carries the record fields', () => {
+  const claim = state.claimStatus('active {"spec":12,"branch":"spec-12","worktree":"/tmp/wt","pid":4242,"pid_start":"Mon","claimed_at":"2026-11-28T00:52:58+0800"}');
+  assert.strictEqual(claim.state, 'active');
+  assert.deepStrictEqual(claim.record, {
+    spec: 12, branch: 'spec-12', worktree: '/tmp/wt', pid: 4242,
+    pid_start: 'Mon', claimed_at: '2026-11-28T00:52:58+0800',
+    handoff: null, handoff_until_epoch: null,
+  });
+});
+
+testCase('interrupted with a record keeps the state and reads the fields', () => {
+  const claim = state.claimStatus('interrupted {"spec":19,"branch":"spec-19","worktree":"/tmp/wt"}');
+  assert.strictEqual(claim.state, 'interrupted');
+  assert.strictEqual(claim.record.worktree, '/tmp/wt');
+});
+
+testCase('interrupted none has no record', () => {
+  const claim = state.claimStatus('interrupted none');
+  assert.strictEqual(claim.state, 'interrupted');
+  assert.strictEqual(claim.record, null);
+});
+
+testCase('interrupted with an empty record (trailing space) has no record', () => {
+  const claim = state.claimStatus('interrupted ');
+  assert.strictEqual(claim.state, 'interrupted');
+  assert.strictEqual(claim.record, null);
+});
+
+testCase('an empty line is unknown, never free', () => {
+  assert.strictEqual(state.claimStatus('').state, 'unknown');
+  assert.strictEqual(state.claimStatus('   ').state, 'unknown');
+  assert.strictEqual(state.claimStatus('').record, null);
+});
+
+testCase('a missing line is unknown, never free', () => {
+  assert.strictEqual(state.claimStatus(null).state, 'unknown');
+  assert.strictEqual(state.claimStatus(undefined).state, 'unknown');
+});
+
+testCase('an unrecognized status word is unknown and keeps the raw word', () => {
+  const claim = state.claimStatus('garbage {"spec":1}');
+  assert.strictEqual(claim.state, 'unknown');
+  assert.strictEqual(claim.word, 'garbage');
+  assert.strictEqual(claim.record, null);
+});
+
+testCase('active with damaged JSON keeps the state but has no record', () => {
+  const claim = state.claimStatus('active {not json');
+  assert.strictEqual(claim.state, 'active');
+  assert.strictEqual(claim.record, null);
+});
+
+testCase('a non-object JSON value is not a record', () => {
+  assert.strictEqual(state.claimStatus('active []').record, null);
+  assert.strictEqual(state.claimStatus('active 42').record, null);
+  assert.strictEqual(state.claimStatus('active null').record, null);
+});
+
+testCase('missing fields normalize to null', () => {
+  const claim = state.claimStatus('active {}');
+  assert.deepStrictEqual(claim.record, {
+    spec: null, branch: null, worktree: null, pid: null,
+    pid_start: null, claimed_at: null, handoff: null, handoff_until_epoch: null,
+  });
+});
+
+testCase('only fresh or resume is a handoff mode', () => {
+  assert.strictEqual(state.claimStatus('active {"handoff":"fresh"}').record.handoff, 'fresh');
+  assert.strictEqual(state.claimStatus('active {"handoff":"resume"}').record.handoff, 'resume');
+  assert.strictEqual(state.claimStatus('active {"handoff":"other"}').record.handoff, null);
+  assert.strictEqual(state.claimStatus('active {"handoff":true}').record.handoff, null);
+});
+
+testCase('a positive integer pid starts a claim', () => {
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('active {"pid":4242}')), true);
+});
+
+testCase('a null, missing, zero or non-integer pid does not start a claim', () => {
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('active {"pid":null}')), false);
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('active {}')), false);
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('active {"pid":0}')), false);
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('active {"pid":-3}')), false);
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('active {"pid":1.5}')), false);
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('active {"pid":"4242"}')), false);
+});
+
+testCase('a Handoff reservation with a null pid is not started', () => {
+  const claim = state.claimStatus('active {"pid":null,"handoff":"fresh","handoff_until_epoch":2000}');
+  assert.strictEqual(state.isClaimStarted(claim), false);
+});
+
+testCase('free and unknown claims are not started', () => {
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('free')), false);
+  assert.strictEqual(state.isClaimStarted(state.claimStatus('')), false);
+  assert.strictEqual(state.isClaimStarted(null), false);
+});
+
+testCase('a handoff reservation is live before its expiry and not at or after it', () => {
+  const claim = state.claimStatus('active {"pid":null,"handoff":"fresh","handoff_until_epoch":2000}');
+  assert.strictEqual(state.handoffReservationLive(claim, 1999), true);
+  assert.strictEqual(state.handoffReservationLive(claim, 2000), false);
+  assert.strictEqual(state.handoffReservationLive(claim, 2001), false);
+});
+
+testCase('a resume handoff is live the same way', () => {
+  const claim = state.claimStatus('active {"pid":null,"handoff":"resume","handoff_until_epoch":2000}');
+  assert.strictEqual(state.handoffReservationLive(claim, 1500), true);
+});
+
+testCase('a non-handoff record has no live reservation', () => {
+  assert.strictEqual(state.handoffReservationLive(state.claimStatus('active {"pid":4242}'), 0), false);
+  assert.strictEqual(state.handoffReservationLive(state.claimStatus('active {"handoff":"other","handoff_until_epoch":2000}'), 1000), false);
+  assert.strictEqual(state.handoffReservationLive(state.claimStatus('free'), 0), false);
+  assert.strictEqual(state.handoffReservationLive(null, 0), false);
+});
+
+testCase('a handoff without a safe integer expiry is not live', () => {
+  assert.strictEqual(state.handoffReservationLive(state.claimStatus('active {"handoff":"fresh"}'), 0), false);
+  assert.strictEqual(state.handoffReservationLive(state.claimStatus('active {"handoff":"fresh","handoff_until_epoch":"2000"}'), 0), false);
+  assert.strictEqual(state.handoffReservationLive(state.claimStatus('active {"handoff":"fresh","handoff_until_epoch":1.5}'), 0), false);
+});
+
+testCase('the reservation compares against the caller-supplied time, not a clock', () => {
+  const claim = state.claimStatus('active {"handoff":"fresh","handoff_until_epoch":1000000000}');
+  assert.strictEqual(state.handoffReservationLive(claim, 0), true);
+  assert.strictEqual(state.handoffReservationLive(claim, 4000000000), false);
+});
+
 // The installed skill directory is a link to the checkout; the module must
 // load by the path relative to the calling script, as board.sh loads
 // board-render.js (票 #224 acceptance). Windows uses a junction -- what the
@@ -189,7 +365,12 @@ if (linkError && process.platform === 'win32') {
       const loaded = require(path.join(linkDir, 'lib-state.js'));
       assert.strictEqual(typeof loaded.isPending, 'function');
       assert.strictEqual(typeof loaded.partialSpecNumbers, 'function');
+      assert.strictEqual(typeof loaded.isAutoLandAllowed, 'function');
       assert.strictEqual(loaded.isPending({state: 'open'}), true);
+      assert.strictEqual(typeof loaded.claimStatus, 'function');
+      assert.strictEqual(typeof loaded.isClaimStarted, 'function');
+      assert.strictEqual(typeof loaded.handoffReservationLive, 'function');
+      assert.strictEqual(loaded.claimStatus('free').state, 'free');
     } finally {
       cleanupLink();
     }

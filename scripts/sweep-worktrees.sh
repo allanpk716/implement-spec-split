@@ -185,8 +185,10 @@ HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
 # The registered repositories (Launch state files), with whether they land
 # unattended; only those are swept.
 list_repos() { # prints repo<US>auto_land
-  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} node -e '
+  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
+    const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
     const want = (process.env.ONLY_REPO || "").toLowerCase();
     const rows = [];
@@ -199,7 +201,7 @@ list_repos() { # prints repo<US>auto_land
       if (want && repo.toLowerCase() !== want) continue;
       let value = null;
       try { value = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")); } catch (_) {}
-      rows.push([repo, value && value.auto_land === false ? "0" : "1"].join("\x1f"));
+      rows.push([repo, stateModel.isAutoLandAllowed(value) ? "1" : "0"].join("\x1f"));
     }
     process.stdout.write(rows.join("\n") + (rows.length ? "\n" : ""));
   '
@@ -511,7 +513,7 @@ sweep_repo() { # repo path orca repo id
   local repo=$1 path=$2 orca_id=$3 name=${1#*/}
   local removed=0 would=0 keep=0 skip=0 failed=0 judgement=0
   local cpath cbranch cisMain corphan cexists corca chere chost spec
-  local claim word verdict base reason witness why ps_note unsure keep_reason
+  local claim claim_line word verdict base reason witness why ps_note unsure keep_reason
   "$GIT" -C "$path" worktree list --porcelain > "$WORK/worktrees.txt" 2>/dev/null || : > "$WORK/worktrees.txt"
   orca_worktree_list > "$WORK/orca-worktrees.json" 2>/dev/null || : > "$WORK/orca-worktrees.json"
   local walk=0
@@ -571,7 +573,11 @@ sweep_repo() { # repo path orca repo id
       continue
     fi
     claim=$(cd "$path" && "$CLAIM" status "$spec" 2>"$WORK/claim.err" </dev/null) || claim=
-    word=$(printf '%s\n' "$claim" | sed -n '1p' | awk '{print $1}')
+    claim_line=$(printf '%s\n' "$claim" | sed -n '1p')
+    word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+      const {claimStatus} = require(process.env.ISS_LIB_STATE);
+      process.stdout.write(claimStatus(require("fs").readFileSync(0, "utf8")).state);
+    ' 2>/dev/null)
     case "${word:-}" in
       free) ;;
       active|interrupted)
