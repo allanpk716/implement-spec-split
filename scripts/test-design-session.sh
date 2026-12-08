@@ -432,7 +432,6 @@ build_check_scenario() {
       printf '%s\n' "$HOOKS/check-answer.sh" > "$entry/before"
       printf '%s\n' "$ORCA_SCENARIO/check-answer.json" > "$entry/ref"
       ;;
-    none) ;;
     *)
       entry=$(orca_entry orchestration/check entries/1)
       printf '%s\n' "$HOOKS/check-answer.sh" > "$entry/before"
