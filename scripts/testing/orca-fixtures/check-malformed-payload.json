@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_bad_payload",
+        "payload": "not json"
+      }
+    ]
+  }
+}

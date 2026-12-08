@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_untyped_done",
+        "payload": {
+          "dispatchId": "ctx_impl_42",
+          "outcome": "succeeded",
+          "reportPath": "implement-42/report.md"
+        }
+      }
+    ]
+  }
+}
