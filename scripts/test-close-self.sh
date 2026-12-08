@@ -42,9 +42,13 @@ SCENARIO_WORKERS=
 SCENARIO_LIST_FAIL=0
 SCENARIO_WORKERS_FAIL=0
 SCENARIO_RELEASE=released
-SCENARIO_RM_FAIL=0
-SCENARIO_RM_SIGNAL=
-SCENARIO_RM_BREAK_LOG=0
+# The worktree rm variant a case asks for. It is scene data, not an env var
+# handed to close-self.sh: run_close writes the matching before hook (and, for a
+# signal, the signal name) into the scenario root. default removes the git
+# worktree and branch; fail answers an error and removes nothing; break-log makes
+# the close-self log unwritable before answering; signal-HUP / signal-KILL signal
+# the caller instead of removing.
+RM_VARIANT=default
 PASSED=0
 FAILED=0
 RUN_EXIT=
@@ -250,21 +254,31 @@ run_close() { # OUT [arguments]
       printf '0\n' > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/exit"
       ;;
   esac
-  if [ "${SCENARIO_RM_FAIL:-0}" = 1 ]; then
+  # worktree rm: the answer and the before hook both come from scene data this
+  # case asks for. A failure entry carries the error and no hook, so nothing is
+  # removed; the other variants write the hook (and, for a signal, the signal
+  # name) the scenario root reads below.
+  if [ "${RM_VARIANT:-default}" = fail ]; then
     : > "$ORCA_DATA/rm.stdout"
     printf '%s\n' 'fake orca: worktree rm failed' > "$ORCA_FIXTURES/worktree/rm/default/stderr"
     printf '1\n' > "$ORCA_FIXTURES/worktree/rm/default/exit"
+    rm -f "$ORCA_FIXTURES/worktree/rm/default/before"
   else
     printf '%s\n' '{"ok":true,"result":{"removed":true}}' > "$ORCA_DATA/rm.stdout"
     : > "$ORCA_FIXTURES/worktree/rm/default/stderr"
     printf '0\n' > "$ORCA_FIXTURES/worktree/rm/default/exit"
+    case "${RM_VARIANT:-default}" in
+      break-log) printf '%s\n' "$WORK/hooks/worktree-rm-break-log.sh" > "$ORCA_FIXTURES/worktree/rm/default/before" ;;
+      signal-HUP|signal-KILL)
+        printf '%s\n' "${RM_VARIANT#signal-}" > "$ORCA_FIXTURES/rm-signal"
+        printf '%s\n' "$WORK/hooks/worktree-rm-signal.sh" > "$ORCA_FIXTURES/worktree/rm/default/before"
+        ;;
+      *) printf '%s\n' "$WORK/hooks/worktree-rm.sh" > "$ORCA_FIXTURES/worktree/rm/default/before" ;;
+    esac
   fi
   env ORCA_TAB_ID="$TAB_ID" ORCA_AGENT_PANE="$PANE" ORCA_TERMINAL_HANDLE="$HANDLE" \
       REPO_PATH="$MAIN" \
       ORCA_CLOSE_LOG="${ORCA_CLOSE_LOG:-}" ORCA_ORDER_LOG="${ORCA_ORDER_LOG:-}" \
-      SCENARIO_RM_FAIL="${SCENARIO_RM_FAIL:-0}" \
-      SCENARIO_RM_SIGNAL="${SCENARIO_RM_SIGNAL:-}" \
-      SCENARIO_RM_BREAK_LOG="${SCENARIO_RM_BREAK_LOG:-0}" \
       CLOSE_SELF_STAGE_DISPATCH="${CLOSE_SELF_STAGE_DISPATCH:-}" \
       FAKE_ORCA_FIXTURE_DIR="$ORCA_FIXTURES" \
       FAKE_ORCA_RUN_DIR="$ORCA_RUN" \
@@ -406,39 +420,61 @@ set -u
 check_close_log terminal-close "close method=terminal-close"
 EOF
 
+# The side effect a successful `worktree rm` makes that the shared fake has
+# none of: ticket #190's order check, then deleting the git worktree and its
+# branch. Sourced by the default and break-log hooks; worktree-path is argv $4.
+cat > "$WORK/hooks/worktree-rm-common.sh" <<'EOF'
+rm_side_effects() { # worktree-path
+  local path=$1 branch=
+  check_close_log worktree-rm "reason=about to run orca worktree rm"
+  if [ -d "$path" ]; then branch=$(git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null || true); fi
+  git -C "$REPO_PATH" worktree remove --force "$path" 2>/dev/null || true
+  [ -z "$branch" ] || git -C "$REPO_PATH" branch -D "$branch" >/dev/null 2>&1 || true
+}
+EOF
+
 cat > "$WORK/hooks/worktree-rm.sh" <<'EOF'
 #!/usr/bin/env bash
-# Before hook of `worktree rm`: ticket #190's order check, then the git side
-# effect the real Orca would make (the shared fake has none). A failure answer
-# skips both; a signal answers by signalling the caller and removing nothing; a
-# broken log is made unwritable first.
+# Before hook of `worktree rm` (default variant): the order check and the git
+# side effect the real Orca would make.
 set -u
 . "$(dirname "$0")/check-close-log.sh"
-[ "${SCENARIO_RM_FAIL:-0}" = 1 ] && exit 0
-if [ "${SCENARIO_RM_BREAK_LOG:-0}" = 1 ] && [ -n "${ORCA_CLOSE_LOG:-}" ]; then
-  chmod 444 "$ORCA_CLOSE_LOG" 2>/dev/null || true
-fi
-if [ -n "${SCENARIO_RM_SIGNAL:-}" ]; then
-  # The fake is this hook's parent; its parent is the close-self.sh that made
-  # the call. The platform library's platform_ppid reads the one process table
-  # both walkers use (ps -o is not available on Git Bash); the suite writes the
-  # library path into the scenario root so this quoted heredoc stays unexpanded.
-  . "$(cat "$FAKE_ORCA_FIXTURE_DIR/platform-lib")"
-  if caller=$(platform_ppid "$PPID") && [ -n "$caller" ]; then
-    if kill -s "$SCENARIO_RM_SIGNAL" "$caller" 2>/dev/null; then
-      : > "$FAKE_ORCA_RUN_DIR/signal-sent"
-    fi
-  fi
-  exit 0
-fi
-check_close_log worktree-rm "reason=about to run orca worktree rm"
-path=${4#path:}
-branch=
-if [ -d "$path" ]; then branch=$(git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null || true); fi
-git -C "$REPO_PATH" worktree remove --force "$path" 2>/dev/null || true
-[ -z "$branch" ] || git -C "$REPO_PATH" branch -D "$branch" >/dev/null 2>&1 || true
+. "$(dirname "$0")/worktree-rm-common.sh"
+rm_side_effects "${4#path:}"
 EOF
-chmod +x "$WORK/hooks/worker-release.sh" "$WORK/hooks/terminal-close.sh" "$WORK/hooks/worktree-rm.sh"
+
+cat > "$WORK/hooks/worktree-rm-break-log.sh" <<'EOF'
+#!/usr/bin/env bash
+# Before hook of `worktree rm` (break-log variant): make the close-self log
+# unwritable, then answer with the default side effects.
+set -u
+. "$(dirname "$0")/check-close-log.sh"
+. "$(dirname "$0")/worktree-rm-common.sh"
+[ -n "${ORCA_CLOSE_LOG:-}" ] && chmod 444 "$ORCA_CLOSE_LOG" 2>/dev/null || true
+rm_side_effects "${4#path:}"
+EOF
+
+cat > "$WORK/hooks/worktree-rm-signal.sh" <<'EOF'
+#!/usr/bin/env bash
+# Before hook of `worktree rm` (signal variant): signal the caller and remove
+# nothing; the signal name comes from the scenario root. The fake is this hook's
+# parent; its parent is the close-self.sh that made the call. The platform
+# library's platform_ppid reads the one process table both walkers use (ps -o is
+# not available on Git Bash); the suite writes the library path into the scenario
+# root so this quoted heredoc stays unexpanded.
+set -u
+. "$(cat "$FAKE_ORCA_FIXTURE_DIR/platform-lib")"
+signal=$(cat "$FAKE_ORCA_FIXTURE_DIR/rm-signal")
+if caller=$(platform_ppid "$PPID") && [ -n "$caller" ]; then
+  if kill -s "$signal" "$caller" 2>/dev/null; then
+    : > "$FAKE_ORCA_RUN_DIR/signal-sent"
+  fi
+fi
+exit 0
+EOF
+chmod +x "$WORK/hooks/worker-release.sh" "$WORK/hooks/terminal-close.sh" \
+  "$WORK/hooks/worktree-rm.sh" "$WORK/hooks/worktree-rm-break-log.sh" \
+  "$WORK/hooks/worktree-rm-signal.sh"
 
 # A repository with a bare origin, so origin/HEAD and origin/main both exist.
 git init --quiet --initial-branch=main "$MAIN"
@@ -1190,9 +1226,9 @@ new_spec_worktree 122 WT_LOG_RMFAIL
 write_orca_fixture "$WORK/orca-log-rmfail.json" "$WT_LOG_RMFAIL"
 rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
 SCENARIO_TERMINAL_LIST=$WORK/orca-log-rmfail.json
-SCENARIO_RM_FAIL=1
+RM_VARIANT=fail
 run_close "$WORK/log-rmfail.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_RMFAIL"
-SCENARIO_RM_FAIL=0
+RM_VARIANT=default
 expect_exit 1 "logging: a failed rm passes its exit code through"
 expect_has 'rc=1' "logging: the failed rm records its exit code" "$RUN_LOG/close-self.log"
 expect_has 'stderr: fake orca: worktree rm failed' "logging: the failed rm's stderr is recorded with a prefix" "$RUN_LOG/close-self.log"
@@ -1206,9 +1242,9 @@ new_spec_worktree 134 WT_LOG_BREAK
 write_orca_fixture "$WORK/orca-log-break.json" "$WT_LOG_BREAK"
 rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
 SCENARIO_TERMINAL_LIST=$WORK/orca-log-break.json
-ORCA_CLOSE_LOG=$RUN_LOG/close-self.log SCENARIO_RM_BREAK_LOG=1
+ORCA_CLOSE_LOG=$RUN_LOG/close-self.log RM_VARIANT=break-log
 run_close "$WORK/log-break.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_BREAK"
-ORCA_CLOSE_LOG= SCENARIO_RM_BREAK_LOG=0
+ORCA_CLOSE_LOG= RM_VARIANT=default
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "logging: an unwritable log does not change the exit code"
 expect_has 'terminal close --terminal term_self --tab' "logging: an unwritable log still closes the terminal" "$CALLS_VIEW"
@@ -1222,9 +1258,9 @@ new_spec_worktree 123 WT_LOG_HUP
 write_orca_fixture "$WORK/orca-log-hup.json" "$WT_LOG_HUP"
 rm -f "$RUN_LOG/close-self.log"
 SCENARIO_TERMINAL_LIST=$WORK/orca-log-hup.json
-SCENARIO_RM_SIGNAL=HUP
+RM_VARIANT=signal-HUP
 run_close "$WORK/log-rm-hup.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_HUP"
-SCENARIO_RM_SIGNAL=
+RM_VARIANT=default
 expect_exit 0 "logging: a HUP during the removal is survived"
 expect_file "$ORCA_RUN/signal-sent" "logging: the HUP was actually sent to the caller"
 expect_has 'reason=about to run orca worktree rm (dispatch none)' "logging: the about-to-rm record survives a HUP" "$RUN_LOG/close-self.log"
@@ -1234,9 +1270,9 @@ new_spec_worktree 124 WT_LOG_KILL
 write_orca_fixture "$WORK/orca-log-kill.json" "$WT_LOG_KILL"
 rm -f "$RUN_LOG/close-self.log"
 SCENARIO_TERMINAL_LIST=$WORK/orca-log-kill.json
-SCENARIO_RM_SIGNAL=KILL
+RM_VARIANT=signal-KILL
 run_close "$WORK/log-rm-kill.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_KILL"
-SCENARIO_RM_SIGNAL=
+RM_VARIANT=default
 expect_file "$ORCA_RUN/signal-sent" "logging: the SIGKILL was actually sent to the caller"
 expect_has 'reason=about to run orca worktree rm (dispatch none)' \
   "logging: the about-to-rm record is on disk after a SIGKILL" "$RUN_LOG/close-self.log"
