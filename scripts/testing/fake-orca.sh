@@ -74,7 +74,10 @@
 # FAKE_ORCA_FIXTURE_DIR and FAKE_ORCA_RUN_DIR in the environment. Write a hook
 # path as an absolute path: a relative `before` / `after` path resolves against
 # the calling process's cwd, unlike `ref` (which resolves under the scenario
-# root). The fake itself runs no suite-specific side effect.
+# root). The fake itself runs no suite-specific side effect. An answer comes only
+# from the entry (its stdout, or ref when present): a hook owns its side effect
+# alone, so it must not write answer content to stdout or stderr, which would
+# leak into or corrupt this call's output.
 #
 # The call log: every call appends exactly one line to
 # $FAKE_ORCA_RUN_DIR/calls.log, written with a single append. The line is the
@@ -82,7 +85,10 @@
 # repository's existing convention), so argument boundaries are restorable.
 # Inside an argument a backslash becomes `\\`, a newline `\n`, a carriage
 # return `\r` and the unit separator itself `\x1f`; the line therefore always
-# stays one line even for an argument that carries a newline.
+# stays one line even for an argument that carries a newline. The single append
+# and the no-interleaving property are only tested on short lines: a line longer
+# than the stdio buffer may take more than one write, so its atomicity under
+# concurrent calls is neither verified nor promised.
 set -u
 
 US=$'\x1f'

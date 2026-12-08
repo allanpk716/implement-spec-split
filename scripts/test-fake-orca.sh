@@ -418,6 +418,9 @@ fi
 
 # --- concurrent calls: the log never interleaves and the queue neither
 # --- loses nor duplicates an entry -------------------------------------------
+# Each call here is a short line (repo list --json), so this pins the boundary
+# only for short lines: a line longer than the stdio buffer may be written in
+# more than one write, and its atomicity under concurrency is not verified.
 
 new_case
 QL=$FIX/repo/list
@@ -487,6 +490,8 @@ fi
 env -u FAKE_ORCA_GUARD_LOG bash "$GUARD" status --json > "$OUT" 2> "$ERR"
 RC=$?
 expect_rc 99 'the guard refuses even without a guard log configured'
+expect_err_has 'refused call was NOT recorded' \
+  'the guard says a refused call was not recorded when no log is configured'
 
 # --- receipt references into scripts/testing/orca-fixtures -------------------
 
