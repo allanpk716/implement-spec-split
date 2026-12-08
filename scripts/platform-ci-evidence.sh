@@ -321,27 +321,32 @@ windows_job_of() { # <view-text>
   printf '%s\n' "$1" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }'
 }
 
-# A baseline is usable when its Windows job is present, completed and not
-# cancelled (a red Windows job is still a valid baseline).
-baseline_view_ok() { # <view-text>
+# Why a baseline view is not usable: empty output when it is (its Windows job is
+# present, completed and not cancelled — a red Windows job is still a valid
+# baseline), else the first failing check's reason. One function so the
+# selection filter and the explicit/reused park check cannot drift.
+baseline_problem() { # <view-text> -> reason text; nonzero when unusable
   local win ws wconc
   win=$(windows_job_of "$1")
-  [ -n "$win" ] || return 1
+  [ -n "$win" ] || { printf '没有 Windows job'; return 1; }
   ws=${win%%$'\t'*}; wconc=${win#*$'\t'}
-  [ "$ws" = completed ] || return 1
-  [ "$wconc" != cancelled ] || return 1
+  [ "$ws" = completed ] || { printf '的 Windows job 未完成：%s' "$ws"; return 1; }
+  [ "$wconc" != cancelled ] || { printf '的 Windows job 取消'; return 1; }
   return 0
+}
+
+# The selection filter only needs a yes/no answer.
+baseline_view_ok() { # <view-text>
+  baseline_problem "$1" >/dev/null 2>&1
 }
 
 # The explicit and reused baseline paths cannot skip a bad baseline: they name
 # it as evidence unavailable, with the first failing check's reason.
 baseline_check_or_unavailable() { # <label> <view-text>
-  local label=$1 win ws wconc
-  win=$(windows_job_of "$2")
-  [ -n "$win" ] || unavailable "$label 没有 Windows job" error
-  ws=${win%%$'\t'*}; wconc=${win#*$'\t'}
-  [ "$ws" = completed ] || unavailable "$label 的 Windows job 未完成：$ws" error
-  [ "$wconc" != cancelled ] || unavailable "$label 的 Windows job 取消" error
+  local label=$1 reason
+  if ! reason=$(baseline_problem "$2"); then
+    unavailable "$label $reason" error
+  fi
 }
 
 deadline=$(( $(date +%s) + TIMEOUT_SECONDS ))
@@ -638,7 +643,11 @@ EOF
 # status line still carries evidence_comments so the session never counts by
 # hand. A post makes the count one higher; a skip leaves it as read.
 EVIDENCE_HEADER="## 平台 CI 证据（执行票 #${TICKET}）"
-EVIDENCE_COMMENTS=$(printf '%s\n' "$TICKET_COMMENTS" | grep -Fc -- "$EVIDENCE_HEADER" || true)
+# Anchor each header to a whole line (`-Fxc`: fixed string, whole line): a
+# comment that quotes the header inside its own text (e.g. a ticket that
+# references an evidence comment) must not add a round (票 #264 审查 次要;
+# `- run：` below is anchored the same way).
+EVIDENCE_COMMENTS=$(printf '%s\n' "$TICKET_COMMENTS" | grep -Fxc -- "$EVIDENCE_HEADER" || true)
 [ -n "$EVIDENCE_COMMENTS" ] || EVIDENCE_COMMENTS=0
 LAST_EVIDENCE_RUN=$(printf '%s\n' "$TICKET_COMMENTS" | awk -F'：' '/^- run：/ { v=$2; sub(/（.*/, "", v); sub(/[[:space:]]+$/, "", v); last=v } END { print last }')
 if [ "$LAST_EVIDENCE_RUN" = "$RUN_ID" ]; then

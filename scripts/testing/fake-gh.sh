@@ -206,11 +206,6 @@ if [ -n "${PCE_GH_DIR:-}" ]; then
     printf 'fake gh: unsupported PCE api invocation: %s\n' "$*" >&2
     exit 2
   fi
-  if [ "$pce_cmd1" = repo ] && [ "$pce_cmd2" = view ]; then
-    pce_log "$*"
-    printf '%s\n' "${PCE_GH_REPO:-example/repo}"
-    exit 0
-  fi
   printf 'fake gh: unsupported PCE invocation: %s\n' "$*" >&2
   exit 2
 fi

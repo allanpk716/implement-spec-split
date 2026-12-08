@@ -314,12 +314,13 @@ worktree_merged() {
 # pipeline-status.sh's lineReferences). A map Spec has no `实现票：` line; its
 # tickets are only sub-issues. The delete also needs `git merge-base
 # --is-ancestor origin/spec-<n> origin/main`, and it is never forced: plain
-# `git push origin --delete spec-<n>`. A branch that is absent, not evidenced or
-# not yet in main is kept and recorded (never a historical leftover), and so is
-# one whose ticket set could not be read (body / sub-issues / a Ticket's
-# comments) — the reason says which read failed. A failed delete warns and is
-# recorded instead of being swallowed. The reads still run under --dry-run,
-# which prints the delete.
+# `git push origin --delete spec-<n>`. A branch that is absent is a silent
+# no-op — there is nothing to keep, so no record is written. A branch that is
+# present but not evidenced or not yet in main is kept and recorded (never a
+# historical leftover), and so is one whose ticket set could not be read (body /
+# sub-issues / a Ticket's comments) — the reason says which read failed. A
+# failed delete warns and is recorded instead of being swallowed. The reads
+# still run under --dry-run, which prints the delete.
 remote_branch_cleanup() { # <spec worktree>
   local wt=$1 n ref out
   n=$(spec_number "$wt")
