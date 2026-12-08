@@ -139,6 +139,41 @@ testCase('spec numbers come back as numbers', () => {
   assert.deepStrictEqual([...state.partialSpecNumbers(wave({spec: '51', partial: true}))], [51]);
 });
 
+// --- Launch state auto_land default --------------------------------------
+//
+// A registered repository lands unattended unless its Launch state says the
+// literal boolean false (票 #244). A missing field, state that could not be
+// read or parsed (the caller passes null), or any other value keeps the
+// default of landing unattended.
+
+testCase('a literal false auto_land withholds unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: false}), false);
+});
+
+testCase('an explicit true auto_land allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: true}), true);
+});
+
+testCase('a Launch state without auto_land allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({workers: 4, specs: 2, apart: []}), true);
+});
+
+testCase('unreadable or unparseable Launch state (null) allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed(null), true);
+  assert.strictEqual(state.isAutoLandAllowed(undefined), true);
+});
+
+testCase('a non-boolean auto_land does not withhold unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: 'false'}), true);
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: 0}), true);
+  assert.strictEqual(state.isAutoLandAllowed({auto_land: null}), true);
+});
+
+testCase('a non-object Launch state allows unattended landing', () => {
+  assert.strictEqual(state.isAutoLandAllowed('false'), true);
+  assert.strictEqual(state.isAutoLandAllowed(0), true);
+});
+
 // The installed skill directory is a link to the checkout; the module must
 // load by the path relative to the calling script, as board.sh loads
 // board-render.js (票 #224 acceptance). Windows uses a junction -- what the
@@ -189,6 +224,7 @@ if (linkError && process.platform === 'win32') {
       const loaded = require(path.join(linkDir, 'lib-state.js'));
       assert.strictEqual(typeof loaded.isPending, 'function');
       assert.strictEqual(typeof loaded.partialSpecNumbers, 'function');
+      assert.strictEqual(typeof loaded.isAutoLandAllowed, 'function');
       assert.strictEqual(loaded.isPending({state: 'open'}), true);
     } finally {
       cleanupLink();

@@ -1,11 +1,13 @@
 'use strict';
 
 // The state model module (票 #224; 规格 #222): the one place that defines a
-// Pending ticket, and the one place that reads which first-wave Specs are only
-// partly blocked. Pure functions over the relation graph's shape: no I/O, no
-// gh, git or Orca, no other module. Callers require it by the path relative to
-// their own directory, the way board.sh requires board-render.js, so it loads
-// from the installed skill directory (a symlink to the checkout) too.
+// Pending ticket, the one place that reads which first-wave Specs are only
+// partly blocked, and the one place that decides whether a repository lands
+// unattended from its Launch state's `auto_land` (票 #244). Pure functions over
+// the values the callers already read: no I/O, no gh, git or Orca, no other
+// module. Callers require it by the path relative to their own directory, the
+// way board.sh requires board-render.js, so it loads from the installed skill
+// directory (a symlink to the checkout) too.
 //
 // The graph's Ticket flags are snake_case, as pipeline-status.sh --graph emits
 // them: state, ready_for_agent, on_hold, human, shelved, source.
@@ -44,4 +46,15 @@ function partialSpecNumbers(graphOrNextWave) {
   return numbers;
 }
 
-module.exports = {isPending, partialSpecNumbers};
+// Whether a registered repository lands unattended (票 #244): read one place
+// for the Launch state's `auto_land` default, shared by launch-wave, keeper and
+// the sweep. Takes the Launch state value the caller already read (an object,
+// or null when the file could not be read or parsed); only the literal boolean
+// false withholds unattended landing. A missing field, unreadable or invalid
+// state (null), or any other value keeps the default of allowing it.
+function isAutoLandAllowed(launchState) {
+  if (!launchState || typeof launchState !== 'object') return true;
+  return launchState.auto_land !== false;
+}
+
+module.exports = {isPending, partialSpecNumbers, isAutoLandAllowed};
