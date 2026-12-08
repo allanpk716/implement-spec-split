@@ -95,6 +95,17 @@ testCase('a string payload that will not parse is {} and flagged, as the callers
   assert.strictEqual(mail.outcome, '');
 });
 
+testCase('a message row that is not an object is kept as mail, the boundary the fixed point threw on', () => {
+  // The fixed point's message.payload on a null row threw (node exited non-zero,
+  // stage-dispatch's exit 6); the decoder swallows that boundary on purpose and
+  // hands the row to the caller unchanged, so it reads as mail (exit 8).
+  const [mail] = receipt.checkMessages({result: {messages: [null]}});
+  assert.strictEqual(mail.kind, 'mail');
+  assert.strictEqual(mail.message, null);
+  assert.strictEqual(mail.dispatchId, '');
+  assert.strictEqual(mail.reportPath, '');
+});
+
 testCase('an empty batch is no messages', () => {
   assert.deepStrictEqual(receipt.checkMessages(fixture('check-empty-batch.json')), []);
 });
@@ -132,8 +143,8 @@ testCase('a dispatchId at the message top level does not back the untyped fallba
 });
 
 testCase('result.messages wins over top-level messages', () => {
-  const root = fixture('check-top-level-messages.json');
-  root.result = {messages: []};
+  const root = fixture('check-result-messages-win.json');
+  assert.strictEqual(root.messages.length, 1);
   assert.deepStrictEqual(receipt.checkMessages(root), []);
 });
 
@@ -151,12 +162,14 @@ testCase('no receipt at all is no messages', () => {
 
 // --- the batch's timeout flag (审查 Spec 2) -------------------------------
 // result.timedOut is the one piece of the batch shell the two waiting paths
-// read. The decoder keeps "not timed out" (false) apart from "could not read
-// the batch" (null): stage-dispatch exits 6 on the latter, as it did when it
-// parsed the receipt itself, and 7 only on a readable batch with no timeout.
+// read. The decoder keeps "not timed out" (false) apart from "no receipt at
+// all" (null), as the fixed point did: the fixed-point expression threw only
+// on a null receipt (stage-dispatch exits 6 on that), and read a receipt
+// object with no result object as "not timed out" (exit 7 only on a readable
+// batch with no timeout).
 
 testCase('a timed-out batch reads as timed out', () => {
-  assert.strictEqual(receipt.checkTimedOut(fixture('check-empty-batch.json')), true);
+  assert.strictEqual(receipt.checkTimedOut(fixture('check-timed-out.json')), true);
 });
 
 testCase('a readable batch that names no timeout reads as not timed out', () => {
@@ -164,11 +177,17 @@ testCase('a readable batch that names no timeout reads as not timed out', () => 
   assert.strictEqual(receipt.checkTimedOut({result: {timedOut: false, messages: []}}), false);
 });
 
-testCase('a batch whose shell cannot be read is neither true nor false', () => {
+testCase('a receipt object with no result object reads as not timed out', () => {
+  assert.strictEqual(receipt.checkTimedOut({}), false);
+  assert.strictEqual(receipt.checkTimedOut({ok: true}), false);
+  assert.strictEqual(receipt.checkTimedOut({result: null}), false);
+  assert.strictEqual(receipt.checkTimedOut({result: 'not an object'}), false);
+});
+
+testCase('no receipt at all is neither true nor false', () => {
   assert.strictEqual(receipt.checkTimedOut(null), null);
-  assert.strictEqual(receipt.checkTimedOut({}), null);
-  assert.strictEqual(receipt.checkTimedOut({result: null}), null);
-  assert.strictEqual(receipt.checkTimedOut({result: 'not an object'}), null);
+  assert.strictEqual(receipt.checkTimedOut(undefined), null);
+  assert.strictEqual(receipt.checkTimedOut('not a receipt'), null);
 });
 
 testCase('the module requires no other module and reads no environment', () => {
@@ -424,10 +443,7 @@ testCase('a row with no dispatchId is kept and reads as an empty id', () => {
 });
 
 testCase('a row that is not an object is skipped', () => {
-  const page = receipt.workerListPage({result: {
-    workers: [null, 'worker', {dispatchId: 'ctx_ok', terminal: 'term_ok'}],
-    nextCursor: null,
-  }});
+  const page = receipt.workerListPage(fixture('worker-list-row-not-object.json'));
   assert.strictEqual(page.workers.length, 1);
   assert.strictEqual(page.workers[0].dispatchId, 'ctx_ok');
   assert.strictEqual(page.workers[0].terminalState, '');

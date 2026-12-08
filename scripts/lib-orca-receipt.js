@@ -47,6 +47,12 @@
 // A field Orca sent is its string form; a missing (or null) one is "".
 const field = (value) => (value === undefined || value === null ? '' : String(value));
 
+// A message row that is not an object is normalized with an empty source and
+// handed to the caller as it came (message stays the raw row), reading as
+// kind `mail`: the fixed point threw a TypeError on such a row (node exited
+// non-zero, stage-dispatch's exit 6), and that boundary is swallowed here on
+// purpose -- the row is neither dropped nor turned into a crash, but reaches
+// the caller, which reports it as mail (stage-dispatch's exit 8).
 function normalizeMessage(message) {
   const source = message && typeof message === 'object' ? message : {};
   let payload = source.payload;
@@ -98,21 +104,25 @@ function checkMessages(receipt) {
 
 // The check batch's timeout flag, the one piece of the batch shell the two
 // waiting paths act on (stage-dispatch and a Design session): result.timedOut.
-// Returns the boolean when the batch can be read, and null when it cannot --
-// no receipt object at all, no result object, or a result that is not an
-// object. The two are deliberately distinct: a caller must not read "could
-// not read this batch" as "not timed out", which is how a receipt that is not
-// there would silently turn a timeout into a wait again.
+// It is three-valued:
 //
-// A readable result that names no timedOut (or a non-boolean one) has not
-// timed out: Orca's receipts that carry a worker_done name only result.messages,
-// and the fixed-point wait read them as no timeout, going on to the
-// another-dispatch / retry verdict. Only the shell being absent is null.
+//   true   result.timedOut === true
+//   false  a receipt object whose result is absent or not an object: the
+//          fixed-point expression -- result?.timedOut === true -- evaluated
+//          these as "not timed out", going on to the another-dispatch / retry
+//          verdict
+//   null   a receipt that is not an object at all (null, or a primitive
+//          root): the batch cannot be read, and stage-dispatch exits 6 as it
+//          did for a null receipt at the fixed point
+//
+// The two callers read the third value their own way: stage-dispatch turns
+// null into exit 6 and false into exit 7 (or 0/8 when the batch carries mail),
+// and a Design session does not read null as a timeout, so it keeps waiting.
 function checkTimedOut(receipt) {
   const root = receipt && typeof receipt === 'object' ? receipt : null;
-  const result = root && root.result && typeof root.result === 'object' ? root.result : null;
-  if (!result) return null;
-  return result.timedOut === true;
+  if (!root) return null;
+  const result = root.result && typeof root.result === 'object' ? root.result : null;
+  return result ? result.timedOut === true : false;
 }
 
 // worker-show (票 #249): the one shape the release (stage-dispatch), the
@@ -177,7 +187,7 @@ function workerShow(receipt) {
 //   nextCursor   result.nextCursor as Orca gave it (a string, or null on the
 //                last page); how many pages to walk stays the caller's cap
 //
-// A receipt whose result is absent and whose result.workers is not an array is
+// A receipt whose result is absent or whose result.workers is not an array is
 // null: the callers each already treat an unreadable page that way (close-self
 // closes the terminal as a plain one, the keeper calls the worker unverifiable).
 // The verdicts themselves -- which terminal or worktree is the caller's, and

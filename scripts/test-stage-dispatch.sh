@@ -1300,6 +1300,15 @@ else
   record PASS 'a timed-out wait records no worker_done'
 fi
 
+# A check receipt with no result shell is no timeout: the fixed point read it
+# as "not timed out" and the wait went on to exit 7; it must not become exit 6
+# (审查 Spec 3, trade-off 1 B).
+printf '%s\n' '{"ok":true}' > "$WORK/check-no-result.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-no-result.json
+: > "$ORCA_LOG"
+run_module wait --sidecar "$SIDECAR_42" --timeout 1
+expect_exit 7 'a receipt with no result shell is no timeout: exit 7, not 6'
+
 # Woken by another dispatch's worker_done: that one is recorded, this wait
 # returns 7, and the other wait then returns at once.
 ORCA_TEST_DISPATCH_ID=ctx_43
