@@ -705,7 +705,7 @@ expect_has '自测失败：bash scripts/test-board.sh（退出码 1' 'the failin
 expect_has 'stub: simulated failure in scripts/test-board.sh' "the failing test's output is shown" "$WORK/s7.out"
 expect_has '自测失败：bash scripts/test-board.sh（退出码 1）' 'the failure is a blocking reason' "$WORK/s7.out"
 expect_not_has '重跑' 'a suite other than the flaky one is not rerun' "$WORK/s7.out"
-expect_count 9 'the failing suite ran once and nothing after it ran' "$STUB_LOG"
+expect_count 10 'the failing suite ran once and nothing after it ran' "$STUB_LOG"
 expect_has '会发布的版本：v0.4.1' 'a self-test failure still reports the version it computed' "$WORK/s7.out"
 expect_tag_absent "$CLONE" v0.4.1 'no tag after a failing self-test'
 STUB_FAIL=
@@ -934,7 +934,7 @@ expect_has '检查期间 origin/main 又动了' 'the moved default branch is nam
 expect_tag_absent "$CLONE" v0.4.1 'no tag after origin moved'
 expect_tag_absent "$ORIGIN" v0.4.1 'nothing pushed after origin moved'
 STUB_PUSH=
-expect_has "自测 9/${TEST_COUNT}：bash scripts/test-board.sh" 'test progress goes to stderr' "$WORK/s14.err"
+expect_has "自测 10/${TEST_COUNT}：bash scripts/test-board.sh" 'test progress goes to stderr' "$WORK/s14.err"
 
 # Scenario 15 (①): a managed repository with a .release-tests of its own —
 # comments and blank lines skipped — runs those commands in file order, split on
