@@ -665,6 +665,23 @@ expect_has '"failure_signature":"bash '"$WORK"'/py-fail.sh:ERROR: test_scan (tes
 expect_has '"failure_signature":"bash '"$WORK"'/node-fail.sh:AssertionError [ERR_ASSERTION]: expected exit 0, got 1"' \
   'a node assertion failure line becomes the failure signature' "$EV/results.jsonl"
 
+# The per-suite signature and failure-line caps are generous enough not to blind
+# the diff: a suite with 12 distinct failures keeps the 12th (the old cap was
+# 10), so a failure added later in a busy suite is still compared against the
+# baseline (票 #264 取舍 5A).
+cat > "$WORK/many-fail.sh" <<'EOF'
+#!/usr/bin/env bash
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "FAIL many case $i"; done
+exit 1
+EOF
+chmod +x "$WORK/many-fail.sh"
+printf 'bash %s/many-fail.sh\n' "$WORK" > "$WORK/many.list"
+EVMF=$WORK/evidence-many
+TEST_ALL_EVIDENCE_DIR=$EVMF TEST_ALL_LIST_FILE=$WORK/many.list run_all \
+  "$WORK/many.out" "$WORK/many.err" -j 1
+expect_exit 1 'a suite with many failures still exits nonzero'
+expect_has 'many case 12' 'the twelfth failure signature is kept (upper bound is above ten)' "$EVMF/results.jsonl"
+
 # Normalizing strips timestamps, ANSI, CRLF, whitespace runs and temp paths, so
 # the same assertion on the same platform gives the same signature on every run
 # (规格 #252 失败断言标识).

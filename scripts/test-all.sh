@@ -278,7 +278,7 @@ normalize_failure_line() { # <line>
 # across the three families the spec names (规格 #252 失败断言标识).
 failure_lines_from_log() { # <logfile>
   LC_ALL=C grep -aE '^(FAIL|ERROR): |^AssertionError|^FAIL ' "$1" 2>/dev/null |
-    head -n 20 || true
+    head -n 1000 || true
 }
 
 # The signatures of one failing log, one per line, deduplicated and bounded.
@@ -288,7 +288,7 @@ failure_signatures_for() { # <command> <logfile>
     norm=$(normalize_failure_line "$line")
     [ -n "$norm" ] || continue
     printf '%s:%s\n' "$cmd" "$norm"
-  done | awk '!seen[$0]++' | head -n 10
+  done | awk '!seen[$0]++' | head -n 500
 }
 
 signature_json_list() { # <command> <logfile> -- comma-separated JSON strings
@@ -327,7 +327,7 @@ write_suite_record() { # <index> <command> <rc> <log> <base>
   [ "$rc" -eq 0 ] || result=FAIL
   # Every SKIP line the entry printed, with its reason, enters the index (the
   # spec's SKIP rows go into the baseline diff too).
-  skip_lines=$(grep -aE '^SKIP' "$log" 2>/dev/null | head -n 10 || true)
+  skip_lines=$(grep -aE '^SKIP' "$log" 2>/dev/null | head -n 200 || true)
   if [ -n "$skip_lines" ]; then
     while IFS= read -r line; do
       skips="$skips${skips:+,}$(json_string "$line")"
