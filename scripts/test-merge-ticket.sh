@@ -2042,6 +2042,17 @@ expect_has 'is not in the first-parent merge history of spec-102' \
   "--close-only names ticket 26 as not merged beside its prefix 261" "$WORK/close-only-prefix.out.err"
 expect_gh_none "--close-only closes nothing for the prefix-numbered ticket"
 
+# A Ticket branch (spec-<n>-t<m>) is not an integration branch: branchIdentity
+# classifies it as a ticket, so the helper yields nothing and --close-only
+# refuses at its usage gate instead of reading the bare number n.
+: > "$GH_LOG"
+run_merge "$WORK/close-only-ticket-branch.out" --close-only --worktree "$WORK/spec-102-t74" \
+  --integration spec-102-t74 --close-ticket 74 --evidence-sha "$EVIDENCE74"
+expect_exit 64 "--close-only with --integration on a ticket branch exits 64"
+expect_has '--close-only needs --integration to be spec-<n>: spec-102-t74' \
+  "branchIdentity reads spec-102-t74 as no integration branch" "$WORK/close-only-ticket-branch.out.err"
+expect_gh_none "--close-only on a ticket branch closes nothing"
+
 # --- branch number through lib-state.js (票 #252 冲突复审收编) -----------------
 # merge-ticket reads a branch's Spec number from lib-state.js's branchIdentity
 # (票 #245; 规格 #241), not from a local sed copy. The helper keeps the old
