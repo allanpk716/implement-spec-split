@@ -142,13 +142,14 @@ orca_called() { # address
   grep -q -E -- "^$1( |\$)" "$ORCA_LOG" 2>/dev/null
 }
 
-# Whether some call carries <word> as one whole argument (space-delimited in the
-# rendered view): the exact-value form of the old `ARG <word>` line.
+# Whether some call carries <word> as one whole argument. Read from the raw
+# call log's fields, so `--run` is not satisfied by a longer flag spelling like
+# `--run-id` and a word inside a space-carrying value cannot answer it.
 expect_log_arg() { # word name
-  if awk -v want="$1" '{ for (i = 1; i <= NF; i++) if ($i == want) { found = 1; exit } } END { exit found ? 0 : 1 }' "$ORCA_LOG" 2>/dev/null; then
+  if awk -F "$US" -v want="$1" '{ for (i = 1; i <= NF; i++) if ($i == want) { found = 1; exit } } END { exit found ? 0 : 1 }' "$ORCA_CALLS" 2>/dev/null; then
     record PASS "$2"
   else
-    record FAIL "$2" "no [$1] argument in $(basename "$ORCA_LOG")"
+    record FAIL "$2" "no [$1] argument in $(basename "$ORCA_CALLS")"
   fi
 }
 
@@ -371,19 +372,24 @@ build_worker_start() {
 # release/verify fall back to the sidecar handle) and the full record (keyed on
 # --full, whose value is the --json that always follows it).
 build_worker_show() {
-  local entry
+  local entry n
   mkdir -p "$ORCA_SCENARIO/orchestration/worker-show"
   printf '%s\n' '--full' > "$ORCA_SCENARIO/orchestration/worker-show/keys"
-  entry=$(orca_entry orchestration/worker-show entries/1)
-  printf '%s\n' '--json' > "$entry/expect-full"
-  if [ "$CASE_FAIL" = 'orchestration worker-show' ]; then
-    fail_answer "$entry" 'orchestration worker-show'
-  elif [ -n "$CASE_SHOW_FULL_JSON" ]; then
-    printf '%s\n' "$CASE_SHOW_FULL_JSON" > "$entry/ref"
-  else
-    printf '%s\n' '{"ok":true,"result":{"worker":{"state":"succeeded","stage":"settled"},"projection":{"provider":null}}}' > "$entry/stdout"
-  fi
-  entry=$(orca_entry orchestration/worker-show entries/2)
+  # Two full-record answers, like close-self's two entries per dispatch: a run
+  # that asks worker-show --full twice must not fall to the unkeyed default
+  # (which carries the concise receipt) on the second look.
+  for n in 1 2; do
+    entry=$(orca_entry orchestration/worker-show entries/$n)
+    printf '%s\n' '--json' > "$entry/expect-full"
+    if [ "$CASE_FAIL" = 'orchestration worker-show' ]; then
+      fail_answer "$entry" 'orchestration worker-show'
+    elif [ -n "$CASE_SHOW_FULL_JSON" ]; then
+      printf '%s\n' "$CASE_SHOW_FULL_JSON" > "$entry/ref"
+    else
+      printf '%s\n' '{"ok":true,"result":{"worker":{"state":"succeeded","stage":"settled"},"projection":{"provider":null}}}' > "$entry/stdout"
+    fi
+  done
+  entry=$(orca_entry orchestration/worker-show entries/3)
   if [ "$CASE_FAIL" = 'orchestration worker-show' ]; then
     fail_answer "$entry" 'orchestration worker-show'
   elif [ -n "$CASE_SHOW_JSON" ]; then
@@ -865,7 +871,7 @@ if [ "$SEQUENCE" = 'create create worker-start ' ]; then
 else
   record FAIL 'Orca is called once each, in order: worktree create, terminal create, worker-start' "sequence=[$SEQUENCE]"
 fi
-expect_file_has '--parent-worktree' 'the child worktree hangs under the Spec worktree' "$ORCA_LOG"
+expect_log_arg '--parent-worktree' 'the child worktree hangs under the Spec worktree'
 expect_file_has "path:$SPEC_WT" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
 expect_file_has '--name' 'the child worktree gets the Ticket name' "$ORCA_LOG"
 expect_file_has 'spec-26-t41' 'the worktree, the branch and the title all name spec-<n>-t<m>' "$ORCA_LOG"
@@ -895,7 +901,7 @@ expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.3\
 expect_launch_exit_code 'the launch script records the exit code where the dispatch reads it'
 expect_file_without 'claude-glm' 'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
 expect_file_without '--bare' 'with no rules file the default start is a normal one' "$ORCA_LOG"
-expect_file_has '--run' 'worker-start names its Run' "$ORCA_LOG"
+expect_log_arg '--run' 'worker-start names its Run'
 expect_file_has 'run_spec26' 'worker-start targets the given Run' "$ORCA_LOG"
 expect_file_has '--terminal' 'worker-start adopts the terminal' "$ORCA_LOG"
 expect_file_has 'term_impl' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
@@ -1405,7 +1411,7 @@ if [ "$CHECK_CALLS" = 1 ]; then
 else
   record FAIL 'check is called once, not in a loop' "calls=$CHECK_CALLS"
 fi
-expect_file_has '--run' 'the check names the Run' "$ORCA_LOG"
+expect_log_arg '--run' 'the check names the Run'
 expect_file_has 'run_spec26' 'the check targets the dispatch Run' "$ORCA_LOG"
 expect_file_has '--types' 'the check wakes on the message type it waits for' "$ORCA_LOG"
 expect_file_has 'worker_done' 'the check waits for worker_done alone' "$ORCA_LOG"
@@ -1742,7 +1748,7 @@ if [ "$SEQUENCE" = 'worker-show read worker-release close rm ' ]; then
 else
   record FAIL 'Orca is called once each, in order: worker-show, worker-release, terminal close, worktree rm' "sequence=[$SEQUENCE]"
 fi
-expect_file_has '--dispatch' 'worker-show and worker-release name the dispatch' "$ORCA_LOG"
+expect_log_arg '--dispatch' 'worker-show and worker-release name the dispatch'
 expect_count 'ctx_50' 2 'both address the sidecar dispatch id' "$ORCA_LOG"
 expect_file_has '--terminal' 'the terminal this module opened is closed explicitly' "$ORCA_LOG"
 expect_file_has 'term_impl' 'a receipt that names no terminal: the sidecar handle is the one closed' "$ORCA_LOG"
@@ -2017,7 +2023,7 @@ if [ "$SEQUENCE" = 'worker-show read ' ]; then
 else
   record FAIL 'a status line on the screen is enough: the worker-show of the round, then one screen read' "sequence=[$SEQUENCE]"
 fi
-expect_file_has '--screen' 'the screen, not the accumulated stream, is what is read' "$ORCA_LOG"
+expect_log_arg '--screen' 'the screen, not the accumulated stream, is what is read'
 expect_file_has 'term_impl' 'the screen read is on a terminal Orca was asked about first' "$ORCA_LOG"
 expect_json 'glm-5.3[1m]' 'the reading is recorded in the sidecar as the model the status line showed' \
   "$RUN_DIR/dispatch-implement-41.json" actual_model.model
@@ -2069,7 +2075,7 @@ if [ "$SEQUENCE" = 'worker-show read worker-show ' ]; then
 else
   record FAIL 'the terminal is asked for first, the screen read second, the full record third' "sequence=[$SEQUENCE]"
 fi
-expect_file_has '--full' 'the second look is the full worker-show record' "$ORCA_LOG"
+expect_log_arg '--full' 'the second look is the full worker-show record'
 expect_json glm-5.3 'the provider model is recorded' "$RUN_DIR/dispatch-implement-43.json" actual_model.model
 expect_json provider 'the sidecar says the reading came from the provider' "$RUN_DIR/dispatch-implement-43.json" actual_model.source
 
