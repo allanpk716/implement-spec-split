@@ -994,7 +994,7 @@ cmd_release() {
   done
   [ -n "$sidecar" ] || usage_error 'release needs --sidecar (the path dispatch printed)'
   [ -f "$sidecar" ] || usage_error "sidecar not found: $sidecar"
-  local form dispatch_id terminal terminal_state worktree worktree_created report dispatch_dir state stage kept
+  local form dispatch_id terminal terminal_state worktree worktree_created report dispatch_dir state stage fields kept
   form=$(json_get "$sidecar" form) || die 64 "$sidecar is not a dispatch sidecar (no form field, or not JSON)"
   if [ "$form" = headless ]; then
     warn "nothing to release: the dispatch in $sidecar ran headless and holds no Orca resource"
@@ -1014,8 +1014,8 @@ cmd_release() {
     die 2 "release refused: the report of dispatch $dispatch_id is not on disk ($report); release only once the report has landed"
   orca_orchestration_worker_show "$dispatch_id" > "$dispatch_dir/worker-show.json" 2> "$dispatch_dir/worker-show.err" ||
     die 6 "orca orchestration worker-show failed for $dispatch_id: $(cat "$dispatch_dir/worker-show.err")"
-  state=$(json_get "$dispatch_dir/worker-show.json" result.state) || state=
-  stage=$(json_get "$dispatch_dir/worker-show.json" result.stage) || stage=
+  fields=$(worker_show_fields "$dispatch_dir/worker-show.json") || fields=
+  IFS=$'\x1f' read -r state stage _ <<< "$fields"
   case "$stage $state" in
     *settled*|*succeeded*|*failed*) ;;
     *)
@@ -1070,6 +1070,22 @@ cmd_release() {
 
 # --- verify: the model each worker actually ran on ---------------------------------
 
+# The fields a worker-show receipt carries that release and verify act on, laid
+# out by the one decoder (票 #249): state<US>stage<US>liveness<US>terminal<US>
+# terminalState. Exits 2 when the file is not JSON, as json_get did; each caller
+# decides whether that is a refusal or an empty field.
+worker_show_fields() { # worker-show json file
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const [file, scriptDir] = process.argv.slice(1);
+    let root;
+    try { root = JSON.parse(fs.readFileSync(file, "utf8")); } catch { process.exit(2); }
+    const {workerShow} = require(path.join(scriptDir, "lib-orca-receipt.js"));
+    const show = workerShow(root);
+    process.stdout.write([show.state, show.stage, show.liveness, show.terminal, show.terminalState].join("\x1f"));
+  ' "$1" "$HERE"
+}
+
 # The terminal of a dispatch as Orca names it now, and that terminal's state:
 # the handle of the worker-show receipt of this round (result.terminal and
 # result.terminalState, the fields keeper.sh and close-self.sh read), and the
@@ -1078,8 +1094,12 @@ cmd_release() {
 # one. Sets TERMINAL and TERMINAL_STATE; a receipt that names no state leaves
 # it empty, which is not released.
 receipt_terminal() { # worker-show receipt sidecar
-  TERMINAL=$(json_get "$1" result.terminal) || TERMINAL=
-  TERMINAL_STATE=$(json_get "$1" result.terminalState) || TERMINAL_STATE=
+  local fields
+  if fields=$(worker_show_fields "$1"); then
+    IFS=$'\x1f' read -r _ _ _ TERMINAL TERMINAL_STATE <<< "$fields"
+  else
+    TERMINAL= TERMINAL_STATE=
+  fi
   [ -n "$TERMINAL" ] || TERMINAL=$(json_get "$2" terminal) || TERMINAL=
 }
 
@@ -1108,13 +1128,12 @@ screen_model() { # terminal read --screen --json on stdin
 # projection.provider.model, or nothing when Orca has none.
 provider_model() { # worker-show --full --json on stdin
   node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let root;
     try { root = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
-    const provider = root.result?.projection?.provider ?? root.projection?.provider;
-    const model = provider && typeof provider === "object" ? String(provider.model ?? "") : "";
-    process.stdout.write(model);
-  '
+    process.stdout.write(workerShow(root).providerModel ?? "");
+  ' "$HERE"
 }
 
 # One reading of the model a dispatch's worker actually runs on: the status
