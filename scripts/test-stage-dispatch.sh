@@ -12,6 +12,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/stage-dispatch.sh
+# A `path:` selector handed to Orca is the native form a non-MSYS program reads
+# (Rule 3, lib-platform.sh), so expect that same form; on macOS it is the
+# physical POSIX path the test builds.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/stage-dispatch-test.XXXXXX")
 # macOS /var is a symlink to /private/var: the module hands Orca physical
 # paths (a path: selector must be canonical), so the test compares those.
@@ -721,7 +726,7 @@ else
   record FAIL 'Orca is called once each, in order: worktree create, terminal create, worker-start' "sequence=[$SEQUENCE]"
 fi
 expect_file_has 'ARG --parent-worktree' 'the child worktree hangs under the Spec worktree' "$ORCA_LOG"
-expect_file_has "ARG path:$SPEC_WT" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
+expect_file_has "ARG path:$(platform_native_path "$SPEC_WT")" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
 expect_file_has 'ARG --name' 'the child worktree gets the Ticket name' "$ORCA_LOG"
 expect_file_has 'ARG spec-26-t41' 'the worktree, the branch and the title all name spec-<n>-t<m>' "$ORCA_LOG"
 expect_file_has 'ARG --branch' 'the child gets its own branch' "$ORCA_LOG"
@@ -729,7 +734,7 @@ expect_file_has 'ARG --base-branch' 'the child is based on the Integration branc
 expect_file_has 'ARG spec-26' 'the base branch is spec-<n>' "$ORCA_LOG"
 expect_file_has 'ARG --issue' 'the child worktree is filed under the ticket' "$ORCA_LOG"
 expect_file_has 'ARG 41' 'the issue is the ticket number' "$ORCA_LOG"
-if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:$REPO" ]; then
+if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:$(platform_native_path "$REPO")" ]; then
   record PASS 'the repository is the main checkout the Spec worktree belongs to'
 else
   record FAIL 'the repository is the main checkout the Spec worktree belongs to' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
@@ -737,7 +742,7 @@ fi
 expect_file_without 'ARG --agent' 'no agent is started by worktree create' "$ORCA_LOG"
 expect_file_without 'ARG --prompt' 'no prompt is passed to worktree create' "$ORCA_LOG"
 expect_file_without 'ARG --no-parent' 'the child is not created parentless' "$ORCA_LOG"
-if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$TICKET_WT" ]; then
+if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$(platform_native_path "$TICKET_WT")" ]; then
   record PASS 'the terminal opens in the child worktree Orca created'
 else
   record FAIL 'the terminal opens in the child worktree Orca created' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
@@ -1011,7 +1016,7 @@ if [ "$SEQUENCE" = 'create worker-start ' ]; then
 else
   record FAIL 'a fix dispatch creates no worktree: only the terminal and the adoption' "sequence=[$SEQUENCE]"
 fi
-if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$SPEC_WT" ]; then
+if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$(platform_native_path "$SPEC_WT")" ]; then
   record PASS 'the fix terminal opens in the Spec worktree'
 else
   record FAIL 'the fix terminal opens in the Spec worktree' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
@@ -1166,7 +1171,7 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
   --repo "$WORK/another-checkout"
 expect_exit 0 'a dispatch with --repo exits 0'
-if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:$WORK/another-checkout" ]; then
+if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:$(platform_native_path "$WORK/another-checkout")" ]; then
   record PASS '--repo is passed to Orca as the repository'
 else
   record FAIL '--repo is passed to Orca as the repository' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
@@ -1590,7 +1595,7 @@ expect_count 'ARG ctx_50' 2 'both address the sidecar dispatch id' "$ORCA_LOG"
 expect_file_has 'ARG --terminal' 'the terminal this module opened is closed explicitly' "$ORCA_LOG"
 expect_file_has 'ARG term_impl' 'a receipt that names no terminal: the sidecar handle is the one closed' "$ORCA_LOG"
 expect_file_has 'ARG --tab' 'the whole tab goes' "$ORCA_LOG"
-if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$WORK/wt/case-$CASE_N/spec-26-t50" ]; then
+if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t50")" ]; then
   record PASS 'the child worktree is removed'
 else
   record FAIL 'the child worktree is removed' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
@@ -1779,7 +1784,7 @@ else
   record FAIL 'a fix role is released and closed, and the Spec worktree is left alone' "sequence=[$SEQUENCE]"
 fi
 expect_stdout 'released ctx_48 (worktree kept)' 'release says the worktree was kept'
-if grep -Fq "ARG path:$SPEC_WT" "$ORCA_LOG"; then
+if grep -Fq "ARG path:$(platform_native_path "$SPEC_WT")" "$ORCA_LOG"; then
   record FAIL 'the Spec worktree is never removed'
 else
   record PASS 'the Spec worktree is never removed'

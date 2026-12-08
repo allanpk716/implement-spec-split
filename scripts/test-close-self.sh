@@ -9,6 +9,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/close-self.sh
+# A `path:` selector handed to Orca is the native form a non-MSYS program reads
+# (Rule 3, lib-platform.sh), so expect that same form; on macOS it is the
+# physical POSIX path the test builds.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/close-self-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 # The physical path, without the // that a TMPDIR ending in a slash leaves:
@@ -503,7 +508,7 @@ TAB_ID= PANE= HANDLE=term_self
 run_close "$WORK/handle-dry.out" --remove-worktree "$WT_CLEAN" --dry-run
 TAB_ID=tab-1 PANE=tab-1:leaf-1 HANDLE=
 expect_exit 0 "with only the inherited handle, --remove-worktree --dry-run exits 0"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
+expect_has "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_CLEAN") --force --delete-branch" \
   "the worktree path comes from terminal show" "$WORK/handle-dry.out"
 
 # A tab that Orca no longer lists, with the inherited handle present: the
@@ -648,7 +653,7 @@ ORCA_FIXTURE=$WORK/orca-clean.json
 rm -f "$ORCA_LOG"
 run_close "$WORK/dry.out" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "--dry-run exits 0"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
+expect_has "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_CLEAN") --force --delete-branch" \
   "--dry-run prints the worktree removal" "$WORK/dry.out"
 expect_without 'worktree rm --worktree' "--dry-run executes no worktree removal" "$ORCA_LOG"
 expect_without 'terminal close' "--dry-run executes no terminal close" "$ORCA_LOG"
@@ -704,10 +709,10 @@ ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "a Spec with one merged, settled Ticket exits 0"
 expect_has 'orchestration worker-release --dispatch ctx_t7 --json' "the Ticket's worker is released" "$ORCA_LOG"
 expect_has 'terminal close --terminal term_ctx_t7 --tab' "the Ticket's terminal is closed" "$ORCA_LOG"
-expect_has "worktree rm --worktree path:$WT_TA --force --delete-branch" "the Ticket worktree is removed with its branch" "$ORCA_LOG"
-expect_has "worktree rm --worktree path:$WT_A --force --delete-branch" "the Spec worktree is removed with its branch" "$ORCA_LOG"
-expect_before "worktree rm --worktree path:$WT_TA --force --delete-branch" \
-  "worktree rm --worktree path:$WT_A --force --delete-branch" "the Ticket worktree goes before the Spec worktree" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_TA") --force --delete-branch" "the Ticket worktree is removed with its branch" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_A") --force --delete-branch" "the Spec worktree is removed with its branch" "$ORCA_LOG"
+expect_before "worktree rm --worktree path:$(platform_native_path "$WT_TA") --force --delete-branch" \
+  "worktree rm --worktree path:$(platform_native_path "$WT_A") --force --delete-branch" "the Ticket worktree goes before the Spec worktree" "$ORCA_LOG"
 expect_no_dir "$WT_TA" "the Ticket worktree is gone"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-105-t7; then
   bad "the Ticket branch is gone" "branch spec-105-t7 still exists"
@@ -737,8 +742,8 @@ ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "Tickets first in --dry-run exits 0"
 expect_has "dry-run: stage-dispatch.sh release --sidecar $WORK/run-b/dispatch-implement-8.json" \
   "--dry-run prints the Ticket release" "$WORK/tickets-dry.out"
-expect_has "path:$WT_TB --force --delete-branch" "--dry-run names the Ticket worktree and its branch" "$WORK/tickets-dry.out"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_B --force --delete-branch" \
+expect_has "path:$(platform_native_path "$WT_TB") --force --delete-branch" "--dry-run names the Ticket worktree and its branch" "$WORK/tickets-dry.out"
+expect_has "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_B") --force --delete-branch" \
   "--dry-run prints the Spec worktree removal after it" "$WORK/tickets-dry.out"
 expect_without 'worktree rm --worktree' "--dry-run removes no Ticket worktree" "$ORCA_LOG"
 expect_without 'worker-release' "--dry-run releases no worker" "$ORCA_LOG"
@@ -830,9 +835,9 @@ ORCA_FIXTURE=$WORK/orca-g.json
 run_close "$WORK/ticket-no-base.out" --run-dir "$WORK/run-h" --remove-worktree "$WT_G"
 ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "a sidecar without base_branch exits 0"
-expect_has "worktree rm --worktree path:$WT_TG --force --delete-branch" "a Ticket without base_branch is released, the base taken from its branch" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_TG") --force --delete-branch" "a Ticket without base_branch is released, the base taken from its branch" "$ORCA_LOG"
 expect_no_dir "$WT_TG" "the Ticket worktree without base_branch is gone"
-expect_has "worktree rm --worktree path:$WT_G --force --delete-branch" "the Spec worktree goes after it" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_G") --force --delete-branch" "the Spec worktree goes after it" "$ORCA_LOG"
 
 # A sidecar whose branch is empty cannot be checked for a merge: the Ticket is
 # kept. (With a tab between the columns, read folded the empty one away, base
@@ -856,7 +861,7 @@ ORCA_FIXTURE=$WORK/orca-h.json
 run_close "$WORK/ticket-no-branch.out" --run-dir "$WORK/run-i" --remove-worktree "$WT_H"
 ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "a sidecar without a branch exits 0"
-expect_without "worktree rm --worktree path:$WT_TH" "a Ticket without a branch is not released unchecked" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(platform_native_path "$WT_TH")" "a Ticket without a branch is not released unchecked" "$ORCA_LOG"
 expect_has 'not merged into spec-112' "the reason names the base it could not check against" "$WORK/ticket-no-branch.out.err"
 expect_dir "$WT_TH" "the Ticket worktree without a branch stays"
 expect_dir "$WT_H" "the Spec worktree stays with it"
@@ -874,8 +879,8 @@ ORCA_FIXTURE=$WORK/orca-e.json
 run_close "$WORK/parking.out" --run-dir "$WORK/run-e"
 ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "after parking exits 0"
-expect_has "worktree rm --worktree path:$WT_TE --force --delete-branch" "a merged Ticket is released after parking too" "$ORCA_LOG"
-expect_without "worktree rm --worktree path:$WT_E --force" "the Spec worktree is not removed after parking" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_TE") --force --delete-branch" "a merged Ticket is released after parking too" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(platform_native_path "$WT_E") --force" "the Spec worktree is not removed after parking" "$ORCA_LOG"
 expect_has 'terminal close --terminal term_self --tab' "after parking the session closes its own tab" "$ORCA_LOG"
 expect_dir "$WT_E" "the Spec worktree stays after parking"
 
@@ -894,7 +899,7 @@ new_ticket_worktree 101 99 WT_T99
 rm -f "$ORCA_LOG"
 run_close "$WORK/ticket-unknown.out" --run-dir "$WORK/run-g" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "a Spec with an unrecorded Ticket worktree exits 0"
-expect_without "dry-run: orca worktree rm --worktree path:$WT_CLEAN" \
+expect_without "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_CLEAN")" \
   "the Spec worktree is not even printed for removal while a Ticket worktree is left" "$WORK/ticket-unknown.out"
 expect_has "$WT_T99" "the left Ticket worktree is named" "$WORK/ticket-unknown.out.err"
 expect_has 'not merged, or a worker not done' "the Spec worktree is said to be kept for it" "$WORK/ticket-unknown.out.err"
@@ -906,7 +911,7 @@ rm -f "$ORCA_LOG"
 run_close "$WORK/run-dir-missing.out" --run-dir "$WORK/no-such-run-dir" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "a missing run directory exits 0"
 expect_has 'run directory' "a missing run directory is reported" "$WORK/run-dir-missing.out.err"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
+expect_has "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_CLEAN") --force --delete-branch" \
   "a missing run directory does not stop the Spec worktree removal" "$WORK/run-dir-missing.out"
 
 # --- what close-self leaves in its log (票 #190; 规格 #189) --------------------
@@ -1202,7 +1207,7 @@ fi
 rm -f "$ORCA_LOG"
 run_close "$WORK/removed.out" --remove-worktree "$WT_CLEAN"
 expect_exit 0 "matching clean merged worktree exits 0"
-expect_has "worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_CLEAN") --force --delete-branch" \
   "matching clean merged worktree is removed through orca" "$ORCA_LOG"
 expect_without '--all' "worktree removal never uses --all" "$ORCA_LOG"
 expect_no_dir "$WT_CLEAN" "matching clean merged worktree is gone"

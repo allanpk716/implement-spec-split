@@ -12,6 +12,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/landing-check.sh
+# The fixture generator runs under node, a non-MSYS program, so it is handed
+# the work directory in native form (Rule 3, lib-platform.sh); off Windows that
+# is the path unchanged.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 FRONTIER=$ROOT/scripts/frontier.sh
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/landing-check-test.XXXXXX")
 FIXTURE=$WORK/fixture
@@ -105,7 +110,7 @@ run_check() { # OUT [VARIABLE=value ...] — the fake gh reads FIXTURE_DIR; the 
 
 # Every issue of a scenario gets a blocker file, `[]` unless the scenario says
 # otherwise, so a missing file is a missing issue, not a quiet "no blockers".
-WORK=$WORK node > /dev/null <<'NODE'
+WORK=$(platform_native_path "$WORK") node > /dev/null <<'NODE'
 const fs = require('fs');
 const work = process.env.WORK;
 

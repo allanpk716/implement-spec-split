@@ -12,6 +12,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/frontier.sh
+# The fixture generator runs under node, a non-MSYS program, so it is handed
+# the fixture directories in native form (Rule 3, lib-platform.sh); off Windows
+# that is the path unchanged.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/frontier-test.XXXXXX")
 FIXTURE=$WORK/fixture
 BIN=$WORK/bin
@@ -84,7 +89,7 @@ run_frontier() {
   RUN_EXIT=$?
 }
 
-FIXTURE=$FIXTURE WORK=$WORK node > /dev/null <<'NODE'
+FIXTURE=$(platform_native_path "$FIXTURE") WORK=$(platform_native_path "$WORK") node > /dev/null <<'NODE'
 const fs = require('fs');
 const directory = process.env.FIXTURE;
 const work = process.env.WORK;
