@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
 # Isolated fake-Orca tests for scripts/design-session.sh.
+# Orca is the shared fake (scripts/testing/fake-orca.sh) outside PATH, named by
+# ISS_ORCA (the one Orca replacement variable). What it answers -- run-create,
+# worker-start, check, terminal create/wait/close/switch -- is scenario data
+# addressed by command family/subcommand under a per-case scenario root; check's
+# multi-turn answers (an unrelated message before the handoff, a wrong report
+# path before a timeout) are that address's ordered queue. The side effects the
+# product depends on are scenario hooks: worker-start records the Task file,
+# check writes the handoff and its answer, terminal create schedules the exit
+# code. Every call lands in the fake's one call log, which the assertions read
+# rendered rather than through the old inline ARG-line log. The shared guard
+# `orca` on the tests' PATH refuses every call and logs any it gets, so a
+# wrapper that stops going through ISS_ORCA fails here instead of reaching the
+# real Orca.
 # The Stage route table is the real scripts/stage-route.sh reading a table of
 # this test's own (ISS_STAGE_ROUTE_FILE), so the user's real table is never read
 # and the first run's migration never reaches the real ~/.claude/state.
@@ -14,10 +27,24 @@ BIN=$WORK/bin
 # A Windows-flavoured PATH prefix for the one MINGW case: Git Bash's uname -s
 # and a fake cygpath. DESIGN_EXTRA_PATH puts it ahead of BIN for that case only.
 WIN_BIN=$WORK/win-bin
+# The shared fake Orca lives outside PATH and is named only through ISS_ORCA;
+# the `orca` on the tests' PATH is the shared guard, which refuses every call
+# and logs any it gets (asserted empty at the end).
+ORCA_BIN=$WORK/orca-bin
+ORCA_GUARD_LOG=$WORK/orca-guard.log
+US=$'\x1f'
+# The unified call log rendered for the assertions: one line per call, its argv
+# words space-joined. CHECK_LOG keeps the check calls only; ORCA_CALLS is the
+# raw log of the current case, whose argument boundaries are the unit separator.
 ORCA_LOG=$WORK/orca.log
-PROMPT_LOG=$WORK/prompt.txt
 CHECK_LOG=$WORK/check.log
-CHECK_ATTEMPTS=$WORK/check-attempts
+ORCA_CALLS=
+# The current case's scenario root and run directory (the fake's two protocol
+# roots), replaced by every run_design_session.
+ORCA_SCENARIO=
+ORCA_RUNTIME=
+CASE_N=0
+PROMPT_LOG=$WORK/prompt.txt
 REPORT=$WORK/reported-handoff.md
 REPORT_LOG=$WORK/reported-path.txt
 TOPIC_FILE=$WORK/topic-with-shell-characters.md
@@ -122,13 +149,19 @@ expect_same_file() {
   fi
 }
 
-# The value after the first occurrence of a flag in the fake's log, or nothing.
-value_after() { # flag file
-  awk -v flag="ARG $1" '$0 == flag { getline; sub(/^ARG /, ""); print; exit }' "$2"
+# The argv word after the first occurrence of a flag in the current case's raw
+# call log, or nothing. The raw log separates arguments with the unit
+# separator, so a value that itself contains spaces (the terminal command)
+# survives; the rendered view could not tell those words apart.
+call_value_after() { # flag
+  [ -f "$ORCA_CALLS" ] || return 0
+  awk -F "$US" -v flag="$1" '{
+    for (i = 1; i < NF; i++) if ($i == flag) { print $(i + 1); exit }
+  }' "$ORCA_CALLS"
 }
 
 # The command the fake orca was last told to run in a terminal.
-terminal_command() { value_after --command "$ORCA_LOG"; }
+terminal_command() { call_value_after --command; }
 
 # The launch.sh path that command names (`bash "<path>"`), or nothing. Since
 # ADR 0005 the terminal command is one bash invocation of the generated script.
@@ -171,10 +204,25 @@ expect_launch_exit_code() { # name
   fi
 }
 
-# Prints the Orca subcommands the fake received, in order, space separated.
-# (The fake writes the command, then every argument, then the subcommand.)
+# Prints the Orca subcommands the unified call log holds, in order, space
+# separated (each call's second argv word: run-create, create, worker-start,
+# wait, check, switch, close).
 orca_sequence() {
-  grep -v '^ARG ' "$ORCA_LOG" | grep -vxE 'orchestration|terminal|agent|status|repo|worktree' | tr '\n' ' '
+  awk 'NF >= 2 { print $2 }' "$ORCA_LOG" | tr '\n' ' '
+}
+
+# Whether some call's first two argv words are exactly <address> (`terminal
+# close`, `orchestration worker-start`, ...).
+orca_called() { # address
+  grep -q -E -- "^$1( |\$)" "$ORCA_LOG" 2>/dev/null
+}
+
+expect_orca_called() { # address name
+  if orca_called "$1"; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "no $1 call; log=$(cat "$ORCA_LOG" 2>/dev/null)"
+  fi
 }
 
 # Sets the design route through the real table script, the way /grill-router does.
@@ -201,169 +249,271 @@ EOF
 chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
 printf '%s\n' 'Spec #15, tickets #18.' > "$REPORT"
 
-cat > "$BIN/orca" <<EOF
+# The shared fake Orca (#255) answers only from the current case's scenario
+# root (FAKE_ORCA_FIXTURE_DIR) and keeps its one call log and queue state in
+# the case's run directory (FAKE_ORCA_RUN_DIR); a new run directory resets the
+# queue and the call log together. It lives outside PATH, named only through
+# ISS_ORCA.
+mkdir -p "$ORCA_BIN"
+cp "$ROOT/scripts/testing/fake-orca.sh" "$ORCA_BIN/orca"
+chmod +x "$ORCA_BIN/orca"
+
+# The hooks a scenario entry runs before or after answering. The fake itself
+# owns no suite-specific side effect; these carry the three the product depends
+# on: the Task file worker-start is given, the handoff and answer a check
+# takes, and the exit code the launcher would leave behind.
+HOOKS=$WORK/orca-hooks
+mkdir -p "$HOOKS"
+
+cat > "$HOOKS/capture-prompt.sh" <<'EOF'
 #!/usr/bin/env bash
+# worker-start's --spec-file is the Task the wrapper wrote; recording it keeps
+# the prompt assertions reading the file the wrapper actually delivered.
 set -u
-command=\$1
-shift
-printf '%s\\n' "\$command" >> "\$ORCA_LOG"
-for argument in "\$@"; do
-  printf 'ARG %s\\n' "\$argument" >> "\$ORCA_LOG"
+previous=
+for argument in "$@"; do
+  if [ "$previous" = --spec-file ]; then
+    cat "$argument" > "$(cat "$FAKE_ORCA_FIXTURE_DIR/prompt-log-path")"
+  fi
+  previous=$argument
 done
-case "\$command" in
-  orchestration)
-    subcommand=\$1
-    shift
-    printf '%s\\n' "\$subcommand" >> "\$ORCA_LOG"
-    case "\$subcommand" in
-      run-create)
-        if [ "\${DESIGN_TEST_RUN_CREATE_FAIL:-0}" = 1 ]; then
-          printf '%s\\n' 'fake orca run-create failed' >&2
-          exit 70
-        fi
-        printf '%s\\n' '{"ok":true,"result":{"id":"run_test_design"}}'
-        ;;
-      worker-start)
-        previous=
-        for argument in "\$@"; do
-          if [ "\$previous" = --spec-file ]; then
-            cat "\$argument" > "\$PROMPT_LOG"
-          fi
-          previous=\$argument
-        done
-        if [ "\${DESIGN_TEST_START_FAIL:-0}" = 1 ]; then
-          printf '%s\\n' 'fake orca worker-start failed' >&2
-          exit 70
-        fi
-        printf '%s\\n' '{"ok":true,"result":{"dispatchId":"ctx_test_design","taskId":"task_test_design","runId":"run_test_design","state":"ready","mode":"terminal","terminal":"term_glm"}}'
-        ;;
-      check)
-        if [ "\${DESIGN_TEST_SESSION_EXIT:-0}" = 1 ]; then
-          sleep 2
-        fi
-        sleep "\${DESIGN_TEST_CHECK_SLEEP:-0}"
-        for argument in "\$@"; do
-          printf '%s\\n' "\$argument" >> "\$CHECK_LOG"
-        done
-        if [ "\${DESIGN_TEST_TIMEOUT:-0}" = 1 ]; then
-          printf '%s\\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}'
-          exit 0
-        fi
-        if [ "\${DESIGN_TEST_CHECK_FAIL:-0}" = 1 ]; then
-          printf '%s\\n' 'fake orca check failed' >&2
-          exit 70
-        fi
-        attempts=0
-        if [ -f "\$CHECK_ATTEMPTS" ]; then
-          attempts=\$(cat "\$CHECK_ATTEMPTS")
-        fi
-        attempts=\$((attempts + 1))
-        printf '%s\\n' "\$attempts" > "\$CHECK_ATTEMPTS"
-        if [ "\${DESIGN_TEST_UNRELATED_FIRST:-0}" = 1 ] &&
-           [ "\$attempts" = 1 ]; then
-          printf '%s\\n' '{"ok":true,"result":{"messages":[{"id":"noise","payload":{"body":"not a handoff"}}]}}'
-          exit 0
-        fi
-        if [ -n "\${DESIGN_TEST_REPORT_PATH:-}" ]; then
-          REPORT_PATH=\$DESIGN_TEST_REPORT_PATH
-        else
-          REPORT_DIR=\$(sed -n 's/^运行目录：//p' "\$PROMPT_LOG" | head -1)
-          REPORT_PATH="\$REPORT_DIR/handoff.md"
-        fi
-        if [ "\${DESIGN_TEST_HANDOFF_WITH_NOISE:-0}" = 1 ]; then
-          printf 'Spec #15, tickets #18.\\n' > "\$REPORT_PATH"
-          printf '%s\\n' "\$REPORT_PATH" > "\$REPORT_LOG"
-          printf '%s\\n' "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-1\",\"payload\":{\"reportPath\":\"\$REPORT_PATH\"}},{\"id\":\"noise\",\"payload\":{\"body\":\"not a handoff\"}}]}}"
-          exit 0
-        fi
-        if [ "\${DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT:-0}" = 1 ]; then
-          if [ "\$attempts" = 1 ]; then
-            printf '%s\\n' '{"ok":true,"result":{"messages":[{"id":"wrong","payload":{"reportPath":"'$WORK'/wrong-handoff.md"}}]}}'
-          else
-            printf '%s\\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}'
-          fi
-          exit 0
-        fi
-        if [ "\${DESIGN_TEST_MISSING_HANDOFF:-0}" = 1 ]; then
-          printf '%s\\n' "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-1\",\"payload\":{\"reportPath\":\"\$REPORT_PATH\"}}]}}"
-          exit 0
-        fi
-        if [ "\${DESIGN_TEST_MALFORMED_PAYLOAD:-0}" = 1 ]; then
-          printf '%s\\n' '{"ok":true,"result":{"messages":[{"id":"bad","payload":"not json"}]}}'
-          exit 0
-        fi
-        if [ -n "\${DESIGN_TEST_HANDOFF_FILE:-}" ]; then
-          cp "\$DESIGN_TEST_HANDOFF_FILE" "\$REPORT_PATH"
-        else
-          printf 'Spec #15, tickets #18.\\n' > "\$REPORT_PATH"
-        fi
-        printf '%s\\n' "\$REPORT_PATH" > "\$REPORT_LOG"
-        printf '%s\\n' "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-1\",\"payload\":{\"reportPath\":\"\$REPORT_PATH\"}}]}}"
-        ;;
-      *)
-        printf 'fake orca: unsupported orchestration subcommand %s\\n' "\$subcommand" >&2
-        exit 70
-        ;;
-    esac
-    ;;
-  terminal)
-    subcommand=\$1
-    shift
-    printf '%s\\n' "\$subcommand" >> "\$ORCA_LOG"
-    case "\$subcommand" in
-      create)
-        # The terminal Orca opens runs the route's launcher; the fake never runs
-        # it. Orca's terminal outlives the command typed into it, so the fake
-        # writes the exit code the typed command would write, and never reports
-        # the exit itself.
-        run_dir=
-        previous=
-        for argument in "\$@"; do
-          if [ "\$previous" = --command ]; then
-            # The command is one bash invocation of <run dir>/launch.sh (ADR
-            # 0005). On a MINGW case the path is the C:/ form cygpath -m gave;
-            # strip the drive prefix so the fake writes beside the real run dir.
-            rest=\$(dirname "\${argument#bash }" | tr -d '"')
-            run_dir=\${rest#C:}
-          fi
-          previous=\$argument
-        done
-        (
-          if [ "\${DESIGN_TEST_SESSION_EXIT:-0}" = 1 ]; then sleep 0.3; else sleep 1.5; fi
-          printf '0\\n' > "\$run_dir/exit-code"
-        ) >/dev/null 2>&1 &
-        if [ "\${DESIGN_TEST_CREATE_FAIL:-0}" = 1 ]; then
-          printf '%s\\n' 'fake orca terminal create failed' >&2
-          exit 70
-        fi
-        if [ "\${DESIGN_TEST_CREATE_NO_HANDLE:-0}" = 1 ]; then
-          printf '%s\\n' '{"ok":true,"result":{"terminal":{"tabId":"tab_glm"}}}'
-          exit 0
-        fi
-        printf '%s\\n' '{"ok":true,"result":{"terminal":{"handle":"term_glm","tabId":"tab_glm","worktreeId":"wt-test"}}}'
-        ;;
-      wait)
-        if [ "\${DESIGN_TEST_WAIT_EXIT:-0}" = 1 ]; then
-          sleep 0.3
-          printf '%s\\n' '{"ok":true,"result":{"exited":true}}'
-          exit 0
-        fi
-        # The session outlives every test: the wrapper cuts this wait short.
-        sleep 6
-        printf '%s\\n' '{"ok":false,"error":{"code":"timeout","message":"timeout"}}'
-        exit 1
-        ;;
-      close|switch) printf '%s\\n' '{"ok":true}' ;;
-      *) exit 70 ;;
-    esac
-    ;;
-  *)
-    printf 'fake orca: unsupported command %s\\n' "\$command" >&2
-    exit 70
-    ;;
-esac
 EOF
-chmod +x "$BIN/orca"
+
+cat > "$HOOKS/check-answer.sh" <<'EOF'
+#!/usr/bin/env bash
+# The check answer names the run directory's handoff.md, and the file is
+# written first, as the old inline branch did. check-report-path overrides the
+# path, handoff-source the content, check-handoff=missing leaves the report
+# file absent, and check-batch=with-noise adds other mail to the batch.
+set -u
+fixture=$FAKE_ORCA_FIXTURE_DIR
+delay=$(cat "$fixture/check-sleep" 2>/dev/null || true)
+[ -n "$delay" ] || delay=0
+sleep "$delay"
+if [ -f "$fixture/check-report-path" ]; then
+  report=$(cat "$fixture/check-report-path")
+else
+  prompt_log=$(cat "$fixture/prompt-log-path")
+  report_dir=$(sed -n 's/^运行目录：//p' "$prompt_log" | head -1)
+  report="$report_dir/handoff.md"
+fi
+printf '%s\n' "$report" > "$(cat "$fixture/report-log-path")"
+if [ "$(cat "$fixture/check-handoff" 2>/dev/null)" = missing ]; then
+  :
+elif [ -f "$fixture/handoff-source" ]; then
+  cp "$(cat "$fixture/handoff-source")" "$report"
+else
+  printf 'Spec #15, tickets #18.\n' > "$report"
+fi
+if [ "$(cat "$fixture/check-batch" 2>/dev/null)" = with-noise ]; then
+  printf '{"ok":true,"result":{"messages":[{"id":"msg-1","payload":{"reportPath":"%s"}},{"id":"noise","payload":{"body":"not a handoff"}}]}}\n' "$report" > "$fixture/check-answer.json"
+else
+  printf '{"ok":true,"result":{"messages":[{"id":"msg-1","payload":{"reportPath":"%s"}}]}}\n' "$report" > "$fixture/check-answer.json"
+fi
+EOF
+
+cat > "$HOOKS/late-exit-code.sh" <<'EOF'
+#!/usr/bin/env bash
+# Orca's terminal outlives what was typed into it, so terminal create schedules
+# the exit code the typed command would write and never reports the exit
+# itself. The command is one bash invocation of <run dir>/launch.sh (ADR 0005);
+# on a MINGW case the path is the C:/ form cygpath -m gave, so the drive prefix
+# is stripped to write beside the real run directory.
+set -u
+run_dir=
+previous=
+for argument in "$@"; do
+  if [ "$previous" = --command ]; then
+    rest=$(dirname "${argument#bash }" | tr -d '"')
+    run_dir=${rest#C:}
+  fi
+  previous=$argument
+done
+delay=$(cat "$FAKE_ORCA_FIXTURE_DIR/create-delay" 2>/dev/null || true)
+[ -n "$delay" ] || delay=1.5
+(
+  sleep "$delay"
+  printf '0\n' > "$run_dir/exit-code"
+) >/dev/null 2>&1 &
+EOF
+
+cat > "$HOOKS/wait-delay.sh" <<'EOF'
+#!/usr/bin/env bash
+# The one terminal wait is held for as long as the scenario says; the wrapper
+# cuts it short when the handoff arrives first.
+set -u
+delay=$(cat "$FAKE_ORCA_FIXTURE_DIR/wait-delay" 2>/dev/null || true)
+[ -n "$delay" ] || delay=6
+sleep "$delay"
+EOF
+chmod +x "$HOOKS"/*.sh
+
+# One case's response table under <scenario>/<address>/<entry>. Each case gets
+# a fresh scenario root and run directory, so its queue and call log start
+# empty; the ordered entries are the protocol's same-address queue.
+orca_entry() { # address entry-subdir
+  mkdir -p "$ORCA_SCENARIO/$1/$2"
+  printf '%s\n' "$ORCA_SCENARIO/$1/$2"
+}
+
+# How many ordered check answers the queue has consumed: the fake claims one
+# entry per answered call by creating a numbered directory under
+# <run>/queues/<address>/<key>. The unkeyed table's key id is the unit
+# separator alone.
+check_answers_consumed() {
+  address_id=$(printf '%s' 'orchestration/check' | cksum | cut -d' ' -f1)
+  key_id=$(printf '%s' "$US" | cksum | cut -d' ' -f1)
+  count=0
+  for entry in "$ORCA_RUNTIME"/queues/"$address_id"/"$key_id"/[0-9]*; do
+    [ -d "$entry" ] && count=$((count + 1))
+  done
+  printf '%s' "$count"
+}
+
+expect_check_answers() { # expected name
+  actual=$(check_answers_consumed)
+  if [ "$actual" -eq "$1" ]; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "answers consumed=$actual, expected=$1"
+  fi
+}
+
+# The check address's ordered answers: the handoff (the default), a batch that
+# names the handoff plus other mail, a handoff whose report file is missing,
+# one unrelated message before the handoff, a wrong report path before a
+# timeout, a plain timeout, a malformed payload, or a failing call.
+build_check_scenario() {
+  case "${CASE_CHECK:-handoff}" in
+    fail)
+      entry=$(orca_entry orchestration/check entries/1)
+      printf 'fake orca check failed\n' > "$entry/stderr"
+      printf '70\n' > "$entry/exit"
+      ;;
+    timeout)
+      entry=$(orca_entry orchestration/check entries/1)
+      printf '%s\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}' > "$entry/stdout"
+      ;;
+    malformed)
+      entry=$(orca_entry orchestration/check entries/1)
+      printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"bad","payload":"not json"}]}}' > "$entry/stdout"
+      ;;
+    noise_then_handoff)
+      entry=$(orca_entry orchestration/check entries/1)
+      printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"noise","payload":{"body":"not a handoff"}}]}}' > "$entry/stdout"
+      entry=$(orca_entry orchestration/check entries/2)
+      printf '%s\n' "$HOOKS/check-answer.sh" > "$entry/before"
+      printf '%s\n' "$ORCA_SCENARIO/check-answer.json" > "$entry/ref"
+      ;;
+    wrong_report_then_timeout)
+      entry=$(orca_entry orchestration/check entries/1)
+      printf '{"ok":true,"result":{"messages":[{"id":"wrong","payload":{"reportPath":"%s"}}]}}\n' \
+        "$WORK/wrong-handoff.md" > "$entry/stdout"
+      entry=$(orca_entry orchestration/check entries/2)
+      printf '%s\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}' > "$entry/stdout"
+      ;;
+    handoff_with_noise)
+      printf 'with-noise\n' > "$ORCA_SCENARIO/check-batch"
+      entry=$(orca_entry orchestration/check entries/1)
+      printf '%s\n' "$HOOKS/check-answer.sh" > "$entry/before"
+      printf '%s\n' "$ORCA_SCENARIO/check-answer.json" > "$entry/ref"
+      ;;
+    missing_handoff)
+      printf 'missing\n' > "$ORCA_SCENARIO/check-handoff"
+      entry=$(orca_entry orchestration/check entries/1)
+      printf '%s\n' "$HOOKS/check-answer.sh" > "$entry/before"
+      printf '%s\n' "$ORCA_SCENARIO/check-answer.json" > "$entry/ref"
+      ;;
+    none) ;;
+    *)
+      entry=$(orca_entry orchestration/check entries/1)
+      printf '%s\n' "$HOOKS/check-answer.sh" > "$entry/before"
+      printf '%s\n' "$ORCA_SCENARIO/check-answer.json" > "$entry/ref"
+      ;;
+  esac
+}
+
+build_orca_scenario() {
+  printf '%s\n' "$PROMPT_LOG" > "$ORCA_SCENARIO/prompt-log-path"
+  printf '%s\n' "$REPORT_LOG" > "$ORCA_SCENARIO/report-log-path"
+  [ -z "${CASE_REPORT_PATH:-}" ] ||
+    printf '%s\n' "$CASE_REPORT_PATH" > "$ORCA_SCENARIO/check-report-path"
+  [ -z "${CASE_HANDOFF_SOURCE:-}" ] ||
+    printf '%s\n' "$CASE_HANDOFF_SOURCE" > "$ORCA_SCENARIO/handoff-source"
+  printf '%s\n' "${CASE_CHECK_SLEEP:-0}" > "$ORCA_SCENARIO/check-sleep"
+  printf '%s\n' "${CASE_CREATE_DELAY:-1.5}" > "$ORCA_SCENARIO/create-delay"
+  # run-create: one answer per run, success or a loud failure.
+  entry=$(orca_entry orchestration/run-create default)
+  if [ "${CASE_RUN_CREATE_FAIL:-0}" = 1 ]; then
+    printf 'fake orca run-create failed\n' > "$entry/stderr"
+    printf '70\n' > "$entry/exit"
+  else
+    printf '%s\n' '{"ok":true,"result":{"id":"run_test_design"}}' > "$entry/stdout"
+  fi
+  # worker-start: the Task file is recorded before answering.
+  entry=$(orca_entry orchestration/worker-start default)
+  printf '%s\n' "$HOOKS/capture-prompt.sh" > "$entry/before"
+  if [ "${CASE_START_FAIL:-0}" = 1 ]; then
+    printf 'orca orchestration worker-start failed\n' > "$entry/stderr"
+    printf '70\n' > "$entry/exit"
+  else
+    printf '%s\n' '{"ok":true,"result":{"dispatchId":"ctx_test_design","taskId":"task_test_design","runId":"run_test_design","state":"ready","mode":"terminal","terminal":"term_glm"}}' > "$entry/stdout"
+  fi
+  build_check_scenario
+  # terminal create: the exit code is scheduled after answering; the terminal
+  # keeps running regardless.
+  entry=$(orca_entry terminal/create default)
+  if [ "${CASE_CREATE_FAIL:-0}" = 1 ]; then
+    printf 'fake orca terminal create failed\n' > "$entry/stderr"
+    printf '70\n' > "$entry/exit"
+  elif [ "${CASE_CREATE_NO_HANDLE:-0}" = 1 ]; then
+    printf '%s\n' "$HOOKS/late-exit-code.sh" > "$entry/after"
+    printf '%s\n' '{"ok":true,"result":{"terminal":{"tabId":"tab_glm"}}}' > "$entry/stdout"
+  else
+    printf '%s\n' "$HOOKS/late-exit-code.sh" > "$entry/after"
+    printf '%s\n' '{"ok":true,"result":{"terminal":{"handle":"term_glm","tabId":"tab_glm","worktreeId":"wt-test"}}}' > "$entry/stdout"
+  fi
+  # terminal wait: the session outlives every test; the wrapper cuts a timeout
+  # wait short. A case that ends through the wait gets an immediate exit.
+  entry=$(orca_entry terminal/wait default)
+  printf '%s\n' "$HOOKS/wait-delay.sh" > "$entry/before"
+  if [ "${CASE_WAIT_EXIT:-0}" = 1 ]; then
+    printf '0.3\n' > "$ORCA_SCENARIO/wait-delay"
+    printf '%s\n' '{"ok":true,"result":{"exited":true}}' > "$entry/stdout"
+  else
+    printf '6\n' > "$ORCA_SCENARIO/wait-delay"
+    printf '%s\n' '{"ok":false,"error":{"code":"timeout","message":"timeout"}}' > "$entry/stdout"
+    printf '1\n' > "$entry/exit"
+  fi
+  # terminal close/switch: the two actions always answer ok.
+  entry=$(orca_entry terminal/close default)
+  printf '%s\n' '{"ok":true}' > "$entry/stdout"
+  entry=$(orca_entry terminal/switch default)
+  printf '%s\n' '{"ok":true}' > "$entry/stdout"
+}
+
+new_orca_case() {
+  CASE_N=$((CASE_N + 1))
+  CASE_ROOT=$WORK/orca/case-$CASE_N
+  ORCA_SCENARIO=$CASE_ROOT/scenario
+  ORCA_RUNTIME=$CASE_ROOT/run
+  ORCA_CALLS=$ORCA_RUNTIME/calls.log
+  mkdir -p "$ORCA_SCENARIO" "$ORCA_RUNTIME"
+  build_orca_scenario
+}
+
+# The unified call log, rendered for the assertions: one line per call, argv
+# words space-joined. CHECK_LOG selects the check calls, which the old separate
+# check-argument log carried.
+render_orca_calls() {
+  if [ -f "$ORCA_CALLS" ]; then
+    tr "$US" ' ' < "$ORCA_CALLS" > "$ORCA_LOG"
+    grep -E '^orchestration check ' "$ORCA_LOG" > "$CHECK_LOG" || true
+  else
+    : > "$ORCA_LOG"
+    : > "$CHECK_LOG"
+  fi
+}
 
 # Started only by the (fake) Orca terminal, never by the wrapper under test.
 # Every launcher the design routes name is a stand-in here: the wrapper checks
@@ -378,6 +528,14 @@ exit 99
 FAKE
   chmod +x "$BIN/$launcher"
 done
+
+# The shared guard `orca` on the tests' PATH: it refuses every call and logs
+# any it gets, so a wrapper that stops going through ISS_ORCA fails here
+# instead of quietly reaching the real Orca. The suite asserts the log stays
+# empty at the end.
+cp "$ROOT/scripts/testing/guard-orca.sh" "$BIN/orca"
+chmod +x "$BIN/orca"
+: > "$ORCA_GUARD_LOG"
 
 # Stands in for stage-route.sh where the real table cannot produce the fault:
 # --launch names a launcher that is not installed, or the read itself fails.
@@ -404,39 +562,23 @@ chmod +x "$FAKE_STAGE_ROUTE"
 run_design_session() {
   output=$1
   shift
-  DESIGN_SESSION_ROOT=$WORK/runs \
-  ISS_ORCA=$BIN/orca \
-  ISS_DESIGN_SESSION_POLL=0.01 \
-  PATH=${DESIGN_EXTRA_PATH:+$DESIGN_EXTRA_PATH:}$BIN:$PATH \
-  DESIGN_SESSION_STAGE_ROUTE=${DESIGN_SESSION_STAGE_ROUTE:-$ROOT/scripts/stage-route.sh} \
-  ORCA_LOG=$ORCA_LOG \
-  PROMPT_LOG=$PROMPT_LOG \
-  CHECK_LOG=$CHECK_LOG \
-  DESIGN_TEST_TIMEOUT=${DESIGN_TEST_TIMEOUT:-0} \
-  DESIGN_TEST_SESSION_EXIT=${DESIGN_TEST_SESSION_EXIT:-0} \
-  DESIGN_TEST_WAIT_EXIT=${DESIGN_TEST_WAIT_EXIT:-0} \
-  DESIGN_TEST_RUN_CREATE_FAIL=${DESIGN_TEST_RUN_CREATE_FAIL:-0} \
-  DESIGN_TEST_START_FAIL=${DESIGN_TEST_START_FAIL:-0} \
-  DESIGN_TEST_CREATE_FAIL=${DESIGN_TEST_CREATE_FAIL:-0} \
-  DESIGN_TEST_CREATE_NO_HANDLE=${DESIGN_TEST_CREATE_NO_HANDLE:-0} \
-  DESIGN_TEST_CHECK_FAIL=${DESIGN_TEST_CHECK_FAIL:-0} \
-  DESIGN_TEST_MISSING_HANDOFF=${DESIGN_TEST_MISSING_HANDOFF:-0} \
-  DESIGN_TEST_CHECK_SLEEP=${DESIGN_TEST_CHECK_SLEEP:-0} \
-  DESIGN_TEST_UNRELATED_FIRST=${DESIGN_TEST_UNRELATED_FIRST:-0} \
-  DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT=${DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT:-0} \
-  DESIGN_TEST_HANDOFF_WITH_NOISE=${DESIGN_TEST_HANDOFF_WITH_NOISE:-0} \
-  DESIGN_TEST_MALFORMED_PAYLOAD=${DESIGN_TEST_MALFORMED_PAYLOAD:-0} \
-  DESIGN_TEST_REPORT_PATH=${DESIGN_TEST_REPORT_PATH:-} \
-  DESIGN_TEST_HANDOFF_FILE=${DESIGN_TEST_HANDOFF_FILE:-} \
-  DESIGN_TEST_FAKE_ROUTE_EXIT=${DESIGN_TEST_FAKE_ROUTE_EXIT:-0} \
-  DESIGN_TEST_FAKE_LAUNCHER=${DESIGN_TEST_FAKE_LAUNCHER:-claude} \
-  ISS_DESIGN_CLOSE_DELAY=0 \
-  ORCA_TERMINAL_HANDLE=term_orchestrator \
-  ISS_DESIGN_KEEP_SESSION=${ISS_DESIGN_KEEP_SESSION:-} \
-  CHECK_ATTEMPTS=$CHECK_ATTEMPTS \
-  REPORT_LOG=$REPORT_LOG \
-    bash "$SCRIPT" "$@" > "$output" 2> "$RUN_STDERR"
+  new_orca_case
+  env DESIGN_SESSION_ROOT=$WORK/runs \
+      ISS_ORCA=$ORCA_BIN/orca \
+      ISS_DESIGN_SESSION_POLL=0.01 \
+      "PATH=${DESIGN_EXTRA_PATH:+$DESIGN_EXTRA_PATH:}$BIN:$PATH" \
+      DESIGN_SESSION_STAGE_ROUTE=${DESIGN_SESSION_STAGE_ROUTE:-$ROOT/scripts/stage-route.sh} \
+      FAKE_ORCA_FIXTURE_DIR=$ORCA_SCENARIO \
+      FAKE_ORCA_RUN_DIR=$ORCA_RUNTIME \
+      FAKE_ORCA_GUARD_LOG=$ORCA_GUARD_LOG \
+      DESIGN_TEST_FAKE_ROUTE_EXIT=${DESIGN_TEST_FAKE_ROUTE_EXIT:-0} \
+      DESIGN_TEST_FAKE_LAUNCHER=${DESIGN_TEST_FAKE_LAUNCHER:-claude} \
+      ISS_DESIGN_CLOSE_DELAY=0 \
+      ORCA_TERMINAL_HANDLE=term_orchestrator \
+      ISS_DESIGN_KEEP_SESSION=${ISS_DESIGN_KEEP_SESSION:-} \
+      bash "$SCRIPT" "$@" > "$output" 2> "$RUN_STDERR"
   RUN_EXIT=$?
+  render_orca_calls
 }
 
 # --- the default route: a terminal running claude, adopted by worker-start ------
@@ -457,29 +599,29 @@ else
   record FAIL 'Orca is called once each, in order: run-create, create, worker-start, wait, check, switch, close' \
     "sequence=[$SEQUENCE]"
 fi
-expect_file_has 'ARG --objective' 'Run creation has an objective' "$ORCA_LOG"
-expect_file_has 'ARG Design session handoff for implement-spec-split' 'Run creation names the repository' "$ORCA_LOG"
-expect_file_has 'ARG --json' 'Run creation emits JSON' "$ORCA_LOG"
-expect_file_has 'ARG path:' 'the terminal is opened in the repository checkout' "$ORCA_LOG"
-expect_file_has 'ARG --title' 'the Design session terminal gets a title' "$ORCA_LOG"
-expect_file_has 'ARG Design session feature' 'the title names the kind' "$ORCA_LOG"
-expect_file_has 'ARG --focus' 'the Design session tab is focused' "$ORCA_LOG"
+expect_file_has '--objective' 'Run creation has an objective' "$ORCA_LOG"
+expect_file_has 'Design session handoff for implement-spec-split' 'Run creation names the repository' "$ORCA_LOG"
+expect_file_has '--json' 'Run creation emits JSON' "$ORCA_LOG"
+expect_file_has 'path:' 'the terminal is opened in the repository checkout' "$ORCA_LOG"
+expect_file_has '--title' 'the Design session terminal gets a title' "$ORCA_LOG"
+expect_file_has 'Design session feature' 'the title names the kind' "$ORCA_LOG"
+expect_file_has '--focus' 'the Design session tab is focused' "$ORCA_LOG"
 # The official claude profile skips permission prompts like every other
 # profile (MAINTAINING entry 69), so the session never falls into auto mode.
 expect_terminal_bash 'the terminal command is one bash invocation of launch.sh'
 expect_launch_script 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
   'launch.sh runs the default route: claude with --dangerously-skip-permissions, --model opus and --effort high'
 expect_launch_exit_code 'launch.sh records the launcher exit code in the run directory'
-expect_file_without 'ARG claude --dangerously-skip-permissions' \
+expect_file_without 'claude --dangerously-skip-permissions' \
   'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
-expect_file_has 'ARG --terminal' 'worker-start names the terminal' "$ORCA_LOG"
-expect_file_has 'ARG term_glm' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
-expect_file_has 'ARG --run' 'worker-start names its Run' "$ORCA_LOG"
-expect_file_has 'ARG run_test_design' 'worker-start targets the created Run id' "$ORCA_LOG"
-expect_file_has 'ARG --spec-file' 'worker-start reads the Task from a file' "$ORCA_LOG"
+expect_file_has '--terminal' 'worker-start names the terminal' "$ORCA_LOG"
+expect_file_has 'term_glm' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
+expect_file_has '--run' 'worker-start names its Run' "$ORCA_LOG"
+expect_file_has 'run_test_design' 'worker-start targets the created Run id' "$ORCA_LOG"
+expect_file_has '--spec-file' 'worker-start reads the Task from a file' "$ORCA_LOG"
 expect_file_has '/prompt.txt' 'the Task file is the run directory prompt' "$ORCA_LOG"
-expect_file_has 'ARG --timeout-ms' 'worker-start has a timeout' "$ORCA_LOG"
-if grep -qx 'launch' "$ORCA_LOG" || grep -qx 'show' "$ORCA_LOG"; then
+expect_file_has '--timeout-ms' 'worker-start has a timeout' "$ORCA_LOG"
+if orca_called 'agent launch' || orca_called 'agent show'; then
   record FAIL 'agent launch and agent show are no longer called'
 else
   record PASS 'agent launch and agent show are no longer called'
@@ -589,8 +731,7 @@ printf 'Previous attach topic' > "$ATTACH_RUN/topic.md"
 printf 'Previous attach topic' > "$WORK/expected-attach-topic.md"
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-rm -f "$CHECK_ATTEMPTS"
-DESIGN_TEST_REPORT_PATH=$ATTACH_RUN/handoff.md
+CASE_REPORT_PATH=$ATTACH_RUN/handoff.md
 run_design_session "$WORK/attach.out" --attach "$ATTACH_RUN" --timeout 1
 expect_exit 0 'attach succeeds when check receives the handoff'
 if [ "$(cat "$WORK/attach.out")" = "$ATTACH_RUN/handoff.md" ]; then
@@ -605,7 +746,7 @@ else
   record FAIL 'attach waits on the saved terminal once, checks once, switches and closes' \
     "sequence=[$SEQUENCE]"
 fi
-expect_file_has 'ARG term_glm' 'attach waits on and closes the saved terminal handle' "$ORCA_LOG"
+expect_file_has 'term_glm' 'attach waits on and closes the saved terminal handle' "$ORCA_LOG"
 expect_file_has 'run_test_design' 'attach waits on the saved Run id' "$CHECK_LOG"
 expect_same_file "$WORK/expected-attach-topic.md" 'attach does not rewrite topic.md' \
   "$ATTACH_RUN/topic.md"
@@ -613,14 +754,13 @@ expect_file_without '本次讨论路由' 'attach reads no route' "$RUN_STDERR"
 # --attach never builds the prompt, so it never needs the upstream SKILL.md
 # paths; a later edit that reads one there must not die of set -u.
 expect_file_without 'unbound variable' 'attach mode never meets an unbound variable' "$RUN_STDERR"
-unset DESIGN_TEST_REPORT_PATH
+unset CASE_REPORT_PATH
 
 ATTACH_EXISTING_RUN=$WORK/attach-existing-run
 make_attach_run "$ATTACH_EXISTING_RUN"
 printf '%s\n' 'Spec #15, tickets #18.' > "$ATTACH_EXISTING_RUN/handoff.md"
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-rm -f "$CHECK_ATTEMPTS"
 run_design_session "$WORK/attach-existing.out" --attach "$ATTACH_EXISTING_RUN" --timeout 1
 expect_exit 0 'attach accepts an already delivered handoff file'
 if [ "$(cat "$WORK/attach-existing.out")" = "$ATTACH_EXISTING_RUN/handoff.md" ]; then
@@ -628,13 +768,8 @@ if [ "$(cat "$WORK/attach-existing.out")" = "$ATTACH_EXISTING_RUN/handoff.md" ];
 else
   record FAIL 'existing handoff attach prints its path' "stdout=$(cat "$WORK/attach-existing.out")"
 fi
-if [ -e "$CHECK_ATTEMPTS" ]; then
-  record FAIL 'existing handoff attach avoids consuming another message' \
-    "attempts=$(cat "$CHECK_ATTEMPTS")"
-else
-  record PASS 'existing handoff attach avoids consuming another message'
-fi
-expect_file_has 'close' 'existing handoff attach closes the session' "$ORCA_LOG"
+expect_check_answers 0 'existing handoff attach avoids consuming another message'
+expect_orca_called 'terminal close' 'existing handoff attach closes the session'
 
 # A session started before routes has an agent launch receipt (result.outcome);
 # --attach still finds its terminal handle in it.
@@ -647,13 +782,12 @@ printf '%s\n' \
   > "$ATTACH_LEGACY_RUN/launch.json"
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-rm -f "$CHECK_ATTEMPTS"
-DESIGN_TEST_REPORT_PATH=$ATTACH_LEGACY_RUN/handoff.md
+CASE_REPORT_PATH=$ATTACH_LEGACY_RUN/handoff.md
 run_design_session "$WORK/attach-legacy.out" --attach "$ATTACH_LEGACY_RUN" --timeout 1
 expect_exit 0 'attaching to a session started before routes succeeds'
-expect_file_has 'ARG term_legacy' 'attach finds the terminal handle in an agent launch receipt' "$ORCA_LOG"
-expect_file_has 'close' 'attach closes a pre-routes session too' "$ORCA_LOG"
-unset DESIGN_TEST_REPORT_PATH
+expect_file_has 'term_legacy' 'attach finds the terminal handle in an agent launch receipt' "$ORCA_LOG"
+expect_orca_called 'terminal close' 'attach closes a pre-routes session too'
+unset CASE_REPORT_PATH
 
 ATTACH_MISSING_RUN=$WORK/attach-missing-run
 make_attach_run "$ATTACH_MISSING_RUN"
@@ -675,8 +809,7 @@ expect_file_has 'run directory does not exist' 'attach missing run names the dir
 
 ATTACH_TIMEOUT_RUN=$WORK/attach-timeout-run
 make_attach_run "$ATTACH_TIMEOUT_RUN"
-rm -f "$CHECK_ATTEMPTS"
-DESIGN_TEST_TIMEOUT=1
+CASE_CHECK=timeout
 run_design_session "$WORK/attach-timeout.out" --attach "$ATTACH_TIMEOUT_RUN" --timeout 1
 expect_exit 5 'attach timeout returns exit code five'
 if grep -Fq "design-session.sh --attach $ATTACH_TIMEOUT_RUN --timeout 1" "$RUN_STDERR"; then
@@ -690,7 +823,7 @@ if [ -n "$TIMEOUT_ATTACH_DIR" ] && [ -d "$TIMEOUT_ATTACH_DIR" ]; then
 else
   record FAIL 'timeout stderr includes a usable attach command' "stderr=$(cat "$RUN_STDERR")"
 fi
-unset DESIGN_TEST_TIMEOUT
+unset CASE_CHECK
 
 # --- topic files ----------------------------------------------------------------
 
@@ -772,11 +905,12 @@ expect_file_has 'Usage: design-session.sh' 'help prints the usage' "$WORK/help.o
 expect_file_has '--topic-file <path>' 'help documents topic files' "$WORK/help.out"
 expect_file_has '--attach <run-dir>' 'help documents attach mode' "$WORK/help.out"
 
-DESIGN_SESSION_ROOT=$WORK/runs ISS_ORCA=$BIN/orca \
-  ISS_DESIGN_SESSION_POLL=0.01 ORCA_LOG=$ORCA_LOG PROMPT_LOG=$PROMPT_LOG \
-  CHECK_LOG=$CHECK_LOG DESIGN_TEST_TIMEOUT=0 DESIGN_TEST_SESSION_EXIT=0 \
-  DESIGN_TEST_CREATE_FAIL=0 DESIGN_TEST_CHECK_FAIL=0 \
-  DESIGN_TEST_MISSING_HANDOFF=0 \
+new_orca_case
+env DESIGN_SESSION_ROOT=$WORK/runs ISS_ORCA=$ORCA_BIN/orca \
+  ISS_DESIGN_SESSION_POLL=0.01 \
+  FAKE_ORCA_FIXTURE_DIR=$ORCA_SCENARIO FAKE_ORCA_RUN_DIR=$ORCA_RUNTIME \
+  FAKE_ORCA_GUARD_LOG=$ORCA_GUARD_LOG \
+  "PATH=$BIN:$PATH" \
   bash "$SCRIPT" feature x --timeout > "$WORK/missing-timeout-value.out" \
   2> "$RUN_STDERR" &
 BOUNDED_PID=$!
@@ -796,6 +930,7 @@ else
   wait "$BOUNDED_PID" 2>/dev/null || true
   RUN_EXIT=124
 fi
+render_orca_calls
 expect_exit 64 'missing timeout value is a usage error'
 expect_file_has '--timeout needs a value' \
   'missing timeout value names the option' "$RUN_STDERR"
@@ -831,7 +966,7 @@ expect_file_has "to-spec：$TO_SPEC_FILE" \
   'map handoff item 1 has the session Read the installed to-spec SKILL.md' "$PROMPT_LOG"
 expect_file_has "to-tickets：$TO_TICKETS_FILE" \
   'map handoff item 1 has the session Read the installed to-tickets SKILL.md' "$PROMPT_LOG"
-expect_file_has 'ARG Design session map' 'the map terminal title names the kind' "$ORCA_LOG"
+expect_file_has 'Design session map' 'the map terminal title names the kind' "$ORCA_LOG"
 expect_file_has 'Refactor authentication module' 'map prompt carries the user topic' "$PROMPT_LOG"
 expect_file_has '先到这' 'map prompt allows an early handoff' "$PROMPT_LOG"
 expect_file_has '地图状态和下一步' 'early handoff describes map state' "$PROMPT_LOG"
@@ -854,7 +989,7 @@ fi
 EARLY_HANDOFF_FILE=$WORK/early-handoff.md
 printf '%s\n' '提前交接：先到这' '地图状态：地图 #12 的前沿还剩 3 张决策票。' \
   '下一步：继续 /grill-map 12。' > "$EARLY_HANDOFF_FILE"
-DESIGN_TEST_HANDOFF_FILE=$EARLY_HANDOFF_FILE
+CASE_HANDOFF_SOURCE=$EARLY_HANDOFF_FILE
 run_design_session "$WORK/map-early.out" map 'Early map' --timeout 1
 expect_exit 0 'early map handoff succeeds'
 if [ "$(cat "$WORK/map-early.out")" = "$(cat "$REPORT_LOG")" ]; then
@@ -865,25 +1000,25 @@ else
 fi
 expect_file_has 'design-session: 提前交接：handoff.md 首行是「提前交接：先到这」' \
   'early map handoff is reported on stderr' "$RUN_STDERR"
-unset DESIGN_TEST_HANDOFF_FILE
+unset CASE_HANDOFF_SOURCE
 
 # A heading marker, a half-width colon or a closing period must not hide the
 # marker: a missed early handoff would start find-next against the user's wish.
 DECORATED_HANDOFF_FILE=$WORK/decorated-handoff.md
 printf '%s\n' '### 提前交接:先到这。' '地图状态：刚画完 Destination。' \
   '下一步：继续讨论 Map frontier。' > "$DECORATED_HANDOFF_FILE"
-DESIGN_TEST_HANDOFF_FILE=$DECORATED_HANDOFF_FILE
+CASE_HANDOFF_SOURCE=$DECORATED_HANDOFF_FILE
 run_design_session "$WORK/map-decorated.out" map 'Decorated early map' --timeout 1
 expect_exit 0 'decorated early map handoff succeeds'
 expect_file_has 'design-session: 提前交接：' \
   'a decorated marker line still counts as an early handoff' "$RUN_STDERR"
-unset DESIGN_TEST_HANDOFF_FILE
+unset CASE_HANDOFF_SOURCE
 
 # Only the first line counts: a marker further down leaves the call to the
 # Orchestrator, which then has to say it cannot tell.
 SECOND_LINE_FILE=$WORK/second-line-handoff.md
 printf '%s\n' '规格：#15' '提前交接：先到这' > "$SECOND_LINE_FILE"
-DESIGN_TEST_HANDOFF_FILE=$SECOND_LINE_FILE
+CASE_HANDOFF_SOURCE=$SECOND_LINE_FILE
 run_design_session "$WORK/map-second-line.out" map 'Second line map' --timeout 1
 expect_exit 0 'a handoff with the marker on its second line succeeds'
 if grep -Fq '提前交接' "$RUN_STDERR"; then
@@ -892,68 +1027,55 @@ if grep -Fq '提前交接' "$RUN_STDERR"; then
 else
   record PASS 'the marker counts only on the first line'
 fi
-unset DESIGN_TEST_HANDOFF_FILE
+unset CASE_HANDOFF_SOURCE
 
 # --attach reads a handoff that was already delivered; it reports the same.
 ATTACH_EARLY_RUN=$WORK/attach-early-run
 make_attach_run "$ATTACH_EARLY_RUN"
 cp "$EARLY_HANDOFF_FILE" "$ATTACH_EARLY_RUN/handoff.md"
-rm -f "$CHECK_ATTEMPTS"
 run_design_session "$WORK/attach-early.out" --attach "$ATTACH_EARLY_RUN" --timeout 1
 expect_exit 0 'attaching to an early handoff succeeds'
 expect_file_has 'design-session: 提前交接：' \
   'attaching reports the early handoff too' "$RUN_STDERR"
-if [ -e "$CHECK_ATTEMPTS" ]; then
-  record FAIL 'attaching to an early handoff consumes no message'
-else
-  record PASS 'attaching to an early handoff consumes no message'
-fi
+expect_check_answers 0 'attaching to an early handoff consumes no message'
 
 # --- the wait -------------------------------------------------------------------
 
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-rm -f "$CHECK_ATTEMPTS"
-DESIGN_TEST_UNRELATED_FIRST=1
+CASE_CHECK=noise_then_handoff
 run_design_session "$WORK/unrelated-message.out" feature 'Noisy feature' --timeout 2
 expect_exit 8 'mail that is no worker_done exits 8'
 expect_file_has '{"id":"noise","payload":{"body":"not a handoff"}}' \
   'each taken message is printed on stdout as one line of JSON' "$WORK/unrelated-message.out"
 expect_file_has '续等' 'stderr tells the caller to attach again after handling the mail' "$RUN_STDERR"
-if grep -qx 'close' "$ORCA_LOG"; then
+if orca_called 'terminal close'; then
   record FAIL 'exit 8 keeps the Design session terminal open' "log=$(cat "$ORCA_LOG")"
 else
   record PASS 'exit 8 keeps the Design session terminal open'
 fi
-UNRELATED_ATTEMPTS=$(cat "$CHECK_ATTEMPTS" 2>/dev/null)
-if [ "$UNRELATED_ATTEMPTS" = 1 ]; then
-  record PASS 'exit 8 does not start a second check'
-else
-  record FAIL 'exit 8 does not start a second check' "attempts=$UNRELATED_ATTEMPTS"
-fi
+expect_check_answers 1 'exit 8 does not start a second check'
 UNRELATED_RUN_DIR=$(sed -n 's/^运行目录：//p' "$PROMPT_LOG" | head -1)
 expect_file_has '"noise"' 'the taken batch is kept in check.json' "$UNRELATED_RUN_DIR/check.json"
-unset DESIGN_TEST_UNRELATED_FIRST
+unset CASE_CHECK
 
 # A string payload that will not parse names no report path: the decoder reports
 # the malformed payload the way the caller's old normalization did, so the
 # message is mail to print as Orca gave it, with exit 8.
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-rm -f "$CHECK_ATTEMPTS"
-DESIGN_TEST_MALFORMED_PAYLOAD=1
+CASE_CHECK=malformed
 run_design_session "$WORK/malformed-payload.out" feature 'Bad payload' --timeout 2
 expect_exit 8 'a message whose string payload will not parse exits 8'
 expect_file_has '{"id":"bad","payload":"not json"}' \
   'that message is printed as Orca gave it' "$WORK/malformed-payload.out"
-unset DESIGN_TEST_MALFORMED_PAYLOAD
+unset CASE_CHECK
 
 # A batch that carries the handoff but also other mail: the handoff is already
 # on disk, yet the mail must not hide behind it, so the wait still exits 8.
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-rm -f "$CHECK_ATTEMPTS"
-DESIGN_TEST_HANDOFF_WITH_NOISE=1
+CASE_CHECK=handoff_with_noise
 run_design_session "$WORK/handoff-with-noise.out" feature 'Noisy handoff' --timeout 2
 expect_exit 8 'a batch with the handoff and other mail still exits 8'
 expect_file_has '{"id":"noise","payload":{"body":"not a handoff"}}' \
@@ -969,23 +1091,16 @@ if [ -f "$HANDOFF_WITH_NOISE_RUN_DIR/handoff.md" ]; then
 else
   record FAIL 'the handoff is on disk in the run directory' "dir=$HANDOFF_WITH_NOISE_RUN_DIR"
 fi
-if grep -qx 'close' "$ORCA_LOG"; then
+if orca_called 'terminal close'; then
   record FAIL 'a batch with the handoff and other mail keeps the terminal open' \
     "log=$(cat "$ORCA_LOG")"
 else
   record PASS 'a batch with the handoff and other mail keeps the terminal open'
 fi
-HANDOFF_WITH_NOISE_ATTEMPTS=$(cat "$CHECK_ATTEMPTS" 2>/dev/null)
-if [ "$HANDOFF_WITH_NOISE_ATTEMPTS" = 1 ]; then
-  record PASS 'a batch with the handoff and other mail does not start a second check'
-else
-  record FAIL 'a batch with the handoff and other mail does not start a second check' \
-    "attempts=$HANDOFF_WITH_NOISE_ATTEMPTS"
-fi
-unset DESIGN_TEST_HANDOFF_WITH_NOISE
+expect_check_answers 1 'a batch with the handoff and other mail does not start a second check'
+unset CASE_CHECK
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-rm -f "$CHECK_ATTEMPTS"
 run_design_session "$WORK/handoff-with-noise-attach.out" --attach "$HANDOFF_WITH_NOISE_RUN_DIR" --timeout 1
 expect_exit 0 'attaching after exit 8 accepts the handoff already on disk'
 if [ "$(cat "$WORK/handoff-with-noise-attach.out")" = "$HANDOFF_WITH_NOISE_RUN_DIR/handoff.md" ]; then
@@ -993,14 +1108,9 @@ if [ "$(cat "$WORK/handoff-with-noise-attach.out")" = "$HANDOFF_WITH_NOISE_RUN_D
 else
   record FAIL 'that attach prints the handoff path' "stdout=$(cat "$WORK/handoff-with-noise-attach.out")"
 fi
-if [ -e "$CHECK_ATTEMPTS" ]; then
-  record FAIL 'that attach consumes no message' "attempts=$(cat "$CHECK_ATTEMPTS")"
-else
-  record PASS 'that attach consumes no message'
-fi
+expect_check_answers 0 'that attach consumes no message'
 
-rm -f "$CHECK_ATTEMPTS"
-DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT=1
+CASE_CHECK=wrong_report_then_timeout
 run_design_session "$WORK/wrong-report-timeout.out" feature 'Wrong report' --timeout 2
 expect_exit 5 'wrong reportPath waits until timeout'
 if grep -Fq '超时' "$RUN_STDERR"; then
@@ -1008,9 +1118,9 @@ if grep -Fq '超时' "$RUN_STDERR"; then
 else
   record FAIL 'wrong reportPath timeout is reported as timeout' "stderr=$(cat "$RUN_STDERR")"
 fi
-unset DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT
+unset CASE_CHECK
 
-DESIGN_TEST_TIMEOUT=1
+CASE_CHECK=timeout
 run_design_session "$WORK/timeout.out" feature 'Slow feature' --timeout 1
 expect_exit 5 'wait timeout returns exit code five'
 if grep -Fq '超时' "$RUN_STDERR"; then
@@ -1024,10 +1134,12 @@ if [ -n "$INITIAL_TIMEOUT_ATTACH_DIR" ] && [ -d "$INITIAL_TIMEOUT_ATTACH_DIR" ];
 else
   record FAIL 'initial timeout stderr includes a usable attach command' "stderr=$(cat "$RUN_STDERR")"
 fi
-unset DESIGN_TEST_TIMEOUT
+unset CASE_CHECK
 
-# The typed command's exit code is how an ended session is noticed.
-DESIGN_TEST_SESSION_EXIT=1
+# The typed command's exit code is how an ended session is noticed: the create
+# hook writes it after 0.3s, and the check is held back past that.
+CASE_CHECK_SLEEP=2
+CASE_CREATE_DELAY=0.3
 : > "$ORCA_LOG"
 run_design_session "$WORK/session-exit.out" feature 'Closed session' --timeout 5
 expect_exit 7 'session exit returns exit code seven'
@@ -1037,17 +1149,17 @@ if grep -Fq 'Design session 已结束' "$RUN_STDERR"; then
 else
   record FAIL 'session exit message is reported' "stderr=$(cat "$RUN_STDERR")"
 fi
-if grep -qx 'show' "$ORCA_LOG"; then
+if orca_called 'agent show'; then
   record FAIL 'a session exit is not watched through agent show' "log=$(cat "$ORCA_LOG")"
 else
   record PASS 'a session exit is not watched through agent show'
 fi
-unset DESIGN_TEST_SESSION_EXIT
+unset CASE_CHECK_SLEEP CASE_CREATE_DELAY
 
 # So is the one terminal wait, when the launcher leaves no exit code behind.
-# The fake check is held back past the wait so that no handoff arrives first.
-DESIGN_TEST_WAIT_EXIT=1
-DESIGN_TEST_CHECK_SLEEP=1
+# The check is held back past the wait so that no handoff arrives first.
+CASE_WAIT_EXIT=1
+CASE_CHECK_SLEEP=1
 run_design_session "$WORK/terminal-exit.out" feature 'Exited terminal' --timeout 5
 expect_exit 7 'a session whose terminal exits without a handoff returns exit code seven'
 if grep -Fq 'Design session 已结束' "$RUN_STDERR"; then
@@ -1060,7 +1172,7 @@ if grep -Fq '启动命令已退出' "$RUN_STDERR"; then
 else
   record PASS 'a terminal exit without an exit code file does not claim one'
 fi
-unset DESIGN_TEST_CHECK_SLEEP
+unset CASE_CHECK_SLEEP
 
 # The handoff wins when the session closes right after sending it.
 run_design_session "$WORK/closed-after-handoff.out" feature 'Closed after report' --timeout 5
@@ -1071,31 +1183,31 @@ else
   record FAIL 'closed-after-handoff run still prints the report path' \
     "stdout=$(cat "$WORK/closed-after-handoff.out")"
 fi
-unset DESIGN_TEST_WAIT_EXIT
+unset CASE_WAIT_EXIT
 
 # Keep the session alive across several polls: the monitor must not mistake
 # anything for an exit while the launcher is still running.
-DESIGN_TEST_CHECK_SLEEP=0.5
+CASE_CHECK_SLEEP=0.5
 : > "$ORCA_LOG"
 run_design_session "$WORK/terminal.out" feature 'Terminal session' --timeout 5
 expect_exit 0 'design session succeeds while the launcher keeps running'
-expect_file_has 'close' 'handoff closes the Design session terminal' "$ORCA_LOG"
+expect_orca_called 'terminal close' 'handoff closes the Design session terminal'
 expect_file_has 'term_orchestrator' 'handoff switches back to the Orchestrator terminal' "$ORCA_LOG"
 : > "$ORCA_LOG"
 ISS_DESIGN_KEEP_SESSION=1
 run_design_session "$WORK/terminal-keep.out" feature 'Keep session' --timeout 5
 expect_exit 0 'design session with keep succeeds'
-if grep -qx 'close' "$ORCA_LOG"; then
+if orca_called 'terminal close'; then
   record FAIL 'ISS_DESIGN_KEEP_SESSION=1 leaves the Design session open' "log=$(cat "$ORCA_LOG")"
 else
   record PASS 'ISS_DESIGN_KEEP_SESSION=1 leaves the Design session open'
 fi
 unset ISS_DESIGN_KEEP_SESSION
-unset DESIGN_TEST_CHECK_SLEEP
+unset CASE_CHECK_SLEEP
 
 # --- Orca failures --------------------------------------------------------------
 
-DESIGN_TEST_RUN_CREATE_FAIL=1
+CASE_RUN_CREATE_FAIL=1
 : > "$ORCA_LOG"
 run_design_session "$WORK/run-create-fail.out" feature x --timeout 1
 expect_exit 6 'run-create failure returns exit code six'
@@ -1104,14 +1216,14 @@ if grep -Fq 'fake orca run-create failed' "$RUN_STDERR"; then
 else
   record FAIL 'run-create failure is surfaced' "stderr=$(cat "$RUN_STDERR")"
 fi
-if grep -qx 'create' "$ORCA_LOG"; then
+if orca_called 'terminal create'; then
   record FAIL 'a failed run-create opens no terminal'
 else
   record PASS 'a failed run-create opens no terminal'
 fi
-unset DESIGN_TEST_RUN_CREATE_FAIL
+unset CASE_RUN_CREATE_FAIL
 
-DESIGN_TEST_CREATE_FAIL=1
+CASE_CREATE_FAIL=1
 : > "$ORCA_LOG"
 run_design_session "$WORK/create-fail.out" feature x --timeout 1
 expect_exit 6 'terminal create failure returns exit code six'
@@ -1120,26 +1232,26 @@ if grep -Fq 'orca terminal create failed' "$RUN_STDERR"; then
 else
   record FAIL 'terminal create failure is surfaced' "stderr=$(cat "$RUN_STDERR")"
 fi
-if grep -qx 'worker-start' "$ORCA_LOG"; then
+if orca_called 'orchestration worker-start'; then
   record FAIL 'a failed terminal create adopts nothing'
 else
   record PASS 'a failed terminal create adopts nothing'
 fi
-unset DESIGN_TEST_CREATE_FAIL
+unset CASE_CREATE_FAIL
 
-DESIGN_TEST_CREATE_NO_HANDLE=1
+CASE_CREATE_NO_HANDLE=1
 : > "$ORCA_LOG"
 run_design_session "$WORK/create-no-handle.out" feature x --timeout 1
 expect_exit 6 'terminal create without a handle returns exit code six'
 expect_file_has 'no terminal handle' 'the missing terminal handle is reported' "$RUN_STDERR"
-if grep -qx 'worker-start' "$ORCA_LOG"; then
+if orca_called 'orchestration worker-start'; then
   record FAIL 'a terminal without a handle is not adopted'
 else
   record PASS 'a terminal without a handle is not adopted'
 fi
-unset DESIGN_TEST_CREATE_NO_HANDLE
+unset CASE_CREATE_NO_HANDLE
 
-DESIGN_TEST_START_FAIL=1
+CASE_START_FAIL=1
 : > "$ORCA_LOG"
 run_design_session "$WORK/start-fail.out" feature x --timeout 1
 expect_exit 6 'worker-start failure returns exit code six'
@@ -1149,9 +1261,9 @@ else
   record FAIL 'worker-start failure is surfaced' "stderr=$(cat "$RUN_STDERR")"
 fi
 expect_file_has 'term_glm' 'a failed worker-start names the terminal it left open' "$RUN_STDERR"
-unset DESIGN_TEST_START_FAIL
+unset CASE_START_FAIL
 
-DESIGN_TEST_CHECK_FAIL=1
+CASE_CHECK=fail
 run_design_session "$WORK/check-fail.out" feature x --timeout 1
 expect_exit 6 'check failure returns exit code six'
 if grep -Fq 'fake orca check failed' "$RUN_STDERR"; then
@@ -1159,9 +1271,9 @@ if grep -Fq 'fake orca check failed' "$RUN_STDERR"; then
 else
   record FAIL 'check failure is surfaced' "stderr=$(cat "$RUN_STDERR")"
 fi
-unset DESIGN_TEST_CHECK_FAIL
+unset CASE_CHECK
 
-DESIGN_TEST_MISSING_HANDOFF=1
+CASE_CHECK=missing_handoff
 run_design_session "$WORK/missing-handoff.out" feature x --timeout 1
 expect_exit 6 'missing handoff returns exit code six'
 if grep -Fq 'handoff report is missing' "$RUN_STDERR"; then
@@ -1169,7 +1281,7 @@ if grep -Fq 'handoff report is missing' "$RUN_STDERR"; then
 else
   record FAIL 'missing handoff names the report' "stderr=$(cat "$RUN_STDERR")"
 fi
-unset DESIGN_TEST_MISSING_HANDOFF
+unset CASE_CHECK
 
 # --- the design route ------------------------------------------------------------
 
@@ -1177,7 +1289,6 @@ unset DESIGN_TEST_MISSING_HANDOFF
 # that model (in the GLM launchers' own [1m] form) and effort, and the session
 # makes mock pages itself.
 set_design_route claude-glm/glm-5.4/high
-rm -f "$CHECK_ATTEMPTS"
 : > "$ORCA_LOG"
 : > "$PROMPT_LOG"
 run_design_session "$WORK/switch-on.out" map 'Switched map' --timeout 5
@@ -1199,7 +1310,7 @@ else
   record PASS 'a non-claude profile does not hand mock pages to a worker'
 fi
 expect_file_has 'term_orchestrator' 'a switched handoff switches back to the Orchestrator' "$ORCA_LOG"
-SWITCHED_RUN_DIR=$(dirname "$(awk '$0 == "ARG --spec-file" { getline; sub(/^ARG /, ""); print; exit }' "$ORCA_LOG")")
+SWITCHED_RUN_DIR=$(dirname "$(call_value_after --spec-file)")
 if [ "$(cat "$WORK/switch-on.out")" = "$SWITCHED_RUN_DIR/handoff.md" ]; then
   record PASS 'a switched route prints the handoff path'
 else
@@ -1247,14 +1358,14 @@ set_design_route claude/opus/high
 : > "$ORCA_LOG"
 run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 3
 expect_exit 0 'a MINGW design session opens'
-expect_file_has 'ARG path:C:' 'the terminal worktree is handed to Orca in the C:/ form' "$ORCA_LOG"
-expect_file_without 'ARG path:/' 'no path: argument stays in the MSYS form' "$ORCA_LOG"
+expect_file_has 'path:C:' 'the terminal worktree is handed to Orca in the C:/ form' "$ORCA_LOG"
+expect_file_without 'path:/' 'no path: argument stays in the MSYS form' "$ORCA_LOG"
 MINGW_COMMAND=$(terminal_command)
 case "$MINGW_COMMAND" in
   'bash "C:'*'/launch.sh"') record PASS 'the terminal command names launch.sh in the C:/ form' ;;
   *) record FAIL 'the terminal command names launch.sh in the C:/ form' "command=[$MINGW_COMMAND]" ;;
 esac
-MINGW_RUN_DIR=$(dirname "$(value_after --spec-file "$ORCA_LOG")")
+MINGW_RUN_DIR=$(dirname "$(call_value_after --spec-file)")
 expect_file_has 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
   'launch.sh is written at the MSYS path bash runs, with the route line' "$MINGW_RUN_DIR/launch.sh"
 expect_file_has "$MINGW_RUN_DIR/exit-code" \
@@ -1263,11 +1374,11 @@ DESIGN_EXTRA_PATH=
 
 # A route change reaches the next new session only: --attach keeps waiting for
 # the session it was given and reads no route.
-DESIGN_TEST_TIMEOUT=1
+CASE_CHECK=timeout
 run_design_session "$WORK/before-switch.out" feature 'Before switch' --timeout 1
 expect_exit 5 'the session before a route change times out first'
 BEFORE_SWITCH_DIR=$(sed -n 's/^bash .*design-session\.sh --attach \(.*\) --timeout 1$/\1/p' "$RUN_STDERR")
-unset DESIGN_TEST_TIMEOUT
+unset CASE_CHECK
 if [ -n "$BEFORE_SWITCH_DIR" ] && [ -d "$BEFORE_SWITCH_DIR" ]; then
   rm -f "$BEFORE_SWITCH_DIR/exit-code"
   set_design_route claude-glm/glm-5.4/high
@@ -1280,7 +1391,7 @@ if [ -n "$BEFORE_SWITCH_DIR" ] && [ -d "$BEFORE_SWITCH_DIR" ]; then
   else
     record FAIL 'attaching after a route change launches nothing on the new route' "sequence=[$SEQUENCE]"
   fi
-  expect_file_has 'ARG term_glm' 'attaching after a route change follows the session it was given' "$ORCA_LOG"
+  expect_file_has 'term_glm' 'attaching after a route change follows the session it was given' "$ORCA_LOG"
   expect_file_without '本次讨论路由' 'attaching after a route change reports no route' "$RUN_STDERR"
 else
   record FAIL 'the timed-out run before a route change is found' "stderr=$(cat "$RUN_STDERR")"
@@ -1587,6 +1698,17 @@ if grep -Fq 'lib-orca-receipt.js' "$ROOT/scripts/design-session.sh"; then
   record PASS 'design-session.sh classifies mail through the Orca receipt decoder'
 else
   record FAIL 'design-session.sh classifies mail through the Orca receipt decoder'
+fi
+
+# The runtime guard this suite did not have before the migration: the `orca`
+# on the tests' PATH is the shared refusing guard, and every Orca call must
+# have gone through ISS_ORCA to the shared fake. Any guard line means a call
+# reached PATH instead.
+if [ -s "$ORCA_GUARD_LOG" ]; then
+  record FAIL 'every Orca call goes through ISS_ORCA (the guard on PATH was never called)' \
+    "guard calls=$(cat "$ORCA_GUARD_LOG")"
+else
+  record PASS 'every Orca call goes through ISS_ORCA (the guard on PATH was never called)'
 fi
 
 if [ "$FAILED" -gt 0 ]; then
