@@ -359,6 +359,15 @@ testCase('an empty porcelain text has no identities', () => {
   assert.deepStrictEqual(state.worktreeIdentities(null), []);
 });
 
+testCase('a trailing blank block after the last record adds no identity', () => {
+  // Real `git worktree list --porcelain` puts a blank line after every record,
+  // so the text ends in a blank block; it must be skipped, not parsed.
+  assert.deepStrictEqual(state.worktreeIdentities(mainAndSpec + '\n'), [
+    {path: '/repo', branch: 'refs/heads/main', isMain: true},
+    {path: '/repo/spec-1', branch: 'refs/heads/spec-1', isMain: false},
+  ]);
+});
+
 testCase('the main worktree is the first entry', () => {
   assert.deepStrictEqual(
     state.mainWorktree(state.worktreeIdentities(mainAndSpec)),
@@ -429,11 +438,8 @@ testCase('a detached worktree never matches a Spec branch', () => {
 // --- Spec Run root names --------------------------------------------------
 //
 // A Run root is `<repo>-<spec>-<YYYYmmdd>-<HHMM>` (GLOSSARY.md "Spec Run
-// root"): an eight-digit date, a dash, then the time. Matching exactly those
-// eight digits before the '-' keeps a sibling repository's Run root out; the
-// date is still fixed width, so sorting by name stays the same. Without it,
-// repo `foo`'s spec 1 would match `runs/foo-1-8-<ts>` -- repo `foo-1`, spec 8
-// -- because `foo-1-` is a prefix (票 #246; 规格 #241).
+// root"); a sibling repository's Run root is kept out by identity, not by a
+// prefix match (票 #246; 规格 #241).
 
 testCase('a Run root name parses into repo, spec and timestamp', () => {
   assert.deepStrictEqual(state.runRootIdentity('repo-7-20261208-2317'),

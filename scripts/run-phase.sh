@@ -9,9 +9,9 @@ usage() {
 Usage: run-phase.sh <phase> (--run-dir DIR | --repo NAME --spec N) [--wave W] [--merged A] [--in-progress B] [--todo C]
 
 phase: split | implement | integrate | review | land | waiting | parked | done
-Run directory: DIR as given, or with --repo/--spec the newest
-  ${ISS_STATE_DIR:-~/.cache/implement-spec-split}/runs/<repo>-<n>-*/ (created,
-  stamped now, if none exists).
+Spec Run root: DIR as given, or with --repo/--spec the newest
+  ${ISS_STATE_DIR:-~/.cache/implement-spec-split}/runs/<repo>-<n>-<YYYYmmdd>-<HHMM>
+  whose date is eight digits (created, stamped now, if none exists).
 Rewrites run.json atomically each call; omitted fields are written as null.
 A write failure prints a warning and exits 0; an invalid phase or usage error exits 2.
 USAGE
@@ -75,7 +75,7 @@ if [ -z "$dir" ]; then
       process.stdout.write(runRootName(process.env.REPO_ACT, process.env.SPEC_ACT, process.env.STAMP_ACT));
     ')
     if [ -z "$name" ]; then
-      echo "run-phase: warning: cannot name a run directory; run.json not written" >&2; exit 0
+      echo "run-phase: warning: cannot name a Spec Run root (node not on PATH, or lib-state.js failed to load); run.json not written" >&2; exit 0
     fi
     dir=$base/$name
     mkdir -p "$dir" 2>/dev/null || { echo "run-phase: warning: cannot create $dir; run.json not written" >&2; exit 0; }

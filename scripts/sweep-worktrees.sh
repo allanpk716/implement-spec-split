@@ -241,12 +241,13 @@ origin_slug() { # path -> owner/name of origin, or nothing
 
 # The candidates of one repository: git's worktrees plus Orca's entries for it,
 # joined on the real path. One row per worktree: path<US>branch<US>isMain
-# <US>orphan<US>exists<US>inOrca<US>here<US>host (US is the unit separator,
-# \x1f: a detached worktree has an empty branch column, which a tab would
-# collapse and so shift every flag one column left). host is the execution host
-# Orca's list gives the worktree; a git worktree Orca does not list takes the
-# host of the repository's checkout (its main worktree), since it sits on the
-# same machine -- empty only when the checkout itself is not listed. A Ticket
+# <US>orphan<US>exists<US>inOrca<US>here<US>host<US>spec (US is the unit
+# separator, \x1f: a detached worktree has an empty branch column, which a tab
+# would collapse and so shift every flag one column left). host is the execution
+# host Orca's list gives the worktree; a git worktree Orca does not list takes
+# the host of the repository's checkout (its main worktree), since it sits on
+# the same machine -- empty only when the checkout itself is not listed. spec is
+# the branch's Spec number, empty when the branch is not this pipeline. A Ticket
 # branch Orca lists with no parent is an orphan. Orca's list is filtered by the
 # repository's id; when Orca's repo list did not give one (the checkout was
 # found through ~/orca) the list is every repository's, and an entry counts
@@ -470,9 +471,9 @@ ps_verdict() { # worktree realpath, its host
   esac
 }
 
-# Whether the Spec's newest run directory says the Spec is parked. Which
-# directory is the newest is lib-state.js's run root rule (票 #246); reading
-# its run.json stays here.
+# Whether the Spec is parked, read from its newest Spec Run root. Which Run
+# root is the newest is lib-state.js's rule (票 #246); reading its run.json
+# stays here.
 parked() { # repo name, spec -> 0 when parked
   RUNS_ROOT=$RUNS_ROOT ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");

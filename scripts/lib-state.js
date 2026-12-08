@@ -1,14 +1,17 @@
 'use strict';
 
-// The state model module (票 #224; 规格 #222): the one place that defines a
-// Pending ticket, the one place that reads which first-wave Specs are only
-// partly blocked, the one place that decides whether a repository lands
-// unattended from its Launch state's `auto_land` (票 #244), (票 #243;
-// 规格 #240) the one place that reads the first line of `claim.sh status`, and
-// (票 #245; 规格 #241) the one place that turns `git worktree list --porcelain`
-// into worktree identities and classifies a `spec-<n>` branch, and (票 #246;
-// 规格 #241) the one place that recognizes a Spec Run root's name, sorts a
-// repository and Spec's Run roots by name and names a new Run root.
+// The state model module (票 #224; 规格 #222). It is the one place for each of
+// these rules, so a script that needs one reads it here instead of carrying a
+// copy:
+// - a Pending ticket (票 #224);
+// - which first-wave Specs are only partly blocked (票 #223);
+// - whether a repository lands unattended from its Launch state's `auto_land`
+//   (票 #244);
+// - the first line of `claim.sh status` (票 #243; 规格 #240);
+// - `git worktree list --porcelain` into worktree identities, and the
+//   classification of a `spec-<n>` branch (票 #245; 规格 #241);
+// - a Spec Run root's name: recognizing it, sorting a repository and Spec's
+//   Run roots by name, and naming a new one (票 #246; 规格 #241).
 // Pure functions over the values the callers already read: no I/O, no gh, git
 // or Orca, no other module. Callers require it by the path relative to their
 // own directory, the way board.sh requires board-render.js, so it loads from
@@ -204,17 +207,16 @@ function worktreeForSpec(worktrees, specNumber) {
   return match ? match.path : null;
 }
 
-// A Spec Run root's name, read in one place (票 #246; 规格 #241): a directory
-// name `<repo>-<spec>-<YYYYmmdd>-<HHMM>` turns into {repo, spec, timestamp},
-// anything else is not a Run root (null). A Run root is `<repo>-<spec>-
-// <YYYYmmdd>-<HHMM>`: an eight-digit date, a dash, then the time. Matching
-// exactly those eight digits before the '-' keeps a sibling repository's Run
-// root out; the date is still fixed width, so sorting by name stays the same.
-// Without it, repo `foo`'s spec 1 would match `runs/foo-1-8-<ts>` -- repo
-// `foo-1`, spec 8 -- because `foo-1-` is a prefix. The repository name may
-// contain dashes, so the split happens from the right: the spec is the digits
-// between the last dashes of the name and the date. Reading a directory stays
-// the caller's; this only parses a name it already has.
+// A Spec Run root's name, read in one place (票 #246; 规格 #241). The shape is
+// `<repo>-<spec>-<YYYYmmdd>-<HHMM>`: an eight-digit date, a dash, then the
+// time; anything else is not a Run root (null). The repository name may contain
+// dashes, so the split happens from the right: the spec is the digits between
+// the last dashes of the name and the date. A sibling repository's Run root is
+// kept out by identity, not by a prefix glob: runRootNames parses each name and
+// keeps only the identities whose repository and Spec are exactly the ones
+// asked for, so repo `foo`'s Spec 1 never takes `foo-1-8-<ts>` -- repo `foo-1`,
+// Spec 8. The date is fixed width, so name order is time order. Reading a
+// directory stays the caller's; this only parses a name it already has.
 function runRootIdentity(name) {
   if (typeof name !== 'string') return null;
   const match = name.match(/^(.+)-([1-9][0-9]*)-([0-9]{8}-.*)$/);
