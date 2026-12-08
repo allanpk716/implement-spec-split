@@ -120,9 +120,12 @@ testCase('a string payload that parses is read: type, id and fields come through
   assert.strictEqual(mail.reportPath, 'report.md');
 });
 
-testCase('a dispatchId at the message top level backs the untyped fallback', () => {
+testCase('a dispatchId at the message top level does not back the untyped fallback', () => {
   const [mail] = receipt.checkMessages(fixture('check-message-dispatch-id.json'));
-  assert.strictEqual(mail.kind, 'dispatch_report');
+  // The payload names no dispatchId, so the untyped fallback does not fire;
+  // the message does name a report path, which is what it reads as.
+  assert.strictEqual(mail.kind, 'report');
+  // The field still falls back to the top-level id for the callers to print.
   assert.strictEqual(mail.dispatchId, 'ctx_top_level');
   assert.strictEqual(mail.outcome, 'failed');
   assert.strictEqual(mail.reportPath, 'report.md');

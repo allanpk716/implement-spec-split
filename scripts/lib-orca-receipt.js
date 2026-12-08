@@ -30,13 +30,22 @@
 // kind is one of four structural values:
 //   worker_done      the message's type is `worker_done` (in the message or
 //                    its payload)
-//   dispatch_report  no type, but dispatchId and outcome are both present:
-//                    stage-dispatch reads this as a worker_done too
+//   dispatch_report  no type, but the payload holds both a dispatchId and an
+//                    outcome: stage-dispatch reads this as a worker_done too
 //   report           any other message that names a report path
 //   mail             anything else
 // The two worker_done criteria stay the callers' own: stage-dispatch matches
 // worker_done or dispatch_report, and a Design session matches
 // namesReportPath. This module only lays the structure out.
+//
+// A dispatchId at the message's top level is still read into the dispatchId
+// field (for printing and for the callers' own matching), but it does not
+// back the untyped fallback: the fixed-point record_worker_done required the
+// dispatchId in the payload, and a message shaped otherwise is mail to
+// handle, not a worker_done.
+
+// A field Orca sent is its string form; a missing (or null) one is "".
+const field = (value) => (value === undefined || value === null ? '' : String(value));
 
 function normalizeMessage(message) {
   const source = message && typeof message === 'object' ? message : {};
@@ -52,14 +61,16 @@ function normalizeMessage(message) {
   }
   payload = payload ?? {};
   // The type, dispatch id and outcome are read as the raw values were: the
-  // untyped fallback turns on their truthiness, not on their String() form.
+  // untyped fallback turns on their truthiness, not on their String() form,
+  // and only the payload's dispatchId backs it (the dispatchId field below
+  // still falls back to the message's top level for the callers to print).
   const type = source.type ?? payload.type;
   const dispatchIdRaw = payload.dispatchId ?? source.dispatchId;
   const named = payload.reportPath ?? payload.report_path;
   const namesReportPath = typeof named === 'string';
   let kind = 'mail';
   if (type === 'worker_done') kind = 'worker_done';
-  else if (!type && dispatchIdRaw && payload.outcome) kind = 'dispatch_report';
+  else if (!type && payload.dispatchId && payload.outcome) kind = 'dispatch_report';
   else if (namesReportPath) kind = 'report';
   return {
     kind,
@@ -112,8 +123,6 @@ function checkMessages(receipt) {
 function workerShow(receipt) {
   const root = receipt && typeof receipt === 'object' ? receipt : {};
   const result = root.result && typeof root.result === 'object' ? root.result : {};
-  // A field Orca sent is its string form; a missing (or null) one is "".
-  const field = (value) => (value === undefined || value === null ? '' : String(value));
   const projection = (holder) => (holder && typeof holder === 'object' ? holder.provider : undefined);
   const provider = projection(result.projection) ?? projection(root.projection);
   let providerModel = null;
@@ -158,7 +167,6 @@ function workerListPage(receipt) {
   const root = receipt && typeof receipt === 'object' ? receipt : {};
   const result = root.result && typeof root.result === 'object' ? root.result : null;
   if (!result || !Array.isArray(result.workers)) return null;
-  const field = (value) => (value === undefined || value === null ? '' : String(value));
   const workers = [];
   for (const worker of result.workers) {
     if (!worker || typeof worker !== 'object') continue;

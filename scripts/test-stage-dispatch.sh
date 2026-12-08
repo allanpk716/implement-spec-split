@@ -1477,6 +1477,23 @@ else
   record PASS 'the typed message records no worker_done'
 fi
 
+# The untyped fallback wants the dispatchId in the payload; a dispatchId at
+# the message's top level does not back it (the fixed-point criterion). Such a
+# message is mail to handle: exit 8, and the sidecar records no worker_done.
+ORCA_TEST_DISPATCH_ID=ctx_58
+dispatch_ticket 58
+SIDECAR_58=$RUN_DIR/dispatch-implement-58.json
+printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_top_58","dispatchId":"ctx_58","payload":{"outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-58/report.md"}}]}}' \
+  > "$WORK/check-58.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-58.json
+run_module wait --sidecar "$SIDECAR_58" --timeout 1
+expect_exit 8 'a dispatchId only at the message top level is mail, not a worker_done'
+if json_field "$SIDECAR_58" worker_done >/dev/null; then
+  record FAIL 'the top-level dispatchId records no worker_done'
+else
+  record PASS 'the top-level dispatchId records no worker_done'
+fi
+
 # Orca failing, and sidecars wait cannot use.
 ORCA_TEST_FAIL='orchestration check'
 ORCA_TEST_DISPATCH_ID=ctx_46
