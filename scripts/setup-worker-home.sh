@@ -10,7 +10,14 @@ set -u
 
 die() { echo "setup-worker-home: $*" >&2; exit 64; }
 
-winpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+# The platform library answers how a path at a native boundary is spelled; both
+# native-boundary calls below ask it instead of testing cygpath here (ADR 0005,
+# 票 #266).
+SETUP_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$SETUP_DIR/lib-platform.sh"
+
+winpath() { platform_native_path "$1"; }
 
 FROM="${HOME:-}/.codex"
 TO="${CODEX_WORKER_HOME:-${HOME:-}/.codex-worker}"

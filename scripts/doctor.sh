@@ -90,10 +90,10 @@ add() {
 
 same_path() {
   local a=$1 b=$2
-  if command -v cygpath >/dev/null 2>&1; then
-    a=$(cygpath -m "$a" 2>/dev/null || printf '%s' "$a")
-    b=$(cygpath -m "$b" 2>/dev/null || printf '%s' "$b")
-  fi
+  # Native spelling comes from the platform library, the one place that knows
+  # it (ADR 0005, 票 #266); unchanged off Windows.
+  a=$(platform_native_path "$a")
+  b=$(platform_native_path "$b")
   a=${a//\\//}
   b=${b//\\//}
   a=$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')

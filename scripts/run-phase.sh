@@ -4,6 +4,9 @@
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 
+# shellcheck source=lib-platform.sh
+. "$SCRIPT_DIR/lib-platform.sh"
+
 usage() {
   cat <<'USAGE'
 Usage: run-phase.sh <phase> (--run-dir DIR | --repo NAME --spec N) [--wave W] [--merged A] [--in-progress B] [--todo C]
@@ -53,8 +56,10 @@ if [ -z "$dir" ]; then
   dir=
   # The Run root's name rule and newest selection are lib-state.js's (票 #246);
   # this only lists the directory and reads the answer.
-  newest=$(RUNS_DIR_ACT=$base REPO_ACT=$repo SPEC_ACT=$spec \
-      ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  # A path reaches node through the platform library: MSYS does not translate
+  # environment values, so a raw `/…` would be read from the wrong drive (Rule 3).
+  newest=$(RUNS_DIR_ACT=$(platform_native_path "$base") REPO_ACT=$repo SPEC_ACT=$spec \
+      ISS_LIB_STATE="$(platform_native_path "$SCRIPT_DIR/lib-state.js")" node -e '
     const fs = require("fs");
     const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
     let names = [];
@@ -70,7 +75,7 @@ if [ -z "$dir" ]; then
   else
     stamp=$(date +%Y%m%d-%H%M)
     name=$(REPO_ACT=$repo SPEC_ACT=$spec STAMP_ACT=$stamp \
-        ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+        ISS_LIB_STATE="$(platform_native_path "$SCRIPT_DIR/lib-state.js")" node -e '
       const {runRootName} = require(process.env.ISS_LIB_STATE);
       process.stdout.write(runRootName(process.env.REPO_ACT, process.env.SPEC_ACT, process.env.STAMP_ACT));
     ')

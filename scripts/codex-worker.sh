@@ -168,6 +168,8 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$HERE/lib-platform.sh"
 STAGE_ROUTE="${CODEX_WORKER_STAGE_ROUTE:-$HERE/stage-route.sh}"
 
 # The default model is defined only in the Stage route table (stage-route.sh); a fresh
@@ -736,7 +738,9 @@ write_watch() {
 command -v node >/dev/null || die "node not found on PATH"
 CODEX_BIN="${CODEX_WORKER_CODEX:-codex}"
 
-winpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+# A path handed to native node goes through the platform library, the one
+# place that knows the native spelling (ADR 0005, 票 #266).
+winpath() { platform_native_path "$1"; }
 
 configured_mcp_servers() {
   CODEX_CONFIG="$(winpath "$WORKER_HOME/config.toml")" node -e '

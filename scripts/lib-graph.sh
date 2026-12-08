@@ -51,6 +51,11 @@ GRAPH_LIB_DIR=${BASH_SOURCE[0]%/*}
 [ "$GRAPH_LIB_DIR" != "${BASH_SOURCE[0]}" ] || GRAPH_LIB_DIR=.
 GRAPH_LIB_ABS=$(cd "$GRAPH_LIB_DIR" && pwd)
 GRAPH_PIPELINE_STATUS=$GRAPH_LIB_ABS/pipeline-status.sh
+# The platform library is the one place a path handed to native node is
+# translated (Rule 3): MSYS does not translate environment values, so a raw
+# `/…` would be read from the wrong drive.
+# shellcheck source=lib-platform.sh
+. "$GRAPH_LIB_ABS/lib-platform.sh"
 
 graph_usage_error() { # message: exits 64
   printf '%s: %s\n' "$GRAPH_NAME" "$1" >&2
@@ -231,5 +236,5 @@ function isPending(ticket) {
 }
 NODE
     cat
-  } | ISS_LIB_STATE="$GRAPH_LIB_ABS/lib-state.js" node - "$GRAPH_NAME" "$GRAPH_FILE" "$GRAPH_REPO" "$GRAPH_SPEC"
+  } | ISS_LIB_STATE="$(platform_native_path "$GRAPH_LIB_ABS/lib-state.js")" node - "$GRAPH_NAME" "$GRAPH_FILE" "$GRAPH_REPO" "$GRAPH_SPEC"
 }

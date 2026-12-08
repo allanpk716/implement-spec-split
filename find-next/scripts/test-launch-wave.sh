@@ -2033,6 +2033,11 @@ LAND_ROOT=$WORK/git-repo-wt
 # `git worktree list` reports real paths (/private/var on macOS); the spec
 # worktree names a leftover, so expect the canonical path there.
 WORK_REAL=$(cd "$WORK" && pwd -P)
+# The naming lines below carry a leftover path that crossed Orca's native
+# boundary, so they are compared in the native form (C:/... on Windows,
+# unchanged elsewhere) rather than this shell's spelling (票 #112, #266).
+WORK_REAL_NATIVE=$(platform_native_path "$WORK_REAL")
+LAND_ROOT_NATIVE=$(platform_native_path "$LAND_ROOT")
 mkdir -p "$LEFTOVER_RUNS" "$LEFTOVER_LAUNCH_STATE" "$LAND_ROOT/land-905" "$LAND_ROOT/land-908"
 
 write_leftover_log() { # <n> <stamp>; the close-self.log lines on stdin
@@ -2163,21 +2168,21 @@ export LAUNCH_WORKER_STATE_DIR_OVERRIDE LAUNCH_STATE_DIR_OVERRIDE \
 run_launch "$WORK/leftover-readonly.out" --list-leftovers
 LOCK_AFTER=0; [ -d "$LOCK_DIR" ] && LOCK_AFTER=1
 expect_exit 0 "the read-only switch exits zero without worker configuration"
-expect_has " #900（残留工作区：$WORK_REAL/wt-spec-900；close-self：dirty/" \
+expect_has " #900（残留工作区：$WORK_REAL_NATIVE/wt-spec-900；close-self：dirty/" \
   'the read-only switch names a leftover spec worktree with its exit' "$WORK/leftover-readonly.out"
-expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
+expect_has " #905（残留工作区：$LAND_ROOT_NATIVE/land-905；close-self：rm/" \
   'the read-only switch names a leftover land worktree' "$WORK/leftover-readonly.out"
-expect_has " #903（残留工作区：$WORK_REAL/wt-spec-903；close-self：not_merged/" \
+expect_has " #903（残留工作区：$WORK_REAL_NATIVE/wt-spec-903；close-self：not_merged/" \
   'a park-then-land spec is named by its last landing record' "$WORK/leftover-readonly.out"
-expect_has " #907（残留工作区：$WORK_REAL/wt-spec-907；close-self：dirty/" \
+expect_has " #907（残留工作区：$WORK_REAL_NATIVE/wt-spec-907；close-self：dirty/" \
   'the newest Run root decides, not an older parked one' "$WORK/leftover-readonly.out"
-expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
+expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT_NATIVE/land-908；close-self：dirty/" \
   'a spec that left both a spec and a land worktree names both' "$WORK/leftover-readonly.out"
-expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished）" \
+expect_has " #909（残留工作区：$WORK_REAL_NATIVE/wt-spec-909；close-self：rm/orca worktree rm finished）" \
   'the reason-bearing rc line wins over later stdout/stderr lines' "$WORK/leftover-readonly.out"
-expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
+expect_has " #910（残留工作区：$WORK_REAL_NATIVE/wt-spec-910；close-self：rm/orca worktree rm finished）" \
   'the last exit record wins over a trailing close-method reason line' "$WORK/leftover-readonly.out"
-expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
+expect_has " #1（残留工作区：$WORK_REAL_NATIVE/wt-spec-1；close-self：dirty/" \
   'the Run root glob keeps a sibling repository out of this repository name' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
 expect_without ' #904（残留工作区' 'a Run with no close-self log is not named' "$WORK/leftover-readonly.out"
@@ -2215,17 +2220,17 @@ unset LAUNCH_OMIT_WORKERS
 run_launch "$WORK/leftover-next-wave.out" --next-wave
 expect_exit 0 "next wave with nothing to launch still exits zero"
 expect_has '无可启动' 'next wave with nothing to launch says so' "$WORK/leftover-next-wave.out"
-expect_has " #900（残留工作区：$WORK_REAL/wt-spec-900；close-self：dirty/" \
+expect_has " #900（残留工作区：$WORK_REAL_NATIVE/wt-spec-900；close-self：dirty/" \
   'next wave names a leftover spec worktree' "$WORK/leftover-next-wave.out"
-expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
+expect_has " #905（残留工作区：$LAND_ROOT_NATIVE/land-905；close-self：rm/" \
   'next wave names a leftover land worktree' "$WORK/leftover-next-wave.out"
-expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
+expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT_NATIVE/land-908；close-self：dirty/" \
   'next wave names both worktrees a spec left behind' "$WORK/leftover-next-wave.out"
-expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished）" \
+expect_has " #909（残留工作区：$WORK_REAL_NATIVE/wt-spec-909；close-self：rm/orca worktree rm finished）" \
   'next wave picks the reason-bearing rc line over later stream lines' "$WORK/leftover-next-wave.out"
-expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
+expect_has " #910（残留工作区：$WORK_REAL_NATIVE/wt-spec-910；close-self：rm/orca worktree rm finished）" \
   'next wave picks the last exit record over a trailing close-method reason line' "$WORK/leftover-next-wave.out"
-expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
+expect_has " #1（残留工作区：$WORK_REAL_NATIVE/wt-spec-1；close-self：dirty/" \
   'next wave keeps a sibling repository out of this repository name' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"
