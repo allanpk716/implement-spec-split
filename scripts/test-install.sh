@@ -1948,7 +1948,10 @@ if [ -f "$CASE_BIN/openclaude.cmd" ]; then record PASS "Windows: openclaude.cmd 
 # bare `bash` it would have to find on PATH. Mirrors install.sh's win_path: the
 # machine's bash, cygpath -w on Windows, unchanged elsewhere.
 EXPECTED_BASH=$(command -v bash)
-if command -v cygpath >/dev/null 2>&1; then EXPECTED_BASH=$(cygpath -w "$EXPECTED_BASH"); fi
+# The shim's bash is spelled the way install.sh spells it, through the same
+# platform helper (platform_win_path: cygpath -w on Windows, unchanged
+# elsewhere), rather than a second cygpath rule here (票 #266).
+EXPECTED_BASH=$(platform_win_path "$EXPECTED_BASH")
 if grep -Fq "\"$EXPECTED_BASH\" \"%~dp0claude-glm\" %*" "$CASE_BIN/claude-glm.cmd" && grep -Fq "\"$EXPECTED_BASH\" \"%~dp0claude-flash\" %*" "$CASE_BIN/openclaude.cmd"; then
   record PASS "Windows: the .cmd shims call the resolved bash and the launcher beside them"
 else

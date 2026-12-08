@@ -26,6 +26,11 @@
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The platform library answers how a path at a native boundary is spelled; the
+# V1 checks compare a recorded Codex home against the worker's own answer, so
+# both sides ask the same helper (ADR 0005, 票 #266).
+# shellcheck source=lib-platform.sh
+. "$HERE/lib-platform.sh"
 WORKER="$HERE/codex-worker.sh"
 PROGRESS="$HERE/progress.sh"
 FAKE="$HERE/testing/fake-codex.sh"
@@ -190,8 +195,8 @@ EOF
     FAKE_CODEX_SCENARIO="$scenario" "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$run" --model "$MODEL" --retries 0 --time-limit 120 --idle-timeout 20 "$@" >/dev/null
     CASE_EXIT=$?
   }
-  codex_home_for_platform() {
-    if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+  codex_home_for_platform() { # <path>: the form the worker recorded it in
+    platform_native_path "$1"
   }
 
   run_case ok ok ok-run --idle-timeout 20
