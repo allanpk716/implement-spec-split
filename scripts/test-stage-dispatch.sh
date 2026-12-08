@@ -23,6 +23,9 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/stage-dispatch.sh
+# The original receipt files a case can reference unchanged, so a receipt the
+# suite uses as-is is not copied a second time.
+RECEIPTS=$ROOT/scripts/testing/orca-fixtures
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/stage-dispatch-test.XXXXXX")
 # macOS /var is a symlink to /private/var: the module hands Orca physical
 # paths (a path: selector must be canonical), so the test compares those.
@@ -1440,8 +1443,7 @@ else
 fi
 
 # Timed out: exit 5, one check, and the sidecar has no worker_done.
-printf '%s\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}' > "$WORK/check-timeout.json"
-CASE_CHECK_JSON=$WORK/check-timeout.json
+CASE_CHECK_JSON=$RECEIPTS/check-timed-out.json
 CASE_DISPATCH_ID=ctx_42
 dispatch_ticket 42
 SIDECAR_42=$RUN_DIR/dispatch-implement-42.json

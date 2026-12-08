@@ -222,8 +222,9 @@ run_close() { # OUT [arguments]
   fi
   if [ -n "${SCENARIO_WORKERS:-}" ]; then
     cp "$SCENARIO_WORKERS" "$ORCA_DATA/workers.json"
+    printf '%s\n' "$ORCA_DATA/workers.json" > "$ORCA_FIXTURES/orchestration/worker-list/default/ref"
   else
-    printf '%s\n' '{"ok":true,"result":{"workers":[],"scope":{"source":"all"},"nextCursor":null}}' > "$ORCA_DATA/workers.json"
+    printf '%s\n' "$ROOT/scripts/testing/orca-fixtures/worker-list-empty.json" > "$ORCA_FIXTURES/orchestration/worker-list/default/ref"
   fi
   if [ "${SCENARIO_WORKERS_FAIL:-0}" = 1 ]; then
     printf '1\n' > "$ORCA_FIXTURES/orchestration/worker-list/default/exit"

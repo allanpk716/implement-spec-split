@@ -21,6 +21,9 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/design-session.sh
+# The original receipt files the scenario answers reference, so a receipt the
+# suite uses unchanged is not copied a second time.
+RECEIPTS=$ROOT/scripts/testing/orca-fixtures
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/design-session-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd)
 BIN=$WORK/bin
@@ -397,11 +400,11 @@ build_check_scenario() {
       ;;
     timeout)
       entry=$(orca_entry orchestration/check entries/1)
-      printf '%s\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}' > "$entry/stdout"
+      printf '%s\n' "$RECEIPTS/check-timed-out.json" > "$entry/ref"
       ;;
     malformed)
       entry=$(orca_entry orchestration/check entries/1)
-      printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"bad","payload":"not json"}]}}' > "$entry/stdout"
+      printf '%s\n' "$RECEIPTS/check-design-malformed-payload.json" > "$entry/ref"
       ;;
     noise_then_handoff)
       entry=$(orca_entry orchestration/check entries/1)
@@ -415,7 +418,7 @@ build_check_scenario() {
       printf '{"ok":true,"result":{"messages":[{"id":"wrong","payload":{"reportPath":"%s"}}]}}\n' \
         "$WORK/wrong-handoff.md" > "$entry/stdout"
       entry=$(orca_entry orchestration/check entries/2)
-      printf '%s\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}' > "$entry/stdout"
+      printf '%s\n' "$RECEIPTS/check-timed-out.json" > "$entry/ref"
       ;;
     handoff_with_noise)
       printf 'with-noise\n' > "$ORCA_SCENARIO/check-batch"
@@ -1072,7 +1075,8 @@ unset CASE_CHECK
 CASE_CHECK=malformed
 run_design_session "$WORK/malformed-payload.out" feature 'Bad payload' --timeout 2
 expect_exit 8 'a message whose string payload will not parse exits 8'
-expect_file_has '{"id":"bad","payload":"not json"}' \
+MALFORMED_ID=$(sed -n 's/.*"id": "\([^"]*\)".*/\1/p' "$RECEIPTS/check-design-malformed-payload.json" | head -1)
+expect_file_has "{\"id\":\"$MALFORMED_ID\",\"payload\":\"not json\"}" \
   'that message is printed as Orca gave it' "$WORK/malformed-payload.out"
 unset CASE_CHECK
 
