@@ -710,7 +710,11 @@ if [ "$(cat "$FAKE_ORCA_FIXTURE_DIR/config/create-branch" 2>/dev/null)" = 1 ]; t
   git -C "$repo" branch "$name" >/dev/null 2>&1 || true
 fi
 # Write the answer beside the shared file and rename it into place, so a
-# concurrent call's reader never sees a truncated file.
+# concurrent call's reader never sees a truncated file. The file itself is
+# shared by every call, so under concurrency a reader can see whichever call
+# wrote last. Today each run creates one worktree, so this never fires; giving
+# terminals different answers under concurrency would need one file per
+# --terminal (worker-start already answers per terminal).
 answer=$FAKE_ORCA_FIXTURE_DIR/worktree-create-answer.json
 tmp=$(mktemp "$FAKE_ORCA_FIXTURE_DIR/.worktree-create-answer.XXXXXX")
 printf '{"result":{"worktree":{"path":"%s"}}}\n' "$repo/created/$name" > "$tmp"
@@ -765,7 +769,11 @@ if [ "$retry" -eq 1 ]; then
 fi
 [ -n "$screen" ] || screen=$(cat "$FAKE_ORCA_FIXTURE_DIR/config/screen" 2>/dev/null || true)
 # Write the answer beside the shared file and rename it into place, so a
-# concurrent call's reader never sees a truncated file.
+# concurrent call's reader never sees a truncated file. The file itself is
+# shared by every call, so under concurrency a reader can see whichever call
+# wrote last. Today the terminals in one wave read the same screen, so this never
+# fires; giving terminals different screens under concurrency would need one file
+# per --terminal (worker-start already answers per terminal).
 answer=$FAKE_ORCA_FIXTURE_DIR/terminal-read.json
 tmp=$(mktemp "$FAKE_ORCA_FIXTURE_DIR/.terminal-read.XXXXXX")
 if [ -n "$screen" ] && [ -f "$screen" ]; then
@@ -785,7 +793,11 @@ cat > "$ORCA_HOOKS/show.sh" <<'HOOK'
 set -u
 show=$(cat "$FAKE_ORCA_FIXTURE_DIR/config/show" 2>/dev/null || true)
 # Write the answer beside the shared file and rename it into place, so a
-# concurrent call's reader never sees a truncated file.
+# concurrent call's reader never sees a truncated file. The file itself is
+# shared by every call, so under concurrency a reader can see whichever call
+# wrote last. Today the terminals in one wave show the same preview, so this
+# never fires; giving terminals different shows under concurrency would need one
+# file per --terminal (worker-start already answers per terminal).
 answer=$FAKE_ORCA_FIXTURE_DIR/terminal-show.json
 tmp=$(mktemp "$FAKE_ORCA_FIXTURE_DIR/.terminal-show.XXXXXX")
 if [ -n "$show" ] && [ -f "$show" ]; then
