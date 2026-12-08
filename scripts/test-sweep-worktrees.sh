@@ -823,6 +823,22 @@ expect_exit 1 "a claim.sh that cannot answer exits 1"
 expect_line keep "$WT_22" "an unreadable claim keeps the abandoned worktree"
 expect_without 'worktree rm' "an unreadable claim removes nothing" "$ORCA_LOG"
 
+# An interrupted claim is still a claim: kept, and said so. A word the state
+# model does not know is not free either: kept, and the run fails instead of
+# reading it as nobody's claim (票 #243).
+new_fixture
+printf '19\tinterrupted\t{"spec":19}\n' > "$FIXTURE/claims.txt"
+run_sweep "$WORK/claim-interrupted.out" --dry-run
+expect_exit 0 "an interrupted claim exits 0"
+expect_line keep "$WT_19" "an interrupted claim keeps the worktree"
+expect_has '有认领（claim.sh status #19：interrupted）' "and the reason names the state" "$OUT"
+
+new_fixture
+printf '19\tgarbage\t{"spec":19}\n' > "$FIXTURE/claims.txt"
+run_sweep "$WORK/claim-unknown.out" --dry-run
+expect_exit 1 "an unknown claim state exits 1"
+expect_line keep "$WT_19" "an unknown claim state is kept, never read as free"
+
 # --- the Orca worktree list is an addition, not a requirement -----------------
 # Without it the git worktrees are still judged; only the stale registration
 # (which git does not know) is out of reach.

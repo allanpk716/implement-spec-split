@@ -511,7 +511,7 @@ sweep_repo() { # repo path orca repo id
   local repo=$1 path=$2 orca_id=$3 name=${1#*/}
   local removed=0 would=0 keep=0 skip=0 failed=0 judgement=0
   local cpath cbranch cisMain corphan cexists corca chere chost spec
-  local claim word verdict base reason witness why ps_note unsure keep_reason
+  local claim claim_line word verdict base reason witness why ps_note unsure keep_reason
   "$GIT" -C "$path" worktree list --porcelain > "$WORK/worktrees.txt" 2>/dev/null || : > "$WORK/worktrees.txt"
   orca_worktree_list > "$WORK/orca-worktrees.json" 2>/dev/null || : > "$WORK/orca-worktrees.json"
   local walk=0
@@ -571,7 +571,11 @@ sweep_repo() { # repo path orca repo id
       continue
     fi
     claim=$(cd "$path" && "$CLAIM" status "$spec" 2>"$WORK/claim.err" </dev/null) || claim=
-    word=$(printf '%s\n' "$claim" | sed -n '1p' | awk '{print $1}')
+    claim_line=$(printf '%s\n' "$claim" | sed -n '1p')
+    word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+      const {claimStatus} = require(process.env.ISS_LIB_STATE);
+      process.stdout.write(claimStatus(require("fs").readFileSync(0, "utf8")).state);
+    ' 2>/dev/null)
     case "${word:-}" in
       free) ;;
       active|interrupted)
