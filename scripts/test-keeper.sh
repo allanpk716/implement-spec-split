@@ -1268,6 +1268,22 @@ expect_has "auto_land=false" "auto_land false: logs the skip" "$WORK/no-auto-lan
 expect_count "" 0 "auto_land false: gh is not called" "$WORK/gh.log"
 expect_without "launched" "auto_land false: launches nothing" "$WORK/launch.log"
 
+# Unreadable or non-boolean auto_land keeps the default of processing the
+# repository: only the literal boolean false withholds it (票 #244).
+new_fixture invalid-auto-land
+printf '%s\n' 'not json {' >"$WORK/launch-state/test__repo.json"
+run_keeper "$WORK/invalid-auto-land.out"
+expect_exit 0 "invalid JSON state: exits 0"
+expect_without "auto_land=false" "invalid JSON state: not skipped as auto_land=false" "$WORK/invalid-auto-land.out"
+expect_count "issue list" 1 "invalid JSON state: the repository is processed" "$WORK/gh.log"
+
+new_fixture string-false-auto-land
+printf '%s\n' '{"workers": 4, "specs": 2, "apart": [], "auto_land": "false", "updated": "2026-11-26T00:00:00Z"}' >"$WORK/launch-state/test__repo.json"
+run_keeper "$WORK/string-false-auto-land.out"
+expect_exit 0 "string false auto_land: exits 0"
+expect_without "auto_land=false" "string false auto_land: not skipped" "$WORK/string-false-auto-land.out"
+expect_count "issue list" 1 "string false auto_land: the repository is processed" "$WORK/gh.log"
+
 # --- lock conflict -----------------------------------------------------------
 
 new_fixture lock

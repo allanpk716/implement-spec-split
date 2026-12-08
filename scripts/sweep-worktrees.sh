@@ -185,8 +185,10 @@ HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
 # The registered repositories (Launch state files), with whether they land
 # unattended; only those are swept.
 list_repos() { # prints repo<US>auto_land
-  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} node -e '
+  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
+    const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
     const want = (process.env.ONLY_REPO || "").toLowerCase();
     const rows = [];
@@ -199,7 +201,7 @@ list_repos() { # prints repo<US>auto_land
       if (want && repo.toLowerCase() !== want) continue;
       let value = null;
       try { value = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")); } catch (_) {}
-      rows.push([repo, value && value.auto_land === false ? "0" : "1"].join("\x1f"));
+      rows.push([repo, stateModel.isAutoLandAllowed(value) ? "1" : "0"].join("\x1f"));
     }
     process.stdout.write(rows.join("\n") + (rows.length ? "\n" : ""));
   '
