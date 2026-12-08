@@ -688,7 +688,7 @@
 - **扫描件**：`python3 find-next/scripts/test_scan.py`。unittest 入口，测扫描脚本的不存在地图退出 2 等用例，不需要模型（票 #112 起纳入统一入口；Windows Git Bash 上没有 `python3` 时按 `python` 运行）。
 - **ask 净化**：`node hooks/test-ask-sanitize.js`。测 ask 载荷净化 hook，只要求 `node`，不需要模型（票 #112 起纳入统一入口）。
 - **启动器**：`bash scripts/test-launchers.sh`。用假 `claude` 测四个启动器的参数与环境变量，不需要模型（票 #112 起纳入统一入口）。
-- **Orca 回执解码**：`node scripts/test-lib-orca-receipt.js`。直接调用纯回执解码模块 `scripts/lib-orca-receipt.js`，用 `scripts/testing/orca-fixtures/` 的原始 check 回执测邮件归一化（typed worker_done、无 type 带 dispatchId/outcome、带 reportPath 的邮件、其他邮件、字符串 payload 解析失败、空批次、顶层 messages、字符串 payload、message 顶层 dispatchId、混合批次），以及经软链的技能目录加载模块；不访问网络，不依赖 gh / git / Orca。
+- **Orca 回执解码**：`node scripts/test-lib-orca-receipt.js`。直接调用纯回执解码模块 `scripts/lib-orca-receipt.js`，用 `scripts/testing/orca-fixtures/` 的原始 check 回执测邮件归一化（typed worker_done、无 type 带 dispatchId/outcome、带 reportPath 的邮件、其他邮件、字符串 payload 解析失败、空批次、顶层 messages、字符串 payload、message 顶层 dispatchId、混合批次），以及经软链的技能目录加载模块；不访问网络，不依赖 gh / git / Orca。该 suite 同时覆盖 #249、#250 加进同一个 suite 的 worker-show 与 worker-list 契约用例（审查 S7，2026-12-08）。
 
 ## 安装方式
 

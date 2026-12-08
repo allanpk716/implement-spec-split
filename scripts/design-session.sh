@@ -584,11 +584,12 @@ matching_report_path() {
 
 # The messages of the taken batch that are no worker_done of this wait, one
 # line of JSON each, as Orca gave them. A worker_done is a message for which the
-# decoder reports namesReportPath (the same field matching_report_path reads);
-# the others — a Design session's escalation or question, Orca's "Worker stopped
-# without reporting" — name none. The type is not parsed: any message carrying
-# the report path is a worker_done, whether it is this run's handoff or
-# another's.
+# decoder reports namesReportPath (whether the receipt named a report path at
+# all; matching_report_path then matches the decoded reportPath against this
+# wait's handoff -- related, but not the same field); the others — a Design
+# session's escalation or question, Orca's "Worker stopped without reporting" —
+# name none. The type is not parsed: any message carrying the report path is a
+# worker_done, whether it is this run's handoff or another's.
 other_messages() {
   session_messages "$1" | node -e '
     const fs = require("fs");
