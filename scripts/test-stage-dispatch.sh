@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
-# Isolated fake-Orca tests for scripts/stage-dispatch.sh, the Stage dispatch
-# module (issue #41). The fake orca sits off PATH and is reached only through
-# ISS_ORCA; a guard orca on PATH fails the test if anything else calls it. The
-# launchers the route names are fakes on PATH that record a start and fail: the
-# module may only look them up, Orca's terminal starts them. The Stage route
-# table is the real scripts/stage-route.sh reading a table of this test's own
-# (ISS_STAGE_ROUTE_FILE). The headless executors are fakes swapped in through
-# the module's test hooks. No real Orca, no launcher, no network.
+# Isolated shared-fake-Orca tests for scripts/stage-dispatch.sh, the Stage
+# dispatch module (issue #41). Orca is the shared fake
+# (scripts/testing/fake-orca.sh, #255) outside PATH, named by ISS_ORCA; what it
+# answers -- worktree create/rm, terminal create/close/read, worker-start
+# /show/release, check -- is scenario data addressed by command family/
+# subcommand under a per-case scenario root, its ordered entries the same-address
+# queue (agent_unconfigured's first-n refusals are n failure entries ahead of the
+# success entry). The side effects the product depends on are scenario hooks:
+# worktree create makes the child directory it reports and worker-start records
+# the Task file it was given. Every call lands in the fake's one call log, which
+# the assertions read rendered rather than through the old inline ARG-line log.
+# The shared guard `orca` on the tests' PATH refuses every call and logs any it
+# gets, so a wrapper that stops going through ISS_ORCA fails here instead of
+# reaching the real Orca. The launchers the route names are fakes on PATH that
+# record a start and fail: the module may only look them up, Orca's terminal
+# starts them. The Stage route table is the real scripts/stage-route.sh reading
+# a table of this test's own (ISS_STAGE_ROUTE_FILE). The headless executors are
+# fakes swapped in through the module's test hooks. No real Orca, no launcher,
+# no network.
 
 set -u
 
@@ -22,12 +33,22 @@ ORCA_BIN=$WORK/orca-bin
 # a case that sets EXTRA_PATH_PREFIX puts them ahead of BIN, so every other
 # case reads the host's real platform.
 WIN_BIN=$WORK/win-bin
+# The rendered call log the assertions read (one line per call, its argv words
+# space-joined) and the guard log (FAKE_ORCA_GUARD_LOG).
 ORCA_LOG=$WORK/orca.log
 GUARD_LOG=$WORK/guard.log
 LAUNCHER_LOG=$WORK/launcher.log
 FAKE_LOG=$WORK/fake.log
 CLAUDE_LOG=$WORK/claude.log
 SPEC_LOG=$WORK/spec.md
+# The unit separator the fake's raw call log uses between argv words, and the
+# current run's raw log, scenario root and run directory (replaced by every
+# run_module: a fresh run directory resets the queue and the call log together).
+US=$'\x1f'
+ORCA_CALLS=
+ORCA_SCENARIO=
+ORCA_RUNTIME=
+ORCA_CASE_N=0
 STAGE_ROUTE_FILE=$WORK/stage-route
 RUN_DIR=$WORK/runs/implement-spec-split-26-20261128-0900
 REPO=$WORK/repo
@@ -109,15 +130,39 @@ expect_count() { # text expected name file
   fi
 }
 
-# The Orca calls the fake received, in order, space separated: each top-level
-# command and subcommand, without their arguments.
+# The Orca subcommands the unified call log holds, in order, space separated
+# (each call's second argv word: create, worker-start, check, read, close, rm).
 orca_sequence() {
-  grep -v '^ARG ' "$ORCA_LOG" 2>/dev/null | grep -vxE 'orchestration|terminal|agent|status|repo|worktree' | tr '\n' ' '
+  awk 'NF >= 2 { print $2 }' "$ORCA_LOG" 2>/dev/null | tr '\n' ' '
 }
 
-# The value after the n-th occurrence of a flag in a log, or nothing.
-value_after() { # flag n file
-  awk -v flag="ARG $1" -v wanted="$2" '$0 == flag { seen++; if (seen == wanted) { getline; sub(/^ARG /, ""); print; exit } }' "$3"
+# Whether some call's first two argv words are exactly <address> (`worktree
+# create`, `orchestration worker-start`, `terminal read`, ...).
+orca_called() { # address
+  grep -q -E -- "^$1( |\$)" "$ORCA_LOG" 2>/dev/null
+}
+
+# Whether some call carries <word> as one whole argument (space-delimited in the
+# rendered view): the exact-value form of the old `ARG <word>` line.
+expect_log_arg() { # word name
+  if awk -v want="$1" '{ for (i = 1; i <= NF; i++) if ($i == want) { found = 1; exit } } END { exit found ? 0 : 1 }' "$ORCA_LOG" 2>/dev/null; then
+    record PASS "$2"
+  else
+    record FAIL "$2" "no [$1] argument in $(basename "$ORCA_LOG")"
+  fi
+}
+
+# The argv word after the n-th occurrence of a flag in the current run's raw
+# call log, or nothing. The raw log separates arguments with the unit
+# separator, so a value that itself contains spaces (the terminal command)
+# survives; the rendered view could not tell those words apart. The third
+# argument (the rendered log path) is accepted and ignored, so the call sites
+# read the same.
+value_after() { # flag n rendered-log(ignored)
+  [ -f "$ORCA_CALLS" ] || return 0
+  awk -F "$US" -v flag="$1" -v want="${2:-1}" '{
+    for (i = 1; i < NF; i++) if ($i == flag) { seen++; if (seen == want) { print $(i + 1); exit } }
+  }' "$ORCA_CALLS"
 }
 
 # The command the fake orca was last told to run in a terminal.
@@ -225,107 +270,210 @@ EOF
 chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
 printf '# Ticket 41\n\nImplement the Stage dispatch module.\n' > "$WORK/brief-41.md"
 
-cat > "$ORCA_BIN/orca" <<'EOF'
-#!/usr/bin/env bash
-set -u
-command=$1
-shift
-printf '%s\n' "$command" >> "$ORCA_LOG"
-for argument in "$@"; do printf 'ARG %s\n' "$argument" >> "$ORCA_LOG"; done
-case "$command" in
-  worktree|terminal|orchestration)
-    subcommand=$1
-    shift
-    printf '%s\n' "$subcommand" >> "$ORCA_LOG"
-    ;;
-  *) printf 'fake orca: unsupported command %s\n' "$command" >&2; exit 70 ;;
-esac
-if [ "${ORCA_TEST_FAIL:-}" = "$command $subcommand" ]; then
-  printf 'fake orca: %s %s failed\n' "$command" "$subcommand" >&2
-  exit 70
-fi
-case "$command $subcommand" in
-  'worktree create')
-    # The new worktree lives under ORCA_TEST_CREATE_ROOT, named as --name says.
-    if [ -n "${ORCA_TEST_CREATE_ROOT:-}" ]; then
-      name=
-      previous=
-      for argument in "$@"; do
-        if [ "$previous" = --name ]; then name=$argument; fi
-        previous=$argument
-      done
-      mkdir -p "$ORCA_TEST_CREATE_ROOT/$name"
-      printf '%s\n' '{"ok":true,"result":{"worktree":{"path":"'"$ORCA_TEST_CREATE_ROOT/$name"'"}}}'
-    else
-      printf '%s\n' '{"ok":true,"result":{"worktree":{}}}'
-    fi
-    ;;
-  'worktree rm') printf '%s\n' '{"ok":true,"result":{"removed":true}}' ;;
-  'terminal create')
-    if [ "${ORCA_TEST_CREATE_NO_HANDLE:-0}" = 1 ]; then
-      printf '%s\n' '{"ok":true,"result":{"terminal":{"tabId":"tab_impl"}}}'
-    else
-      printf '%s\n' '{"ok":true,"result":{"terminal":{"handle":"term_impl","tabId":"tab_impl"}}}'
-    fi
-    ;;
-  'terminal close') printf '%s\n' '{"ok":true,"result":{"ptyKilled":true}}' ;;
-  'terminal read')
-    # The rendered screen of the worker's TUI; a case sets its own through
-    # ORCA_TEST_READ_JSON, the default is a screen without a status line.
-    if [ -n "${ORCA_TEST_READ_JSON:-}" ]; then cat "$ORCA_TEST_READ_JSON"
-    else printf '%s\n' '{"ok":true,"result":{"terminal":{"handle":"term_impl","status":"running","source":"screen","tail":[]}}}'
-    fi ;;
-  'orchestration worker-start')
-    # ORCA_TEST_START_UNCONFIGURED_CALLS=<n> answers the first n worker-start calls
-    # the way Orca does when the terminal's agent has not registered yet:
-    # agent_unconfigured on stderr and a non-zero exit. The log already holds
-    # this call's own ARG worker-start line, so its count is the call number.
-    if [ "${ORCA_TEST_START_UNCONFIGURED_CALLS:-0}" -gt 0 ] &&
-       [ "$(grep -c '^ARG worker-start$' "$ORCA_LOG")" -le "$ORCA_TEST_START_UNCONFIGURED_CALLS" ]; then
-      printf 'error: agent_unconfigured: Terminal term_impl is not running a recognized agent.\n' >&2
-      exit 70
-    fi
-    previous=
-    for argument in "$@"; do
-      if [ "$previous" = --spec-file ]; then cp "$argument" "$SPEC_LOG"; fi
-      previous=$argument
-    done
-    if [ "${ORCA_TEST_START_NO_DISPATCH:-0}" = 1 ]; then
-      printf '%s\n' '{"ok":true,"result":{"state":"ready"}}'
-    else
-      printf '%s\n' '{"ok":true,"result":{"dispatchId":"'"${ORCA_TEST_DISPATCH_ID:-ctx_impl}"'","taskId":"task_impl","runId":"run_spec26","state":"ready","mode":"terminal","terminal":"term_impl"}}'
-    fi
-    ;;
-  'orchestration worker-show')
-    # --full is the whole record (projection.provider is where Orca keeps the
-    # model it read off the worker's TUI); without it, the concise receipt.
-    full=0
-    for argument in "$@"; do [ "$argument" = --full ] && full=1; done
-    if [ "$full" = 1 ]; then
-      if [ -n "${ORCA_TEST_SHOW_FULL_JSON:-}" ]; then cat "$ORCA_TEST_SHOW_FULL_JSON"
-      else printf '%s\n' '{"ok":true,"result":{"worker":{"state":"succeeded","stage":"settled"},"projection":{"provider":null}}}'
-      fi
-    elif [ -n "${ORCA_TEST_SHOW_JSON:-}" ]; then cat "$ORCA_TEST_SHOW_JSON"; fi
-    ;;
-  'orchestration worker-release')
-    printf '%s\n' '{"ok":true,"result":{"state":"released","processAction":"closed_agent_terminal"}}'
-    ;;
-  'orchestration check')
-    if [ -n "${ORCA_TEST_CHECK_JSON:-}" ]; then cat "$ORCA_TEST_CHECK_JSON"; fi
-    ;;
-  *) printf 'fake orca: unsupported %s %s\n' "$command" "${subcommand:-}" >&2; exit 70 ;;
-esac
-exit 0
-EOF
+# The shared fake Orca (#255) answers only from the current run's scenario root
+# (FAKE_ORCA_FIXTURE_DIR) and keeps its one call log and queue state in the run
+# directory (FAKE_ORCA_RUN_DIR); a new run directory resets both together. It
+# lives outside PATH, named only through ISS_ORCA.
+mkdir -p "$ORCA_BIN"
+cp "$ROOT/scripts/testing/fake-orca.sh" "$ORCA_BIN/orca"
 chmod +x "$ORCA_BIN/orca"
 
-# Anything on PATH that reaches an orca bypassed the library.
-cat > "$BIN/orca" <<'EOF'
-#!/usr/bin/env bash
-printf 'guard orca called with: %s\n' "$*" >> "$GUARD_LOG"
-exit 99
-EOF
+# Anything on PATH that reaches an orca bypassed the library: the shared guard,
+# which refuses every call, logs any it gets, and exits 99.
+cp "$ROOT/scripts/testing/guard-orca.sh" "$BIN/orca"
 chmod +x "$BIN/orca"
+: > "$GUARD_LOG"
+
+# The hooks a scenario entry runs before or after answering; the fake itself
+# owns no suite-specific side effect. These carry the two the product depends
+# on: the child directory worktree create reports, and the Task file
+# worker-start is given.
+ORCA_HOOKS=$WORK/orca-hooks
+mkdir -p "$ORCA_HOOKS"
+
+cat > "$ORCA_HOOKS/create-worktree.sh" <<'EOF'
+#!/usr/bin/env bash
+# worktree create makes the child directory it reports, under the create root
+# the scenario names, titled by --name, as Orca leaves a new worktree on disk.
+set -u
+name=
+previous=
+for argument in "$@"; do
+  if [ "$previous" = --name ]; then name=$argument; fi
+  previous=$argument
+done
+root=$(cat "$FAKE_ORCA_FIXTURE_DIR/create-root")
+mkdir -p "$root/$name"
+printf '%s\n' '{"ok":true,"result":{"worktree":{"path":"'"$root/$name"'"}}}'
+EOF
+
+cat > "$ORCA_HOOKS/capture-spec.sh" <<'EOF'
+#!/usr/bin/env bash
+# worker-start's --spec-file is the Task the module wrote; recording it keeps
+# the Task assertions reading the file the module actually delivered.
+set -u
+previous=
+for argument in "$@"; do
+  if [ "$previous" = --spec-file ]; then
+    cp "$argument" "$(cat "$FAKE_ORCA_FIXTURE_DIR/spec-log")"
+  fi
+  previous=$argument
+done
+EOF
+chmod +x "$ORCA_HOOKS"/*.sh
+
+# One response entry under <scenario>/<address>/<entry>.
+orca_entry() { # address entry-subdir
+  mkdir -p "$ORCA_SCENARIO/$1/$2"
+  printf '%s\n' "$ORCA_SCENARIO/$1/$2"
+}
+
+# A failing answer at <entry>: stderr names the address the way the old inline
+# fake did ("fake orca: <family> <sub> failed") and the exit is 70, so the
+# product's own message and the passthrough read as before.
+fail_answer() { # entry address
+  printf 'fake orca: %s failed\n' "$2" > "$1/stderr"
+  printf '70\n' > "$1/exit"
+}
+
+# worker-start: the agent_unconfigured queue is the first n refusals as n
+# failure entries ahead of the success entry (same terminal, same Task, the
+# retry heals it); a non-agent_unconfigured failure is the one answer.
+build_worker_start() {
+  local entry n i start
+  if [ "$CASE_START_NO_DISPATCH" = 1 ]; then
+    start='{"ok":true,"result":{"state":"ready"}}'
+  else
+    start='{"ok":true,"result":{"dispatchId":"'"$CASE_DISPATCH_ID"'","taskId":"task_impl","runId":"run_spec26","state":"ready","mode":"terminal","terminal":"term_impl"}}'
+  fi
+  if [ "$CASE_FAIL" = 'orchestration worker-start' ]; then
+    entry=$(orca_entry orchestration/worker-start default)
+    fail_answer "$entry" 'orchestration worker-start'
+    return 0
+  fi
+  n=${CASE_START_UNCONFIGURED:-0}
+  i=1
+  while [ "$i" -le "$n" ]; do
+    entry=$(orca_entry orchestration/worker-start entries/$i)
+    printf 'error: agent_unconfigured: Terminal term_impl is not running a recognized agent.\n' > "$entry/stderr"
+    printf '70\n' > "$entry/exit"
+    i=$((i + 1))
+  done
+  entry=$(orca_entry orchestration/worker-start entries/$((n + 1)))
+  printf '%s\n' "$ORCA_HOOKS/capture-spec.sh" > "$entry/before"
+  printf '%s\n' "$start" > "$entry/stdout"
+  entry=$(orca_entry orchestration/worker-start default)
+  printf '%s\n' "$ORCA_HOOKS/capture-spec.sh" > "$entry/before"
+  printf '%s\n' "$start" > "$entry/stdout"
+}
+
+# worker-show: the concise receipt (unkeyed, empty when a case sets none, so
+# release/verify fall back to the sidecar handle) and the full record (keyed on
+# --full, whose value is the --json that always follows it).
+build_worker_show() {
+  local entry
+  mkdir -p "$ORCA_SCENARIO/orchestration/worker-show"
+  printf '%s\n' '--full' > "$ORCA_SCENARIO/orchestration/worker-show/keys"
+  entry=$(orca_entry orchestration/worker-show entries/1)
+  printf '%s\n' '--json' > "$entry/expect-full"
+  if [ "$CASE_FAIL" = 'orchestration worker-show' ]; then
+    fail_answer "$entry" 'orchestration worker-show'
+  elif [ -n "$CASE_SHOW_FULL_JSON" ]; then
+    printf '%s\n' "$CASE_SHOW_FULL_JSON" > "$entry/ref"
+  else
+    printf '%s\n' '{"ok":true,"result":{"worker":{"state":"succeeded","stage":"settled"},"projection":{"provider":null}}}' > "$entry/stdout"
+  fi
+  entry=$(orca_entry orchestration/worker-show entries/2)
+  if [ "$CASE_FAIL" = 'orchestration worker-show' ]; then
+    fail_answer "$entry" 'orchestration worker-show'
+  elif [ -n "$CASE_SHOW_JSON" ]; then
+    printf '%s\n' "$CASE_SHOW_JSON" > "$entry/ref"
+  fi
+  entry=$(orca_entry orchestration/worker-show default)
+  if [ "$CASE_FAIL" = 'orchestration worker-show' ]; then
+    fail_answer "$entry" 'orchestration worker-show'
+  elif [ -n "$CASE_SHOW_JSON" ]; then
+    printf '%s\n' "$CASE_SHOW_JSON" > "$entry/ref"
+  fi
+}
+
+# One run's scenario: a fresh scenario root and run directory, so its queue and
+# call log start empty, built from the CASE_* knobs the case sets.
+build_orca_case() {
+  local entry
+  ORCA_CASE_N=$((ORCA_CASE_N + 1))
+  ORCA_SCENARIO=$WORK/orca/case-$ORCA_CASE_N/scenario
+  ORCA_RUNTIME=$WORK/orca/case-$ORCA_CASE_N/run
+  ORCA_CALLS=$ORCA_RUNTIME/calls.log
+  mkdir -p "$ORCA_SCENARIO" "$ORCA_RUNTIME"
+  printf '%s\n' "$CASE_CREATE_ROOT" > "$ORCA_SCENARIO/create-root"
+  printf '%s\n' "$SPEC_LOG" > "$ORCA_SCENARIO/spec-log"
+  # worktree create: the child directory the hook makes; rm always answers.
+  entry=$(orca_entry worktree/create default)
+  if [ "$CASE_FAIL" = 'worktree create' ]; then
+    fail_answer "$entry" 'worktree create'
+  else
+    printf '%s\n' "$ORCA_HOOKS/create-worktree.sh" > "$entry/before"
+  fi
+  entry=$(orca_entry worktree/rm default)
+  if [ "$CASE_FAIL" = 'worktree rm' ]; then
+    fail_answer "$entry" 'worktree rm'
+  else
+    printf '%s\n' '{"ok":true,"result":{"removed":true}}' > "$entry/stdout"
+  fi
+  # terminal create: the handle Orca returns (or none), one per dispatch.
+  entry=$(orca_entry terminal/create default)
+  if [ "$CASE_FAIL" = 'terminal create' ]; then
+    fail_answer "$entry" 'terminal create'
+  elif [ "$CASE_CREATE_NO_HANDLE" = 1 ]; then
+    printf '%s\n' '{"ok":true,"result":{"terminal":{"tabId":"tab_impl"}}}' > "$entry/stdout"
+  else
+    printf '%s\n' '{"ok":true,"result":{"terminal":{"handle":"term_impl","tabId":"tab_impl"}}}' > "$entry/stdout"
+  fi
+  entry=$(orca_entry terminal/close default)
+  if [ "$CASE_FAIL" = 'terminal close' ]; then
+    fail_answer "$entry" 'terminal close'
+  else
+    printf '%s\n' '{"ok":true,"result":{"ptyKilled":true}}' > "$entry/stdout"
+  fi
+  # terminal read: the rendered screen a case sets, or a screen without a
+  # status line.
+  entry=$(orca_entry terminal/read default)
+  if [ "$CASE_FAIL" = 'terminal read' ]; then
+    fail_answer "$entry" 'terminal read'
+  elif [ -n "$CASE_READ_JSON" ]; then
+    printf '%s\n' "$CASE_READ_JSON" > "$entry/ref"
+  else
+    printf '%s\n' '{"ok":true,"result":{"terminal":{"handle":"term_impl","status":"running","source":"screen","tail":[]}}}' > "$entry/stdout"
+  fi
+  build_worker_start
+  build_worker_show
+  # worker-release: always answers.
+  entry=$(orca_entry orchestration/worker-release default)
+  if [ "$CASE_FAIL" = 'orchestration worker-release' ]; then
+    fail_answer "$entry" 'orchestration worker-release'
+  else
+    printf '%s\n' '{"ok":true,"result":{"state":"released","processAction":"closed_agent_terminal"}}' > "$entry/stdout"
+  fi
+  # check: the batch the wait takes (empty when a case sets none).
+  entry=$(orca_entry orchestration/check default)
+  if [ "$CASE_FAIL" = 'orchestration check' ]; then
+    fail_answer "$entry" 'orchestration check'
+  elif [ -n "$CASE_CHECK_JSON" ]; then
+    printf '%s\n' "$CASE_CHECK_JSON" > "$entry/ref"
+  fi
+}
+
+# The unified call log rendered for the assertions: one line per call, its argv
+# words space-joined (a value that carries a space is read off the raw log
+# through value_after, never this view).
+render_orca_calls() {
+  if [ -f "$ORCA_CALLS" ]; then
+    tr "$US" ' ' < "$ORCA_CALLS" > "$ORCA_LOG"
+  else
+    : > "$ORCA_LOG"
+  fi
+}
 
 # The launchers a route can name: looked up, never started by the module.
 for launcher in claude claude-glm claude-flash claude-deepseek codex; do
@@ -438,25 +586,21 @@ EOF
 chmod +x "$WORK/claude-bin/claude-glm"
 
 # run <module arguments...>
-#   Runs the module with the fakes, stdout in RUN_STDOUT and stderr in
-#   RUN_STDERR. The knobs a case sets are the shell variables below;
-#   fresh_case puts them all back.
+#   Runs the module against a fresh scenario built from the CASE_* knobs a case
+#   sets (fresh_case puts them all back), stdout in RUN_STDOUT and stderr in
+#   RUN_STDERR, then renders the unified call log for the assertions.
 run_module() {
+  build_orca_case
   env HOME="$WORK/home" ISS_STAGE_ROUTE_FILE="$STAGE_ROUTE_FILE" \
-      ISS_ORCA="$ORCA_BIN/orca" ORCA_LOG="$ORCA_LOG" GUARD_LOG="$GUARD_LOG" \
+      ISS_ORCA="$ORCA_BIN/orca" \
+      FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
+      FAKE_ORCA_GUARD_LOG="$GUARD_LOG" \
       LAUNCHER_LOG="$LAUNCHER_LOG" FAKE_LOG="$FAKE_LOG" SPEC_LOG="$SPEC_LOG" \
-      ORCA_TEST_CREATE_ROOT="$ORCA_TEST_CREATE_ROOT" \
-      ORCA_TEST_FAIL="$ORCA_TEST_FAIL" ORCA_TEST_CREATE_NO_HANDLE="$ORCA_TEST_CREATE_NO_HANDLE" \
-      ORCA_TEST_START_NO_DISPATCH="$ORCA_TEST_START_NO_DISPATCH" \
-      ORCA_TEST_DISPATCH_ID="$ORCA_TEST_DISPATCH_ID" \
-      ORCA_TEST_SHOW_JSON="$ORCA_TEST_SHOW_JSON" ORCA_TEST_CHECK_JSON="$ORCA_TEST_CHECK_JSON" \
-      ORCA_TEST_READ_JSON="$ORCA_TEST_READ_JSON" ORCA_TEST_SHOW_FULL_JSON="$ORCA_TEST_SHOW_FULL_JSON" \
       FAKE_TEST_EXIT="$FAKE_TEST_EXIT" \
       DISPATCH_TEST_FAKE_ROUTE_EXIT="$DISPATCH_TEST_FAKE_ROUTE_EXIT" \
       DISPATCH_TEST_FAKE_LAUNCHER="$DISPATCH_TEST_FAKE_LAUNCHER" \
       ISS_DISPATCH_BARE="$ISS_DISPATCH_BARE" ISS_DISPATCH_LEAN_RULES="$ISS_DISPATCH_LEAN_RULES" \
       ISS_DISPATCH_RETRY_PAUSE_MS="$ISS_DISPATCH_RETRY_PAUSE_MS" \
-      ORCA_TEST_START_UNCONFIGURED_CALLS="$ORCA_TEST_START_UNCONFIGURED_CALLS" \
       STAGE_DISPATCH_CODEX_WORKER="$STAGE_DISPATCH_CODEX_WORKER" \
       STAGE_DISPATCH_OPUS_REVIEW="$STAGE_DISPATCH_OPUS_REVIEW" \
       STAGE_DISPATCH_STAGE_ROUTE="$STAGE_DISPATCH_STAGE_ROUTE" \
@@ -466,6 +610,7 @@ run_module() {
       PATH="${EXTRA_PATH_PREFIX:+$EXTRA_PATH_PREFIX:}$BIN:$PATH" \
       bash "$SCRIPT" "$@" >"$RUN_STDOUT" 2>"$RUN_STDERR" </dev/null
   RUN_EXIT=$?
+  render_orca_calls
 }
 
 # write_screen <file> <model as the status line shows it> | '' — the rendered
@@ -512,18 +657,18 @@ fresh_case() {
   set_route research=codex-glm/glm-5.3/high
   set_route review=claude/opus/high
   set_route diagnosis=claude/opus/high
-  ORCA_TEST_CREATE_ROOT=$WORK/wt/case-$CASE_N
+  CASE_CREATE_ROOT=$WORK/wt/case-$CASE_N
   EXTRA_PATH_PREFIX=
-  ORCA_TEST_FAIL=
-  ORCA_TEST_CREATE_NO_HANDLE=0
-  ORCA_TEST_START_NO_DISPATCH=0
-  ORCA_TEST_START_UNCONFIGURED_CALLS=0
-  ORCA_TEST_DISPATCH_ID=ctx_impl
-  ORCA_TEST_SHOW_JSON=
-  ORCA_TEST_CHECK_JSON=
+  CASE_FAIL=
+  CASE_CREATE_NO_HANDLE=0
+  CASE_START_NO_DISPATCH=0
+  CASE_START_UNCONFIGURED=0
+  CASE_DISPATCH_ID=ctx_impl
+  CASE_SHOW_JSON=
+  CASE_CHECK_JSON=
   write_screen "$WORK/screen-$CASE_N.json" 'glm-5.3[1m]'
-  ORCA_TEST_READ_JSON=$WORK/screen-$CASE_N.json
-  ORCA_TEST_SHOW_FULL_JSON=
+  CASE_READ_JSON=$WORK/screen-$CASE_N.json
+  CASE_SHOW_FULL_JSON=
   FAKE_TEST_EXIT=0
   DISPATCH_TEST_FAKE_ROUTE_EXIT=0
   DISPATCH_TEST_FAKE_LAUNCHER=claude
@@ -720,43 +865,43 @@ if [ "$SEQUENCE" = 'create create worker-start ' ]; then
 else
   record FAIL 'Orca is called once each, in order: worktree create, terminal create, worker-start' "sequence=[$SEQUENCE]"
 fi
-expect_file_has 'ARG --parent-worktree' 'the child worktree hangs under the Spec worktree' "$ORCA_LOG"
-expect_file_has "ARG path:$SPEC_WT" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
-expect_file_has 'ARG --name' 'the child worktree gets the Ticket name' "$ORCA_LOG"
-expect_file_has 'ARG spec-26-t41' 'the worktree, the branch and the title all name spec-<n>-t<m>' "$ORCA_LOG"
-expect_file_has 'ARG --branch' 'the child gets its own branch' "$ORCA_LOG"
-expect_file_has 'ARG --base-branch' 'the child is based on the Integration branch' "$ORCA_LOG"
-expect_file_has 'ARG spec-26' 'the base branch is spec-<n>' "$ORCA_LOG"
-expect_file_has 'ARG --issue' 'the child worktree is filed under the ticket' "$ORCA_LOG"
-expect_file_has 'ARG 41' 'the issue is the ticket number' "$ORCA_LOG"
+expect_file_has '--parent-worktree' 'the child worktree hangs under the Spec worktree' "$ORCA_LOG"
+expect_file_has "path:$SPEC_WT" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
+expect_file_has '--name' 'the child worktree gets the Ticket name' "$ORCA_LOG"
+expect_file_has 'spec-26-t41' 'the worktree, the branch and the title all name spec-<n>-t<m>' "$ORCA_LOG"
+expect_file_has '--branch' 'the child gets its own branch' "$ORCA_LOG"
+expect_file_has '--base-branch' 'the child is based on the Integration branch' "$ORCA_LOG"
+expect_file_has 'spec-26' 'the base branch is spec-<n>' "$ORCA_LOG"
+expect_file_has '--issue' 'the child worktree is filed under the ticket' "$ORCA_LOG"
+expect_log_arg 41 'the issue is the ticket number'
 if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:$REPO" ]; then
   record PASS 'the repository is the main checkout the Spec worktree belongs to'
 else
   record FAIL 'the repository is the main checkout the Spec worktree belongs to' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
 fi
-expect_file_without 'ARG --agent' 'no agent is started by worktree create' "$ORCA_LOG"
-expect_file_without 'ARG --prompt' 'no prompt is passed to worktree create' "$ORCA_LOG"
-expect_file_without 'ARG --no-parent' 'the child is not created parentless' "$ORCA_LOG"
+expect_file_without '--agent' 'no agent is started by worktree create' "$ORCA_LOG"
+expect_file_without '--prompt' 'no prompt is passed to worktree create' "$ORCA_LOG"
+expect_file_without '--no-parent' 'the child is not created parentless' "$ORCA_LOG"
 if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$TICKET_WT" ]; then
   record PASS 'the terminal opens in the child worktree Orca created'
 else
   record FAIL 'the terminal opens in the child worktree Orca created' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
 fi
-expect_file_has 'ARG spec-26 t41' 'the terminal title is spec-<n> t<m>' "$ORCA_LOG"
-expect_file_without 'ARG --focus' 'the worker terminal opens in the background' "$ORCA_LOG"
+expect_file_has 'spec-26 t41' 'the terminal title is spec-<n> t<m>' "$ORCA_LOG"
+expect_file_without '--focus' 'the worker terminal opens in the background' "$ORCA_LOG"
 expect_terminal_bash 'the terminal command is one bash invocation of launch.sh'
 expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high; echo $? > ' \
   'the launch script runs the default route: claude-glm, its model in the [1m] form, and the effort, then records the exit code'
 expect_launch_exit_code 'the launch script records the exit code where the dispatch reads it'
-expect_file_without 'ARG claude-glm' 'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
-expect_file_without 'ARG --bare' 'with no rules file the default start is a normal one' "$ORCA_LOG"
-expect_file_has 'ARG --run' 'worker-start names its Run' "$ORCA_LOG"
-expect_file_has 'ARG run_spec26' 'worker-start targets the given Run' "$ORCA_LOG"
-expect_file_has 'ARG --terminal' 'worker-start adopts the terminal' "$ORCA_LOG"
-expect_file_has 'ARG term_impl' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
-expect_file_has 'ARG --spec-file' 'worker-start reads the Task from a file' "$ORCA_LOG"
-expect_file_has 'ARG --json' 'worker-start emits JSON' "$ORCA_LOG"
-expect_file_has 'ARG --timeout-ms' 'worker-start bounds the wait for the worker to take the Task' "$ORCA_LOG"
+expect_file_without 'claude-glm' 'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
+expect_file_without '--bare' 'with no rules file the default start is a normal one' "$ORCA_LOG"
+expect_file_has '--run' 'worker-start names its Run' "$ORCA_LOG"
+expect_file_has 'run_spec26' 'worker-start targets the given Run' "$ORCA_LOG"
+expect_file_has '--terminal' 'worker-start adopts the terminal' "$ORCA_LOG"
+expect_file_has 'term_impl' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
+expect_file_has '--spec-file' 'worker-start reads the Task from a file' "$ORCA_LOG"
+expect_file_has '--json' 'worker-start emits JSON' "$ORCA_LOG"
+expect_file_has '--timeout-ms' 'worker-start bounds the wait for the worker to take the Task' "$ORCA_LOG"
 expect_file_has 'Implement the Stage dispatch module.' 'the Task carries the Brief' "$SPEC_LOG"
 expect_file_has 'worker_done' 'the Task tells the worker to report worker_done' "$SPEC_LOG"
 expect_file_has '--task-id' 'the Task tells the worker to carry the Task id' "$SPEC_LOG"
@@ -917,7 +1062,7 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
 expect_exit 0 'a dispatch with the lean start on but no rules file exits 0'
 expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high; echo $? > ' \
   'no rules file means a normal start'
-expect_file_without 'ARG --bare' 'no rules file means no --bare' "$ORCA_LOG"
+expect_file_without '--bare' 'no rules file means no --bare' "$ORCA_LOG"
 expect_json false 'the sidecar says the start was not a lean one' "$RUN_DIR/dispatch-implement-42.json" bare
 expect_file_has 'was not found' 'the sidecar bare_note says the rules file is missing' "$RUN_DIR/dispatch-implement-42.json"
 expect_file_has "$WORK/no-such-rules.md" 'the sidecar bare_note names the rules file it looked for' \
@@ -931,7 +1076,7 @@ ISS_DISPATCH_LEAN_RULES=$WORK/lean-rules.md
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 43
 expect_exit 0 'a dispatch with ISS_DISPATCH_BARE=0 exits 0'
-expect_file_without 'ARG --bare' 'ISS_DISPATCH_BARE=0 means no --bare, rules file or not' "$ORCA_LOG"
+expect_file_without '--bare' 'ISS_DISPATCH_BARE=0 means no --bare, rules file or not' "$ORCA_LOG"
 expect_json false 'the sidecar says ISS_DISPATCH_BARE=0 made the start a normal one' "$RUN_DIR/dispatch-implement-43.json" bare
 expect_file_has 'ISS_DISPATCH_BARE=0 turns the lean start off' 'the sidecar bare_note names the switch and its value' \
   "$RUN_DIR/dispatch-implement-43.json"
@@ -943,10 +1088,10 @@ for off in off no false OFF; do
     --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket "$off_ticket"
   OFF_SIDECAR=$RUN_DIR/dispatch-implement-$off_ticket.json
   if [ "$RUN_EXIT" -eq 0 ] && [ "$(json_field "$OFF_SIDECAR" bare)" = false ] &&
-     ! grep -Fq 'ARG --bare' "$ORCA_LOG" && ! grep -Fq 'ARG --append-system-prompt-file' "$ORCA_LOG"; then
+     ! grep -Fq '--bare' "$ORCA_LOG" && ! grep -Fq '--append-system-prompt-file' "$ORCA_LOG"; then
     record PASS "ISS_DISPATCH_BARE=$off turns the lean start off too"
   else
-    record FAIL "ISS_DISPATCH_BARE=$off turns the lean start off too" "exit=$RUN_EXIT, log=$(grep -F 'ARG --bare' "$ORCA_LOG")"
+    record FAIL "ISS_DISPATCH_BARE=$off turns the lean start off too" "exit=$RUN_EXIT, log=$(grep -F '--bare' "$ORCA_LOG")"
   fi
   off_ticket=$((off_ticket + 1))
 done
@@ -981,8 +1126,8 @@ run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.
 expect_exit 0 'a merge dispatch with the lean start on and a rules file exits 0'
 expect_launch_script "claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\] --effort high --mcp-config $WORK/mcp.json; echo \$? > " \
   'the merge role starts normally: no --bare and no rules file, the MCP config still passed'
-expect_file_without 'ARG --bare' 'the merge dispatch carries no --bare' "$ORCA_LOG"
-expect_file_without 'ARG --append-system-prompt-file' 'the merge dispatch carries no rules file' "$ORCA_LOG"
+expect_file_without '--bare' 'the merge dispatch carries no --bare' "$ORCA_LOG"
+expect_file_without '--append-system-prompt-file' 'the merge dispatch carries no rules file' "$ORCA_LOG"
 expect_json false 'the merge sidecar says the start was not a lean one' "$RUN_DIR/dispatch-merge-41.json" bare
 expect_file_has 'the merge role starts normally' 'the merge sidecar bare_note names the role as the reason' \
   "$RUN_DIR/dispatch-merge-41.json"
@@ -993,7 +1138,7 @@ ISS_DISPATCH_BARE=0
 run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.md" --ticket 42 \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26
 expect_exit 0 'a merge dispatch with ISS_DISPATCH_BARE=0 exits 0'
-expect_file_without 'ARG --bare' 'still no --bare with the switch off' "$ORCA_LOG"
+expect_file_without '--bare' 'still no --bare with the switch off' "$ORCA_LOG"
 expect_file_has 'the merge role starts normally' 'the merge bare_note still names the role, not the switch' \
   "$RUN_DIR/dispatch-merge-42.json"
 ISS_DISPATCH_BARE=1
@@ -1016,7 +1161,7 @@ if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$SPEC_WT" ]; then
 else
   record FAIL 'the fix terminal opens in the Spec worktree' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
 fi
-expect_file_has 'ARG spec-26 fix' 'the fix terminal title is spec-<n> fix' "$ORCA_LOG"
+expect_file_has 'spec-26 fix' 'the fix terminal title is spec-<n> fix' "$ORCA_LOG"
 expect_json fix 'the fix sidecar names the role' "$RUN_DIR/dispatch-fix.json" role
 expect_json "$SPEC_WT" 'the fix sidecar names the Spec worktree' "$RUN_DIR/dispatch-fix.json" worktree
 expect_json false 'the fix sidecar says no worktree was created' "$RUN_DIR/dispatch-fix.json" worktree_created
@@ -1029,7 +1174,7 @@ expect_stdout "$RUN_DIR/dispatch-fix-41.json" 'a fix dispatch with a ticket is n
 run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
 expect_exit 0 'a merge dispatch exits 0'
-expect_file_has 'ARG spec-26 merge t41' 'the merge terminal title is spec-<n> merge t<m>' "$ORCA_LOG"
+expect_file_has 'spec-26 merge t41' 'the merge terminal title is spec-<n> merge t<m>' "$ORCA_LOG"
 expect_json "$SPEC_WT" 'the merge sidecar names the Spec worktree' "$RUN_DIR/dispatch-merge-41.json" worktree
 run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26
@@ -1038,13 +1183,13 @@ expect_exit 64 'a merge dispatch without --ticket exits 64'
 # --- Orca failures: each step stops there --------------------------------------------
 
 fresh_case
-ORCA_TEST_FAIL='worktree create'
+CASE_FAIL='worktree create'
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
 expect_exit 6 'a failing worktree create exits 6'
 expect_file_has 'orca worktree create failed' 'the worktree create failure is surfaced' "$RUN_STDERR"
 expect_file_has 'fake orca: worktree create failed' "Orca's own error is passed through" "$RUN_STDERR"
-if grep -qx 'create' "$ORCA_LOG" && ! grep -qx 'terminal' "$ORCA_LOG"; then
+if orca_called 'worktree create' && ! orca_called 'terminal create'; then
   record PASS 'a failed worktree create opens no terminal'
 else
   record FAIL 'a failed worktree create opens no terminal' "log=$(cat "$ORCA_LOG")"
@@ -1055,33 +1200,33 @@ else
   record PASS 'an incomplete sidecar carries no dispatch id'
 fi
 
-ORCA_TEST_FAIL='terminal create'
+CASE_FAIL='terminal create'
 : > "$ORCA_LOG"
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 42
 expect_exit 6 'a failing terminal create exits 6'
 expect_file_has 'orca terminal create failed' 'the terminal create failure is surfaced' "$RUN_STDERR"
-if grep -qx 'worker-start' "$ORCA_LOG"; then
+if orca_called 'orchestration worker-start'; then
   record FAIL 'a failed terminal create adopts nothing'
 else
   record PASS 'a failed terminal create adopts nothing'
 fi
 
-ORCA_TEST_FAIL=
-ORCA_TEST_CREATE_NO_HANDLE=1
+CASE_FAIL=
+CASE_CREATE_NO_HANDLE=1
 : > "$ORCA_LOG"
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 43
 expect_exit 6 'a terminal create without a handle exits 6'
 expect_file_has 'no terminal handle' 'the missing handle is reported' "$RUN_STDERR"
-if grep -qx 'worker-start' "$ORCA_LOG"; then
+if orca_called 'orchestration worker-start'; then
   record FAIL 'a terminal without a handle is not adopted'
 else
   record PASS 'a terminal without a handle is not adopted'
 fi
 
-ORCA_TEST_CREATE_NO_HANDLE=0
-ORCA_TEST_FAIL='orchestration worker-start'
+CASE_CREATE_NO_HANDLE=0
+CASE_FAIL='orchestration worker-start'
 : > "$ORCA_LOG"
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 44
@@ -1089,10 +1234,10 @@ expect_exit 6 'a failing worker-start exits 6'
 expect_file_has 'orca orchestration worker-start failed' 'the worker-start failure is surfaced' "$RUN_STDERR"
 expect_file_has 'term_impl' 'a failed worker-start names the terminal it left open' "$RUN_STDERR"
 expect_json term_impl 'the incomplete sidecar still names the terminal, for a clean-up' "$RUN_DIR/dispatch-implement-44.json" terminal
-expect_count 'ARG worker-start' 1 'a worker-start that is not agent_unconfigured is not retried' "$ORCA_LOG"
+expect_count 'worker-start' 1 'a worker-start that is not agent_unconfigured is not retried' "$ORCA_LOG"
 
-ORCA_TEST_FAIL=
-ORCA_TEST_START_NO_DISPATCH=1
+CASE_FAIL=
+CASE_START_NO_DISPATCH=1
 : > "$ORCA_LOG"
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 45
@@ -1108,25 +1253,37 @@ expect_file_has 'no dispatch id' 'the missing dispatch id is reported' "$RUN_STD
 
 fresh_case
 ISS_DISPATCH_RETRY_PAUSE_MS=0
-ORCA_TEST_START_UNCONFIGURED_CALLS=1
+CASE_START_UNCONFIGURED=1
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
 expect_exit 0 'a worker-start refused once for agent_unconfigured is retried and succeeds'
 expect_stdout "$RUN_DIR/dispatch-implement-41.json" 'the retried dispatch completes as usual'
 expect_json ctx_impl 'the retried sidecar carries the dispatch id' "$RUN_DIR/dispatch-implement-41.json" dispatch_id
-expect_count 'ARG worker-start' 2 'the retry makes exactly two worker-start calls' "$ORCA_LOG"
+expect_count 'worker-start' 2 'the retry makes exactly two worker-start calls' "$ORCA_LOG"
 expect_file_without 'dispatch-refused' 'a successful retry records no refusal' "$RUN_STDERR"
+
+# Two refusals consume the queue's first two failure entries; the third attempt
+# takes the success entry after them, so the retry heals on the last budget.
+fresh_case
+ISS_DISPATCH_RETRY_PAUSE_MS=0
+CASE_START_UNCONFIGURED=2
+run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
+  --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
+expect_exit 0 'a worker-start refused twice for agent_unconfigured is retried and succeeds'
+expect_json ctx_impl 'the twice-retried sidecar carries the dispatch id' "$RUN_DIR/dispatch-implement-41.json" dispatch_id
+expect_count 'worker-start' 3 'two refusals then success make exactly three worker-start calls' "$ORCA_LOG"
+expect_file_without 'dispatch-refused' 'a successful third attempt records no refusal' "$RUN_STDERR"
 
 fresh_case
 ISS_DISPATCH_RETRY_PAUSE_MS=0
-ORCA_TEST_START_UNCONFIGURED_CALLS=3
+CASE_START_UNCONFIGURED=3
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
 expect_exit 6 'three agent_unconfigured refusals in a row exit 6'
 expect_file_has 'dispatch-refused: agent_unconfigured x3' 'the refusal category is on stderr' "$RUN_STDERR"
 expect_file_has 'dispatch-refused: agent_unconfigured x3' 'the refusal category is in the sidecar' \
   "$RUN_DIR/dispatch-implement-41.json"
-expect_count 'ARG worker-start' 3 'the refused dispatch makes exactly three worker-start calls' "$ORCA_LOG"
+expect_count 'worker-start' 3 'the refused dispatch makes exactly three worker-start calls' "$ORCA_LOG"
 if json_field "$RUN_DIR/dispatch-implement-41.json" dispatch_id >/dev/null; then
   record FAIL 'a refused sidecar carries no dispatch id'
 else
@@ -1144,19 +1301,19 @@ expect_file_has 'spent before the first worker-start attempt' 'the budget-exhaus
 expect_file_without 'dispatch-refused' 'a start that made no attempt reports no refusal' "$RUN_STDERR"
 expect_file_without 'dispatch_refused' 'a start that made no attempt records no refusal' \
   "$RUN_DIR/dispatch-implement-41.json"
-expect_count 'ARG worker-start' 0 'a start budget spent before the first attempt calls no worker-start' "$ORCA_LOG"
+expect_count 'worker-start' 0 'a start budget spent before the first attempt calls no worker-start' "$ORCA_LOG"
 
 # The pause is not worth sleeping when the remainder cannot hold it: the
 # dispatch gives up at once instead of waiting the last ~1s out for nothing.
 fresh_case
-ORCA_TEST_START_UNCONFIGURED_CALLS=3
+CASE_START_UNCONFIGURED=3
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
   --start-timeout-ms 500
 expect_exit 6 'a remainder too small for the next pause exits 6 after the first refusal'
 expect_file_has 'dispatch-refused: agent_unconfigured x1' 'the refusal before an unaffordable pause is recorded' \
   "$RUN_STDERR"
-expect_count 'ARG worker-start' 1 'no attempt is made after an unaffordable pause' "$ORCA_LOG"
+expect_count 'worker-start' 1 'no attempt is made after an unaffordable pause' "$ORCA_LOG"
 
 # --- --repo names the repository Orca files the worktree under -----------------------
 
@@ -1231,7 +1388,7 @@ expect_file_without 'check' 'none of the bad waits asks Orca' "$ORCA_LOG"
 
 # Received: one consuming check that waits, bounded by the timeout.
 write_check "$WORK/check-done.json" ctx_impl "$DISPATCH_DIR/report.md"
-ORCA_TEST_CHECK_JSON=$WORK/check-done.json
+CASE_CHECK_JSON=$WORK/check-done.json
 : > "$ORCA_LOG"
 run_module wait --sidecar "$SIDECAR" --timeout 1
 expect_exit 0 'wait exits 0 when the worker_done arrives'
@@ -1242,20 +1399,20 @@ if [ "$SEQUENCE" = 'check ' ]; then
 else
   record FAIL 'wait makes exactly one Orca call: check' "sequence=[$SEQUENCE]"
 fi
-CHECK_CALLS=$(grep -c '^check$' "$ORCA_LOG")
+CHECK_CALLS=$(grep -c '^orchestration check ' "$ORCA_LOG")
 if [ "$CHECK_CALLS" = 1 ]; then
   record PASS 'check is called once, not in a loop'
 else
   record FAIL 'check is called once, not in a loop' "calls=$CHECK_CALLS"
 fi
-expect_file_has 'ARG --run' 'the check names the Run' "$ORCA_LOG"
-expect_file_has 'ARG run_spec26' 'the check targets the dispatch Run' "$ORCA_LOG"
-expect_file_has 'ARG --types' 'the check wakes on the message type it waits for' "$ORCA_LOG"
-expect_file_has 'ARG worker_done' 'the check waits for worker_done alone' "$ORCA_LOG"
-expect_file_has 'ARG --wait' 'the check is a blocking wait' "$ORCA_LOG"
-expect_file_has 'ARG --timeout-ms' 'the wait has a timeout' "$ORCA_LOG"
-expect_file_has 'ARG 1000' 'the timeout is converted to milliseconds' "$ORCA_LOG"
-expect_file_without 'ARG --peek' 'the coordinator takes rather than peeks' "$ORCA_LOG"
+expect_file_has '--run' 'the check names the Run' "$ORCA_LOG"
+expect_file_has 'run_spec26' 'the check targets the dispatch Run' "$ORCA_LOG"
+expect_file_has '--types' 'the check wakes on the message type it waits for' "$ORCA_LOG"
+expect_file_has 'worker_done' 'the check waits for worker_done alone' "$ORCA_LOG"
+expect_file_has '--wait' 'the check is a blocking wait' "$ORCA_LOG"
+expect_file_has '--timeout-ms' 'the wait has a timeout' "$ORCA_LOG"
+expect_file_has '1000' 'the timeout is converted to milliseconds' "$ORCA_LOG"
+expect_file_without '--peek' 'the coordinator takes rather than peeks' "$ORCA_LOG"
 expect_json succeeded 'the sidecar records the outcome' "$SIDECAR" worker_done.outcome
 expect_json "$DISPATCH_DIR/report.md" 'the sidecar records the report path' "$SIDECAR" worker_done.report_path
 expect_json msg_check-done 'the sidecar records the message id' "$SIDECAR" worker_done.message_id
@@ -1278,8 +1435,8 @@ fi
 
 # Timed out: exit 5, one check, and the sidecar has no worker_done.
 printf '%s\n' '{"ok":true,"result":{"timedOut":true,"messages":[]}}' > "$WORK/check-timeout.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-timeout.json
-ORCA_TEST_DISPATCH_ID=ctx_42
+CASE_CHECK_JSON=$WORK/check-timeout.json
+CASE_DISPATCH_ID=ctx_42
 dispatch_ticket 42
 SIDECAR_42=$RUN_DIR/dispatch-implement-42.json
 : > "$ORCA_LOG"
@@ -1288,7 +1445,7 @@ expect_exit 5 'a wait that times out exits 5'
 expect_file_has '超时' 'the timeout is reported' "$RUN_STDERR"
 expect_file_has 'ctx_42' 'the timeout names the dispatch' "$RUN_STDERR"
 expect_file_without 'the check took mail' 'an empty batch (the timeout) is not mistaken for mail taken' "$RUN_STDERR"
-CHECK_CALLS=$(grep -c '^check$' "$ORCA_LOG")
+CHECK_CALLS=$(grep -c '^orchestration check ' "$ORCA_LOG")
 if [ "$CHECK_CALLS" = 1 ]; then
   record PASS 'a timed-out wait made one check and did not retry'
 else
@@ -1304,7 +1461,7 @@ fi
 # as "not timed out" and the wait went on to exit 7; it must not become exit 6
 # (审查 Spec 3, trade-off 1 B).
 printf '%s\n' '{"ok":true}' > "$WORK/check-no-result.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-no-result.json
+CASE_CHECK_JSON=$WORK/check-no-result.json
 : > "$ORCA_LOG"
 run_module wait --sidecar "$SIDECAR_42" --timeout 1
 expect_exit 7 'a receipt with no result shell is no timeout: exit 7, not 6'
@@ -1313,22 +1470,22 @@ expect_exit 7 'a receipt with no result shell is no timeout: exit 7, not 6'
 # fixed-point expression read it as "not timed out" too; only a null receipt
 # is unreadable (审查第 3 轮取舍 2-A, Spec 2).
 printf '%s\n' '"not a receipt"' > "$WORK/check-primitive-root.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-primitive-root.json
+CASE_CHECK_JSON=$WORK/check-primitive-root.json
 : > "$ORCA_LOG"
 run_module wait --sidecar "$SIDECAR_42" --timeout 1
 expect_exit 7 'a primitive receipt root is no timeout: exit 7, not 6'
 
 # Woken by another dispatch's worker_done: that one is recorded, this wait
 # returns 7, and the other wait then returns at once.
-ORCA_TEST_DISPATCH_ID=ctx_43
+CASE_DISPATCH_ID=ctx_43
 dispatch_ticket 43
 SIDECAR_43=$RUN_DIR/dispatch-implement-43.json
-ORCA_TEST_DISPATCH_ID=ctx_44
+CASE_DISPATCH_ID=ctx_44
 dispatch_ticket 44
 SIDECAR_44=$RUN_DIR/dispatch-implement-44.json
 printf '%s\n' 'worker 44 report' > "$RUN_DIR/implement-44/report.md"
 write_check "$WORK/check-44.json" ctx_44 "$RUN_DIR/implement-44/report.md"
-ORCA_TEST_CHECK_JSON=$WORK/check-44.json
+CASE_CHECK_JSON=$WORK/check-44.json
 : > "$ORCA_LOG"
 run_module wait --sidecar "$SIDECAR_43" --timeout 1
 expect_exit 7 'a wait woken by another dispatch worker_done exits 7'
@@ -1355,12 +1512,12 @@ fi
 # check took the mail, so it is in no mailbox now but wait.json: it is
 # printed on stdout, one line of JSON each, and the wait exits 8 before
 # reporting anything else. The caller handles it and waits again.
-ORCA_TEST_DISPATCH_ID=ctx_60
+CASE_DISPATCH_ID=ctx_60
 dispatch_ticket 60
 SIDECAR_60=$RUN_DIR/dispatch-implement-60.json
 printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_ask_1","type":"ask","payload":{"taskId":"task_impl","dispatchId":"ctx_other","subject":"which file?","body":"The Brief names two."}}]}}' \
   > "$WORK/check-ask.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-ask.json
+CASE_CHECK_JSON=$WORK/check-ask.json
 : > "$ORCA_LOG"
 run_module wait --sidecar "$SIDECAR_60" --timeout 1
 expect_exit 8 'a wait that took mail that is no worker_done exits 8'
@@ -1378,7 +1535,7 @@ if grep -Fq '"msg_ask_1"' "$RUN_DIR/implement-60/wait.json" 2>/dev/null; then
 else
   record FAIL 'the taken batch is kept in wait.json'
 fi
-CHECK_CALLS=$(grep -c '^check$' "$ORCA_LOG")
+CHECK_CALLS=$(grep -c '^orchestration check ' "$ORCA_LOG")
 if [ "$CHECK_CALLS" = 1 ]; then
   record PASS 'one check, not a loop, took the mail'
 else
@@ -1388,13 +1545,13 @@ fi
 # The same batch carrying this dispatch's own worker_done too: the worker_done
 # is recorded all the same, but the exit is still 8 (the mail must not hide
 # behind a report path), and the next wait returns the report at once.
-ORCA_TEST_DISPATCH_ID=ctx_61
+CASE_DISPATCH_ID=ctx_61
 dispatch_ticket 61
 SIDECAR_61=$RUN_DIR/dispatch-implement-61.json
 printf '%s\n' 'worker 61 report' > "$RUN_DIR/implement-61/report.md"
 printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_done_61","type":"worker_done","payload":{"taskId":"task_impl","dispatchId":"ctx_61","outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-61/report.md"}},{"id":"msg_ask_2","type":"ask","payload":{"dispatchId":"ctx_other","subject":"and this one?"}}]}}' \
   > "$WORK/check-done-ask.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-done-ask.json
+CASE_CHECK_JSON=$WORK/check-done-ask.json
 : > "$ORCA_LOG"
 run_module wait --sidecar "$SIDECAR_61" --timeout 1
 expect_exit 8 'a batch with the own worker_done and other mail still exits 8'
@@ -1415,16 +1572,16 @@ fi
 # Another dispatch's worker_done in the same batch as other mail: recorded,
 # and the exit is 8, not 7, since the mail is what the caller must act on
 # first; this dispatch's own worker_done is still to come.
-ORCA_TEST_DISPATCH_ID=ctx_62
+CASE_DISPATCH_ID=ctx_62
 dispatch_ticket 62
 SIDECAR_62=$RUN_DIR/dispatch-implement-62.json
-ORCA_TEST_DISPATCH_ID=ctx_63
+CASE_DISPATCH_ID=ctx_63
 dispatch_ticket 63
 SIDECAR_63=$RUN_DIR/dispatch-implement-63.json
 printf '%s\n' 'worker 63 report' > "$RUN_DIR/implement-63/report.md"
 printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_done_63","type":"worker_done","payload":{"dispatchId":"ctx_63","outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-63/report.md"}},{"id":"msg_ask_3","type":"ask","payload":{"dispatchId":"ctx_other","subject":"the third"}}]}}' \
   > "$WORK/check-63-ask.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-63-ask.json
+CASE_CHECK_JSON=$WORK/check-63-ask.json
 : > "$ORCA_LOG"
 run_module wait --sidecar "$SIDECAR_62" --timeout 1
 expect_exit 8 'a batch with another dispatch worker_done and other mail exits 8, not 7'
@@ -1439,11 +1596,11 @@ else
 fi
 
 # A worker_done whose report is not on disk is an error, not a path to nowhere.
-ORCA_TEST_DISPATCH_ID=ctx_45
+CASE_DISPATCH_ID=ctx_45
 dispatch_ticket 45
 SIDECAR_45=$RUN_DIR/dispatch-implement-45.json
 write_check "$WORK/check-45.json" ctx_45 "$RUN_DIR/implement-45/report.md"
-ORCA_TEST_CHECK_JSON=$WORK/check-45.json
+CASE_CHECK_JSON=$WORK/check-45.json
 run_module wait --sidecar "$SIDECAR_45" --timeout 1
 expect_exit 6 'a worker_done that names a report not on disk exits 6'
 expect_file_has 'not on disk' 'the missing report is reported' "$RUN_STDERR"
@@ -1451,12 +1608,12 @@ expect_file_has 'not on disk' 'the missing report is reported' "$RUN_STDERR"
 # A worker that reports its path relative to its worktree (as the smoke test's
 # worker did) is understood: wait resolves it against the worktree. What that
 # means for release, which removes the worktree, is under release below.
-ORCA_TEST_DISPATCH_ID=ctx_48a
+CASE_DISPATCH_ID=ctx_48a
 dispatch_ticket 48
 SIDECAR_48=$RUN_DIR/dispatch-implement-48.json
 printf '%s\n' 'relative report' > "$WORK/wt/case-$CASE_N/spec-26-t48/report.md"
 write_check "$WORK/check-48.json" ctx_48a report.md
-ORCA_TEST_CHECK_JSON=$WORK/check-48.json
+CASE_CHECK_JSON=$WORK/check-48.json
 run_module wait --sidecar "$SIDECAR_48" --timeout 1
 expect_exit 0 'a worker_done with a relative report path exits 0'
 expect_stdout "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the relative path is resolved against the worktree'
@@ -1465,13 +1622,13 @@ expect_json "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the sidecar records t
 # The other mouth of stage-dispatch's worker_done contract (票 #247): no type,
 # but a dispatchId and an outcome. It is recorded exactly as a typed
 # worker_done is.
-ORCA_TEST_DISPATCH_ID=ctx_56
+CASE_DISPATCH_ID=ctx_56
 dispatch_ticket 56
 SIDECAR_56=$RUN_DIR/dispatch-implement-56.json
 printf '%s\n' 'worker 56 report' > "$RUN_DIR/implement-56/report.md"
 printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_untyped_56","payload":{"dispatchId":"ctx_56","outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-56/report.md"}}]}}' \
   > "$WORK/check-56.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-56.json
+CASE_CHECK_JSON=$WORK/check-56.json
 run_module wait --sidecar "$SIDECAR_56" --timeout 1
 expect_exit 0 'a worker_done with no type but a dispatchId and an outcome exits 0'
 expect_stdout "$RUN_DIR/implement-56/report.md" 'it prints the report path the untyped worker_done named'
@@ -1481,12 +1638,12 @@ expect_json msg_untyped_56 'the sidecar records the untyped message id' "$SIDECA
 
 # The fallback is for messages without a type alone: a typed message that also
 # carries a dispatchId and an outcome is still mail to handle (exit 8).
-ORCA_TEST_DISPATCH_ID=ctx_57
+CASE_DISPATCH_ID=ctx_57
 dispatch_ticket 57
 SIDECAR_57=$RUN_DIR/dispatch-implement-57.json
 printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_ask_57","type":"ask","payload":{"dispatchId":"ctx_57","outcome":"succeeded"}}]}}' \
   > "$WORK/check-57.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-57.json
+CASE_CHECK_JSON=$WORK/check-57.json
 run_module wait --sidecar "$SIDECAR_57" --timeout 1
 expect_exit 8 'a typed message with a dispatchId and an outcome is still no worker_done'
 if json_field "$SIDECAR_57" worker_done >/dev/null; then
@@ -1498,12 +1655,12 @@ fi
 # The untyped fallback wants the dispatchId in the payload; a dispatchId at
 # the message's top level does not back it (the fixed-point criterion). Such a
 # message is mail to handle: exit 8, and the sidecar records no worker_done.
-ORCA_TEST_DISPATCH_ID=ctx_58
+CASE_DISPATCH_ID=ctx_58
 dispatch_ticket 58
 SIDECAR_58=$RUN_DIR/dispatch-implement-58.json
 printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_top_58","dispatchId":"ctx_58","payload":{"outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-58/report.md"}}]}}' \
   > "$WORK/check-58.json"
-ORCA_TEST_CHECK_JSON=$WORK/check-58.json
+CASE_CHECK_JSON=$WORK/check-58.json
 run_module wait --sidecar "$SIDECAR_58" --timeout 1
 expect_exit 8 'a dispatchId only at the message top level is mail, not a worker_done'
 if json_field "$SIDECAR_58" worker_done >/dev/null; then
@@ -1513,16 +1670,16 @@ else
 fi
 
 # Orca failing, and sidecars wait cannot use.
-ORCA_TEST_FAIL='orchestration check'
-ORCA_TEST_DISPATCH_ID=ctx_46
+CASE_FAIL='orchestration check'
+CASE_DISPATCH_ID=ctx_46
 dispatch_ticket 46
 run_module wait --sidecar "$RUN_DIR/dispatch-implement-46.json" --timeout 1
 expect_exit 6 'a failing check exits 6'
 expect_file_has 'orca orchestration check failed' 'the check failure is surfaced' "$RUN_STDERR"
-ORCA_TEST_FAIL=
-ORCA_TEST_START_NO_DISPATCH=1
+CASE_FAIL=
+CASE_START_NO_DISPATCH=1
 dispatch_ticket 47
-ORCA_TEST_START_NO_DISPATCH=0
+CASE_START_NO_DISPATCH=0
 run_module wait --sidecar "$RUN_DIR/dispatch-implement-47.json" --timeout 1
 expect_exit 64 'wait on a dispatch that did not complete exits 64'
 expect_file_has 'no dispatch_id' 'the incomplete sidecar is named' "$RUN_STDERR"
@@ -1533,11 +1690,11 @@ expect_file_has 'no dispatch_id' 'the incomplete sidecar is named' "$RUN_STDERR"
 finished_ticket() {
   local m=$1 report=$RUN_DIR/implement-$1/report.md
   shift
-  ORCA_TEST_DISPATCH_ID=ctx_$m
+  CASE_DISPATCH_ID=ctx_$m
   dispatch_ticket "$m" "$@"
   printf '%s\n' "worker $m report" > "$report"
   write_check "$WORK/check-$m.json" "ctx_$m" "$report"
-  ORCA_TEST_CHECK_JSON=$WORK/check-$m.json
+  CASE_CHECK_JSON=$WORK/check-$m.json
   run_module wait --sidecar "$RUN_DIR/dispatch-implement-$m.json" --timeout 1
 }
 # write_show <file> <state> <stage> [terminal] [terminalState]: a worker-show
@@ -1572,8 +1729,8 @@ fi
 
 # Done, report on disk, worker settled: release, close, remove.
 write_show "$WORK/show-settled.json" succeeded settled
-ORCA_TEST_SHOW_JSON=$WORK/show-settled.json
-ORCA_TEST_DISPATCH_ID=ctx_50
+CASE_SHOW_JSON=$WORK/show-settled.json
+CASE_DISPATCH_ID=ctx_50
 finished_ticket 50
 SIDECAR_50=$RUN_DIR/dispatch-implement-50.json
 : > "$ORCA_LOG"
@@ -1585,17 +1742,17 @@ if [ "$SEQUENCE" = 'worker-show read worker-release close rm ' ]; then
 else
   record FAIL 'Orca is called once each, in order: worker-show, worker-release, terminal close, worktree rm' "sequence=[$SEQUENCE]"
 fi
-expect_file_has 'ARG --dispatch' 'worker-show and worker-release name the dispatch' "$ORCA_LOG"
-expect_count 'ARG ctx_50' 2 'both address the sidecar dispatch id' "$ORCA_LOG"
-expect_file_has 'ARG --terminal' 'the terminal this module opened is closed explicitly' "$ORCA_LOG"
-expect_file_has 'ARG term_impl' 'a receipt that names no terminal: the sidecar handle is the one closed' "$ORCA_LOG"
-expect_file_has 'ARG --tab' 'the whole tab goes' "$ORCA_LOG"
+expect_file_has '--dispatch' 'worker-show and worker-release name the dispatch' "$ORCA_LOG"
+expect_count 'ctx_50' 2 'both address the sidecar dispatch id' "$ORCA_LOG"
+expect_file_has '--terminal' 'the terminal this module opened is closed explicitly' "$ORCA_LOG"
+expect_file_has 'term_impl' 'a receipt that names no terminal: the sidecar handle is the one closed' "$ORCA_LOG"
+expect_file_has '--tab' 'the whole tab goes' "$ORCA_LOG"
 if [ "$(value_after --worktree 1 "$ORCA_LOG")" = "path:$WORK/wt/case-$CASE_N/spec-26-t50" ]; then
   record PASS 'the child worktree is removed'
 else
   record FAIL 'the child worktree is removed' "worktree=[$(value_after --worktree 1 "$ORCA_LOG")]"
 fi
-expect_file_has 'ARG --delete-branch' 'the child worktree branch is deleted with it' "$ORCA_LOG"
+expect_file_has '--delete-branch' 'the child worktree branch is deleted with it' "$ORCA_LOG"
 expect_stdout "released ctx_50 ($WORK/wt/case-$CASE_N/spec-26-t50 removed)" 'release names the dispatch and the worktree it removed'
 if [ -n "$(json_field "$SIDECAR_50" released_at)" ]; then
   record PASS 'the sidecar records the release time'
@@ -1608,13 +1765,13 @@ fi
 # just that) would go with the worktree release removes: the report is copied
 # into the dispatch dir first and the sidecar points at the copy, before
 # anything is released. The Orca order is as ever: the copy is no Orca call.
-ORCA_TEST_DISPATCH_ID=ctx_51
+CASE_DISPATCH_ID=ctx_51
 dispatch_ticket 51
 SIDECAR_51=$RUN_DIR/dispatch-implement-51.json
 TICKET_WT_51=$WORK/wt/case-$CASE_N/spec-26-t51
 printf '%s\n' 'report written inside the worktree' > "$TICKET_WT_51/report.md"
 write_check "$WORK/check-51.json" ctx_51 report.md
-ORCA_TEST_CHECK_JSON=$WORK/check-51.json
+CASE_CHECK_JSON=$WORK/check-51.json
 run_module wait --sidecar "$SIDECAR_51" --timeout 1
 expect_json "$TICKET_WT_51/report.md" 'wait recorded the report where the worker put it: inside the worktree' \
   "$SIDECAR_51" worker_done.report_path
@@ -1644,13 +1801,13 @@ expect_stdout "$RUN_DIR/implement-51/report-from-worktree.md" 'a later wait prin
 # made, release refuses before releasing anything (exit 6), the sidecar keeps
 # naming the file in the worktree, and a release tried again, once the copy
 # can be made, goes through.
-ORCA_TEST_DISPATCH_ID=ctx_52
+CASE_DISPATCH_ID=ctx_52
 dispatch_ticket 52
 SIDECAR_52=$RUN_DIR/dispatch-implement-52.json
 TICKET_WT_52=$WORK/wt/case-$CASE_N/spec-26-t52
 printf '%s\n' 'report to rescue' > "$TICKET_WT_52/report.md"
 write_check "$WORK/check-52.json" ctx_52 report.md
-ORCA_TEST_CHECK_JSON=$WORK/check-52.json
+CASE_CHECK_JSON=$WORK/check-52.json
 run_module wait --sidecar "$SIDECAR_52" --timeout 1
 mkdir "$RUN_DIR/implement-52/report-from-worktree.md"
 chmod 500 "$RUN_DIR/implement-52/report-from-worktree.md"
@@ -1687,7 +1844,7 @@ else
 fi
 
 # Recorded, but the report is gone: refused before Orca is asked anything.
-ORCA_TEST_DISPATCH_ID=ctx_42
+CASE_DISPATCH_ID=ctx_42
 finished_ticket 42
 rm -f "$RUN_DIR/implement-42/report.md"
 : > "$ORCA_LOG"
@@ -1702,8 +1859,8 @@ fi
 
 # The worker is not settled: refused after the one look, before any release.
 write_show "$WORK/show-live.json" ready working
-ORCA_TEST_SHOW_JSON=$WORK/show-live.json
-ORCA_TEST_DISPATCH_ID=ctx_43
+CASE_SHOW_JSON=$WORK/show-live.json
+CASE_DISPATCH_ID=ctx_43
 finished_ticket 43
 : > "$ORCA_LOG"
 run_module release --sidecar "$RUN_DIR/dispatch-implement-43.json"
@@ -1719,16 +1876,16 @@ fi
 
 # Each Orca failure stops the sequence there.
 write_show "$WORK/show-settled.json" succeeded settled
-ORCA_TEST_SHOW_JSON=$WORK/show-settled.json
-ORCA_TEST_FAIL='orchestration worker-show'
-ORCA_TEST_DISPATCH_ID=ctx_44
+CASE_SHOW_JSON=$WORK/show-settled.json
+CASE_FAIL='orchestration worker-show'
+CASE_DISPATCH_ID=ctx_44
 finished_ticket 44
 : > "$ORCA_LOG"
 run_module release --sidecar "$RUN_DIR/dispatch-implement-44.json"
 expect_exit 6 'a failing worker-show exits 6'
 expect_file_has 'orca orchestration worker-show failed' 'the worker-show failure is surfaced' "$RUN_STDERR"
-ORCA_TEST_FAIL='orchestration worker-release'
-ORCA_TEST_DISPATCH_ID=ctx_45
+CASE_FAIL='orchestration worker-release'
+CASE_DISPATCH_ID=ctx_45
 finished_ticket 45
 : > "$ORCA_LOG"
 run_module release --sidecar "$RUN_DIR/dispatch-implement-45.json"
@@ -1740,8 +1897,8 @@ if [ "$SEQUENCE" = 'worker-show read worker-release ' ]; then
 else
   record FAIL 'a failed release closes no terminal and removes no worktree' "sequence=[$SEQUENCE]"
 fi
-ORCA_TEST_FAIL='terminal close'
-ORCA_TEST_DISPATCH_ID=ctx_46
+CASE_FAIL='terminal close'
+CASE_DISPATCH_ID=ctx_46
 finished_ticket 46
 : > "$ORCA_LOG"
 run_module release --sidecar "$RUN_DIR/dispatch-implement-46.json"
@@ -1753,21 +1910,21 @@ if [ "$SEQUENCE" = 'worker-show read worker-release close rm ' ]; then
 else
   record FAIL 'the worktree is still removed after a failed close' "sequence=[$SEQUENCE]"
 fi
-ORCA_TEST_FAIL='worktree rm'
-ORCA_TEST_DISPATCH_ID=ctx_47
+CASE_FAIL='worktree rm'
+CASE_DISPATCH_ID=ctx_47
 finished_ticket 47
 run_module release --sidecar "$RUN_DIR/dispatch-implement-47.json"
 expect_exit 6 'a failing worktree rm exits 6'
 expect_file_has 'orca worktree rm failed' 'the worktree rm failure is surfaced' "$RUN_STDERR"
-ORCA_TEST_FAIL=
+CASE_FAIL=
 
 # A fix role ran in the Spec worktree: released, but the worktree stays.
-ORCA_TEST_DISPATCH_ID=ctx_48
+CASE_DISPATCH_ID=ctx_48
 run_module dispatch --stage implementation --role fix --brief "$WORK/brief-41.md" --ticket 48 \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26
 printf '%s\n' 'fix report' > "$RUN_DIR/fix-48/report.md"
 write_check "$WORK/check-48.json" ctx_48 "$RUN_DIR/fix-48/report.md"
-ORCA_TEST_CHECK_JSON=$WORK/check-48.json
+CASE_CHECK_JSON=$WORK/check-48.json
 run_module wait --sidecar "$RUN_DIR/dispatch-fix-48.json" --timeout 1
 : > "$ORCA_LOG"
 run_module release --sidecar "$RUN_DIR/dispatch-fix-48.json"
@@ -1779,7 +1936,7 @@ else
   record FAIL 'a fix role is released and closed, and the Spec worktree is left alone' "sequence=[$SEQUENCE]"
 fi
 expect_stdout 'released ctx_48 (worktree kept)' 'release says the worktree was kept'
-if grep -Fq "ARG path:$SPEC_WT" "$ORCA_LOG"; then
+if grep -Fq "path:$SPEC_WT" "$ORCA_LOG"; then
   record FAIL 'the Spec worktree is never removed'
 else
   record PASS 'the Spec worktree is never removed'
@@ -1787,13 +1944,13 @@ fi
 
 # A fix role's report inside the Spec worktree stays where it is: release does
 # not remove that worktree, so there is nothing to copy out of.
-ORCA_TEST_DISPATCH_ID=ctx_53
+CASE_DISPATCH_ID=ctx_53
 run_module dispatch --stage implementation --role fix --brief "$WORK/brief-41.md" --ticket 53 \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26
 mkdir -p "$SPEC_WT/.reports"
 printf '%s\n' 'fix report inside the Spec worktree' > "$SPEC_WT/.reports/fix-53.md"
 write_check "$WORK/check-53.json" ctx_53 .reports/fix-53.md
-ORCA_TEST_CHECK_JSON=$WORK/check-53.json
+CASE_CHECK_JSON=$WORK/check-53.json
 run_module wait --sidecar "$RUN_DIR/dispatch-fix-53.json" --timeout 1
 expect_json "$SPEC_WT/.reports/fix-53.md" 'wait resolved the relative path against the Spec worktree' \
   "$RUN_DIR/dispatch-fix-53.json" worker_done.report_path
@@ -1809,9 +1966,9 @@ else
 fi
 
 # An incomplete sidecar has nothing to release.
-ORCA_TEST_START_NO_DISPATCH=1
+CASE_START_NO_DISPATCH=1
 dispatch_ticket 49
-ORCA_TEST_START_NO_DISPATCH=0
+CASE_START_NO_DISPATCH=0
 run_module release --sidecar "$RUN_DIR/dispatch-implement-49.json"
 expect_exit 64 'release of a dispatch that did not complete exits 64'
 expect_file_has 'no dispatch_id' 'the incomplete sidecar is named' "$RUN_STDERR"
@@ -1838,7 +1995,7 @@ expect_file_without 'read' 'a usage error reads no screen' "$ORCA_LOG"
 
 # A worker still holding its terminal, its status line naming the route's
 # model (the [1m] form the GLM launchers pass): read once, recorded, 一致.
-ORCA_TEST_DISPATCH_ID=ctx_41
+CASE_DISPATCH_ID=ctx_41
 dispatch_ticket 41
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
@@ -1860,8 +2017,8 @@ if [ "$SEQUENCE" = 'worker-show read ' ]; then
 else
   record FAIL 'a status line on the screen is enough: the worker-show of the round, then one screen read' "sequence=[$SEQUENCE]"
 fi
-expect_file_has 'ARG --screen' 'the screen, not the accumulated stream, is what is read' "$ORCA_LOG"
-expect_file_has 'ARG term_impl' 'the screen read is on a terminal Orca was asked about first' "$ORCA_LOG"
+expect_file_has '--screen' 'the screen, not the accumulated stream, is what is read' "$ORCA_LOG"
+expect_file_has 'term_impl' 'the screen read is on a terminal Orca was asked about first' "$ORCA_LOG"
 expect_json 'glm-5.3[1m]' 'the reading is recorded in the sidecar as the model the status line showed' \
   "$RUN_DIR/dispatch-implement-41.json" actual_model.model
 expect_json status-line 'the sidecar names where the reading came from' "$RUN_DIR/dispatch-implement-41.json" actual_model.source
@@ -1874,10 +2031,10 @@ expect_file_without '不符' 'a match warns of nothing' "$RUN_STDERR"
 
 # A worker whose TUI runs another model than its route: 警告 on the line and on
 # stderr, the reading recorded all the same, and exit 0: it never blocks.
-ORCA_TEST_DISPATCH_ID=ctx_42
+CASE_DISPATCH_ID=ctx_42
 dispatch_ticket 42
 write_screen "$WORK/screen-opus.json" 'opus'
-ORCA_TEST_READ_JSON=$WORK/screen-opus.json
+CASE_READ_JSON=$WORK/screen-opus.json
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 on a mismatch'
@@ -1887,7 +2044,7 @@ expect_file_has '实现 #41 → glm-5.3 / glm-5.3[1m] / 一致' 'the earlier dis
 expect_file_has '实际模型 opus 与路由 glm-5.3 不符' 'the mismatch is warned on stderr too' "$RUN_STDERR"
 expect_file_has '不拦落地' 'the stderr warning says it blocks nothing' "$RUN_STDERR"
 expect_json opus 'the mismatching model is recorded as read' "$RUN_DIR/dispatch-implement-42.json" actual_model.model
-READ_CALLS=$(grep -c '^read$' "$ORCA_LOG")
+READ_CALLS=$(grep -c '^terminal read ' "$ORCA_LOG")
 if [ "$READ_CALLS" = 1 ]; then
   record PASS 'the first dispatch is not read again: its record stands'
 else
@@ -1896,12 +2053,12 @@ fi
 
 # No status line on the screen (the TUI already left, say) and Orca's full
 # record names the provider: that is the reading, and the verdict is 一致.
-ORCA_TEST_DISPATCH_ID=ctx_43
+CASE_DISPATCH_ID=ctx_43
 dispatch_ticket 43
 write_screen "$WORK/screen-none.json" ''
-ORCA_TEST_READ_JSON=$WORK/screen-none.json
+CASE_READ_JSON=$WORK/screen-none.json
 write_provider "$WORK/provider-glm.json" 'glm-5.3'
-ORCA_TEST_SHOW_FULL_JSON=$WORK/provider-glm.json
+CASE_SHOW_FULL_JSON=$WORK/provider-glm.json
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the reading comes from the provider'
@@ -1912,14 +2069,14 @@ if [ "$SEQUENCE" = 'worker-show read worker-show ' ]; then
 else
   record FAIL 'the terminal is asked for first, the screen read second, the full record third' "sequence=[$SEQUENCE]"
 fi
-expect_file_has 'ARG --full' 'the second look is the full worker-show record' "$ORCA_LOG"
+expect_file_has '--full' 'the second look is the full worker-show record' "$ORCA_LOG"
 expect_json glm-5.3 'the provider model is recorded' "$RUN_DIR/dispatch-implement-43.json" actual_model.model
 expect_json provider 'the sidecar says the reading came from the provider' "$RUN_DIR/dispatch-implement-43.json" actual_model.source
 
 # Neither names a model: 无法核对 with the reason, exit 0, the note recorded.
-ORCA_TEST_DISPATCH_ID=ctx_44
+CASE_DISPATCH_ID=ctx_44
 dispatch_ticket 44
-ORCA_TEST_SHOW_FULL_JSON=
+CASE_SHOW_FULL_JSON=
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when no model can be read'
@@ -1934,22 +2091,22 @@ fi
 expect_file_has '没读到终端状态行' 'the sidecar keeps the reason' "$RUN_DIR/dispatch-implement-44.json"
 
 # An Orca that cannot read the screen at all is the same verdict, not a failure.
-ORCA_TEST_DISPATCH_ID=ctx_45
+CASE_DISPATCH_ID=ctx_45
 dispatch_ticket 45
-ORCA_TEST_FAIL='terminal read'
+CASE_FAIL='terminal read'
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the screen read fails'
 expect_file_has '实现 #45 → glm-5.3 / ? / 无法核对' 'a failed screen read is 无法核对' "$RUN_STDOUT"
 expect_file_has 'could not read the screen of terminal term_impl: fake orca: terminal read failed' \
   "Orca's own error is passed through on stderr" "$RUN_STDERR"
-ORCA_TEST_FAIL=
+CASE_FAIL=
 
 # A model on the screen with a quote and a backslash in it: the reading is
 # stored as the string it is, so the sidecar stays JSON, the line is printed
 # and verify still exits 0 (a model hand-spliced into @json: broke the sidecar
 # and exited 6 here).
-ORCA_TEST_DISPATCH_ID=ctx_46
+CASE_DISPATCH_ID=ctx_46
 dispatch_ticket 46
 node -e '
   const fs = require("fs");
@@ -1957,7 +2114,7 @@ node -e '
   const tail = ["  ⏺ Done.", "", `  [${model}] │ spec-26-t41 git:(spec-26-t41)`, "  Context ░░░░ 0%"];
   fs.writeFileSync(file, JSON.stringify({ok: true, result: {terminal: {handle: "term_impl", status: "running", source: "screen", truncated: false, tail}}}));
 ' "$WORK/screen-quote.json" 'glm"5\.4'
-ORCA_TEST_READ_JSON=$WORK/screen-quote.json
+CASE_READ_JSON=$WORK/screen-quote.json
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the model on the screen has a quote and a backslash in it'
 expect_json 'glm"5\.4' 'a model with a quote and a backslash is recorded as read, the sidecar still JSON' \
@@ -1972,10 +2129,10 @@ fi
 
 # A sidecar without started_at keeps its empty column instead of having the
 # path read as its start time: it sorts first and is checked like the rest.
-ORCA_TEST_DISPATCH_ID=ctx_47
+CASE_DISPATCH_ID=ctx_47
 dispatch_ticket 47
 write_screen "$WORK/screen-glm.json" 'glm-5.3[1m]'
-ORCA_TEST_READ_JSON=$WORK/screen-glm.json
+CASE_READ_JSON=$WORK/screen-glm.json
 node -e '
   const fs = require("fs");
   const value = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
@@ -1990,7 +2147,7 @@ if awk '/^实现 #47 / { a = NR } /^实现 #41 / { b = NR } END { exit (a && b &
 else
   record FAIL 'a sidecar without started_at is listed first'
 fi
-ORCA_TEST_READ_JSON=$WORK/screen-none.json
+CASE_READ_JSON=$WORK/screen-none.json
 
 # --- release takes the reading before the terminal goes ------------------------------
 # The evidence lives only while the terminal does, so release reads the model
@@ -2002,10 +2159,10 @@ RUN_DIR=$WORK/runs/release-$CASE_N
 mkdir -p "$RUN_DIR"
 
 write_show "$WORK/show-settled.json" succeeded settled
-ORCA_TEST_SHOW_JSON=$WORK/show-settled.json
-ORCA_TEST_READ_JSON=$WORK/screen-$CASE_N.json
-ORCA_TEST_SHOW_FULL_JSON=
-ORCA_TEST_DISPATCH_ID=ctx_50
+CASE_SHOW_JSON=$WORK/show-settled.json
+CASE_READ_JSON=$WORK/screen-$CASE_N.json
+CASE_SHOW_FULL_JSON=
+CASE_DISPATCH_ID=ctx_50
 finished_ticket 50
 SIDECAR_50=$RUN_DIR/dispatch-implement-50.json
 : > "$ORCA_LOG"
@@ -2023,8 +2180,8 @@ expect_json status-line 'release records where the reading came from' "$SIDECAR_
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify after the release exits 0'
 expect_file_has '实现 #50 → glm-5.3 / glm-5.3[1m] / 一致' 'a released dispatch reads as its record says' "$RUN_STDOUT"
-READ_CALLS=$(grep -c '^read$' "$ORCA_LOG")
-SHOW_FULL_CALLS=$(grep -c '^ARG --full$' "$ORCA_LOG")
+READ_CALLS=$(grep -c '^terminal read ' "$ORCA_LOG")
+SHOW_FULL_CALLS=$(grep -c -- '--full' "$ORCA_LOG")
 if [ "$READ_CALLS" -eq 0 ] && [ "$SHOW_FULL_CALLS" -eq 0 ]; then
   record PASS 'a released dispatch is not read again: verify asks Orca nothing for it'
 else
@@ -2033,12 +2190,12 @@ fi
 
 # The TUI already left and the screen has no status line: the full record's
 # provider is the reading, and release still goes on to the end.
-ORCA_TEST_DISPATCH_ID=ctx_51
+CASE_DISPATCH_ID=ctx_51
 finished_ticket 51
 SIDECAR_51=$RUN_DIR/dispatch-implement-51.json
-ORCA_TEST_READ_JSON=$WORK/screen-none.json
+CASE_READ_JSON=$WORK/screen-none.json
 write_provider "$WORK/provider-glm-51.json" 'glm-5.3'
-ORCA_TEST_SHOW_FULL_JSON=$WORK/provider-glm-51.json
+CASE_SHOW_FULL_JSON=$WORK/provider-glm-51.json
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_51"
 expect_exit 0 'release of a worker read through the provider exits 0'
@@ -2053,10 +2210,10 @@ expect_json provider 'release records that it came from the provider' "$SIDECAR_
 expect_stdout "released ctx_51 ($WORK/wt/case-$CASE_N/spec-26-t51 removed)" 'the release itself is unchanged'
 
 # Neither names a model: release records why and releases all the same.
-ORCA_TEST_DISPATCH_ID=ctx_52
+CASE_DISPATCH_ID=ctx_52
 finished_ticket 52
 SIDECAR_52=$RUN_DIR/dispatch-implement-52.json
-ORCA_TEST_SHOW_FULL_JSON=
+CASE_SHOW_FULL_JSON=
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_52"
 expect_exit 0 'release of a worker whose model cannot be read exits 0'
@@ -2075,10 +2232,10 @@ fi
 
 # A worker that ran the wrong model is released too: the mismatch is a
 # warning the report carries, never a refusal.
-ORCA_TEST_DISPATCH_ID=ctx_53
+CASE_DISPATCH_ID=ctx_53
 finished_ticket 53
 SIDECAR_53=$RUN_DIR/dispatch-implement-53.json
-ORCA_TEST_READ_JSON=$WORK/screen-opus.json
+CASE_READ_JSON=$WORK/screen-opus.json
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_53"
 expect_exit 0 'release of a worker that ran the wrong model exits 0'
@@ -2088,24 +2245,24 @@ run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 with a released mismatch in the Run'
 expect_file_has '实现 #53 → glm-5.3 / opus / 警告：实际模型 opus 与路由 glm-5.3 不符' 'the released mismatch is a warning' "$RUN_STDOUT"
 expect_file_without '实现 #53 → glm-5.3 / ? / 无法核对' 'a mismatch is not 无法核对' "$RUN_STDOUT"
-ORCA_TEST_READ_JSON=$WORK/screen-$CASE_N.json
+CASE_READ_JSON=$WORK/screen-$CASE_N.json
 
 # A dispatch that did not complete has no worker to read.
-ORCA_TEST_START_NO_DISPATCH=1
+CASE_START_NO_DISPATCH=1
 dispatch_ticket 54
-ORCA_TEST_START_NO_DISPATCH=0
+CASE_START_NO_DISPATCH=0
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 with an incomplete dispatch in the Run'
 expect_file_has '实现 #54 → glm-5.3 / ? / 无法核对：派发没完成' 'an incomplete dispatch is 无法核对, and says so' "$RUN_STDOUT"
-if grep -q '^read$' "$ORCA_LOG"; then
+if grep -q '^terminal read ' "$ORCA_LOG"; then
   record FAIL 'an incomplete dispatch reads no screen'
 else
   record PASS 'an incomplete dispatch reads no screen'
 fi
 
 # A second attempt is told apart on its line; a headless dispatch has no line.
-ORCA_TEST_DISPATCH_ID=ctx_41b
+CASE_DISPATCH_ID=ctx_41b
 dispatch_ticket 41 --attempt 2
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
@@ -2148,16 +2305,16 @@ expect_file_has '实现（implementation）：claude-glm / glm-5.3 / high（默�
 # is about these dispatches alone.
 RUN_DIR=$WORK/runs/handle-$CASE_N
 mkdir -p "$RUN_DIR"
-ORCA_TEST_SHOW_FULL_JSON=
+CASE_SHOW_FULL_JSON=
 
 # verify: the receipt names another handle than the sidecar does.
-ORCA_TEST_DISPATCH_ID=ctx_60
+CASE_DISPATCH_ID=ctx_60
 dispatch_ticket 60
 SIDECAR_60=$RUN_DIR/dispatch-implement-60.json
 expect_json term_impl 'the sidecar keeps the handle the dispatch opened' "$SIDECAR_60" terminal
 write_show "$WORK/show-term-now.json" succeeded settled term_now retained
-ORCA_TEST_SHOW_JSON=$WORK/show-term-now.json
-ORCA_TEST_READ_JSON=$WORK/screen-glm.json
+CASE_SHOW_JSON=$WORK/show-term-now.json
+CASE_READ_JSON=$WORK/screen-glm.json
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when the receipt names another terminal than the sidecar does'
@@ -2172,18 +2329,18 @@ if [ "$(value_after --terminal 1 "$ORCA_LOG")" = term_now ]; then
 else
   record FAIL 'the screen read is on the handle of the receipt, not the sidecar' "handle=[$(value_after --terminal 1 "$ORCA_LOG")]"
 fi
-expect_count 'ARG term_impl' 0 'the sidecar handle is not reused while the receipt names one' "$ORCA_LOG"
+expect_count 'term_impl' 0 'the sidecar handle is not reused while the receipt names one' "$ORCA_LOG"
 expect_json 'glm-5.3[1m]' 'the reading comes off the screen of that terminal' "$SIDECAR_60" actual_model.model
 
 # verify: a terminal Orca has already released is not read; the full record's
 # provider is the reading.
-ORCA_TEST_DISPATCH_ID=ctx_61
+CASE_DISPATCH_ID=ctx_61
 dispatch_ticket 61
 SIDECAR_61=$RUN_DIR/dispatch-implement-61.json
 write_show "$WORK/show-released.json" succeeded settled term_impl released
-ORCA_TEST_SHOW_JSON=$WORK/show-released.json
+CASE_SHOW_JSON=$WORK/show-released.json
 write_provider "$WORK/provider-glm-61.json" 'glm-5.3'
-ORCA_TEST_SHOW_FULL_JSON=$WORK/provider-glm-61.json
+CASE_SHOW_FULL_JSON=$WORK/provider-glm-61.json
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 for a worker whose terminal Orca has released'
@@ -2197,30 +2354,30 @@ expect_json glm-5.3 'the provider of the full record is the reading' "$SIDECAR_6
 
 # verify: an Orca that cannot give the receipt names no terminal, so no handle
 # the sidecar kept alone is read; the verdict is 无法核对 and the exit 0.
-ORCA_TEST_DISPATCH_ID=ctx_62
+CASE_DISPATCH_ID=ctx_62
 dispatch_ticket 62
-ORCA_TEST_SHOW_JSON=
-ORCA_TEST_SHOW_FULL_JSON=
-ORCA_TEST_FAIL='orchestration worker-show'
+CASE_SHOW_JSON=
+CASE_SHOW_FULL_JSON=
+CASE_FAIL='orchestration worker-show'
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 when worker-show fails'
 expect_file_has '实现 #62 → glm-5.3 / ? / 无法核对' 'a dispatch Orca cannot name a terminal for is 无法核对' "$RUN_STDOUT"
 expect_file_has 'orca orchestration worker-show failed for ctx_62' "Orca's own error is passed through on stderr" "$RUN_STDERR"
-if grep -q '^read$' "$ORCA_LOG"; then
+if grep -q '^terminal read ' "$ORCA_LOG"; then
   record FAIL 'no screen is read on a handle only the sidecar knows'
 else
   record PASS 'no screen is read on a handle only the sidecar knows'
 fi
-ORCA_TEST_FAIL=
+CASE_FAIL=
 
 # release: the receipt names another handle than the sidecar does: that one
 # is read and closed, the sidecar's never, and the order is as ever.
 write_show "$WORK/show-term-63.json" succeeded settled term_now retained
-ORCA_TEST_SHOW_JSON=$WORK/show-term-63.json
-ORCA_TEST_READ_JSON=$WORK/screen-$CASE_N.json
-ORCA_TEST_SHOW_FULL_JSON=
-ORCA_TEST_DISPATCH_ID=ctx_63
+CASE_SHOW_JSON=$WORK/show-term-63.json
+CASE_READ_JSON=$WORK/screen-$CASE_N.json
+CASE_SHOW_FULL_JSON=
+CASE_DISPATCH_ID=ctx_63
 finished_ticket 63
 SIDECAR_63=$RUN_DIR/dispatch-implement-63.json
 : > "$ORCA_LOG"
@@ -2238,17 +2395,17 @@ else
   record FAIL 'both the reading and the close take the handle of the receipt' \
     "handles=[$(value_after --terminal 1 "$ORCA_LOG")] [$(value_after --terminal 2 "$ORCA_LOG")]"
 fi
-expect_count 'ARG term_impl' 0 'the sidecar handle, which may have drifted to another terminal, is never addressed' "$ORCA_LOG"
+expect_count 'term_impl' 0 'the sidecar handle, which may have drifted to another terminal, is never addressed' "$ORCA_LOG"
 expect_json 'glm-5.3[1m]' 'the reading was taken off the receipt terminal screen' "$SIDECAR_63" actual_model.model
 expect_stdout "released ctx_63 ($WORK/wt/case-$CASE_N/spec-26-t63 removed)" 'the release itself is as ever'
 
 # release: a terminal Orca has already released is not closed (its handle may
 # be another terminal's by now), and the release goes on to the end.
-ORCA_TEST_DISPATCH_ID=ctx_64
+CASE_DISPATCH_ID=ctx_64
 finished_ticket 64
 SIDECAR_64=$RUN_DIR/dispatch-implement-64.json
 write_show "$WORK/show-released-64.json" succeeded settled term_impl released
-ORCA_TEST_SHOW_JSON=$WORK/show-released-64.json
+CASE_SHOW_JSON=$WORK/show-released-64.json
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_64"
 expect_exit 0 'release exits 0 for a worker whose terminal Orca has already released'
@@ -2258,14 +2415,14 @@ if [ "$SEQUENCE" = 'worker-show worker-show worker-release rm ' ]; then
 else
   record FAIL 'a released terminal is neither read nor closed: receipt, full record, worker-release, rm' "sequence=[$SEQUENCE]"
 fi
-CLOSE_CALLS=$(grep -c '^close$' "$ORCA_LOG")
-READ_CALLS=$(grep -c '^read$' "$ORCA_LOG")
+CLOSE_CALLS=$(grep -c '^terminal close ' "$ORCA_LOG")
+READ_CALLS=$(grep -c '^terminal read ' "$ORCA_LOG")
 if [ "$CLOSE_CALLS" -eq 0 ] && [ "$READ_CALLS" -eq 0 ]; then
   record PASS 'zero terminal close calls, and no read, for a released terminal'
 else
   record FAIL 'zero terminal close calls, and no read, for a released terminal' "close=$CLOSE_CALLS read=$READ_CALLS"
 fi
-expect_count 'ARG --terminal' 0 'no terminal is addressed at all' "$ORCA_LOG"
+expect_count '--terminal' 0 'no terminal is addressed at all' "$ORCA_LOG"
 expect_stdout "released ctx_64 ($WORK/wt/case-$CASE_N/spec-26-t64 removed)" 'the worktree is removed all the same'
 expect_file_has '已由 Orca 释放：未读屏' 'the sidecar keeps why no model was read' "$SIDECAR_64"
 if [ -n "$(json_field "$SIDECAR_64" released_at)" ]; then
@@ -2279,7 +2436,7 @@ expect_exit 0 'verify after these releases exits 0'
 expect_file_has '实现 #63 → glm-5.3 / glm-5.3[1m] / 一致' 'the receipt terminal reading reads as its record says' "$RUN_STDOUT"
 expect_file_has '实现 #64 → glm-5.3 / ? / 无法核对：终端没有 Orca 当前给出的句柄，或已由 Orca 释放：未读屏' \
   'a released dispatch that was never read says so, from its record' "$RUN_STDOUT"
-if grep -Eq '^(read|close)$' "$ORCA_LOG"; then
+if grep -Eq '^terminal (read|close) ' "$ORCA_LOG"; then
   record FAIL 'a released dispatch is neither read nor closed by a later verify' "log=$(cat "$ORCA_LOG")"
 else
   record PASS 'a released dispatch is neither read nor closed by a later verify'
@@ -2536,10 +2693,10 @@ if [ "$(value_after --repo 1 "$ORCA_LOG")" = "path:C:$REPO" ]; then
 else
   record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1 "$ORCA_LOG")]"
 fi
-expect_file_has "ARG path:C:$SPEC_WT" 'the parent worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
-expect_file_has "ARG path:C:$ORCA_TEST_CREATE_ROOT/spec-26-t57" \
+expect_file_has "path:C:$SPEC_WT" 'the parent worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
+expect_file_has "path:C:$CASE_CREATE_ROOT/spec-26-t57" \
   'the terminal worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
-expect_file_without 'ARG path:/' 'no path: argument is left in the MSYS form' "$ORCA_LOG"
+expect_file_without 'path:/' 'no path: argument is left in the MSYS form' "$ORCA_LOG"
 EXTRA_PATH_PREFIX=
 
 # --- the header, the docs and the library rules --------------------------------------
@@ -2606,6 +2763,15 @@ done
 expect_file_has 'bash scripts/test-stage-dispatch.sh' 'MAINTAINING registers the new test' "$ROOT/MAINTAINING.md"
 expect_file_has 'worker-show' 'MAINTAINING library entry names the new worker-show test' "$ROOT/MAINTAINING.md"
 expect_file_has 'worktree create` 带 `--parent-worktree' 'MAINTAINING library entry names the new child worktree form' "$ROOT/MAINTAINING.md"
+
+# The guard `orca` on PATH was never reached: every case went through ISS_ORCA
+# and the shared fake. (The per-dispatch check keeps this early; this one covers
+# the whole suite.)
+if [ -s "$GUARD_LOG" ]; then
+  record FAIL 'no case ever reached the guard orca on PATH' "log=$(cat "$GUARD_LOG")"
+else
+  record PASS 'no case ever reached the guard orca on PATH'
+fi
 
 if [ "$FAILED" -gt 0 ]; then
   printf 'Artifacts: %s\n' "$WORK"
