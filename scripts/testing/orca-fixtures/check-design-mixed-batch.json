@@ -1,0 +1,28 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_design_handoff",
+        "type": "worker_done",
+        "payload": {
+          "dispatchId": "ctx_design_5",
+          "outcome": "succeeded",
+          "reportPath": "/runs/design/handoff.md"
+        }
+      },
+      {
+        "id": "msg_design_ask",
+        "type": "question",
+        "payload": {
+          "dispatchId": "ctx_design_6",
+          "subject": "Which file?"
+        }
+      },
+      {
+        "id": "msg_design_bad",
+        "payload": "not json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_design_escalation",
+        "type": "escalation",
+        "payload": {
+          "taskId": "task_design_1",
+          "dispatchId": "ctx_design_1",
+          "subject": "Blocked: no access",
+          "body": "The repo is not readable."
+        }
+      }
+    ]
+  }
+}
