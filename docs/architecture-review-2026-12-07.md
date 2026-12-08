@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | 0 | 现症 bug：`next_wave.wave` / `wave1` 漂移 | bug | 已拍板 | 规格 #222，票 #223 |
 | 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 已拍板（第一刀已出规格；第二、三刀待写规格） | 规格 #222，票 #224；#218、#219 |
-| 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；待写规格） | #220 |
+| 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；已出规格） | 规格 #242（原 #220） |
 | 3 | Worker harness module（codex / claude adapter） | Strong | 已拍板（做；待写规格，排在 2、4 与地图 #209 收敛规格落地之后） | #237 |
 | 4 | 测试用 fake-orca / fake-gh harness | Worth exploring | 已拍板（排在 2 之后；待写规格） | #221 |
 | 5 | Supported platform 路径 module 补齐 | Worth exploring | 已拍板（做；待写规格，排在地图 #209 收敛规格落地之后） | #238 |
@@ -106,6 +106,7 @@
 - `worker_done` 的分类有两种口径：`stage-dispatch.sh:947` 按 type / dispatchId / outcome 判定；`design-session.sh:585` 则把「带报告路径的消息」当作 worker_done。
 - worker-show 的 stage / state / liveness 由 close-self 和 keeper 各解析一份。
 - worker-list 的分页也是 close-self 和 keeper 各写一套。
+  （2026-12-08，规格 #242 落地：`sweep-worktrees.sh` 也是 worker-show 与 worker-list 页这两类回执的第五个解析点，本轮一并迁到 `scripts/lib-orca-receipt.js` 的 `workerListPage` / `workerShow`；它另外需要的 `result.scope.source` 不在 worker-list 页契约里，留在 sweep 自己读。规格正文写四个调用方，实际五个。）
 
 **删除测试**：删掉分散在各处的 receipt 解析后，复杂度会在 4 个调用方重新出现，说明这部分该上移，而不是简单删除。
 
@@ -124,7 +125,7 @@
 
 **决定**：两种口径都保留，作为交接契约。新建 `scripts/lib-orca-receipt.js` 只做归一化（{kind, dispatchId, reportPath, outcome}，外加 worker-show 和 worker-list 分页），匹配策略留在调用方。lib-orca.sh 仍然是进程 seam。先于候选 4 做，契约测试用 `scripts/testing/orca-fixtures/`。
 
-**票**：地图实现票 #220（待写规格）。
+**票**：规格 #242（由原地图实现票 #220 落地）。
 
 ## 3. Worker harness module（codex / claude 两个 adapter）— Strong
 

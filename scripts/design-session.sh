@@ -180,6 +180,11 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # Every Orca call goes through the library; this script has no Orca variable.
 . "$HERE/lib-orca.sh"
 
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+HERE_NATIVE=$(platform_native_path "$HERE")
+
 # The map prompt asks an early handoff (the user said 先到这) to open with this
 # line; the Orchestrator leaves find-next alone when it is reported on stderr.
 EARLY_HANDOFF_MARKER='提前交接：先到这'
@@ -546,26 +551,26 @@ cleanup_wait() {
 }
 trap cleanup_wait INT TERM EXIT
 
-# Reads one check batch and writes one JSON line per message: {"reportPath":
-# <the report path the message names, or null>, "message": <the message as Orca
-# gave it>}. This is the single stdin JSON walk both helpers below filter; a
-# message whose payload is a string that will not parse names no report path,
+# Reads one check batch and writes one JSON line per message, as the Orca
+# receipt decoder laid it out: {"namesReportPath": <whether the receipt names a
+# report path -- the worker_done test below>, "reportPath": <the path it names,
+# "" when none>, "message": <the message as Orca gave it, to print unchanged>}.
+# The payload parsing and the reportPath/report_path read live in the decoder;
+# a message whose payload is a string that will not parse names no report path,
 # as before.
 session_messages() {
   printf '%s\n' "$1" | node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {checkMessages} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     const root = JSON.parse(fs.readFileSync(0, "utf8"));
-    const messages = root.result?.messages ?? root.messages ?? [];
-    for (const message of messages) {
-      let payload = message.payload;
-      if (typeof payload === "string") {
-        try { payload = JSON.parse(payload); } catch (_) { payload = null; }
-      }
-      const named = payload?.reportPath ?? payload?.report_path;
-      const reportPath = typeof named === "string" ? named : null;
-      process.stdout.write(JSON.stringify({reportPath, message}) + "\n");
+    for (const mail of checkMessages(root)) {
+      process.stdout.write(JSON.stringify({
+        namesReportPath: mail.namesReportPath,
+        reportPath: mail.reportPath,
+        message: mail.message,
+      }) + "\n");
     }
-  '
+  ' "$HERE_NATIVE"
 }
 
 matching_report_path() {
@@ -583,18 +588,20 @@ matching_report_path() {
 }
 
 # The messages of the taken batch that are no worker_done of this wait, one
-# line of JSON each, as Orca gave them. A worker_done is a message that names a
-# report path (the same shape matching_report_path reads); the others — a
-# Design session's escalation or question, Orca's "Worker stopped without
-# reporting" — name none. The type is not parsed: any message carrying the
-# report path is a worker_done, whether it is this run's handoff or another's.
+# line of JSON each, as Orca gave them. A worker_done is a message for which the
+# decoder reports namesReportPath (whether the receipt named a report path at
+# all; matching_report_path then matches the decoded reportPath against this
+# wait's handoff -- related, but not the same field); the others — a Design
+# session's escalation or question, Orca's "Worker stopped without reporting" —
+# name none. The type is not parsed: any message carrying the report path is a
+# worker_done, whether it is this run's handoff or another's.
 other_messages() {
   session_messages "$1" | node -e '
     const fs = require("fs");
     for (const line of fs.readFileSync(0, "utf8").split("\n")) {
       if (!line) continue;
       const entry = JSON.parse(line);
-      if (entry.reportPath === null) process.stdout.write(JSON.stringify(entry.message) + "\n");
+      if (entry.namesReportPath === false) process.stdout.write(JSON.stringify(entry.message) + "\n");
     }
   '
 }
@@ -731,11 +738,18 @@ while :; do
     die 8 "等待中取到了非 worker_done 的邮件（每条已在 stdout 逐行打印 JSON；批次留在 $RUN_DIR/check.json）：处理后再用 --attach $RUN_DIR 续等"
   fi
 
+  # The batch shell is read by the decoder, like the mail itself: a timeout is
+  # exit 5. A receipt of `null` is the only shell that cannot be read; it is
+  # not read as a timeout and the wait goes on, as it did when its own parse
+  # failed. A receipt object with no result shell is "not timed out" (the
+  # path stage-dispatch reports as exit 7), so the wait goes on too.
   if printf '%s\n' "$CHECK_JSON" | node -e '
-    const fs = require("fs");
-    const root = JSON.parse(fs.readFileSync(0, "utf8"));
-    process.exit(root.result?.timedOut === true ? 0 : 1);
-  '; then
+    const fs = require("fs"), path = require("path");
+    const {checkTimedOut} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
+    let root;
+    try { root = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
+    process.exit(checkTimedOut(root) === true ? 0 : 1);
+  ' "$HERE_NATIVE"; then
     wait_timed_out
   fi
 

@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "result": {
+    "worker": {
+      "state": "succeeded",
+      "stage": "settled"
+    },
+    "projection": {}
+  }
+}

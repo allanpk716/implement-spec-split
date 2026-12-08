@@ -1300,6 +1300,24 @@ else
   record PASS 'a timed-out wait records no worker_done'
 fi
 
+# A check receipt with no result shell is no timeout: the fixed point read it
+# as "not timed out" and the wait went on to exit 7; it must not become exit 6
+# (审查 Spec 3, trade-off 1 B).
+printf '%s\n' '{"ok":true}' > "$WORK/check-no-result.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-no-result.json
+: > "$ORCA_LOG"
+run_module wait --sidecar "$SIDECAR_42" --timeout 1
+expect_exit 7 'a receipt with no result shell is no timeout: exit 7, not 6'
+
+# A primitive receipt root (a JSON string here) is no timeout either: the
+# fixed-point expression read it as "not timed out" too; only a null receipt
+# is unreadable (审查第 3 轮取舍 2-A, Spec 2).
+printf '%s\n' '"not a receipt"' > "$WORK/check-primitive-root.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-primitive-root.json
+: > "$ORCA_LOG"
+run_module wait --sidecar "$SIDECAR_42" --timeout 1
+expect_exit 7 'a primitive receipt root is no timeout: exit 7, not 6'
+
 # Woken by another dispatch's worker_done: that one is recorded, this wait
 # returns 7, and the other wait then returns at once.
 ORCA_TEST_DISPATCH_ID=ctx_43
@@ -1443,6 +1461,56 @@ run_module wait --sidecar "$SIDECAR_48" --timeout 1
 expect_exit 0 'a worker_done with a relative report path exits 0'
 expect_stdout "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the relative path is resolved against the worktree'
 expect_json "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the sidecar records the resolved path' "$SIDECAR_48" worker_done.report_path
+
+# The other mouth of stage-dispatch's worker_done contract (票 #247): no type,
+# but a dispatchId and an outcome. It is recorded exactly as a typed
+# worker_done is.
+ORCA_TEST_DISPATCH_ID=ctx_56
+dispatch_ticket 56
+SIDECAR_56=$RUN_DIR/dispatch-implement-56.json
+printf '%s\n' 'worker 56 report' > "$RUN_DIR/implement-56/report.md"
+printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_untyped_56","payload":{"dispatchId":"ctx_56","outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-56/report.md"}}]}}' \
+  > "$WORK/check-56.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-56.json
+run_module wait --sidecar "$SIDECAR_56" --timeout 1
+expect_exit 0 'a worker_done with no type but a dispatchId and an outcome exits 0'
+expect_stdout "$RUN_DIR/implement-56/report.md" 'it prints the report path the untyped worker_done named'
+expect_json succeeded 'the sidecar records the untyped outcome' "$SIDECAR_56" worker_done.outcome
+expect_json "$RUN_DIR/implement-56/report.md" 'the sidecar records the untyped report path' "$SIDECAR_56" worker_done.report_path
+expect_json msg_untyped_56 'the sidecar records the untyped message id' "$SIDECAR_56" worker_done.message_id
+
+# The fallback is for messages without a type alone: a typed message that also
+# carries a dispatchId and an outcome is still mail to handle (exit 8).
+ORCA_TEST_DISPATCH_ID=ctx_57
+dispatch_ticket 57
+SIDECAR_57=$RUN_DIR/dispatch-implement-57.json
+printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_ask_57","type":"ask","payload":{"dispatchId":"ctx_57","outcome":"succeeded"}}]}}' \
+  > "$WORK/check-57.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-57.json
+run_module wait --sidecar "$SIDECAR_57" --timeout 1
+expect_exit 8 'a typed message with a dispatchId and an outcome is still no worker_done'
+if json_field "$SIDECAR_57" worker_done >/dev/null; then
+  record FAIL 'the typed message records no worker_done'
+else
+  record PASS 'the typed message records no worker_done'
+fi
+
+# The untyped fallback wants the dispatchId in the payload; a dispatchId at
+# the message's top level does not back it (the fixed-point criterion). Such a
+# message is mail to handle: exit 8, and the sidecar records no worker_done.
+ORCA_TEST_DISPATCH_ID=ctx_58
+dispatch_ticket 58
+SIDECAR_58=$RUN_DIR/dispatch-implement-58.json
+printf '%s\n' '{"ok":true,"result":{"messages":[{"id":"msg_top_58","dispatchId":"ctx_58","payload":{"outcome":"succeeded","reportPath":"'"$RUN_DIR"'/implement-58/report.md"}}]}}' \
+  > "$WORK/check-58.json"
+ORCA_TEST_CHECK_JSON=$WORK/check-58.json
+run_module wait --sidecar "$SIDECAR_58" --timeout 1
+expect_exit 8 'a dispatchId only at the message top level is mail, not a worker_done'
+if json_field "$SIDECAR_58" worker_done >/dev/null; then
+  record FAIL 'the top-level dispatchId records no worker_done'
+else
+  record PASS 'the top-level dispatchId records no worker_done'
+fi
 
 # Orca failing, and sidecars wait cannot use.
 ORCA_TEST_FAIL='orchestration check'
@@ -2519,6 +2587,22 @@ if grep -vE '^\s*#' "$SCRIPT" | grep -Eq '(^|[;&|])\s*orca |\$\(\s*orca |exec\s+
 else
   record PASS 'stage-dispatch.sh starts no orca command itself'
 fi
+# Every script that loads the receipt decoder hands native node the script
+# directory through platform_native_path: under a Windows .cmd shim
+# (MSYS_NO_PATHCONV=1) a bare POSIX positional path is not translated for a
+# non-MSYS program, and require would look under C:\c\... (Rule 3,
+# lib-platform.sh; docs/orca-smoke-2026-12-06-windows.md:99-100).
+for name in stage-dispatch.sh design-session.sh close-self.sh keeper.sh sweep-worktrees.sh; do
+  if grep -Eq "^[[:space:]]*' .*\"\\\$(HERE|SCRIPT_DIR)\"" "$ROOT/scripts/$name"; then
+    record FAIL "$name loads the receipt decoder through platform_native_path" \
+      "a node positional argument takes a bare script directory"
+  elif ! grep -Eq 'platform_native_path "\$(HERE|SCRIPT_DIR)"' "$ROOT/scripts/$name"; then
+    record FAIL "$name loads the receipt decoder through platform_native_path" \
+      "no platform_native_path wrapper for the script directory"
+  else
+    record PASS "$name loads the receipt decoder through platform_native_path"
+  fi
+done
 expect_file_has 'bash scripts/test-stage-dispatch.sh' 'MAINTAINING registers the new test' "$ROOT/MAINTAINING.md"
 expect_file_has 'worker-show' 'MAINTAINING library entry names the new worker-show test' "$ROOT/MAINTAINING.md"
 expect_file_has 'worktree create` 带 `--parent-worktree' 'MAINTAINING library entry names the new child worktree form' "$ROOT/MAINTAINING.md"

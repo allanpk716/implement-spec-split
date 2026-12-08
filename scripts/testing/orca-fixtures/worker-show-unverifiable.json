@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "result": {
+    "dispatchId": "ctx_unverifiable",
+    "state": "running",
+    "stage": "dispatched",
+    "liveness": "unknown"
+  }
+}

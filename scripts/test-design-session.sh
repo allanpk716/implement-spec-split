@@ -187,10 +187,16 @@ cat > "$WIN_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
 printf 'MINGW64_NT-10.0-19045\n'
 EOF
-cat > "$WIN_BIN/cygpath" <<'EOF'
+cat > "$WIN_BIN/cygpath" <<EOF
 #!/usr/bin/env bash
-if [ "${1:-}" = "-m" ]; then printf 'C:%s\n' "${2:-}"; exit 0; fi
-printf '%s\n' "${2:-}"
+# The design session loads the receipt decoder by the script directory, which
+# production converts for a native node (Rule 3, lib-platform.sh). The node in
+# this simulation is the POSIX one, so the repository's scripts directory stays
+# in MSYS form and node can read it; every other path converts as on Windows.
+if [ "\${1:-}" = "-m" ] && [ "\${2:-}" != "$ROOT/scripts" ]; then
+  printf 'C:%s\n' "\${2:-}"; exit 0
+fi
+printf '%s\n' "\${2:-}"
 EOF
 chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
 printf '%s\n' 'Spec #15, tickets #18.' > "$REPORT"
@@ -280,6 +286,10 @@ case "\$command" in
         fi
         if [ "\${DESIGN_TEST_MISSING_HANDOFF:-0}" = 1 ]; then
           printf '%s\\n' "{\"ok\":true,\"result\":{\"messages\":[{\"id\":\"msg-1\",\"payload\":{\"reportPath\":\"\$REPORT_PATH\"}}]}}"
+          exit 0
+        fi
+        if [ "\${DESIGN_TEST_MALFORMED_PAYLOAD:-0}" = 1 ]; then
+          printf '%s\\n' '{"ok":true,"result":{"messages":[{"id":"bad","payload":"not json"}]}}'
           exit 0
         fi
         if [ -n "\${DESIGN_TEST_HANDOFF_FILE:-}" ]; then
@@ -415,6 +425,7 @@ run_design_session() {
   DESIGN_TEST_UNRELATED_FIRST=${DESIGN_TEST_UNRELATED_FIRST:-0} \
   DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT=${DESIGN_TEST_WRONG_REPORT_THEN_TIMEOUT:-0} \
   DESIGN_TEST_HANDOFF_WITH_NOISE=${DESIGN_TEST_HANDOFF_WITH_NOISE:-0} \
+  DESIGN_TEST_MALFORMED_PAYLOAD=${DESIGN_TEST_MALFORMED_PAYLOAD:-0} \
   DESIGN_TEST_REPORT_PATH=${DESIGN_TEST_REPORT_PATH:-} \
   DESIGN_TEST_HANDOFF_FILE=${DESIGN_TEST_HANDOFF_FILE:-} \
   DESIGN_TEST_FAKE_ROUTE_EXIT=${DESIGN_TEST_FAKE_ROUTE_EXIT:-0} \
@@ -923,6 +934,19 @@ fi
 UNRELATED_RUN_DIR=$(sed -n 's/^运行目录：//p' "$PROMPT_LOG" | head -1)
 expect_file_has '"noise"' 'the taken batch is kept in check.json' "$UNRELATED_RUN_DIR/check.json"
 unset DESIGN_TEST_UNRELATED_FIRST
+
+# A string payload that will not parse names no report path: the decoder reports
+# the malformed payload the way the caller's old normalization did, so the
+# message is mail to print as Orca gave it, with exit 8.
+: > "$ORCA_LOG"
+: > "$CHECK_LOG"
+rm -f "$CHECK_ATTEMPTS"
+DESIGN_TEST_MALFORMED_PAYLOAD=1
+run_design_session "$WORK/malformed-payload.out" feature 'Bad payload' --timeout 2
+expect_exit 8 'a message whose string payload will not parse exits 8'
+expect_file_has '{"id":"bad","payload":"not json"}' \
+  'that message is printed as Orca gave it' "$WORK/malformed-payload.out"
+unset DESIGN_TEST_MALFORMED_PAYLOAD
 
 # A batch that carries the handoff but also other mail: the handoff is already
 # on disk, yet the mail must not hide behind it, so the wait still exits 8.
@@ -1554,6 +1578,15 @@ if [ "$UPSTREAM_DECLARED_BEFORE_LAUNCH" -eq 1 ]; then
 else
   record FAIL 'design-session.sh declares the upstream SKILL.md paths before the launch block' \
     "TO_SPEC_FILE / TO_TICKETS_FILE / WAYFINDER_FILE not all declared empty before line ${LAUNCH_BLOCK_LINE:-?}"
+fi
+
+# Mail classification goes through the one decoder module (票 #248): the wait
+# reads the decoder's normalized fields instead of walking the check payload's
+# report path itself.
+if grep -Fq 'lib-orca-receipt.js' "$ROOT/scripts/design-session.sh"; then
+  record PASS 'design-session.sh classifies mail through the Orca receipt decoder'
+else
+  record FAIL 'design-session.sh classifies mail through the Orca receipt decoder'
 fi
 
 if [ "$FAILED" -gt 0 ]; then

@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_done",
+        "type": "worker_done",
+        "payload": {
+          "dispatchId": "ctx_impl",
+          "outcome": "succeeded",
+          "reportPath": "report.md"
+        }
+      },
+      {
+        "id": "msg_ask",
+        "type": "ask",
+        "payload": {
+          "dispatchId": "ctx_other",
+          "subject": "which file?"
+        }
+      }
+    ]
+  }
+}

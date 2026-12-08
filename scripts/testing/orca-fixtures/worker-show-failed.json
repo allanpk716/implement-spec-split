@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "result": {
+    "dispatchId": "ctx_failed",
+    "state": "failed",
+    "stage": "failed",
+    "liveness": "exited",
+    "terminal": "term_failed",
+    "terminalState": "retained"
+  }
+}

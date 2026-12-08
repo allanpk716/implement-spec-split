@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_design_wrong",
+        "type": "worker_done",
+        "payload": {
+          "dispatchId": "ctx_design_3",
+          "outcome": "succeeded",
+          "reportPath": "/runs/other/handoff.md"
+        }
+      }
+    ]
+  }
+}

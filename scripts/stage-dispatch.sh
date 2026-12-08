@@ -255,6 +255,11 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # shellcheck source=lib-json.sh
 . "$HERE/lib-json.sh"
 
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+HERE_NATIVE=$(platform_native_path "$HERE")
+
 usage() {
   cat <<'USAGE'
 Usage: stage-dispatch.sh dispatch --stage implementation --brief <file>
@@ -910,12 +915,19 @@ cmd_wait() {
     printf '%s\n' "$report"
     return 0
   fi
+  # The batch shell is read by the decoder, like the mail itself: a timeout is
+  # exit 5, and a batch whose shell cannot be read at all is exit 6, as when
+  # the parse above failed (a receipt of `null` landed here that way).
   timed_out=$(node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const [file, scriptDir] = process.argv.slice(1);
     let root;
-    try { root = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { process.exit(2); }
-    process.stdout.write(root.result?.timedOut === true ? "1" : "0");
-  ' "$dispatch_dir/wait.json") || die 6 "orca orchestration check returned JSON that could not be read: $dispatch_dir/wait.json"
+    try { root = JSON.parse(fs.readFileSync(file, "utf8")); } catch { process.exit(2); }
+    const {checkTimedOut} = require(path.join(scriptDir, "lib-orca-receipt.js"));
+    const timedOut = checkTimedOut(root);
+    if (timedOut === null) process.exit(3);
+    process.stdout.write(timedOut ? "1" : "0");
+  ' "$dispatch_dir/wait.json" "$HERE_NATIVE") || die 6 "orca orchestration check returned JSON that could not be read: $dispatch_dir/wait.json"
   if [ "$timed_out" = 1 ]; then
     die 5 "等待 ${dispatch_id} 的 worker_done 超时（${timeout} 秒）；由调用方决定再等一次还是按判活处理"
   fi
@@ -930,10 +942,14 @@ cmd_wait() {
 record_worker_done() { # wait_json run_dir
   node -e '
     const fs = require("fs"), path = require("path");
-    const [waitJson, runDir] = process.argv.slice(1);
+    const [waitJson, runDir, scriptDir] = process.argv.slice(1);
+    // The mail batch is normalized by the one decoder module; this function
+    // keeps only what belongs to the caller: which dispatch a mail is for, the
+    // sidecar write, and resolving a report path against its worktree.
+    const {checkMessages} = require(path.join(scriptDir, "lib-orca-receipt.js"));
     let root;
     try { root = JSON.parse(fs.readFileSync(waitJson, "utf8")); } catch { process.exit(2); }
-    const messages = root.result?.messages ?? root.messages ?? [];
+    const messages = checkMessages(root);
     const sidecars = [];
     for (const name of fs.readdirSync(runDir)) {
       if (!/^dispatch-.*\.json$/.test(name)) continue;
@@ -944,28 +960,28 @@ record_worker_done() { # wait_json run_dir
       } catch { /* not JSON: no sidecar of this module; every write here is atomic */ }
     }
     const received = new Date().toISOString();
-    for (const message of messages) {
-      let payload = message.payload;
-      if (typeof payload === "string") { try { payload = JSON.parse(payload); } catch { payload = {}; } }
-      payload = payload ?? {};
-      const type = message.type ?? payload.type;
-      const isDone = type === "worker_done" || (!type && payload.dispatchId && payload.outcome);
-      if (!isDone) { process.stdout.write(`other ${JSON.stringify(message)}\n`); continue; }
-      const dispatchId = String(payload.dispatchId ?? message.dispatchId ?? "");
+    for (const mail of messages) {
+      // the worker_done of stage-dispatch: the message type, or the untyped
+      // dispatchId+outcome fallback the decoder reports as dispatch_report.
+      if (mail.kind !== "worker_done" && mail.kind !== "dispatch_report") {
+        process.stdout.write(`other ${JSON.stringify(mail.message)}\n`);
+        continue;
+      }
+      const dispatchId = mail.dispatchId;
       const match = sidecars.find((item) => String(item.value.dispatch_id) === dispatchId);
       if (!match) {
         process.stdout.write(`unknown ${dispatchId || "(no dispatch id)"}\n`);
         continue;
       }
       // A worker may report its path relative to its worktree; resolve it.
-      let reportPath = String(payload.reportPath ?? payload.report_path ?? "");
+      let reportPath = mail.reportPath;
       if (reportPath && !path.isAbsolute(reportPath) && match.value.worktree) {
         reportPath = path.join(match.value.worktree, reportPath);
       }
       match.value.worker_done = {
-        outcome: String(payload.outcome ?? ""),
+        outcome: mail.outcome,
         report_path: reportPath,
-        message_id: String(message.id ?? message.messageId ?? ""),
+        message_id: mail.messageId,
         received_at: received,
       };
       // The same atomic write as json_set: a reader never sees half a sidecar.
@@ -974,7 +990,7 @@ record_worker_done() { # wait_json run_dir
       fs.renameSync(tmp, match.file);
       process.stdout.write(`recorded ${dispatchId} ${match.file}\n`);
     }
-  ' "$@" || return $?
+  ' "$@" "$HERE_NATIVE" || return $?
 }
 
 # --- release ----------------------------------------------------------------------
@@ -990,7 +1006,7 @@ cmd_release() {
   done
   [ -n "$sidecar" ] || usage_error 'release needs --sidecar (the path dispatch printed)'
   [ -f "$sidecar" ] || usage_error "sidecar not found: $sidecar"
-  local form dispatch_id terminal terminal_state worktree worktree_created report dispatch_dir state stage kept
+  local form dispatch_id terminal terminal_state worktree worktree_created report dispatch_dir state stage fields kept
   form=$(json_get "$sidecar" form) || die 64 "$sidecar is not a dispatch sidecar (no form field, or not JSON)"
   if [ "$form" = headless ]; then
     warn "nothing to release: the dispatch in $sidecar ran headless and holds no Orca resource"
@@ -1010,8 +1026,8 @@ cmd_release() {
     die 2 "release refused: the report of dispatch $dispatch_id is not on disk ($report); release only once the report has landed"
   orca_orchestration_worker_show "$dispatch_id" > "$dispatch_dir/worker-show.json" 2> "$dispatch_dir/worker-show.err" ||
     die 6 "orca orchestration worker-show failed for $dispatch_id: $(cat "$dispatch_dir/worker-show.err")"
-  state=$(json_get "$dispatch_dir/worker-show.json" result.state) || state=
-  stage=$(json_get "$dispatch_dir/worker-show.json" result.stage) || stage=
+  fields=$(worker_show_receipt_fields "$dispatch_dir/worker-show.json") || fields=
+  IFS=$'\x1f' read -r state stage _ <<< "$fields"
   case "$stage $state" in
     *settled*|*succeeded*|*failed*) ;;
     *)
@@ -1066,6 +1082,22 @@ cmd_release() {
 
 # --- verify: the model each worker actually ran on ---------------------------------
 
+# The fields a worker-show receipt carries that release and verify act on, laid
+# out by the one decoder (票 #249): state<US>stage<US>liveness<US>terminal<US>
+# terminalState. Exits 2 when the file is not JSON, as json_get did; each caller
+# decides whether that is a refusal or an empty field.
+worker_show_receipt_fields() { # worker-show json file
+  node -e '
+    const fs = require("fs"), path = require("path");
+    const [file, scriptDir] = process.argv.slice(1);
+    let root;
+    try { root = JSON.parse(fs.readFileSync(file, "utf8")); } catch { process.exit(2); }
+    const {workerShow} = require(path.join(scriptDir, "lib-orca-receipt.js"));
+    const show = workerShow(root);
+    process.stdout.write([show.state, show.stage, show.liveness, show.terminal, show.terminalState].join("\x1f"));
+  ' "$1" "$HERE_NATIVE"
+}
+
 # The terminal of a dispatch as Orca names it now, and that terminal's state:
 # the handle of the worker-show receipt of this round (result.terminal and
 # result.terminalState, the fields keeper.sh and close-self.sh read), and the
@@ -1074,8 +1106,12 @@ cmd_release() {
 # one. Sets TERMINAL and TERMINAL_STATE; a receipt that names no state leaves
 # it empty, which is not released.
 receipt_terminal() { # worker-show receipt sidecar
-  TERMINAL=$(json_get "$1" result.terminal) || TERMINAL=
-  TERMINAL_STATE=$(json_get "$1" result.terminalState) || TERMINAL_STATE=
+  local fields
+  if fields=$(worker_show_receipt_fields "$1"); then
+    IFS=$'\x1f' read -r _ _ _ TERMINAL TERMINAL_STATE <<< "$fields"
+  else
+    TERMINAL= TERMINAL_STATE=
+  fi
   [ -n "$TERMINAL" ] || TERMINAL=$(json_get "$2" terminal) || TERMINAL=
 }
 
@@ -1104,13 +1140,12 @@ screen_model() { # terminal read --screen --json on stdin
 # projection.provider.model, or nothing when Orca has none.
 provider_model() { # worker-show --full --json on stdin
   node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let root;
     try { root = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
-    const provider = root.result?.projection?.provider ?? root.projection?.provider;
-    const model = provider && typeof provider === "object" ? String(provider.model ?? "") : "";
-    process.stdout.write(model);
-  '
+    process.stdout.write(workerShow(root).providerModel ?? "");
+  ' "$HERE_NATIVE"
 }
 
 # One reading of the model a dispatch's worker actually runs on: the status
