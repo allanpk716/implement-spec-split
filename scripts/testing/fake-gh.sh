@@ -27,7 +27,154 @@
 # Dispatch is by the environment variable, not by argv, so the overlapping
 # `api issues?...` paths stay unambiguous. Each protocol keeps its own exit
 # code at its branch point. Nothing touches the network.
+#
+#   PCE_GH_DIR   the platform-ci-evidence test (票 #262, scripts/
+#                test-platform-ci-evidence.sh). It serves the exact `run list`
+#                (when --commit is present), the baseline `run list` (no
+#                --commit), `run view` (per-id view-<id>/ fixtures when present,
+#                else the generic run-status/conclusion/head-sha/jobs),
+#                `run download` (artifact-<id>/fixtures), `issue view` and
+#                `issue comment`. It records every call's full argv into
+#                PCE_GH_CALL_LOG and honours PCE_GH_RUN_LIST_FAIL,
+#                PCE_GH_RUN_VIEW_FAIL, PCE_GH_DOWNLOAD_FAIL,
+#                PCE_GH_ISSUE_VIEW_FAIL and PCE_GH_ISSUE_COMMENT_FAIL.
 set -u
+
+if [ -n "${PCE_GH_DIR:-}" ]; then
+  pce_log() { [ -n "${PCE_GH_CALL_LOG:-}" ] && printf '%s\n' "$*" >> "$PCE_GH_CALL_LOG"; }
+  pce_cmd1=${1:-}
+  pce_cmd2=${2:-}
+  if [ "$pce_cmd1" = run ] && [ "$pce_cmd2" = list ]; then
+    pce_log "$*"
+    if [ "${PCE_GH_RUN_LIST_FAIL:-0}" = 1 ]; then
+      printf 'fake gh: run list failed\n' >&2
+      exit 1
+    fi
+    case " $* " in
+      *' --commit '*)
+        # The exact query: one round-based exact-run-N file, else exact-run, else
+        # nothing (no run found).
+        pce_n=0
+        [ -f "$PCE_GH_DIR/list-calls" ] && pce_n=$(cat "$PCE_GH_DIR/list-calls")
+        pce_n=$((pce_n + 1))
+        printf '%s' "$pce_n" > "$PCE_GH_DIR/list-calls"
+        pce_f=$PCE_GH_DIR/exact-run-$pce_n
+        [ -f "$pce_f" ] || pce_f=$PCE_GH_DIR/exact-run
+        [ -f "$pce_f" ] && cat "$pce_f"
+        exit 0
+        ;;
+      *)
+        # The baseline query: every candidate line, newest first.
+        [ -f "$PCE_GH_DIR/baseline-list" ] && cat "$PCE_GH_DIR/baseline-list"
+        exit 0
+        ;;
+    esac
+  fi
+  if [ "$pce_cmd1" = run ] && [ "$pce_cmd2" = view ]; then
+    pce_log "$*"
+    if [ "${PCE_GH_RUN_VIEW_FAIL:-0}" = 1 ]; then
+      printf 'fake gh: run view failed\n' >&2
+      exit 1
+    fi
+    pce_id=${3:-}
+    if [ -d "$PCE_GH_DIR/view-$pce_id" ]; then
+      pce_base=$PCE_GH_DIR/view-$pce_id
+      pce_n=0
+      [ -f "$pce_base/calls" ] && pce_n=$(cat "$pce_base/calls")
+      pce_n=$((pce_n + 1))
+      printf '%s' "$pce_n" > "$pce_base/calls"
+    else
+      pce_base=$PCE_GH_DIR
+      pce_n=0
+      [ -f "$PCE_GH_DIR/view-calls" ] && pce_n=$(cat "$PCE_GH_DIR/view-calls")
+      pce_n=$((pce_n + 1))
+      printf '%s' "$pce_n" > "$PCE_GH_DIR/view-calls"
+    fi
+    pce_sf=$pce_base/run-status-$pce_n
+    [ -f "$pce_sf" ] || pce_sf=$pce_base/run-status
+    [ -f "$pce_sf" ] && cat "$pce_sf" || printf 'completed\n'
+    pce_cf=$pce_base/run-conclusion-$pce_n
+    [ -f "$pce_cf" ] || pce_cf=$pce_base/run-conclusion
+    if [ -f "$pce_cf" ]; then cat "$pce_cf"; else printf 'success\n'; fi
+    pce_hf=$pce_base/head-sha
+    if [ -f "$pce_hf" ]; then cat "$pce_hf"; else printf '\n'; fi
+    pce_jf=$pce_base/jobs-$pce_n
+    [ -f "$pce_jf" ] || pce_jf=$pce_base/jobs
+    if [ -f "$pce_jf" ]; then
+      cat "$pce_jf"
+    else
+      printf 'self-tests (ubuntu-latest)\tcompleted\tsuccess\n'
+      printf 'self-tests (macos-latest)\tcompleted\tsuccess\n'
+      printf 'self-tests (windows-latest)\tcompleted\tsuccess\n'
+    fi
+    exit 0
+  fi
+  if [ "$pce_cmd1" = run ] && [ "$pce_cmd2" = download ]; then
+    pce_log "$*"
+    if [ "${PCE_GH_DOWNLOAD_FAIL:-0}" = 1 ]; then
+      printf 'fake gh: run download failed\n' >&2
+      exit 1
+    fi
+    pce_id=${3:-}
+    pce_name=
+    pce_dest=
+    shift 3
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -n) pce_name=${2:-}; shift 2 ;;
+        -D) pce_dest=${2:-}; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    pce_src=$PCE_GH_DIR/artifact-$pce_id
+    if [ ! -d "$pce_src" ]; then
+      printf 'fake gh: no artifact %s for run %s\n' "$pce_name" "$pce_id" >&2
+      exit 1
+    fi
+    mkdir -p "$pce_dest"
+    cp -R "$pce_src"/. "$pce_dest"/ 2>/dev/null || true
+    exit 0
+  fi
+  if [ "$pce_cmd1" = issue ] && [ "$pce_cmd2" = view ]; then
+    pce_log "$*"
+    if [ "${PCE_GH_ISSUE_VIEW_FAIL:-0}" = 1 ]; then
+      printf 'fake gh: issue view failed\n' >&2
+      exit 1
+    fi
+    pce_n=${3:-}
+    if [ ! -f "$PCE_GH_DIR/issue-$pce_n.body" ]; then
+      printf 'fake gh: no such issue %s\n' "$pce_n" >&2
+      exit 1
+    fi
+    cat "$PCE_GH_DIR/issue-$pce_n.body"
+    exit 0
+  fi
+  if [ "$pce_cmd1" = issue ] && [ "$pce_cmd2" = comment ]; then
+    pce_log "issue comment ${3:-}"
+    if [ "${PCE_GH_ISSUE_COMMENT_FAIL:-0}" = 1 ]; then
+      printf 'fake gh: issue comment failed\n' >&2
+      exit 1
+    fi
+    pce_n=${3:-}
+    pce_body=
+    shift 3
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --body) pce_body=${2:-}; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    printf '%s' "$pce_body" > "$PCE_GH_DIR/comment-$pce_n.md"
+    exit 0
+  fi
+  if [ "$pce_cmd1" = repo ] && [ "$pce_cmd2" = view ]; then
+    pce_log "$*"
+    printf '%s\n' "${PCE_GH_REPO:-example/repo}"
+    exit 0
+  fi
+  printf 'fake gh: unsupported PCE invocation: %s\n' "$*" >&2
+  exit 2
+fi
 
 # FIXTURE_DIR protocol: answers the issue list, sub-issues and blocked_by
 # queries the graph reading layer makes, from the FIXTURE_DIR fixtures.
