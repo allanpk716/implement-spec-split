@@ -2413,6 +2413,15 @@ has '`frontier.sh` 把已合入待证据的票列在 `# blocked` 并注明「等
 # non-force. Each pin is on a sentence this ticket added.
 has 'dispatch one fix role in the step-8 form' \
   'SKILL.md platform CI red: one fix role in step 8 form' "$SKILL"
+has 'its exit code and its machine-readable line decide the next move, never a local result' \
+  'SKILL.md the evidence exit code decides, never a local result' "$SKILL"
+has 'no `--ticket`, the integration worktree and the integration branch' \
+  'SKILL.md the platform CI fix role has no ticket and works on the integration branch' "$SKILL"
+has 'the parking report lists each round'"'"'s run id, feature hits and new failures' \
+  'SKILL.md the second-red parking report lists the rounds' "$SKILL"
+has 'the session sets the same-level 3000-second fallback wake-up' \
+  'SKILL.md the platform CI wait sets the same-level fallback wake-up' "$SKILL"
+without 'concurrency:' 'test.yml: no concurrency group, so an in-progress Windows run never blocks another branch'"'"'s merge' "$TEST_WORKFLOW"
 has 'with a Brief carrying the run id, the per-suite index, the failure-feature hits, the baseline diff and the complete failure-log artifact link' \
   'SKILL.md platform CI fix Brief carries the full evidence' "$SKILL"
 has 're-pushes one empty commit for a fresh run (that round counts)' \
