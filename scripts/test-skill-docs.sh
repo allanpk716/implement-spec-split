@@ -2361,5 +2361,42 @@ has 'TEST_ALL_EVIDENCE_DIR: ${{ runner.temp }}/test-evidence' \
 has 'path: ${{ runner.temp }}/test-evidence' \
   'test.yml: the upload takes the fixed evidence directory' "$TEST_WORKFLOW"
 
+# --- 票 #263: platform CI evidence drives the close (规格 #252) ----------------
+# An enabled Spec (a standalone `平台 CI：Windows` line in its body) makes the
+# merger defer every close and print a machine-readable status; the session then
+# runs the evidence command and closes through `merge-ticket.sh --close-only`,
+# which keeps item 6's guard. `frontier.sh` moves a merged-but-open Ticket to
+# `# blocked` with `（等平台 CI 证据）`, and landing-check.sh still counts it
+# `# open`. Each pin is on a sentence this ticket added, so deleting one turns
+# the check red.
+has '**On an enabled Spec** — one whose body carries a standalone `平台 CI：Windows` line' \
+  'SKILL.md step 5 says the merger reads an enabled Spec body itself' "$SKILL"
+has 'merge-ticket: platform_ci=deferred spec=<n> ticket=<m> reason=<enabled|body-unreadable|no-spec-number>' \
+  'SKILL.md step 5 quotes the deferred status format' "$SKILL"
+has 'merge-ticket.sh --close-only --worktree <integration worktree> --integration spec-<n> --close-ticket <m> --sidecar <its sidecar>' \
+  'SKILL.md step 5 gives the --close-only invocation' "$SKILL"
+has 'the frontier lists it under `# blocked` as `（等平台 CI 证据）`' \
+  'SKILL.md says the frontier lists a merged-but-open Ticket under # blocked' "$SKILL"
+has 'a merged Ticket the merger deferred is not hand-closed either' \
+  'SKILL.md step 5 does not hand-close a deferred Ticket' "$SKILL"
+has 'a merged Ticket under `# open` waits for platform CI evidence' \
+  'SKILL.md step 9 does not hand-close a merged Ticket waiting for evidence' "$SKILL"
+has 'Closed tickets count as already merged; only the open ones form the frontier. An open Ticket already merged into the integration branch' \
+  'SKILL.md Recovery says a merged-but-open Ticket is not re-dispatched' "$SKILL"
+has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI：Windows`）下，merger 在测试通过后不关票' \
+  'MAINTAINING 第 55 条: the close is deferred for an enabled Spec' "$ROOT/MAINTAINING.md"
+has '80. **2026-12-08：平台 CI 证据接入关票——merger 延迟关票、共用关票路径与前沿口径' \
+  'MAINTAINING 第 80 条: the platform CI close decision is recorded' "$ROOT/MAINTAINING.md"
+has '`--close-only`（`merge-ticket.sh --close-only --worktree <集成工作区>' \
+  'MAINTAINING 第 80 条: the --close-only invocation is recorded' "$ROOT/MAINTAINING.md"
+has 'On an enabled Spec (a standalone `平台 CI：Windows` line in the Spec body) the merger closes nothing as it merges' \
+  'issue-tracker Close: the merger defers on an enabled Spec' "$TRACKER_DOC"
+has '`scripts/merge-ticket.sh --close-only --integration spec-<n> --close-ticket <m> --sidecar <path>`' \
+  'issue-tracker Close: the close-only path is named' "$TRACKER_DOC"
+has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI：Windows`）下' \
+  'GLOSSARY Unattended landing notes the enabled-Spec deferral' "$GLOSSARY"
+has '`frontier.sh` 把已合入待证据的票列在 `# blocked` 并注明「等平台 CI 证据」' \
+  'GLOSSARY Unattended landing notes the frontier blocked line' "$GLOSSARY"
+
 summary
 exit "$FAILED"

@@ -123,7 +123,8 @@ run_merge() { # OUT [arguments]
   out=$1
   shift
   env TEST_LOG="$TEST_LOG" TEST_FAIL="$TEST_FAIL" GH_LOG="$GH_LOG" GH_FAIL_CLOSE="${GH_FAIL_CLOSE:-}" \
-      GH_FAIL_CLOSE_ONCE="${GH_FAIL_CLOSE_ONCE:-}" \
+      GH_FAIL_CLOSE_ONCE="${GH_FAIL_CLOSE_ONCE:-}" GH_SPEC_BODY_DIR="${GH_SPEC_BODY_DIR:-}" \
+      GH_FAIL_VIEW="${GH_FAIL_VIEW:-}" \
       PATH="$BIN:$PATH" bash "$SCRIPT" "$@" > "$out" 2> "$out.err"
   RUN_EXIT=$?
 }
@@ -144,18 +145,46 @@ printf '%s\n' 'ok sample-test'
 EOF
 chmod +x "$BIN/fake-test"
 
-# The fake gh. The merger calls it only on its exit 0 path, and then always as
-# `gh issue close <n> --comment <body> --reason completed`; the fake records
-# each call on one line of GH_LOG, fails for the numbers GH_FAIL_CLOSE names,
-# and fails the first call only for each number GH_FAIL_CLOSE_ONCE names.
+# The fake gh. The merger calls it on its exit 0 path as
+# `gh issue close <n> --comment <body> --reason completed`, and — for an enabled
+# Spec check (票 #263) — as `gh issue view <n> --json body --jq .body`. The close
+# calls are recorded on one line of GH_LOG each (the view calls are not, so the
+# counts below stay about closes); it fails closes for the numbers GH_FAIL_CLOSE
+# names and the first close only for each number GH_FAIL_CLOSE_ONCE names. A view
+# prints GH_SPEC_BODY_DIR/<n>.body when that file exists, else a stub with no
+# enable line; GH_FAIL_VIEW names a number whose view fails (an unreadable body).
 : > "$GH_LOG"
 cat > "$BIN/gh" <<'EOF'
 #!/usr/bin/env bash
 set -u
-printf '%s\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+  'issue view')
+    number=$3
+    for failed in ${GH_FAIL_VIEW:-}; do
+      if [ "$number" = "$failed" ]; then
+        printf 'fake gh: cannot read #%s\n' "$number" >&2
+        exit 1
+      fi
+    done
+    if [ -n "${GH_SPEC_BODY_DIR:-}" ] && [ -f "$GH_SPEC_BODY_DIR/$number.body" ]; then
+      cat "$GH_SPEC_BODY_DIR/$number.body"
+    else
+      printf '%s\n' 'fake gh: spec body stub'
+    fi
+    exit 0
+    ;;
+  'issue close')
+    printf '%s\n' "$*" >> "$GH_LOG"
+    number=$3
+    ;;
+  *)
+    printf 'fake gh: unexpected arguments: %s\n' "$*" >&2
+    exit 2
+    ;;
+esac
 case "$*" in
-  'issue close '*' --reason completed') number=$3 ;;
-  *) printf 'fake gh: unexpected arguments: %s\n' "$*" >&2; exit 2 ;;
+  'issue close '*' --reason completed') ;;
+  *) printf 'fake gh: unexpected close arguments: %s\n' "$*" >&2; exit 2 ;;
 esac
 for failed in ${GH_FAIL_CLOSE:-}; do
   if [ "$number" = "$failed" ]; then
@@ -1767,6 +1796,217 @@ expect_exit 64 "a --report naming a missing file exits 64"
 expect_gh_none "bad report usage calls gh"
 expect_head "$HEAD_BEFORE_REPORT_USAGE" "bad report usage merges nothing"
 expect_clean "the item 6 cases leave a clean worktree"
+
+# --- platform CI deferral (票 #263; 规格 #252) ---------------------------------
+# The merger reads the Spec body itself after the tests pass: a standalone line
+# `平台 CI：Windows` defers every close, and so does a body it cannot read or an
+# --integration that is not spec-<n>; any other readable body keeps the existing
+# "close once merged" behaviour. The fake gh serves the body from
+# GH_SPEC_BODY_DIR/<n>.body (default: a stub with no enable line), and GH_FAIL_VIEW
+# names a Spec whose view fails.
+SPEC_BODIES=$WORK/spec-bodies
+mkdir -p "$SPEC_BODIES"
+
+# A branch that is not spec-<n>: the spec number cannot be parsed, so a close
+# defers with reason=no-spec-number. Built on its own worktree so the merger's
+# --worktree gate passes.
+NONSPEC=$WORK/non-spec
+git -C "$MAIN" worktree add --quiet -b feature-x "$NONSPEC" main
+NONSPEC=$(cd "$NONSPEC" && pwd -P)
+NSTICKET=$WORK/non-spec-ticket
+git -C "$MAIN" worktree add --quiet -b feature-x-t1 "$NSTICKET" feature-x
+printf '%s\n' 'non-spec work' > "$NSTICKET/ns.txt"
+git -C "$NSTICKET" add ns.txt
+git -C "$NSTICKET" commit --quiet -m 'non-spec ticket work'
+: > "$GH_LOG"
+run_merge "$WORK/defer-nospec.out" --worktree "$NONSPEC" --integration feature-x \
+  --ticket feature-x-t1 --test 'fake-test' --close-ticket 900
+expect_exit 0 "a non-spec integration branch defers the close"
+expect_gh_none "a non-spec integration branch calls no close"
+expect_has 'merge-ticket: platform_ci=deferred ticket=900 reason=no-spec-number' \
+  "a non-spec integration branch prints the no-spec-number reason" "$WORK/defer-nospec.out"
+
+# Exact enable line: merged and tests pass, but no `gh issue close`, one
+# machine-readable deferred line per --close-ticket, exit 0.
+new_hitl_ticket 70
+cat > "$SPEC_BODIES/102.body" <<'EOF'
+## Problem Statement
+Some spec text.
+
+平台 CI：Windows
+EOF
+: > "$GH_LOG"
+: > "$TEST_LOG"
+GH_SPEC_BODY_DIR="$SPEC_BODIES" run_merge "$WORK/defer-enabled.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t70 --test 'fake-test' --close-ticket 70
+expect_exit 0 "an enabled spec defers the close and exits 0"
+expect_merged "$HITL_TIP" "an enabled spec still merges the ticket"
+expect_test_ran "an enabled spec still runs the tests"
+expect_gh_none "an enabled spec calls no gh issue close"
+expect_has 'merge-ticket: platform_ci=deferred spec=102 ticket=70 reason=enabled' \
+  "an enabled spec prints the deferred status line" "$WORK/defer-enabled.out"
+expect_without 'merge-ticket: closed #70' "an enabled spec reports no close" "$WORK/defer-enabled.out"
+
+# Similar wording is not the enable line: closes as usual.
+new_hitl_ticket 71
+cat > "$SPEC_BODIES/102.body" <<'EOF'
+## 平台 CI：Windows
+平台 CI: Windows
+`平台 CI：Windows`
+平台CI：Windows
+平台 CI：Windows（仅 Windows）
+EOF
+: > "$GH_LOG"
+GH_SPEC_BODY_DIR="$SPEC_BODIES" run_merge "$WORK/defer-similar.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t71 --test 'fake-test' --close-ticket 71
+expect_exit 0 "similar wording does not enable deferral"
+expect_gh_calls 1 "similar wording closes the ticket as usual"
+expect_has 'merge-ticket: closed #71' "similar wording reports the close" "$WORK/defer-similar.out"
+expect_without 'platform_ci=deferred' "similar wording prints no deferred status" "$WORK/defer-similar.out"
+
+# A body the merger cannot read defers with a reason: never close on a guess.
+new_hitl_ticket 72
+: > "$GH_LOG"
+GH_FAIL_VIEW=102 run_merge "$WORK/defer-unreadable.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t72 --test 'fake-test' --close-ticket 72
+expect_exit 0 "an unreadable spec body defers and exits 0"
+expect_merged "$HITL_TIP" "an unreadable spec body still merges the ticket"
+expect_gh_none "an unreadable spec body calls no gh issue close"
+expect_has 'merge-ticket: platform_ci=deferred spec=102 ticket=72 reason=body-unreadable' \
+  "an unreadable spec body prints the deferred reason" "$WORK/defer-unreadable.out"
+
+# Not enabled and readable: the existing close behaviour is unchanged.
+new_hitl_ticket 73
+rm -f "$SPEC_BODIES/102.body"
+: > "$GH_LOG"
+GH_SPEC_BODY_DIR="$SPEC_BODIES" run_merge "$WORK/defer-not-enabled.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t73 --test 'fake-test' --close-ticket 73
+expect_exit 0 "a readable, not-enabled spec closes as usual"
+expect_gh_calls 1 "a readable, not-enabled spec makes one gh close call"
+expect_has 'merge-ticket: closed #73' "a readable, not-enabled spec reports the close" "$WORK/defer-not-enabled.out"
+expect_without 'platform_ci=deferred' "a readable, not-enabled spec prints no deferred status" "$WORK/defer-not-enabled.out"
+
+# --- --close-only: the shared closing path after evidence (票 #263) ------------
+# Once the platform CI evidence command is green the session closes the Ticket
+# through --close-only: it merges and tests nothing, verifies the Ticket's merge
+# is on the integration branch, then closes through the same comment/retry/guard
+# path. Each case merges its Ticket without --close-ticket first so it is open.
+new_hitl_ticket 74
+: > "$TEST_LOG"
+run_merge "$WORK/pre-74.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t74 --test 'fake-test'
+expect_exit 0 "ticket 74 merges and stays open for --close-only"
+cat > "$WORK/report-74.md" <<'EOF'
+5. **未执行的放宽项**：无。
+
+6. **待主人做的验收**：无。
+EOF
+: > "$GH_LOG"
+: > "$TEST_LOG"
+run_merge "$WORK/close-only-ok.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 74 --report "$WORK/report-74.md"
+expect_exit 0 "--close-only closes a merged ticket and exits 0"
+expect_test_not_run "--close-only runs no tests"
+expect_gh_calls 1 "--close-only makes one gh close call"
+expect_gh_call 'issue close 74 --comment ' "--close-only closes the ticket with a comment"
+expect_gh_call 'spec-102-t74' "--close-only comment names the ticket branch"
+expect_gh_call '--reason completed' "--close-only closes as completed"
+expect_has 'merge-ticket: closed #74' "--close-only reports the close" "$WORK/close-only-ok.out"
+
+# Item 6 not 无: nothing closes, the ready-for-human note is printed on both
+# streams, and the session still opens the follow-up Ticket.
+new_hitl_ticket 75
+run_merge "$WORK/pre-75.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t75 --test 'fake-test'
+: > "$GH_LOG"
+run_merge "$WORK/close-only-hitl.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 75 --report "$WORK/report-53.md"
+expect_exit 0 "--close-only with item 6 not 无 exits 0"
+expect_gh_none "--close-only with item 6 not 无 closes nothing"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "--close-only with item 6 not 无 prints the note on stderr" "$WORK/close-only-hitl.out.err"
+expect_has '开 ready-for-human 跟进票后由会话关原票' \
+  "--close-only with item 6 not 无 prints the note on stdout" "$WORK/close-only-hitl.out"
+expect_without 'merge-ticket: closed #' \
+  "--close-only with item 6 not 无 reports no close" "$WORK/close-only-hitl.out"
+
+# A close that fails once is retried, the same as on the merge path.
+new_hitl_ticket 76
+run_merge "$WORK/pre-76.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t76 --test 'fake-test'
+: > "$GH_LOG"
+: > "$GH_LOG.sleep"
+rm -f "$GH_LOG.failed-once-76"
+GH_FAIL_CLOSE_ONCE=76 run_merge "$WORK/close-only-retry.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 76 --report "$WORK/report-74.md"
+expect_exit 0 "--close-only retries a failed close and exits 0"
+expect_gh_calls 2 "--close-only retries a failed close once"
+expect_has 'merge-ticket: closed #76 (on the second try)' \
+  "--close-only reports the ticket closed on the retry" "$WORK/close-only-retry.out"
+
+# --sidecar supplies the report the item 6 guard reads, as on the merge path.
+new_hitl_ticket 77
+run_merge "$WORK/pre-77.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t77 --test 'fake-test'
+cat > "$WORK/dispatch-77.json" <<EOF
+{
+  "version": "1",
+  "stage": "implement",
+  "worker_done": {
+    "outcome": "succeeded",
+    "report_path": "$WORK/report-74.md",
+    "message_id": "msg77",
+    "received_at": "2026-12-08T00:00:00Z"
+  }
+}
+EOF
+: > "$GH_LOG"
+run_merge "$WORK/close-only-sidecar.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 77 --sidecar "$WORK/dispatch-77.json"
+expect_exit 0 "--close-only --sidecar exits 0"
+expect_gh_calls 1 "--close-only --sidecar closes the ticket through the sidecar's report"
+expect_has 'merge-ticket: closed #77' "--close-only --sidecar reports the close" "$WORK/close-only-sidecar.out"
+
+# --evidence-sha pins the evidence commit: the Ticket's merge must be inside it.
+new_hitl_ticket 78
+run_merge "$WORK/pre-78.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t78 --test 'fake-test'
+EVIDENCE78=$(git -C "$INTEGRATION" rev-parse HEAD)
+: > "$GH_LOG"
+run_merge "$WORK/close-only-evidence.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 78 --evidence-sha "$EVIDENCE78" --report "$WORK/report-74.md"
+expect_exit 0 "--close-only with --evidence-sha closes a ticket inside the evidence commit"
+expect_gh_calls 1 "--close-only with --evidence-sha makes one gh close call"
+expect_has 'merge-ticket: closed #78' "--close-only with --evidence-sha reports the close" "$WORK/close-only-evidence.out"
+
+# A stale evidence commit (the branch moved before the Ticket merged) refuses:
+# the merge is not inside it.
+new_hitl_ticket 79
+EVIDENCE79=$(git -C "$INTEGRATION" rev-parse HEAD)
+run_merge "$WORK/pre-79.out" --worktree "$INTEGRATION" --integration spec-102 \
+  --ticket spec-102-t79 --test 'fake-test'
+: > "$GH_LOG"
+run_merge "$WORK/close-only-stale.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 79 --evidence-sha "$EVIDENCE79" --report "$WORK/report-74.md"
+expect_exit 1 "--close-only refuses a stale evidence commit"
+expect_has 'is not in the evidence commit' \
+  "--close-only names the stale evidence commit" "$WORK/close-only-stale.out.err"
+expect_gh_none "--close-only closes nothing on a stale evidence commit"
+
+# A Ticket not on the integration branch: refuse the whole call, close nothing.
+: > "$GH_LOG"
+run_merge "$WORK/close-only-unmerged.out" --close-only --worktree "$INTEGRATION" --integration spec-102 \
+  --close-ticket 999 --report "$WORK/report-74.md"
+expect_exit 1 "--close-only refuses a ticket not merged on the integration branch"
+expect_has 'is not in the first-parent merge history of spec-102' \
+  "--close-only names the ticket that is not merged" "$WORK/close-only-unmerged.out.err"
+expect_gh_none "--close-only closes nothing when the ticket is not merged"
+
+# Bad usage: --close-only needs a --close-ticket.
+run_merge "$WORK/close-only-no-ticket.out" --close-only --worktree "$INTEGRATION" --integration spec-102
+expect_exit 64 "--close-only without --close-ticket exits 64"
+expect_has '--close-only requires --close-ticket' "--close-only without --close-ticket says so" "$WORK/close-only-no-ticket.out.err"
+expect_clean "the deferral and --close-only cases leave a clean worktree"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'MERGE_TICKET_COUNT=%d\n' "$PASSED"
