@@ -149,6 +149,28 @@ testCase('no receipt at all is no messages', () => {
   assert.deepStrictEqual(receipt.checkMessages({}), []);
 });
 
+// --- the batch's timeout flag (审查 Spec 2) -------------------------------
+// result.timedOut is the one piece of the batch shell the two waiting paths
+// read. The decoder keeps "not timed out" (false) apart from "could not read
+// the batch" (null): stage-dispatch exits 6 on the latter, as it did when it
+// parsed the receipt itself, and 7 only on a readable batch with no timeout.
+
+testCase('a timed-out batch reads as timed out', () => {
+  assert.strictEqual(receipt.checkTimedOut(fixture('check-empty-batch.json')), true);
+});
+
+testCase('a readable batch that names no timeout reads as not timed out', () => {
+  assert.strictEqual(receipt.checkTimedOut(fixture('check-typed-worker-done.json')), false);
+  assert.strictEqual(receipt.checkTimedOut({result: {timedOut: false, messages: []}}), false);
+});
+
+testCase('a batch whose shell cannot be read is neither true nor false', () => {
+  assert.strictEqual(receipt.checkTimedOut(null), null);
+  assert.strictEqual(receipt.checkTimedOut({}), null);
+  assert.strictEqual(receipt.checkTimedOut({result: null}), null);
+  assert.strictEqual(receipt.checkTimedOut({result: 'not an object'}), null);
+});
+
 testCase('the module requires no other module and reads no environment', () => {
   const source = fs.readFileSync(modulePath, 'utf8');
   assert.strictEqual(/\brequire\s*\(/.test(source), false, 'the module must not load any other module');

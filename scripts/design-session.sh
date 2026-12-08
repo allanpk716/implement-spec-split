@@ -732,11 +732,16 @@ while :; do
     die 8 "等待中取到了非 worker_done 的邮件（每条已在 stdout 逐行打印 JSON；批次留在 $RUN_DIR/check.json）：处理后再用 --attach $RUN_DIR 续等"
   fi
 
+  # The batch shell is read by the decoder, like the mail itself: a timeout is
+  # exit 5. A batch whose shell cannot be read (null, no result) is not read
+  # as a timeout; the wait goes on, as it did when its own parse failed.
   if printf '%s\n' "$CHECK_JSON" | node -e '
-    const fs = require("fs");
-    const root = JSON.parse(fs.readFileSync(0, "utf8"));
-    process.exit(root.result?.timedOut === true ? 0 : 1);
-  '; then
+    const fs = require("fs"), path = require("path");
+    const {checkTimedOut} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
+    let root;
+    try { root = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
+    process.exit(checkTimedOut(root) === true ? 0 : 1);
+  ' "$HERE"; then
     wait_timed_out
   fi
 

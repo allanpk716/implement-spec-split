@@ -910,12 +910,19 @@ cmd_wait() {
     printf '%s\n' "$report"
     return 0
   fi
+  # The batch shell is read by the decoder, like the mail itself: a timeout is
+  # exit 5, and a batch whose shell cannot be read at all is exit 6, as when
+  # the parse above failed (a receipt of `null` landed here that way).
   timed_out=$(node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const [file, scriptDir] = process.argv.slice(1);
     let root;
-    try { root = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { process.exit(2); }
-    process.stdout.write(root.result?.timedOut === true ? "1" : "0");
-  ' "$dispatch_dir/wait.json") || die 6 "orca orchestration check returned JSON that could not be read: $dispatch_dir/wait.json"
+    try { root = JSON.parse(fs.readFileSync(file, "utf8")); } catch { process.exit(2); }
+    const {checkTimedOut} = require(path.join(scriptDir, "lib-orca-receipt.js"));
+    const timedOut = checkTimedOut(root);
+    if (timedOut === null) process.exit(3);
+    process.stdout.write(timedOut ? "1" : "0");
+  ' "$dispatch_dir/wait.json" "$HERE") || die 6 "orca orchestration check returned JSON that could not be read: $dispatch_dir/wait.json"
   if [ "$timed_out" = 1 ]; then
     die 5 "等待 ${dispatch_id} 的 worker_done 超时（${timeout} 秒）；由调用方决定再等一次还是按判活处理"
   fi

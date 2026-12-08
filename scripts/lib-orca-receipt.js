@@ -96,6 +96,25 @@ function checkMessages(receipt) {
   return normalized;
 }
 
+// The check batch's timeout flag, the one piece of the batch shell the two
+// waiting paths act on (stage-dispatch and a Design session): result.timedOut.
+// Returns the boolean when the batch can be read, and null when it cannot --
+// no receipt object at all, no result object, or a result that is not an
+// object. The two are deliberately distinct: a caller must not read "could
+// not read this batch" as "not timed out", which is how a receipt that is not
+// there would silently turn a timeout into a wait again.
+//
+// A readable result that names no timedOut (or a non-boolean one) has not
+// timed out: Orca's receipts that carry a worker_done name only result.messages,
+// and the fixed-point wait read them as no timeout, going on to the
+// another-dispatch / retry verdict. Only the shell being absent is null.
+function checkTimedOut(receipt) {
+  const root = receipt && typeof receipt === 'object' ? receipt : null;
+  const result = root && root.result && typeof root.result === 'object' ? root.result : null;
+  if (!result) return null;
+  return result.timedOut === true;
+}
+
 // worker-show (票 #249): the one shape the release (stage-dispatch), the
 // session close (close-self) and the keeper read. workerShow takes the parsed
 // receipt the caller already got through lib-orca.sh's worker-show wrapper
@@ -180,4 +199,4 @@ function workerListPage(receipt) {
   return {workers, nextCursor: result.nextCursor ?? null};
 }
 
-module.exports = {checkMessages, workerShow, workerListPage};
+module.exports = {checkMessages, checkTimedOut, workerShow, workerListPage};

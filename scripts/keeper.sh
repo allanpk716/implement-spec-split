@@ -648,6 +648,9 @@ worker_show_fields() { # stdin: worker-show --json -> liveness<US>terminal<US>te
     const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
+    // The shell check stays in the caller on purpose: "this receipt cannot be
+    // read at all" is the keeper-side verdict (exit 2, worker unverifiable),
+    // not a field read; the five field reads below all go through the decoder.
     const result = value && value.result && typeof value.result === "object" ? value.result : null;
     if (!result) process.exit(2);
     const show = workerShow(value);
