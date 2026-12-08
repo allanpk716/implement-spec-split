@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "result": {
+    "workers": [
+      null,
+      "worker",
+      {
+        "dispatchId": "ctx_ok",
+        "terminal": "term_ok"
+      }
+    ],
+    "nextCursor": null
+  }
+}

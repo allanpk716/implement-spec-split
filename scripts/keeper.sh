@@ -68,6 +68,11 @@ SKILL_ROOT=$(cd -P -- "$SCRIPT_DIR/.." && pwd) || exit 1
 # shellcheck source=lib-orca.sh
 source "$SCRIPT_DIR/lib-orca.sh"
 
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+SCRIPT_DIR_NATIVE=$(platform_native_path "$SCRIPT_DIR")
+
 GH=${KEEPER_GH:-gh}
 GIT=${KEEPER_GIT:-git}
 CLAIM=${KEEPER_CLAIM:-$SKILL_ROOT/scripts/claim.sh}
@@ -268,8 +273,10 @@ state_op() { # count|add|seen|notify key [value...]
 }
 
 list_repos() { # prints repo<US>auto_land<US>flash
-  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} node -e '
+  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
+    const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
     const want = process.env.ONLY_REPO.toLowerCase();
     const rows = [];
@@ -282,7 +289,7 @@ list_repos() { # prints repo<US>auto_land<US>flash
       if (want && repo.toLowerCase() !== want) continue;
       let value = null;
       try { value = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")); } catch (_) {}
-      const autoLand = !(value && value.auto_land === false);
+      const autoLand = stateModel.isAutoLandAllowed(value);
       const flash = Boolean(value && value.flash === true);
       rows.push([repo, autoLand ? "1" : "0", flash ? "1" : "0"].join("\x1f"));
     }
@@ -335,43 +342,43 @@ spec_list() { # open Spec issues: number<US>title
 }
 
 worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
-  node -e '
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs");
-    const wanted = "branch refs/heads/spec-" + process.argv[2];
+    const {worktreeIdentities, worktreeForSpec} = require(process.env.ISS_LIB_STATE);
     let text = "";
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
-    let worktree = null;
-    for (const line of text.split(/\r?\n/)) {
-      if (line.startsWith("worktree ")) worktree = line.slice("worktree ".length);
-      else if (line === wanted && worktree) { process.stdout.write(worktree); process.exit(0); }
-      else if (line === "") worktree = null;
-    }
+    const worktree = worktreeForSpec(worktreeIdentities(text), Number(process.argv[2]));
+    if (worktree) process.stdout.write(worktree);
   ' "$WORK/worktrees.txt" "$1"
 }
 
-claim_worktree() { # claim record -> worktree, or nothing
-  CLAIM_RECORD=$1 node -e '
-    let value = {};
-    try { value = JSON.parse(process.env.CLAIM_RECORD || "{}"); } catch (_) {}
-    if (typeof value.worktree === "string") process.stdout.write(value.worktree);
-  '
-}
-
-claim_is_reserved() { # claim record -> 1 while a handoff reservation is live
-  CLAIM_RECORD=$1 node -e '
-    let value = {};
-    try { value = JSON.parse(process.env.CLAIM_RECORD || "{}"); } catch (_) {}
-    const until = Number(value.handoff_until_epoch || 0) * 1000;
-    process.stdout.write(value.handoff && until > Date.now() ? "1" : "0");
+# What the Spec's claim is right now, read once through the state model (票
+# #243): its state (free/active/interrupted, or unknown when the command said
+# nothing or a word the model does not know), the raw status word for the log,
+# the record's worktree, and whether a Handoff reservation is still live (the
+# current time is passed in, not read inside the model). Unit-separator-separated fields.
+claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved
+  local spec=$1 line
+  line=$("$CLAIM" status "$spec" </dev/null 2>"$WORK/claim.err" | sed -n '1p')
+  CLAIM_LINE=$line CLAIM_NOW=$(date +%s) ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+    const {claimStatus, handoffReservationLive} = require(process.env.ISS_LIB_STATE);
+    const claim = claimStatus(process.env.CLAIM_LINE || "");
+    const record = claim.record || {};
+    process.stdout.write([
+      claim.state,
+      claim.word,
+      typeof record.worktree === "string" ? record.worktree : "",
+      handoffReservationLive(claim, Number(process.env.CLAIM_NOW)) ? "1" : "0",
+    ].join("\x1f"));
   '
 }
 
 run_state() { # repo name, spec -> phase<US>updated<US>run mtime<US>worker mtime
-  RUNS_ROOT=$RUNS_ROOT CODEX_RUNS=$CODEX_RUNS node -e '
+  RUNS_ROOT=$RUNS_ROOT CODEX_RUNS=$CODEX_RUNS ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
+    const {runRootNames} = require(process.env.ISS_LIB_STATE);
     const runs = process.env.RUNS_ROOT, codex = process.env.CODEX_RUNS;
     const name = process.argv[1], spec = process.argv[2];
-    const prefix = name + "-" + spec + "-";
     const newest = (root) => {
       let latest = 0;
       const walk = (dir) => {
@@ -395,8 +402,7 @@ run_state() { # repo name, spec -> phase<US>updated<US>run mtime<US>worker mtime
     let phase = "", updated = "", runMtime = 0;
     let entries = [];
     try { entries = fs.readdirSync(runs, {withFileTypes: true}); } catch (_) {}
-    const dirs = entries.filter((e) => e.isDirectory() && e.name.startsWith(prefix))
-      .map((e) => e.name).sort();
+    const dirs = runRootNames(entries.filter((e) => e.isDirectory()).map((e) => e.name), name, spec);
     for (const dir of dirs) runMtime = Math.max(runMtime, newest(path.join(runs, dir)));
     for (let i = dirs.length - 1; i >= 0; i--) {
       try {
@@ -612,24 +618,25 @@ report_info() { # spec number -> kind<US>id<US>url<US>category<US>recover_at<US>
 # writes the canonical one, git may not.
 workers_in_page() { # worktree
   WORKTREE_WANT=$1 node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
-    const result = value && value.result && typeof value.result === "object" ? value.result : null;
-    if (!result || !Array.isArray(result.workers)) process.exit(2);
+    const page = workerListPage(value);
+    if (!page) process.exit(2);
     const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
     const wanted = real(process.env.WORKTREE_WANT);
     const rows = [];
-    for (const worker of result.workers) {
-      if (!worker || !worker.dispatchId) continue;
-      const workspace = String(worker.workspace || "");
+    for (const worker of page.workers) {
+      if (!worker.dispatchId) continue;
+      const workspace = worker.workspace;
       const cut = workspace.indexOf("::");
       if (real(cut >= 0 ? workspace.slice(cut + 2) : workspace) !== wanted) continue;
-      rows.push(String(worker.dispatchId));
+      rows.push(worker.dispatchId);
     }
-    rows.push("cursor\t" + (result.nextCursor == null ? "" : String(result.nextCursor)));
+    rows.push("cursor\t" + (page.nextCursor == null ? "" : String(page.nextCursor)));
     process.stdout.write(rows.join("\n") + "\n");
-  '
+  ' "$SCRIPT_DIR_NATIVE"
 }
 
 # The three fields of a worker-show receipt keeper acts on, joined with the
@@ -637,14 +644,18 @@ workers_in_page() { # worktree
 # terminal is empty for a terminal Orca has already released.
 worker_show_fields() { # stdin: worker-show --json -> liveness<US>terminal<US>terminalState
   node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
+    // The shell check stays in the caller on purpose: "this receipt cannot be
+    // read at all" is the keeper-side verdict (exit 2, worker unverifiable),
+    // not a field read; the three field reads below all go through the decoder.
     const result = value && value.result && typeof value.result === "object" ? value.result : null;
     if (!result) process.exit(2);
-    process.stdout.write([String(result.liveness || ""), String(result.terminal || ""),
-      String(result.terminalState || "")].join("\x1f"));
-  '
+    const show = workerShow(value);
+    process.stdout.write([show.liveness, show.terminal, show.terminalState].join("\x1f"));
+  ' "$SCRIPT_DIR_NATIVE"
 }
 
 # Asks Orca for the worker(s) of the Spec worktree and concludes one of
@@ -786,7 +797,7 @@ can_resume() { # spec -> 0 while under the 24h limit, else 1 after notifying onc
 }
 
 do_resume() { # spec reason
-  local spec=$1 reason=$2 out status=0 word
+  local spec=$1 reason=$2 out status=0 claim_state word
   if ! can_resume "$spec"; then
     return 0
   fi
@@ -805,8 +816,10 @@ do_resume() { # spec reason
   cat "$out" 2>/dev/null || true
   # launch-wave exits 0 even when --only names a Spec it cannot start; a real
   # resume leaves the claim active (a fresh launch reserves it).
-  word=$("$CLAIM" status "$spec" </dev/null 2>/dev/null | awk '{print $1}')
-  if [ "$status" -eq 0 ] && [ "$word" = active ]; then
+  IFS=$'\x1f' read -r claim_state word _ _ <<EOF
+$(claim_snapshot "$spec")
+EOF
+  if [ "$status" -eq 0 ] && [ "$claim_state" = active ]; then
     state_op add "$REPO#$spec" "$(date +%s)"
     log_line "$REPO" "#$spec" RESUME "$reason"
   elif [ "$status" -eq 0 ]; then
@@ -991,16 +1004,15 @@ interrupted_check() { # spec worktree
 
 process_spec() { # spec title
   local spec=$1 title=$2
-  local claim_line claim_word claim_record worktree report
-  claim_line=$("$CLAIM" status "$spec" </dev/null 2>"$WORK/claim.err" | sed -n '1p')
-  claim_word=$(printf '%s' "$claim_line" | awk '{print $1}')
-  claim_record=$(printf '%s' "$claim_line" | cut -d' ' -f2-)
-  [ -n "$claim_word" ] || claim_word=free
+  local claim_state claim_worktree claim_reserved worktree report
+  IFS=$'\x1f' read -r claim_state _ claim_worktree claim_reserved <<EOF
+$(claim_snapshot "$spec")
+EOF
   worktree=$(worktree_for "$spec")
-  [ -n "$worktree" ] || worktree=$(claim_worktree "$claim_record")
+  [ -n "$worktree" ] || worktree=$claim_worktree
 
-  if [ "$claim_word" = active ]; then
-    if [ "$(claim_is_reserved "$claim_record")" = 1 ]; then
+  if [ "$claim_state" = active ]; then
+    if [ "$claim_reserved" = 1 ]; then
       log_line "$REPO" "#$spec" SKIP "claim 处于交接预留期，等待会话接管"
       return 0
     fi
@@ -1039,7 +1051,7 @@ EOF
     esac
     return 0
   fi
-  if [ "$claim_word" = interrupted ]; then
+  if [ "$claim_state" = interrupted ]; then
     interrupted_check "$spec" "$worktree"
   fi
 }

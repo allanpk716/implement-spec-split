@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "messages": [
+    {
+      "messageId": "msg_top",
+      "type": "worker_done",
+      "payload": "{\"dispatchId\":\"ctx_top\",\"outcome\":\"succeeded\",\"report_path\":\"report.md\"}"
+    }
+  ],
+  "result": {
+    "messages": []
+  }
+}

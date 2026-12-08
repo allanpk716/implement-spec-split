@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "result": {
+    "workers": [
+      {
+        "dispatchId": "ctx_last",
+        "taskId": "task_ctx_last",
+        "state": "succeeded",
+        "liveness": "exited",
+        "terminal": "term_ctx_last",
+        "terminalState": "retained",
+        "workspace": "repo_test::/worktrees/spec-242-t250"
+      }
+    ],
+    "scope": {"source": "all"},
+    "nextCursor": null
+  }
+}

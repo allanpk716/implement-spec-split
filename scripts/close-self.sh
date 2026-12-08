@@ -100,6 +100,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # shellcheck source=lib-orca.sh
 source "$SCRIPT_DIR/lib-orca.sh"
 
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+SCRIPT_DIR_NATIVE=$(platform_native_path "$SCRIPT_DIR")
+
 usage() {
   cat <<EOF
 usage: $SCRIPT_NAME [--run-dir <dir>] [--remove-worktree <path>] [--dry-run]
@@ -592,16 +597,17 @@ self_dispatch() { # prints the dispatch whose agent terminal is this session's
       return 0
     }
     rows=$(printf '%s' "$list" | HANDLE=$HANDLE node -e '
-      const fs = require("fs");
+      const fs = require("fs"), path = require("path");
+      const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
       let value;
       try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
-      const result = value && value.result;
-      if (!result || !Array.isArray(result.workers)) process.exit(2);
-      const mine = result.workers.find((worker) =>
-        worker && worker.terminal === process.env.HANDLE && worker.terminalState !== "released");
+      const page = workerListPage(value);
+      if (!page) process.exit(2);
+      const mine = page.workers.find((worker) =>
+        worker.terminal === process.env.HANDLE && worker.terminalState !== "released");
       if (mine && mine.dispatchId) { process.stdout.write("dispatch\t" + mine.dispatchId + "\n"); process.exit(0); }
-      process.stdout.write("cursor\t" + (result.nextCursor == null ? "" : String(result.nextCursor)) + "\n");
-    ') || {
+      process.stdout.write("cursor\t" + (page.nextCursor == null ? "" : String(page.nextCursor)) + "\n");
+    ' "$SCRIPT_DIR_NATIVE") || {
       warn 'could not parse orca orchestration worker-list --json output; closing this terminal as a plain one'
       return 0
     }
@@ -625,13 +631,14 @@ SELF_DISPATCH=$(self_dispatch)
 # settled, succeeded or failed), else 0.
 dispatch_settled() { # dispatch -> prints 1 when Orca reports it settled
   orca_orchestration_worker_show "$1" 2>"$ERR_FILE" | node -e '
-    const fs = require("fs");
+    const fs = require("fs"), path = require("path");
+    const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
-    const result = (value && value.result) || {};
-    const words = String(result.stage || "") + " " + String(result.state || "") + " " + String(result.liveness || "");
+    const show = workerShow(value);
+    const words = show.stage + " " + show.state + " " + show.liveness;
     process.stdout.write(/settled|succeeded|failed/.test(words) ? "1" : "0");
-  ' || printf 0
+  ' "$SCRIPT_DIR_NATIVE" || printf 0
 }
 
 # The last thing this script does. A dispatch's agent terminal is released:

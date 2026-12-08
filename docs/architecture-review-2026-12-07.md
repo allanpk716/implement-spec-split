@@ -15,16 +15,16 @@
 | # | 候选 | 强度 | 状态 | 票 |
 |---|---|---|---|---|
 | 0 | 现症 bug：`next_wave.wave` / `wave1` 漂移 | bug | 已拍板 | 规格 #222，票 #223 |
-| 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 已拍板（第一刀已出规格；第二、三刀待写规格） | 规格 #222，票 #224；#218、#219 |
-| 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；待写规格） | #220 |
-| 3 | Worker harness module（codex / claude adapter） | Strong | 迷雾（等 2、4 拍板后再定做不做） | 地图 #214 |
+| 1 | Spec/Ticket 关系图与 Pending ticket 状态模型 | Strong | 已落地 | 规格 #222，票 #224；规格 #240（原 #218）、规格 #241（原 #219） |
+| 2 | Orca worker 生命周期 module | Strong | 已拍板（形态与顺序；已出规格） | 规格 #242（原 #220） |
+| 3 | Worker harness module（codex / claude adapter） | Strong | 已拍板（做；待写规格，排在 2、4 与地图 #209 收敛规格落地之后） | #237 |
 | 4 | 测试用 fake-orca / fake-gh harness | Worth exploring | 已拍板（排在 2 之后；待写规格） | #221 |
-| 5 | Supported platform 路径 module 补齐 | Worth exploring | 迷雾 | 地图 #214 |
-| 6 | 决策契约 reader（取代纯钉句） | Worth exploring | 迷雾 | 地图 #214 |
+| 5 | Supported platform 路径 module 补齐 | Worth exploring | 已拍板（做；待写规格，排在地图 #209 收敛规格落地之后） | #238 |
+| 6 | 决策契约 reader（取代纯钉句） | Worth exploring | 已拍板（做，先试点；待写规格） | #239 |
 
-地图：「状态与 Orca 交互的加深重构地图」#214（grilling 票 #215 第一轮、#216 第二轮，均已关闭）。
+地图：「状态与 Orca 交互的加深重构地图」#214（grilling 票 #215 第一轮、#216 第二轮、#234/#235/#236 第三轮（候选 3、5、6 迷雾毕业），均已关闭）。
 
-建议顺序：先修 0，再从 1 的 Pending 切片开始做；然后做 2，4 和 2 一起做；3、5、6 视情况再排。
+建议顺序：先修 0，再从 1 的 Pending 切片开始做；然后做 2，4 和 2 一起做；6 随时可起草规格；3、5 排在地图 #209 收敛规格落地之后。
 
 ## 第一轮待答问题（候选 0 + 1，2026-12-07 提出；同日全部按推荐采纳）
 
@@ -69,7 +69,7 @@
 - Pending ticket 谓词有 3 份副本：`pipeline-status.sh:273` 用 camelCase（`readyForAgent`），`lib-graph.sh:229` 和 `board-render.js:222` 用 snake_case（`ready_for_agent`），而且「是不是 open」的判断留给了调用方。
 - Claim record 的文本协议有 4 处解析：completion-report、keeper、sweep、launch-wave。
 - Launch state 的 `auto_land` 默认值写在 3 处：launch-wave、keeper、sweep。
-- worktree porcelain 和 `spec-<n>` 的解析散在 pipeline、keeper、sweep、launch-wave 四个脚本。
+- worktree porcelain 和 `spec-<n>` 的解析散在 pipeline、keeper、sweep、launch-wave 四个脚本。（2026-12-09，规格 #241 落地：worktree 身份、分支分类与 Spec Run root 的识别 / 排序 / 命名收进 `scripts/lib-state.js` 的 `worktreeIdentities` / `mainWorktree` / `worktreeForSpec` / `branchIdentity` / `specBranchNumber` / `runRootIdentity` / `runRootNames` / `newestRunRoot` / `runRootName`，四个脚本与 run-phase 只保留各自的 I/O。）
 - 候选 0 的漂移就是这种形状直接造成的。
 
 **删除测试**：如果删掉完整的状态模型，至少 8 个脚本要重写标签、Claim、Launch state、worktree 的解析。说明这个 module 能挣钱，复杂度应该集中到它这里。
@@ -96,7 +96,7 @@
 - （Q3）`--graph` JSON 字段名是公共 interface，保持 snake_case 原样；camelCase 只在模型内部，入口处转换；新增字段沿用 snake_case。
 - （Q4）分三刀，各一张票：① Pending 谓词合一（3 份副本 → 1 份）+ `next_wave` 读取收口；② Claim / Launch state；③ worktree / Run root。第一刀回归网 = test-pipeline-status / test-board / test-frontier / test-completion-report。
 
-**票**：第一刀 = 规格 #222，票 B #224（被 #223 阻塞）；第二刀 #218（被 #217 阻塞）；第三刀 #219（被 #218 阻塞）。
+**票**：第一刀 = 规格 #222，票 B #224（被 #223 阻塞）；第二刀 = 规格 #240（原 #218，被 #217 阻塞）；第三刀 = 规格 #241（原 #219，被 #218／现 #240 阻塞）。
 
 ## 2. Orca worker 生命周期 module — Strong
 
@@ -106,6 +106,7 @@
 - `worker_done` 的分类有两种口径：`stage-dispatch.sh:947` 按 type / dispatchId / outcome 判定；`design-session.sh:585` 则把「带报告路径的消息」当作 worker_done。
 - worker-show 的 stage / state / liveness 由 close-self 和 keeper 各解析一份。
 - worker-list 的分页也是 close-self 和 keeper 各写一套。
+  （2026-12-08，规格 #242 落地：`sweep-worktrees.sh` 也是 worker-show 与 worker-list 页这两类回执的第五个解析点，本轮一并迁到 `scripts/lib-orca-receipt.js` 的 `workerListPage` / `workerShow`；它另外需要的 `result.scope.source` 不在 worker-list 页契约里，留在 sweep 自己读。规格正文写四个调用方，实际五个。）
 
 **删除测试**：删掉分散在各处的 receipt 解析后，复杂度会在 4 个调用方重新出现，说明这部分该上移，而不是简单删除。
 
@@ -124,7 +125,7 @@
 
 **决定**：两种口径都保留，作为交接契约。新建 `scripts/lib-orca-receipt.js` 只做归一化（{kind, dispatchId, reportPath, outcome}，外加 worker-show 和 worker-list 分页），匹配策略留在调用方。lib-orca.sh 仍然是进程 seam。先于候选 4 做，契约测试用 `scripts/testing/orca-fixtures/`。
 
-**票**：地图实现票 #220（待写规格）。
+**票**：规格 #242（由原地图实现票 #220 落地）。
 
 ## 3. Worker harness module（codex / claude 两个 adapter）— Strong
 
@@ -144,11 +145,11 @@
 - [ ] 两种失败分类的检查顺序能不能统一？如果不能，就把顺序作为 adapter 的私有细节。
 - [ ] 入口名 `codex-worker.sh` 要不要改（改名会牵动大量文档和钉句）？
 
-**讨论记录**：
+**讨论记录**：决策票 #234，2026-12-08 按推荐自动拍板（推进器自动拍板，可推翻：推翻 #234 a 改选 B/C/D）。
 
-**决定**：（R8）作为地图 #214 的迷雾，等 2、4 拍板后再定做不做。
+**决定**：做，留在地图 #214。抽公共 harness contract（启动、Resume、观察进度、判定超时或卡死、写 result、分类失败），codex / claude 各做一个 adapter；两种失败分类的检查顺序不统一，留各自 adapter 私有（公共层只钉最终分类、重试语义和退出码契约）；入口名 `codex-worker.sh` 不改（ADR 0004）。实现排在候选 2、4 落地之后，并排在地图 #209 收敛规格落地之后（进程树族归零 + 平台 CI 证据链到位才验证得了「Windows 进程树行为不变」）。
 
-**票**：
+**票**：#237（需要先写规格；原生 blocked_by → #220、#221）
 
 ## 4. 测试用 fake-orca / fake-gh harness — Worth exploring（与 2 同做可升 Strong）
 
@@ -184,11 +185,11 @@
 - [ ] 「有 cygpath 但不是 Windows 时也转换」是有意为之，还是 bug？
 - [ ] 没有 Windows 真机，怎么验证？（依赖 CI 的 Windows job，它不阻塞 Release）
 
-**讨论记录**：
+**讨论记录**：决策票 #235，2026-12-08 按推荐自动拍板（推进器自动拍板，可推翻：推翻 #235 a 改选 B/C/D）。
 
-**决定**：（R8）作为地图 #214 的迷雾。
+**决定**：做，留在地图 #214。两步收口（先收 winpath，再拆进程表/目录链接 module，doctor 第三套归一化与 `MSYS2_ARG_CONV_EXCL` 知识一并收口）；「有 cygpath 但不是 Windows 也转换」判为漂移不是有意兼容，统一契约 = `platform_native_path`；验证分两段——落地前走地图 #209 的落地前平台 CI 证据链（#211），最终验收以地图 #209 收敛规格落地后的 CI Windows job 跑统一入口全套为准（今天该 job 12 过 / 27 败，所触及六项里五项正红）；train3060 真机冒烟是落地后的可选运维票（MAINTAINING 第 61 条，经 ssh-manager），不作为完成条件。
 
-**票**：
+**票**：#238（需要先写规格；写规格时执行票挂到地图 #209 的收敛规格上）
 
 ## 6. 决策契约 reader（取代纯钉句）— Worth exploring
 
@@ -205,11 +206,11 @@
 - [ ] 选哪组决策做试点？
 - [ ] 钉句里哪些属于「安全关键、必须逐字」，哪些可以放宽？
 
-**讨论记录**：
+**讨论记录**：决策票 #236，2026-12-08 按推荐自动拍板（推进器自动拍板，可推翻：推翻 #236 a 改选 B/C）。
 
-**决定**：（R8）作为地图 #214 的迷雾。
+**决定**：做，先试点，留在地图 #214。decision id 锚在 MAINTAINING 对应条目里、不另设索引（另设索引就是第二个事实源）；试点「主 checkout / 运行脚本的 checkout」组（规格 #199 / #225，MAINTAINING 第 74、79 条，约 28 句钉句）；命令、退出码、标签名和安全护栏句必须逐字，步骤叙述与长段落改语义覆盖；文档、test-skill-docs、test-all 自测清单、Release 四端都消费 reader 才算真 seam，试点失败退回纯钉句。
 
-**票**：
+**票**：#239（需要先写规格）
 
 ---
 
@@ -228,3 +229,4 @@
 - design-session 和 stage-dispatch 的 worker_done 口径差异，可能是有意设计的。
 - 文档断言的统计来自静态解析和 `git log`，没有执行测试。
 - Windows 的 launcher 有一部分依赖 MSYS 的隐式路径转换，没有在真机上验证。
+- `ISS_LIB_STATE` 经环境变量把 POSIX 路径交给 node，在 `install.sh` 生成的 `.cmd` 垫片会话（`MSYS_NO_PATHCONV=1`，`install.sh:975`）下是否被转换，没有实证；这是第 78 条的既有加载方式（MAINTAINING），规格 #241 把它扩到了原本纯 bash 的 `scripts/run-phase.sh`。

@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "result": {
+    "dispatchId": "ctx_live",
+    "state": "running",
+    "stage": "dispatched",
+    "liveness": "live",
+    "terminal": "term_live",
+    "terminalState": "active"
+  }
+}

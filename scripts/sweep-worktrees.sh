@@ -18,9 +18,9 @@
 #      anything else (a feature branch, a detached worktree) is not this
 #      pipeline's and is skipped;
 #   3. it is neither the main worktree nor the worktree this command runs in;
-#   4. its Spec is not parked: the newest run directory of the Spec
-#      (<runs>/<name>-<n>-*/run.json) does not say phase parked (the worktree
-#      keeps the unlanded work for Recovery);
+#   4. its Spec is not parked: the newest Spec Run root of the Spec
+#      (<runs>/<name>-<n>-<YYYYmmdd>-<HHMM>/run.json) does not say phase
+#      parked (the worktree keeps the unlanded work for Recovery);
 #   5. its Spec is not claimed: `claim.sh status <n>` prints free (active and
 #      interrupted both keep it);
 #   6. no live worker is in it: the workers worker-list lists for its workspace
@@ -76,7 +76,7 @@
 #   SWEEP_LAUNCH_STATE_DIR  Launch state directory (default
 #                          $ISS_LAUNCH_STATE_DIR, else
 #                          ~/.cache/implement-spec-split/launch)
-#   SWEEP_RUNS_DIR          root of the run directories (default
+#   SWEEP_RUNS_DIR          the parent of the Spec Run roots (default
 #                          $ISS_STATE_DIR/runs, else
 #                          ~/.cache/implement-spec-split/runs)
 #   SWEEP_PAGES             pages of the worker list walked at most (default 10)
@@ -97,6 +97,11 @@ SCRIPT_NAME=${0##*/}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # shellcheck source=lib-orca.sh
 source "$SCRIPT_DIR/lib-orca.sh"
+
+# The script directory in the form a native node reads: the decoder module is
+# loaded by this directory (Rule 3, lib-platform.sh), and under Git Bash a
+# POSIX path handed to a non-MSYS program is not translated for it.
+SCRIPT_DIR_NATIVE=$(platform_native_path "$SCRIPT_DIR")
 
 CLAIM=${SWEEP_CLAIM:-$SCRIPT_DIR/claim.sh}
 GIT=${SWEEP_GIT:-git}
@@ -185,8 +190,10 @@ HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
 # The registered repositories (Launch state files), with whether they land
 # unattended; only those are swept.
 list_repos() { # prints repo<US>auto_land
-  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} node -e '
+  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
+  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
+    const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
     const want = (process.env.ONLY_REPO || "").toLowerCase();
     const rows = [];
@@ -199,7 +206,7 @@ list_repos() { # prints repo<US>auto_land
       if (want && repo.toLowerCase() !== want) continue;
       let value = null;
       try { value = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")); } catch (_) {}
-      rows.push([repo, value && value.auto_land === false ? "0" : "1"].join("\x1f"));
+      rows.push([repo, stateModel.isAutoLandAllowed(value) ? "1" : "0"].join("\x1f"));
     }
     process.stdout.write(rows.join("\n") + (rows.length ? "\n" : ""));
   '
@@ -234,12 +241,13 @@ origin_slug() { # path -> owner/name of origin, or nothing
 
 # The candidates of one repository: git's worktrees plus Orca's entries for it,
 # joined on the real path. One row per worktree: path<US>branch<US>isMain
-# <US>orphan<US>exists<US>inOrca<US>here<US>host (US is the unit separator,
-# \x1f: a detached worktree has an empty branch column, which a tab would
-# collapse and so shift every flag one column left). host is the execution host
-# Orca's list gives the worktree; a git worktree Orca does not list takes the
-# host of the repository's checkout (its main worktree), since it sits on the
-# same machine -- empty only when the checkout itself is not listed. A Ticket
+# <US>orphan<US>exists<US>inOrca<US>here<US>host<US>spec (US is the unit
+# separator, \x1f: a detached worktree has an empty branch column, which a tab
+# would collapse and so shift every flag one column left). host is the execution
+# host Orca's list gives the worktree; a git worktree Orca does not list takes
+# the host of the repository's checkout (its main worktree), since it sits on
+# the same machine -- empty only when the checkout itself is not listed. spec is
+# the branch's Spec number, empty when the branch is not this pipeline. A Ticket
 # branch Orca lists with no parent is an orphan. Orca's list is filtered by the
 # repository's id; when Orca's repo list did not give one (the checkout was
 # found through ~/orca) the list is every repository's, and an entry counts
@@ -247,8 +255,9 @@ origin_slug() { # path -> owner/name of origin, or nothing
 # is this repository's -- so a left-over registration git does not know is out
 # of reach.
 candidates() { # repo id
-  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} node -e '
+  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs");
+    const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
     const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
     const hostOf = (item) => String(item.hostId || (item.identity && item.identity.executionHostId) || "");
     const rows = new Map();
@@ -263,14 +272,8 @@ candidates() { # repo id
     };
     let porcelain = "";
     try { porcelain = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
-    let first = true;
-    for (const block of porcelain.split(/\n\n+/)) {
-      const lines = block.split("\n");
-      const worktree = lines.find((line) => line.startsWith("worktree "));
-      if (!worktree) continue;
-      const branch = (lines.find((line) => line.startsWith("branch ")) || "").slice("branch ".length);
-      add(worktree.slice("worktree ".length), branch, first ? ["isMain"] : []);
-      first = false;
+    for (const worktree of worktreeIdentities(porcelain)) {
+      add(worktree.path, worktree.branch, worktree.isMain ? ["isMain"] : []);
     }
     let value = null;
     try { value = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); } catch (_) {}
@@ -282,10 +285,10 @@ candidates() { # repo id
       // only when git already lists its path (the path is the evidence).
       if (repoId ? String(item.repoId || "") !== repoId : !rows.has(real(item.path))) continue;
       const branch = String(item.branch || "");
-      const ticket = /^refs\/heads\/spec-[1-9][0-9]*-t[1-9][0-9]*$/.test(branch);
+      const identity = branchIdentity(branch);
       const flags = ["inOrca"];
       if (item.isMainWorktree === true) flags.push("isMain");
-      if (ticket && item.parentWorktreeId == null) flags.push("orphan");
+      if (identity.kind === "ticket" && item.parentWorktreeId == null) flags.push("orphan");
       add(item.path, branch, flags);
       const row = rows.get(real(item.path));
       if (row && !row.host) row.host = hostOf(item);
@@ -296,14 +299,21 @@ candidates() { # repo id
     const here = process.env.HERE_WT ? real(process.env.HERE_WT) : "";
     for (const row of rows.values()) {
       const marks = [row.isMain, row.orphan, row.exists, row.inOrca, here && row.path === here ? 1 : 0];
-      process.stdout.write([row.path, row.branch, ...marks, row.host || anchor].join("\x1f") + "\n");
+      // The Spec number of the branch (empty when the branch is not this
+      // pipeline); the candidate loop reads it instead of parsing the ref.
+      const identity = branchIdentity(row.branch);
+      const spec = identity.kind === "other" ? "" : String(identity.spec);
+      process.stdout.write([row.path, row.branch, ...marks, row.host || anchor, spec].join("\x1f") + "\n");
     }
   ' "$WORK/worktrees.txt" "$WORK/orca-worktrees.json"
 }
 
 # Every worker Orca lists, page by page, as realpath<TAB>dispatchId rows kept
-# in WORKERS; SCOPE is what the list said it covers. Exits 1 when Orca fails,
-# 2 when a page cannot be read, 3 when the list was cut short at SWEEP_PAGES.
+# in WORKERS; SCOPE is what the list said it covers. The page is normalized by
+# the one decoder (workerListPage); result.scope.source is not part of the
+# page that module lays out, so sweep reads it from the raw receipt itself.
+# Exits 1 when Orca fails, 2 when a page cannot be read, 3 when the list was
+# cut short at SWEEP_PAGES.
 walk_workers() {
   local cursor= page=0 list rows line next
   WORKERS=
@@ -312,22 +322,26 @@ walk_workers() {
     page=$((page + 1))
     list=$(orca_orchestration_worker_list ${cursor:+--cursor "$cursor"} 2>"$WORK/worker-list.err") || return 1
     rows=$(printf '%s' "$list" | node -e '
-      const fs = require("fs");
+      const fs = require("fs"), path = require("path");
+      const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
       const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
       let value;
       try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
-      const result = value && value.result;
-      if (!result || !Array.isArray(result.workers)) process.exit(2);
-      const out = ["scope\t" + String((result.scope && result.scope.source) || "")];
-      for (const worker of result.workers) {
-        if (!worker || !worker.dispatchId) continue;
-        const workspace = String(worker.workspace || "");
+      const page = workerListPage(value);
+      if (!page) process.exit(2);
+      // scope.source stays with the caller: the decoder page contract does not
+      // carry it, and only the sweep scope witness reads it.
+      const scope = value.result && value.result.scope && value.result.scope.source;
+      const out = ["scope\t" + String(scope || "")];
+      for (const worker of page.workers) {
+        if (!worker.dispatchId) continue;
+        const workspace = worker.workspace;
         const cut = workspace.indexOf("::");
-        out.push(real(cut >= 0 ? workspace.slice(cut + 2) : workspace) + "\t" + String(worker.dispatchId));
+        out.push(real(cut >= 0 ? workspace.slice(cut + 2) : workspace) + "\t" + worker.dispatchId);
       }
-      out.push("cursor\t" + (result.nextCursor == null ? "" : String(result.nextCursor)));
+      out.push("cursor\t" + (page.nextCursor == null ? "" : String(page.nextCursor)));
       process.stdout.write(out.join("\n") + "\n");
-    ') || return 2
+    ' "$SCRIPT_DIR_NATIVE") || return 2
     next=
     while IFS= read -r line; do
       case "$line" in
@@ -344,17 +358,19 @@ walk_workers() {
 
 # What the workers of one worktree are, each asked of worker-show (never of
 # the list): none | exited | live<TAB>dispatch | unverifiable<TAB>evidence.
+# The liveness is read through the one decoder (workerShow).
 worker_verdict() { # worktree realpath
   local want=$1 dispatches dispatch liveness evidence= verdict=exited
   dispatches=$(printf '%s\n' "$WORKERS" | awk -F'\t' -v w="$want" '$1 == w { print $2 }')
   [ -n "$dispatches" ] || { printf 'none'; return 0; }
   for dispatch in $dispatches; do
     liveness=$(orca_orchestration_worker_show "$dispatch" 2>"$WORK/worker-show.err" | node -e '
-      const fs = require("fs");
+      const fs = require("fs"), path = require("path");
+      const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
       let value;
       try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
-      process.stdout.write(String(((value && value.result) || {}).liveness || ""));
-    ') || liveness=
+      process.stdout.write(workerShow(value).liveness);
+    ' "$SCRIPT_DIR_NATIVE") || liveness=
     case "$liveness" in
       live) printf 'live\t%s' "$dispatch"; return 0 ;;
       exited) ;;
@@ -455,19 +471,22 @@ ps_verdict() { # worktree realpath, its host
   esac
 }
 
-# Whether the Spec's newest run directory says the Spec is parked.
+# Whether the Spec is parked, read from its newest Spec Run root. Which Run
+# root is the newest is lib-state.js's rule (票 #246); reading its run.json
+# stays here.
 parked() { # repo name, spec -> 0 when parked
-  RUNS_ROOT=$RUNS_ROOT node -e '
+  RUNS_ROOT=$RUNS_ROOT ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
-    const prefix = process.argv[2] + "-" + process.argv[3] + "-";
-    let dirs = [];
+    const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
+    let names = [];
     try {
-      dirs = fs.readdirSync(process.env.RUNS_ROOT, {withFileTypes: true})
-        .filter((entry) => entry.isDirectory() && entry.name.startsWith(prefix)).map((entry) => entry.name).sort();
+      names = fs.readdirSync(process.env.RUNS_ROOT, {withFileTypes: true})
+        .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
     } catch (_) {}
-    if (!dirs.length) process.exit(1);
+    const newest = newestRunRoot(names, process.argv[2], process.argv[3]);
+    if (!newest) process.exit(1);
     try {
-      const value = JSON.parse(fs.readFileSync(path.join(process.env.RUNS_ROOT, dirs[dirs.length - 1], "run.json"), "utf8"));
+      const value = JSON.parse(fs.readFileSync(path.join(process.env.RUNS_ROOT, newest, "run.json"), "utf8"));
       process.exit(value.phase === "parked" ? 0 : 1);
     } catch (_) { process.exit(1); }
   ' x "$1" "$2"
@@ -511,7 +530,7 @@ sweep_repo() { # repo path orca repo id
   local repo=$1 path=$2 orca_id=$3 name=${1#*/}
   local removed=0 would=0 keep=0 skip=0 failed=0 judgement=0
   local cpath cbranch cisMain corphan cexists corca chere chost spec
-  local claim word verdict base reason witness why ps_note unsure keep_reason
+  local claim claim_line word verdict base reason witness why ps_note unsure keep_reason
   "$GIT" -C "$path" worktree list --porcelain > "$WORK/worktrees.txt" 2>/dev/null || : > "$WORK/worktrees.txt"
   orca_worktree_list > "$WORK/orca-worktrees.json" 2>/dev/null || : > "$WORK/orca-worktrees.json"
   local walk=0
@@ -544,7 +563,7 @@ sweep_repo() { # repo path orca repo id
     fi
   fi
   [ "$witness" != none ] || judgement=1
-  while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost; do
+  while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost cspec; do
     [ -n "$cpath" ] || continue
     if [ "$cisMain" = 1 ]; then
       emit "$repo" keep "$cpath" '主工作区，绝不删'
@@ -552,9 +571,10 @@ sweep_repo() { # repo path orca repo id
       continue
     fi
     # A Spec branch spec-<n> or a Ticket branch spec-<n>-t<m>: both are the
-    # Spec <n>'s.
-    if [[ "$cbranch" =~ ^refs/heads/spec-([1-9][0-9]*)(-t[1-9][0-9]*)?$ ]]; then
-      spec=${BASH_REMATCH[1]}
+    # Spec <n>'s. The identity is classified once, in the state model, for git
+    # porcelain lines and Orca workspace rows alike.
+    if [ -n "$cspec" ]; then
+      spec=$cspec
     else
       emit "$repo" skip "$cpath" "不是规格分支 spec-<n> 或票分支 spec-<n>-t<m>，不属于本流水线，不处理"
       skip=$((skip + 1))
@@ -571,7 +591,11 @@ sweep_repo() { # repo path orca repo id
       continue
     fi
     claim=$(cd "$path" && "$CLAIM" status "$spec" 2>"$WORK/claim.err" </dev/null) || claim=
-    word=$(printf '%s\n' "$claim" | sed -n '1p' | awk '{print $1}')
+    claim_line=$(printf '%s\n' "$claim" | sed -n '1p')
+    word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+      const {claimStatus} = require(process.env.ISS_LIB_STATE);
+      process.stdout.write(claimStatus(require("fs").readFileSync(0, "utf8")).state);
+    ' 2>/dev/null)
     case "${word:-}" in
       free) ;;
       active|interrupted)

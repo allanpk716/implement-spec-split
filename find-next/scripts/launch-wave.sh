@@ -302,7 +302,12 @@ command -v git >/dev/null 2>&1 || die "git is required but was not found on PATH
 
 WORKTREE_OUTPUT=$(git worktree list --porcelain 2>/dev/null) ||
   die "could not list git worktrees"
-MAIN_WORKTREE=$(printf '%s\n' "$WORKTREE_OUTPUT" | sed -n 's/^worktree //p' | sed -n '1p')
+MAIN_WORKTREE=$(printf '%s\n' "$WORKTREE_OUTPUT" | ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+  const fs = require("fs");
+  const {worktreeIdentities, mainWorktree} = require(process.env.ISS_LIB_STATE);
+  const main = mainWorktree(worktreeIdentities(fs.readFileSync(0, "utf8")));
+  if (main) process.stdout.write(main.path);
+')
 [ -n "$MAIN_WORKTREE" ] || die "could not determine the main git worktree"
 
 # --repo must name this checkout's origin; otherwise worktrees would be created
@@ -365,12 +370,13 @@ state_apart() {
 }
 
 state_auto_land() {
-  STATE_FILE_ACT="$LAUNCH_STATE_FILE" node -e '
+  STATE_FILE_ACT="$LAUNCH_STATE_FILE" ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
     const fs = require("fs");
+    const stateModel = require(process.env.ISS_LIB_STATE);
     let value = null;
     try { value = JSON.parse(fs.readFileSync(process.env.STATE_FILE_ACT, "utf8")); }
     catch (_) { process.exit(0); }
-    process.exit(value && value.auto_land === false ? 1 : 0);
+    process.exit(stateModel.isAutoLandAllowed(value) ? 0 : 1);
   '
 }
 
@@ -484,16 +490,20 @@ write_launch_state() {
 # no launch, no launch-state write, no worktree created or removed.
 
 newest_run_root() { # <repo dir name> <n>: the newest Run root, by its timestamp
-  local dir
-  # A Run root is `<repo>-<spec>-<YYYYmmdd>-<HHMM>`: an eight-digit date, a
-  # dash, then the time. Matching exactly those eight digits before the '-'
-  # keeps a sibling repository's Run root out; the date is still fixed width, so
-  # sorting by name stays the same. Without it, repo `foo`'s spec 1 would match
-  # `runs/foo-1-8-<ts>` -- repo `foo-1`, spec 8 -- because `foo-1-` is a prefix.
-  for dir in "$WORKER_STATE_DIR/runs/$1-$2-"[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*; do
-    [ -d "$dir" ] || continue
-    printf '%s\n' "$dir"
-  done | LC_ALL=C sort | tail -n 1
+  # The Run root's name rule, with the eight-digit date anchor, and the newest
+  # selection are lib-state.js's (票 #246; 规格 #241); this only lists the runs
+  # directory and reads the answer.
+  RUNS_DIR_ACT="$WORKER_STATE_DIR/runs" ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+    const fs = require("fs");
+    const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
+    let names = [];
+    try {
+      names = fs.readdirSync(process.env.RUNS_DIR_ACT, {withFileTypes: true})
+        .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    } catch (_) {}
+    const newest = newestRunRoot(names, process.argv[1], process.argv[2]);
+    if (newest) process.stdout.write(process.env.RUNS_DIR_ACT + "/" + newest + "\n");
+  ' "$1" "$2"
 }
 
 last_mode_record() { # <log file>: the last line carrying a mode (exit or land)
@@ -532,11 +542,12 @@ list_leftovers() {
 
   specs=$(
     {
-      printf '%s\n' "$WORKTREE_OUTPUT" | awk '
-        /^worktree / { sub(/^worktree /, ""); p=$0; next }
-        /^branch refs\/heads\/spec-/ {
-          b=$0; sub(/^branch refs\/heads\/spec-/, "", b);
-          if (b ~ /^[0-9]+$/) print b;
+      printf '%s\n' "$WORKTREE_OUTPUT" | ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+        const fs = require("fs");
+        const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
+        for (const worktree of worktreeIdentities(fs.readFileSync(0, "utf8"))) {
+          const identity = branchIdentity(worktree.branch);
+          if (identity.kind === "spec") process.stdout.write(String(identity.spec) + "\n");
         }'
       if [ -d "$land_root" ]; then
         for candidate in "$land_root"/land-*; do
@@ -551,12 +562,12 @@ list_leftovers() {
   [ -n "$specs" ] || return 0
 
   for spec in $specs; do
-    wt_path=$(printf '%s\n' "$WORKTREE_OUTPUT" | awk -v want="$spec" '
-      /^worktree / { sub(/^worktree /, ""); p=$0; next }
-      /^branch refs\/heads\/spec-/ {
-        b=$0; sub(/^branch refs\/heads\/spec-/, "", b);
-        if (b == want) { print p; exit }
-      }')
+    wt_path=$(printf '%s\n' "$WORKTREE_OUTPUT" | ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+      const fs = require("fs");
+      const {worktreeIdentities, worktreeForSpec} = require(process.env.ISS_LIB_STATE);
+      const path = worktreeForSpec(worktreeIdentities(fs.readFileSync(0, "utf8")), Number(process.argv[1]));
+      if (path) process.stdout.write(path);
+    ' "$spec")
     logdir=$(newest_run_root "$repo_name" "$spec")
     [ -n "$logdir" ] || continue
     logfile=$logdir/close-self.log
@@ -1001,7 +1012,12 @@ abandon_launch() { # spec kind created_path
   fi
   branch=spec-$1
   if git_main show-ref --verify --quiet "refs/heads/$branch" &&
-     ! git_main worktree list --porcelain | grep -Fxq "branch refs/heads/$branch"; then
+     ! git_main worktree list --porcelain | ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+       const fs = require("fs");
+       const {worktreeIdentities, worktreeForSpec} = require(process.env.ISS_LIB_STATE);
+       const path = worktreeForSpec(worktreeIdentities(fs.readFileSync(0, "utf8")), Number(process.argv[1]));
+       process.exit(path ? 0 : 1);
+     ' "$1"; then
     branch_commit=$(git_main rev-parse --verify "$branch^{commit}" 2>/dev/null || true)
     base_commit=$(git_main rev-parse --verify "origin/$MAIN_BRANCH^{commit}" 2>/dev/null || true)
     if [ -n "$branch_commit" ] && [ "$branch_commit" = "$base_commit" ]; then
@@ -1154,24 +1170,32 @@ claim_status_line() { # spec
   claim_main status "$1" 2>/dev/null | sed -n '1p'
 }
 
-# A field of the Spec's claim record once status prints one (active or
-# interrupted: a session that claimed and then died did claim); nothing when
-# the record is free or has no such field. The pid is what a session running
-# claim.sh take writes; the Handoff reservation launch-wave writes has null.
+# The pid of a started claim (票 #243): the state model says a record starts
+# a session only when it carries a positive integer pid. The Handoff
+# reservation launch-wave writes has a null pid and is not a started claim.
+claim_started_pid() { # spec
+  local line
+  line=$(claim_status_line "$1") || return 1
+  printf '%s' "$line" | ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
+    const fs = require("fs");
+    const {claimStatus, isClaimStarted} = require(process.env.ISS_LIB_STATE);
+    const claim = claimStatus(fs.readFileSync(0, "utf8"));
+    if (isClaimStarted(claim)) process.stdout.write(String(claim.record.pid));
+  '
+}
+
+# A positive integer field of the Spec's claim record, or nothing: the state
+# model normalizes the record (free and unknown have none), and the same guard
+# the record fields always had keeps zero, negatives and non-integers out.
 claim_record_field() { # spec field
   local line
   line=$(claim_status_line "$1") || return 1
-  printf '%s\n' "$line" | FIELD=$2 node -e '
+  printf '%s' "$line" | FIELD=$2 ISS_LIB_STATE="$SKILL_ROOT/scripts/lib-state.js" node -e '
     const fs = require("fs");
-    let line = "";
-    try { line = fs.readFileSync(0, "utf8").trim().split("\n")[0]; } catch (_) {}
-    const match = /^(active|interrupted)\s+(\{.*\})\s*$/.exec(line);
-    if (!match) process.exit(0);
-    try {
-      const record = JSON.parse(match[2]);
-      const value = record[process.env.FIELD];
-      if (Number.isSafeInteger(value) && value > 0) process.stdout.write(String(value));
-    } catch (_) {}
+    const {claimStatus} = require(process.env.ISS_LIB_STATE);
+    const record = claimStatus(fs.readFileSync(0, "utf8")).record || {};
+    const value = record[process.env.FIELD];
+    if (Number.isSafeInteger(value) && value > 0) process.stdout.write(String(value));
   '
 }
 
@@ -1336,7 +1360,7 @@ while [ "${#PENDING[@]}" -gt 0 ]; do
     # A deadline that did not survive the trip counts as passed: the loop must
     # always end, and the timeout branch is what ends it.
     valid_non_negative "${deadline:-}" || deadline=$now
-    if [ -n "$(claim_record_field "$spec" pid || true)" ]; then
+    if [ -n "$(claim_started_pid "$spec" || true)" ]; then
       printf '#%s 已启动：%s（Run %s，dispatch %s）\n' "$spec" "$path" "$RUN_ID" "$dispatch"
       started=$((started + 1))
       continue

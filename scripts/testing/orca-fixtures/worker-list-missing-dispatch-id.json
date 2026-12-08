@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "result": {
+    "workers": [
+      {
+        "taskId": "task_no_dispatch",
+        "state": "succeeded",
+        "liveness": "exited",
+        "terminal": "term_no_dispatch",
+        "terminalState": "retained",
+        "workspace": "repo_test::/worktrees/spec-242-t250"
+      },
+      {
+        "dispatchId": "ctx_has_id",
+        "taskId": "task_ctx_has_id",
+        "state": "running",
+        "liveness": "live",
+        "terminal": "term_ctx_has_id",
+        "terminalState": "active",
+        "workspace": "repo_test::/worktrees/spec-242-t251"
+      }
+    ],
+    "scope": {"source": "all"},
+    "nextCursor": null
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_design_snake",
+        "type": "worker_done",
+        "payload": {
+          "dispatchId": "ctx_design_4",
+          "outcome": "succeeded",
+          "report_path": "/runs/design/handoff.md"
+        }
+      }
+    ]
+  }
+}

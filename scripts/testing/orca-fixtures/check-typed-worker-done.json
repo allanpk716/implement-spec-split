@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "result": {
+    "messages": [
+      {
+        "id": "msg_typed_done",
+        "type": "worker_done",
+        "payload": {
+          "taskId": "task_impl_41",
+          "dispatchId": "ctx_impl_41",
+          "outcome": "succeeded",
+          "reportPath": "/runs/implement-41/report.md"
+        }
+      }
+    ]
+  }
+}

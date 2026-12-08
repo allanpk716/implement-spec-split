@@ -2385,10 +2385,10 @@ has 'Closed tickets count as already merged; only the open ones form the frontie
   'SKILL.md Recovery says a merged-but-open Ticket is not re-dispatched' "$SKILL"
 has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI：Windows`）下，merger 在测试通过后不关票' \
   'MAINTAINING 第 55 条: the close is deferred for an enabled Spec' "$ROOT/MAINTAINING.md"
-has '80. **2026-12-08：平台 CI 证据接入关票——merger 延迟关票、共用关票路径与前沿口径' \
-  'MAINTAINING 第 80 条: the platform CI close decision is recorded' "$ROOT/MAINTAINING.md"
+has '84. **2026-12-08：平台 CI 证据接入关票——merger 延迟关票、共用关票路径与前沿口径' \
+  'MAINTAINING 第 84 条: the platform CI close decision is recorded' "$ROOT/MAINTAINING.md"
 has '`--close-only`（`merge-ticket.sh --close-only --worktree <集成工作区> --integration spec-<n> --close-ticket <m> --sidecar <该票 sidecar>`，`--close-ticket` 可重复，`--report` 亦可替代 `--sidecar`；必传 `--evidence-sha <sha>`' \
-  'MAINTAINING 第 80 条: the --close-only invocation carries the required --evidence-sha' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 84 条: the --close-only invocation carries the required --evidence-sha' "$ROOT/MAINTAINING.md"
 has 'On an enabled Spec (a standalone `平台 CI：Windows` line in the Spec body) the merger closes nothing as it merges' \
   'issue-tracker Close: the merger defers on an enabled Spec' "$TRACKER_DOC"
 has '`scripts/merge-ticket.sh --close-only --worktree <integration worktree> --integration spec-<n> --close-ticket <m> --sidecar <path> --evidence-sha <sha>`' \
@@ -2474,12 +2474,12 @@ has 'the delete is non-force and only when the branch is already in `origin/main
   'GLOSSARY: the remote branch cleanup is non-force and only when in main' "$GLOSSARY"
 has 'Evidence that is red or unavailable never closes a Ticket' \
   'issue-tracker Close: red or unavailable evidence never closes a Ticket' "$TRACKER_DOC"
-has '81. **2026-12-08：平台 CI 红绿闭环' \
-  'MAINTAINING 第 81 条: the red-green loop decision is recorded' "$ROOT/MAINTAINING.md"
+has '85. **2026-12-08：平台 CI 红绿闭环' \
+  'MAINTAINING 第 85 条: the red-green loop decision is recorded' "$ROOT/MAINTAINING.md"
 has '不可得行带 `category=transient|error`' \
-  'MAINTAINING 第 81 条: the category field is recorded' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 85 条: the category field is recorded' "$ROOT/MAINTAINING.md"
 has '落地收尾只删本机制推上去且已并入 `origin/main` 的 `origin/spec-<n>`' \
-  'MAINTAINING 第 81 条: the remote branch cleanup is recorded' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 85 条: the remote branch cleanup is recorded' "$ROOT/MAINTAINING.md"
 has '不可得行带 `category=transient|error`（产物缺失为 error、gh 调用失败为 transient）' \
   'MAINTAINING 自测: the platform CI entry covers the category field' "$ROOT/MAINTAINING.md"
 has '落地收尾只删本机制推上去、已并入 `origin/main` 的远端 `spec-<n>`' \
@@ -2489,12 +2489,12 @@ has '落地收尾只删本机制推上去、已并入 `origin/main` 的远端 `s
 # The deferred status line's no-spec-number exception, the failure-feature
 # registration rule, the exact evidence-command invocation and smoke exception,
 # the deferred-line/release disambiguation, the evidence-comment round count,
-# and the MAINTAINING date notes pointing entries 7/35 at 80/81. Each pin is on
+# and the MAINTAINING date notes pointing entries 7/35 at 84/85. Each pin is on
 # text this round added.
 has '`reason=no-spec-number` carries no `spec=` field' \
   'SKILL.md: the deferred status line names the no-spec-number exception' "$SKILL"
 has '其余不可得原因都由命令显式归类；万一出现不带 category 的新原因，会话按默认 `error` 停车' \
-  'MAINTAINING 第 81 条: the category examples are the command-typed default' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 85 条: the category examples are the command-typed default' "$ROOT/MAINTAINING.md"
 has 'add one rule to every implementer'"'"'s Brief: at the start of attribution, copy this family'"'"'s failure identifier verbatim from the baseline run'"'"'s Windows artifact `results.jsonl`' \
   'SKILL.md: the failure-feature registration rule is written into every Brief' "$SKILL"
 has '平台 CI 失败特征：<标识>' \
@@ -2520,13 +2520,13 @@ has 'the evidence wait is always a background hang (each wait ≤3000 seconds, r
 has 'the rounds used are the evidence comments on the Ticket minus one (the first red comment is not a round' \
   'GLOSSARY: the round count is evidence comments minus one' "$GLOSSARY"
 has '已用轮数 = 票面证据评论条数 − 1（首条判红评论不算轮）' \
-  'MAINTAINING 第 81 条: the round count is evidence comments minus one' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 85 条: the round count is evidence comments minus one' "$ROOT/MAINTAINING.md"
 has '（2026-12-08 注，规格 #252 票 #263/#264：启用规格（正文独立一行 `平台 CI：Windows`）下' \
-  'MAINTAINING 第 7 条: the enabled-Spec push exception points at 80/81' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 7 条: the enabled-Spec push exception points at 84/85' "$ROOT/MAINTAINING.md"
 has '2026-12-08 注（规格 #252 票 #263）：已合入集成分支但仍开着的执行票不进前沿' \
-  'MAINTAINING 第 35 条: the frontier merged-ticket note points at 80' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 35 条: the frontier merged-ticket note points at 84' "$ROOT/MAINTAINING.md"
 has '先查规格的原生 sub-issues（`gh api --paginate repos/{owner}/{repo}/issues/<n>/sub_issues`）' \
-  'MAINTAINING 第 81 条: the execution tickets come from sub-issues' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 85 条: the execution tickets come from sub-issues' "$ROOT/MAINTAINING.md"
 
 # --- r2: review findings on the platform CI loop (规格 #252) ------------------
 # --close-only requires --evidence-sha in all three call forms; the three
@@ -2544,9 +2544,9 @@ has '`--evidence-sha <sha>` is required, not optional' \
 has 'exits 64 and closes no Ticket' \
   'issue-tracker Close: a close-only without --evidence-sha exits 64 and closes nothing' "$TRACKER_DOC"
 has '必传 `--evidence-sha <sha>`（证据命令输出' \
-  'MAINTAINING 第 80 条: --evidence-sha is required' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 84 条: --evidence-sha is required' "$ROOT/MAINTAINING.md"
 without '可传 `--evidence-sha <sha>`' \
-  'MAINTAINING 第 80 条: the old optional --evidence-sha wording is gone' "$ROOT/MAINTAINING.md"
+  'MAINTAINING 第 84 条: the old optional --evidence-sha wording is gone' "$ROOT/MAINTAINING.md"
 has 'except the three reasons that carry none: `工作区不干净` and `不在该分支` are the session'"'"'s own to clear, and `规格未启用` takes the hand-close path' \
   'issue-tracker Close: the three uncategorised reasons do not park' "$TRACKER_DOC"
 has 'On an enabled Spec (a standalone `平台 CI：Windows` line in the Spec body) the merger closes nothing as it merges and prints `merge-ticket: platform_ci=deferred' \
