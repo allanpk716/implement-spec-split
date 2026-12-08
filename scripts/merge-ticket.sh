@@ -187,6 +187,10 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # same reader stage-dispatch.sh uses.
 # shellcheck source=lib-json.sh
 . "$HERE/lib-json.sh"
+# The "已合入" read is the one frontier.sh shares (the first-parent merge
+# subjects, 票 #264 审查 Standards 3).
+# shellcheck source=lib-git.sh
+. "$HERE/lib-git.sh"
 
 usage() {
   cat <<EOF
@@ -538,13 +542,13 @@ if [ -n "$CLOSE_ONLY" ]; then
   # Verify every Ticket is on the integration branch's first-parent merge record
   # (and inside the evidence commit) before anything is closed; one that is not
   # refuses the whole call.
+  merged_record=$(git_merged_tickets "$WORKTREE" "$INTEGRATION" "$integration_n")
   verified=
   missing=0
   while IFS= read -r number; do
     [ -n "$number" ] || continue
     branch="spec-$integration_n-t$number"
-    merge_sha=$(git -C "$WORKTREE" log --first-parent --merges --format='%H %s' "refs/heads/$INTEGRATION" 2>/dev/null |
-      awk -v p="$branch" '{ i=index($0,p); if (i>0) { c=substr($0, i+length(p), 1); if (c=="") { print $1; exit } if (c < "0" || c > "9") { print $1; exit } } }')
+    merge_sha=$(printf '%s\n' "$merged_record" | awk -v n="$number" '$1 == n { print $2; exit }')
     if [ -z "$merge_sha" ]; then
       warn "ticket #$number ($branch) is not in the first-parent merge history of $INTEGRATION: the evidence cannot correspond to a merged ticket, nothing closed"
       missing=1

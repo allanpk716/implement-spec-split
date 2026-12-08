@@ -62,6 +62,10 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib-graph.sh
 source "$HERE/lib-graph.sh"
+# The "已合入" read merge-ticket.sh's --close-only shares (the first-parent
+# merge subjects, 票 #264 审查 Standards 3).
+# shellcheck source=lib-git.sh
+source "$HERE/lib-git.sh"
 
 graph_parse_args "$@"
 graph_require_tools
@@ -74,15 +78,11 @@ graph_load
 # integration worktree, or no git), the set stays empty and the output is as
 # before. The set reaches the node layer through the environment.
 integration_branch=spec-$GRAPH_SPEC
-merged_tickets=
-if merge_subjects=$(git log --first-parent --merges --format=%s "$integration_branch" 2>/dev/null); then
-  # The ticket number is anchored on its right boundary: `spec-<n>-t26` must not
-  # match `spec-<n>-t261`, so two tickets of one Spec whose numbers are prefixes
-  # of each other are told apart (票 #264 审查 Spec (c)5).
-  merged_tickets=$(printf '%s\n' "$merge_subjects" |
-    grep -oE "spec-$GRAPH_SPEC-t[0-9]+([^0-9]|$)" |
-    sed -E "s/^spec-$GRAPH_SPEC-t([0-9]+).*/\1/" | sort -n -u)
-fi
+# lib-git.sh's git_merged_tickets does the read and the right-boundary anchoring
+# (`spec-<n>-t26` must not match `spec-<n>-t261`, 票 #264 审查 Spec (c)5); this
+# keeps the ticket numbers only. A branch that cannot be read prints nothing.
+merged_tickets=$(git_merged_tickets . "$integration_branch" "$GRAPH_SPEC" |
+  awk '{ print $1 }' | sort -n -u)
 export ISS_FRONTIER_MERGED="$merged_tickets"
 
 graph_node <<'NODE'
