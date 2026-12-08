@@ -350,5 +350,75 @@ testCase('no receipt at all is empty fields and no model', () => {
   assert.deepStrictEqual(receipt.workerShow({}), empty);
 });
 
+// --- worker-list pages (票 #250) ------------------------------------------
+// One page of `orca orchestration worker-list --json`, laid out as the worker
+// rows the two callers match on (dispatchId, terminal, terminalState,
+// workspace) plus the cursor of the next page. Deciding which worker a page
+// holds -- close-self matches this terminal, keeper matches a real worktree
+// path -- and how many pages to walk stay in the callers; these cases pin only
+// the shape the decoder hands them.
+
+testCase('a page with a next cursor keeps its rows and the cursor', () => {
+  const page = receipt.workerListPage(fixture('worker-list-page-with-next-cursor.json'));
+  assert.ok(page, 'a page with a workers array parses');
+  assert.strictEqual(page.nextCursor, 'c2');
+  assert.deepStrictEqual(page.workers.map((worker) => worker.dispatchId), ['ctx_page1_a', 'ctx_page1_b']);
+  assert.deepStrictEqual(page.workers[0], {
+    dispatchId: 'ctx_page1_a',
+    terminal: 'term_ctx_page1_a',
+    terminalState: 'active',
+    workspace: 'repo_test::/worktrees/spec-242-t250',
+  });
+  assert.strictEqual(page.workers[1].terminalState, 'retained');
+});
+
+testCase('the last page names no next cursor', () => {
+  const page = receipt.workerListPage(fixture('worker-list-last-page.json'));
+  assert.strictEqual(page.nextCursor, null);
+  assert.strictEqual(page.workers.length, 1);
+  assert.strictEqual(page.workers[0].dispatchId, 'ctx_last');
+  assert.strictEqual(page.workers[0].terminal, 'term_ctx_last');
+});
+
+testCase('a page with no workers is an empty list and no cursor', () => {
+  const page = receipt.workerListPage(fixture('worker-list-empty.json'));
+  assert.deepStrictEqual(page.workers, []);
+  assert.strictEqual(page.nextCursor, null);
+});
+
+testCase('a row with no dispatchId is kept and reads as an empty id', () => {
+  const page = receipt.workerListPage(fixture('worker-list-missing-dispatch-id.json'));
+  assert.strictEqual(page.workers.length, 2);
+  const [missing, present] = page.workers;
+  assert.strictEqual(missing.dispatchId, '');
+  // The rest of the row still comes through, so a caller can tell it apart.
+  assert.strictEqual(missing.terminal, 'term_no_dispatch');
+  assert.strictEqual(missing.terminalState, 'retained');
+  assert.strictEqual(missing.workspace, 'repo_test::/worktrees/spec-242-t250');
+  assert.strictEqual(present.dispatchId, 'ctx_has_id');
+});
+
+testCase('a row that is not an object is skipped', () => {
+  const page = receipt.workerListPage({result: {
+    workers: [null, 'worker', {dispatchId: 'ctx_ok', terminal: 'term_ok'}],
+    nextCursor: null,
+  }});
+  assert.strictEqual(page.workers.length, 1);
+  assert.strictEqual(page.workers[0].dispatchId, 'ctx_ok');
+  assert.strictEqual(page.workers[0].terminalState, '');
+  assert.strictEqual(page.workers[0].workspace, '');
+});
+
+testCase('a page whose workers is no array cannot be parsed', () => {
+  assert.strictEqual(receipt.workerListPage(fixture('worker-list-unparseable.json')), null);
+});
+
+testCase('no receipt, no result or no workers at all cannot be parsed', () => {
+  assert.strictEqual(receipt.workerListPage(null), null);
+  assert.strictEqual(receipt.workerListPage({}), null);
+  assert.strictEqual(receipt.workerListPage({result: null}), null);
+  assert.strictEqual(receipt.workerListPage({result: {nextCursor: 'c2'}}), null);
+});
+
 console.log(`Summary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;
