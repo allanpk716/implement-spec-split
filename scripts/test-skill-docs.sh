@@ -255,6 +255,9 @@ BRIEF_LOOSE=$ROOT/find-next/templates/brief-loose.md
 CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
+# The three-platform CI workflow: the evidence upload step that survives a
+# failed test step is pinned here (票 #261).
+TEST_WORKFLOW=$ROOT/.github/workflows/test.yml
 # What a user or a session reads as current wording. MAINTAINING's numbered
 # records, the ADRs and the smoke record keep the old names as history, and
 # docs/codex-backend.md keeps its experiment record, so none of them is listed.
@@ -293,7 +296,7 @@ count_at_least() { # text n name file -- a rule several places must each carry
   if [ "$n" -ge "$2" ]; then ok "$3"; else bad "$3" "expected at least $2 occurrences of [$1] in ${4#$ROOT/}, found $n"; fi
 }
 
-for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$CLEANUP_DOC" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD"; do
+for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$CLEANUP_DOC" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD" "$TEST_WORKFLOW"; do
   [ -f "$file" ] || { bad "file exists" "$file"; summary; exit "$FAILED"; }
 done
 
@@ -2337,6 +2340,26 @@ without '（主 checkout 是 ${target}）' \
   'scripts/doctor.sh: the old "（主 checkout 是 ${target}）" wording is gone' "$ROOT/scripts/doctor.sh"
 without '(the main checkout is ${target})' \
   'scripts/doctor.sh: the old "(the main checkout is ${target})" wording is gone' "$ROOT/scripts/doctor.sh"
+
+# --- 票 #261: the CI evidence upload step -------------------------------------
+# The workflow uploads the run's evidence after the test step whatever its
+# outcome: without `if: always()` a red Windows job would never reach the
+# upload, which is exactly the run whose logs matter. The artifact name must
+# name the platform, because the evidence command downstream consumes the
+# Windows artifact by name, and the path must be the fixed evidence directory
+# test-all.sh writes (TEST_ALL_EVIDENCE_DIR) rather than its random mktemp
+# scratch. Each pin is on text this ticket added; removing any turns the check
+# red.
+has 'if: always()' \
+  'test.yml: the evidence upload runs even when the test step fails' "$TEST_WORKFLOW"
+has 'actions/upload-artifact@v4' \
+  'test.yml: the evidence upload uses upload-artifact v4' "$TEST_WORKFLOW"
+has 'name: test-evidence-${{ matrix.os }}' \
+  'test.yml: the evidence artifact name tells the platforms apart' "$TEST_WORKFLOW"
+has 'TEST_ALL_EVIDENCE_DIR: ${{ runner.temp }}/test-evidence' \
+  'test.yml: the test step writes its evidence to a fixed path' "$TEST_WORKFLOW"
+has 'path: ${{ runner.temp }}/test-evidence' \
+  'test.yml: the upload takes the fixed evidence directory' "$TEST_WORKFLOW"
 
 summary
 exit "$FAILED"
