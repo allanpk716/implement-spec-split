@@ -1,0 +1,496 @@
+#!/usr/bin/env bash
+# The pre-landing platform-CI evidence command (票 #262, 规格 #252).
+#
+# Given the current integration branch and the execution Ticket, it fast-forward
+# pushes the integration branch (never main, never force, never a dirty tree),
+# finds the push run for exactly this branch and commit, waits on it with a
+# bounded poll (queued / in_progress / completed / cancelled), downloads the
+# Windows result index and failing-suite logs, re-reads (or reuses) a main
+# baseline, diffs it against the current index, and comments the full evidence
+# on the Ticket. It changes no code, pushes nothing but the integration branch,
+# closes no Ticket and makes no release decision.
+#
+# Exit codes are the external contract:
+#   0  evidence complete and the Ticket is green
+#   1  evidence complete and the Ticket is red (reasons printed)
+#   2  evidence unavailable — still queued/in_progress (status=waiting, re-run),
+#      a missing artifact/index/log, a gh error, no exact run, a bad baseline,
+#      a cancelled Windows job, or a rejected push
+#   64 usage error (no repository side effects at all)
+#
+# A Ticket is red when, with complete evidence, any of: a declared
+# `平台 CI 失败特征：<id>` line is still present in the current index; the
+# current index carries a failure signature the baseline did not; or this run's
+# Ubuntu or macOS job is not a success. Windows failing from another known
+# family does not make the Ticket red — it only needs no registered feature hit,
+# no new failure and green Ubuntu/macOS.
+#
+# Before pushing it reads the spec body itself: without a standalone line
+# `平台 CI：Windows` it does not push and exits 2 (`规格未启用`); a Ticket with no
+# `平台 CI 失败特征：` line exits 2 (`未登记本族失败特征`). The one exception is
+# smoke mode (`--smoke`), which allows zero registrations and, only there, takes
+# an explicit `--baseline <run-id>`; otherwise the baseline is the newest push
+# run on the default branch whose Windows job completed and was not cancelled
+# (tag runs, incomplete runs and cancelled Windows jobs are skipped).
+#
+# The bounded wait's real default matches CI's length (120 minutes, the
+# workflow's Windows cap); a test shortens it through
+# ISS_PLATFORM_CI_TIMEOUT_SECONDS / ISS_PLATFORM_CI_POLL_SECONDS, the same
+# ISS_RELEASE_CI_* spelling release.sh uses. The index is read with node (the
+# repository's JSON reader, scripts/lib-json.sh).
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=lib-git.sh
+source "$HERE/lib-git.sh"
+
+PROG=platform-ci-evidence.sh
+EVIDENCE_ARTIFACT='test-evidence-windows-latest'
+WINDOWS_JOB='self-tests (windows-latest)'
+LINUX_JOB='self-tests (ubuntu-latest)'
+MACOS_JOB='self-tests (macos-latest)'
+
+usage() {
+  cat <<'USAGE'
+Usage: platform-ci-evidence.sh --branch <spec-branch> --ticket <n> [--repo <dir>] [--smoke] [--baseline <run-id>]
+
+Pushes the integration branch fast-forward, waits on the test.yml push run for
+exactly that branch and commit, downloads the Windows result index
+(test-evidence-windows-latest), diffs it against a main baseline and comments
+the evidence on the execution Ticket.
+
+  --branch <name>    the current integration branch (spec-<n>); main is refused
+  --ticket <n>       the execution Ticket to read features from and comment on
+  --repo <dir>       the worktree to operate in (default: the current directory)
+  --smoke            smoke mode: zero failure features allowed, and --baseline
+                     may name an explicit baseline run
+  --baseline <id>    smoke-only explicit baseline run id (default: re-query main)
+
+Exit 0 evidence complete and green; 1 evidence complete and red; 2 evidence
+unavailable (status=waiting when a run is still queued/in_progress); 64 usage.
+USAGE
+}
+
+usage_error() {
+  printf '%s: %s\n' "$PROG" "$1" >&2
+  usage >&2
+  exit 64
+}
+
+info() { printf '%s: %s\n' "$PROG" "$1"; }
+
+# unavailable <reason> [waiting]: exit 2 with a machine-readable status line.
+# waiting is only for a run still queued/in_progress at the deadline.
+unavailable() {
+  printf '%s: status=%s reason=%s\n' "$PROG" "${2:-unavailable}" "$1"
+  exit 2
+}
+
+utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# --- the per-suite result index reader --------------------------------------
+# results.jsonl has one {"type":"suite",...} line per suite (票 #261). Emit a
+# small TSV the shell can read:
+#   S<TAB>index<TAB>result<TAB>command<TAB>skip_reason
+#   F<TAB>command<TAB>failure-signature
+#   K<TAB>command<TAB>skip-line
+#   L<TAB>command<TAB>evidence-log-path (FAIL suites only)
+index_records() { # <results.jsonl>
+  node - "$1" <<'NODE'
+const fs = require('fs');
+const file = process.argv[2];
+let text = '';
+try { text = fs.readFileSync(file, 'utf8'); } catch { process.exit(0); }
+const clean = (v) => String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' ');
+const out = [];
+for (const line of text.split('\n')) {
+  if (!line.trim()) continue;
+  let o;
+  try { o = JSON.parse(line); } catch { continue; }
+  if (o.type !== 'suite') continue;
+  out.push(['S', o.index == null ? '' : o.index, o.result == null ? '' : o.result,
+    clean(o.command), clean(o.skip_reason == null ? '' : o.skip_reason)].join('\t'));
+  for (const sig of (o.failure_signatures || [])) out.push(['F', clean(o.command), clean(sig)].join('\t'));
+  for (const sk of (o.skips || [])) out.push(['K', clean(o.command), clean(sk)].join('\t'));
+  if (o.result === 'FAIL') {
+    for (const lp of (o.evidence_logs || [])) out.push(['L', clean(o.command), clean(lp)].join('\t'));
+  }
+}
+if (out.length) process.stdout.write(out.join('\n') + '\n');
+NODE
+}
+
+extract_index() { # <results> <sigs-out> <skips-out> <suites-out> <logs-out>
+  local results=$1 sigs=$2 skips=$3 suites=$4 logsout=$5 kind a b c d
+  : > "$sigs"; : > "$skips"; : > "$suites"; : > "$logsout"
+  while IFS=$'\t' read -r kind a b c d; do
+    case "$kind" in
+      S) printf '%s\t%s\t%s\t%s\n' "$a" "$b" "$c" "$d" >> "$suites" ;;
+      F) printf '%s\n' "$b" >> "$sigs" ;;
+      K) printf '%s\n' "$b" >> "$skips" ;;
+      L) printf '%s\n' "$b" >> "$logsout" ;;
+    esac
+  done <<EOF
+$(index_records "$results")
+EOF
+}
+
+# --- arguments ---------------------------------------------------------------
+BRANCH_ARG=
+TICKET=
+SMOKE=false
+BASELINE_OVERRIDE=
+REPO_ARG=.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --branch) [ $# -ge 2 ] || usage_error "--branch requires a branch name"; BRANCH_ARG=$2; shift 2 ;;
+    --ticket) [ $# -ge 2 ] || usage_error "--ticket requires an issue number"; TICKET=$2; shift 2 ;;
+    --repo) [ $# -ge 2 ] || usage_error "--repo requires a directory"; REPO_ARG=$2; shift 2 ;;
+    --smoke) SMOKE=true; shift ;;
+    --baseline) [ $# -ge 2 ] || usage_error "--baseline requires a run id"; BASELINE_OVERRIDE=$2; shift 2 ;;
+    -*) usage_error "unknown option: $1" ;;
+    *) usage_error "unexpected argument: $1" ;;
+  esac
+done
+
+[ -n "$BRANCH_ARG" ] || usage_error "--branch is required"
+[ -n "$TICKET" ] || usage_error "--ticket is required"
+case "$TICKET" in
+  ''|*[!0-9]*) usage_error "--ticket must be an issue number: $TICKET" ;;
+esac
+[ "$TICKET" -gt 0 ] 2>/dev/null || usage_error "--ticket must be a positive issue number: $TICKET"
+if [ -n "$BASELINE_OVERRIDE" ]; then
+  [ "$SMOKE" = true ] || usage_error "--baseline is only valid with --smoke"
+  case "$BASELINE_OVERRIDE" in
+    *[!0-9]*) usage_error "--baseline must be a run id: $BASELINE_OVERRIDE" ;;
+  esac
+fi
+
+REPO=$(git -C "$REPO_ARG" rev-parse --show-toplevel 2>/dev/null) ||
+  usage_error "not a git repository: $REPO_ARG"
+
+git_default_branch "$REPO"
+DEFAULT_BRANCH=${GIT_DEFAULT_BRANCH:-main}
+
+# --- push safety: never main, only a spec-<n> integration branch -------------
+if [ "$BRANCH_ARG" = "$DEFAULT_BRANCH" ] || [ "$BRANCH_ARG" = main ] || [ "$BRANCH_ARG" = master ]; then
+  unavailable "拒绝推送 ${BRANCH_ARG}：只能推 spec-<n> 集成分支"
+fi
+if ! printf '%s' "$BRANCH_ARG" | grep -Eq '^spec-[1-9][0-9]*$'; then
+  usage_error "--branch must be a spec-<n> integration branch: $BRANCH_ARG"
+fi
+SPEC_NUMBER=${BRANCH_ARG#spec-}
+
+CURRENT_BRANCH=$(git -C "$REPO" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+[ "$CURRENT_BRANCH" = "$BRANCH_ARG" ] ||
+  unavailable "当前工作区在 ${CURRENT_BRANCH:-游离 HEAD}，不在 $BRANCH_ARG"
+
+DIRTY=$(git -C "$REPO" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+[ "$DIRTY" = 0 ] || unavailable "工作区不干净，拒绝推送"
+
+command -v node >/dev/null 2>&1 || unavailable "node 不可用，读不了结果索引"
+
+SHA=$(git -C "$REPO" rev-parse HEAD 2>/dev/null) || unavailable "取不到当前提交"
+
+# --- pre-push self-checks (read the spec body and the Ticket body) -----------
+spec_body=$( cd "$REPO" && gh issue view "$SPEC_NUMBER" --json body --jq .body 2>/dev/null ) ||
+  unavailable "规格 #$SPEC_NUMBER 正文不可读，证据不可得"
+if ! printf '%s\n' "$spec_body" | tr -d '\r' | grep -Fxq -- '平台 CI：Windows'; then
+  unavailable "规格未启用：#$SPEC_NUMBER 正文没有独立一行 平台 CI：Windows"
+fi
+
+ticket_body=$( cd "$REPO" && gh issue view "$TICKET" --json body --jq .body 2>/dev/null ) ||
+  unavailable "执行票 #$TICKET 正文不可读，证据不可得"
+FEATURES=$(printf '%s\n' "$ticket_body" | tr -d '\r' | sed -n 's/^平台 CI 失败特征：//p')
+if [ -z "$FEATURES" ] && [ "$SMOKE" != true ]; then
+  unavailable "未登记本族失败特征：执行票 #$TICKET 没有 平台 CI 失败特征： 行"
+fi
+
+# --- fast-forward push (plain push, one ref, no retry elsewhere) -------------
+if ! push_out=$( cd "$REPO" && git push origin "HEAD:refs/heads/$BRANCH_ARG" 2>&1 ); then
+  unavailable "推送集成分支失败/被拒：$(printf '%s' "$push_out" | tail -n 1)"
+fi
+info "pushed $BRANCH_ARG@$SHA"
+
+# --- bounded wait for the exact run ------------------------------------------
+TIMEOUT_SECONDS=${ISS_PLATFORM_CI_TIMEOUT_SECONDS:-7200}
+case "$TIMEOUT_SECONDS" in ''|*[!0-9]*) TIMEOUT_SECONDS=7200 ;; esac
+[ "$TIMEOUT_SECONDS" -ge 1 ] 2>/dev/null || TIMEOUT_SECONDS=1
+POLL_SECONDS=${ISS_PLATFORM_CI_POLL_SECONDS:-30}
+case "$POLL_SECONDS" in ''|*[!0-9]*) POLL_SECONDS=30 ;; esac
+[ "$POLL_SECONDS" -ge 1 ] 2>/dev/null || POLL_SECONDS=1
+
+deadline=$(( $(date +%s) + TIMEOUT_SECONDS ))
+RUN_ID=
+RUN_URL=
+RUN_STATUS=
+while :; do
+  if [ -z "$RUN_ID" ]; then
+    if ! list=$( cd "$REPO" && gh run list --workflow test.yml --branch "$BRANCH_ARG" --commit "$SHA" --event push --limit 1 --json databaseId,status,url,headSha,headBranch --jq 'if length == 0 then empty else .[0] | [.databaseId, .status, .url, .headSha, .headBranch] | @tsv end' 2>/dev/null ); then
+      unavailable "gh 调用失败（gh run list 出错），证据不可得"
+    fi
+    if [ -n "$list" ]; then
+      rid=$(printf '%s\n' "$list" | awk -F'\t' '{ print $1 }')
+      rstatus=$(printf '%s\n' "$list" | awk -F'\t' '{ print $2 }')
+      rurl=$(printf '%s\n' "$list" | awk -F'\t' '{ print $3 }')
+      rsha=$(printf '%s\n' "$list" | awk -F'\t' '{ print $4 }')
+      rbranch=$(printf '%s\n' "$list" | awk -F'\t' '{ print $5 }')
+      if [ -n "$rid" ] && [ "$rsha" = "$SHA" ] && [ "$rbranch" = "$BRANCH_ARG" ]; then
+        RUN_ID=$rid; RUN_URL=$rurl; RUN_STATUS=$rstatus
+      fi
+    fi
+  fi
+  if [ -z "$RUN_ID" ]; then
+    now=$(date +%s)
+    [ "$now" -lt "$deadline" ] || unavailable "等待窗口内找不到精确 run（$BRANCH_ARG 上 $SHA 的 push run）"
+    sleep "$POLL_SECONDS"
+    continue
+  fi
+  if ! view=$( cd "$REPO" && gh run view "$RUN_ID" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ); then
+    unavailable "gh 调用失败（gh run view $RUN_ID 出错），证据不可得"
+  fi
+  RUN_STATUS=$(printf '%s\n' "$view" | sed -n '1p')
+  JOBS_TSV=$(printf '%s\n' "$view" | sed -n '4,$p')
+  case "$RUN_STATUS" in
+    completed) break ;;
+    queued|in_progress|waiting|requested|pending)
+      now=$(date +%s)
+      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 仍在 ${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒）" waiting
+      sleep "$POLL_SECONDS"
+      ;;
+    *)
+      now=$(date +%s)
+      [ "$now" -lt "$deadline" ] || unavailable "run $RUN_ID 处于非等待状态：${RUN_STATUS}（等待超时 ${TIMEOUT_SECONDS} 秒）" waiting
+      sleep "$POLL_SECONDS"
+      ;;
+  esac
+done
+
+job_field() { # <name> <field 2|3> -> status/conclusion, empty when missing
+  local name=$1 field=$2
+  printf '%s\n' "$JOBS_TSV" | awk -F'\t' -v n="$name" -v f="$field" '$1 == n { print $f; exit }'
+}
+
+# The Windows job: must be completed and not cancelled, or the evidence is
+# unavailable (a cancelled Windows job is never red).
+WIN_STATUS=$(job_field "$WINDOWS_JOB" 2)
+WIN_CONCLUSION=$(job_field "$WINDOWS_JOB" 3)
+[ -n "$WIN_STATUS" ] || unavailable "Windows job 缺失，证据不可得"
+[ "$WIN_STATUS" = completed ] || unavailable "Windows job 未完成：${WIN_STATUS}，证据不可得"
+[ "$WIN_CONCLUSION" != cancelled ] || unavailable "Windows job 取消，证据不可得"
+
+# Ubuntu / macOS: not a success (including cancelled) makes the Ticket red.
+RED_REASONS=
+add_red() { if [ -z "$RED_REASONS" ]; then RED_REASONS=$1; else RED_REASONS="$RED_REASONS
+$1"; fi; }
+for required in "$LINUX_JOB" "$MACOS_JOB"; do
+  st=$(job_field "$required" 2)
+  cc=$(job_field "$required" 3)
+  if [ -z "$st" ]; then
+    add_red "$required 缺失"
+  elif [ "$st" != completed ] || [ "$cc" != success ]; then
+    add_red "$required 非成功：${st}/${cc:-无结论}"
+  fi
+done
+
+# --- download the Windows index and failing-suite logs -----------------------
+ART_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/platform-ci-evidence.XXXXXX")
+cleanup() { rm -rf "$ART_ROOT"; }
+trap cleanup EXIT
+
+ARTIFACT=$ART_ROOT/windows
+if ! ( cd "$REPO" && gh run download "$RUN_ID" -n "$EVIDENCE_ARTIFACT" -D "$ARTIFACT" >/dev/null 2>&1 ); then
+  unavailable "Windows 产物下载失败（${EVIDENCE_ARTIFACT}），证据不可得"
+fi
+RESULTS=$ARTIFACT/results.jsonl
+[ -f "$RESULTS" ] || unavailable "结果索引缺失（results.jsonl），证据不可得"
+
+CUR_SIGS=$ART_ROOT/current.sigs
+CUR_SKIPS=$ART_ROOT/current.skips
+CUR_SUITES=$ART_ROOT/current.suites
+CUR_LOGS=$ART_ROOT/current.logs
+extract_index "$RESULTS" "$CUR_SIGS" "$CUR_SKIPS" "$CUR_SUITES" "$CUR_LOGS"
+while IFS= read -r lp; do
+  [ -n "$lp" ] || continue
+  case "$lp" in
+    /*) [ -f "$lp" ] || unavailable "失败日志缺失：${lp}，证据不可得" ;;
+    *) [ -f "$ARTIFACT/$lp" ] || unavailable "失败日志缺失：${lp}，证据不可得" ;;
+  esac
+done <<EOF
+$(cat "$CUR_LOGS")
+EOF
+
+# --- baseline: re-query the newest qualifying main push run (or explicit) ----
+BASELINE_ID=
+BASELINE_SHA=
+BASELINE_URL=
+select_baseline() {
+  if [ -n "$BASELINE_OVERRIDE" ]; then
+    local id=$BASELINE_OVERRIDE bview win ws wc hsha
+    bview=$( cd "$REPO" && gh run view "$id" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) ||
+      unavailable "基线 run $id 不可读（gh 调用失败）"
+    hsha=$(printf '%s\n' "$bview" | sed -n '3p')
+    win=$(printf '%s\n' "$bview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
+    [ -n "$win" ] || unavailable "基线 run $id 没有 Windows job"
+    ws=${win%%$'\t'*}; wc=${win#*$'\t'}
+    [ "$ws" = completed ] || unavailable "基线 run $id 的 Windows job 未完成：$ws"
+    [ "$wc" != cancelled ] || unavailable "基线 run $id 的 Windows job 取消"
+    BASELINE_ID=$id; BASELINE_SHA=$hsha; BASELINE_URL=
+    return 0
+  fi
+  local list id sha branch status conclusion url bview win ws wc reuse reuse_info rid rsha rview rwin rws rwc
+  # Reuse the baseline this Ticket already recorded on a prior evidence comment
+  # (each run is stateless; the comment is where the run id and SHA persist). A
+  # first round has none, so it re-queries main below.
+  reuse=$( cd "$REPO" && gh issue view "$TICKET" --json comments --jq '.comments[].body' 2>/dev/null ) || reuse=
+  reuse_info=$(printf '%s\n' "$reuse" | awk -F'（' '/^- 基线 run：/ { id=$1; sub(/^- 基线 run：/, "", id); sha=$2; sub(/）.*/, "", sha); print id "\t" sha; exit }')
+  if [ -n "$reuse_info" ]; then
+    rid=${reuse_info%%$'\t'*}
+    rsha=${reuse_info#*$'\t'}
+    if [ -n "$rid" ]; then
+      rview=$( cd "$REPO" && gh run view "$rid" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) ||
+        unavailable "复用的基线 run $rid 不可读（gh 调用失败）"
+      rwin=$(printf '%s\n' "$rview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
+      [ -n "$rwin" ] || unavailable "复用的基线 run $rid 没有 Windows job"
+      rws=${rwin%%$'\t'*}; rwc=${rwin#*$'\t'}
+      [ "$rws" = completed ] || unavailable "复用的基线 run $rid 的 Windows job 未完成：$rws"
+      [ "$rwc" != cancelled ] || unavailable "复用的基线 run $rid 的 Windows job 取消"
+      BASELINE_ID=$rid; BASELINE_SHA=$rsha; BASELINE_URL=
+      return 0
+    fi
+  fi
+  if ! list=$( cd "$REPO" && gh run list --workflow test.yml --branch "$DEFAULT_BRANCH" --event push --limit 20 --json databaseId,headSha,headBranch,status,conclusion,url --jq '.[] | [.databaseId, .headSha, .headBranch, .status, .conclusion, .url] | @tsv' 2>/dev/null ); then
+    unavailable "gh 调用失败（gh run list 基线查询出错），证据不可得"
+  fi
+  while IFS=$'\t' read -r id sha branch status conclusion url; do
+    [ -n "$id" ] || continue
+    [ "$branch" = "$DEFAULT_BRANCH" ] || continue
+    [ "$status" = completed ] || continue
+    bview=$( cd "$REPO" && gh run view "$id" --json status,conclusion,headSha,jobs --jq '(.status), (.conclusion // ""), (.headSha // ""), (.jobs[] | [.name, .status, .conclusion] | @tsv)' 2>/dev/null ) || continue
+    win=$(printf '%s\n' "$bview" | sed -n '4,$p' | awk -F'\t' -v n="$WINDOWS_JOB" '$1 == n { print $2 "\t" $3; exit }')
+    [ -n "$win" ] || continue
+    ws=${win%%$'\t'*}; wc=${win#*$'\t'}
+    [ "$ws" = completed ] || continue
+    [ "$wc" != cancelled ] || continue
+    BASELINE_ID=$id; BASELINE_SHA=$sha; BASELINE_URL=$url
+    return 0
+  done <<EOF
+$list
+EOF
+  unavailable "找不到合格的 main 基线 run（Windows job 已完成的 push run），证据不可得"
+}
+select_baseline
+
+BASE_ARTIFACT=$ART_ROOT/baseline
+if ! ( cd "$REPO" && gh run download "$BASELINE_ID" -n "$EVIDENCE_ARTIFACT" -D "$BASE_ARTIFACT" >/dev/null 2>&1 ); then
+  unavailable "基线结果索引缺失（基线 run $BASELINE_ID 的产物下载失败），证据不可得"
+fi
+BASE_RESULTS=$BASE_ARTIFACT/results.jsonl
+[ -f "$BASE_RESULTS" ] || unavailable "基线结果索引缺失（results.jsonl），证据不可得"
+BASE_SIGS=$ART_ROOT/baseline.sigs
+BASE_SKIPS=$ART_ROOT/baseline.skips
+BASE_SUITES=$ART_ROOT/baseline.suites
+BASE_LOGS=$ART_ROOT/baseline.logs
+extract_index "$BASE_RESULTS" "$BASE_SIGS" "$BASE_SKIPS" "$BASE_SUITES" "$BASE_LOGS"
+
+# --- red judgement -----------------------------------------------------------
+FEATURE_HITS=
+if [ -n "$FEATURES" ]; then
+  while IFS= read -r feat; do
+    [ -n "$feat" ] || continue
+    if grep -Fxq -- "$feat" "$CUR_SIGS"; then
+      [ -n "$FEATURE_HITS" ] && FEATURE_HITS="$FEATURE_HITS
+$feat" || FEATURE_HITS=$feat
+      add_red "登记失败特征仍命中：$feat"
+    fi
+  done <<EOF
+$FEATURES
+EOF
+fi
+
+NEW_SIGS=$(comm -23 <(LC_ALL=C sort -u "$CUR_SIGS") <(LC_ALL=C sort -u "$BASE_SIGS") 2>/dev/null || true)
+NEW_FAILURES=
+if [ -n "$NEW_SIGS" ]; then
+  while IFS= read -r sig; do
+    [ -n "$sig" ] || continue
+    [ -n "$NEW_FAILURES" ] && NEW_FAILURES="$NEW_FAILURES
+$sig" || NEW_FAILURES=$sig
+    add_red "基线外新增失败：$sig"
+  done <<EOF
+$NEW_SIGS
+EOF
+fi
+
+NEW_SKIPS=$(comm -23 <(LC_ALL=C sort -u "$CUR_SKIPS") <(LC_ALL=C sort -u "$BASE_SKIPS") 2>/dev/null || true)
+
+if [ -n "$RED_REASONS" ]; then
+  VERDICT=red
+  EXIT_CODE=1
+else
+  VERDICT=green
+  EXIT_CODE=0
+fi
+
+# --- evidence comment on the execution Ticket --------------------------------
+COMMENT_FILE=$ART_ROOT/comment.md
+{
+  printf '## 平台 CI 证据（执行票 #%s）\n\n' "$TICKET"
+  printf -- '- 集成分支：%s\n' "$BRANCH_ARG"
+  printf -- '- 提交：%s\n' "$SHA"
+  printf -- '- run：%s（%s）\n' "$RUN_ID" "$RUN_URL"
+  printf -- '- Windows job：%s / %s\n' "$WIN_STATUS" "$WIN_CONCLUSION"
+  printf -- '- Ubuntu job：%s / %s\n' "$(job_field "$LINUX_JOB" 2)" "$(job_field "$LINUX_JOB" 3)"
+  printf -- '- macOS job：%s / %s\n' "$(job_field "$MACOS_JOB" 2)" "$(job_field "$MACOS_JOB" 3)"
+  printf -- '- 三态结论：%s（退出码 %s）\n' "$VERDICT" "$EXIT_CODE"
+  printf -- '- 证据时间：%s\n\n' "$(utc_now)"
+  printf '### 基线\n'
+  printf -- '- 基线 run：%s（%s）\n' "$BASELINE_ID" "${BASELINE_SHA:-未知}"
+  if [ -n "$NEW_FAILURES" ]; then
+    printf -- '- 基线外新增失败断言：\n'
+    printf '%s\n' "$NEW_FAILURES" | while IFS= read -r s; do [ -n "$s" ] && printf '  - %s\n' "$s"; done
+  else
+    printf -- '- 基线外新增失败断言：无\n'
+  fi
+  if [ -n "$NEW_SKIPS" ]; then
+    printf -- '- 基线外新增 SKIP：\n'
+    printf '%s\n' "$NEW_SKIPS" | while IFS= read -r s; do [ -n "$s" ] && printf '  - %s\n' "$s"; done
+  else
+    printf -- '- 基线外新增 SKIP：无\n'
+  fi
+  printf '\n### 失败特征命中\n'
+  if [ -n "$FEATURE_HITS" ]; then
+    printf '%s\n' "$FEATURE_HITS" | while IFS= read -r s; do [ -n "$s" ] && printf -- '- %s\n' "$s"; done
+  else
+    printf -- '- 无\n'
+  fi
+  printf '\n### 逐套件结果\n'
+  while IFS=$'\t' read -r idx res cmd skre; do
+    [ -n "$idx" ] || continue
+    if [ "$res" = SKIP ]; then
+      printf '[%s] SKIP  %s（SKIP 理由：%s）\n' "$idx" "$cmd" "${skre:-无}"
+    else
+      printf '[%s] %s  %s\n' "$idx" "$res" "$cmd"
+    fi
+  done <<EOF
+$(cat "$CUR_SUITES")
+EOF
+  printf '\n### 失败日志产物\n'
+  printf -- '- 产物名：%s\n' "$EVIDENCE_ARTIFACT"
+  printf -- '- 链接：%s\n' "$RUN_URL"
+  printf '（完整失败日志在 CI 产物里，票面只链接不粘贴。）\n'
+} > "$COMMENT_FILE"
+
+if ! ( cd "$REPO" && gh issue comment "$TICKET" --body "$(cat "$COMMENT_FILE")" >/dev/null 2>&1 ); then
+  unavailable "证据评论回填失败（gh issue comment #$TICKET 出错），证据不可得"
+fi
+info "commented #$TICKET"
+
+# --- machine-readable verdict and exit --------------------------------------
+if [ -n "$RED_REASONS" ]; then
+  printf '%s\n' "$RED_REASONS" | while IFS= read -r r; do
+    [ -n "$r" ] && info "red_reason=$r"
+  done
+fi
+info "status=$VERDICT run=$RUN_ID sha=$SHA branch=$BRANCH_ARG ticket=$TICKET"
+exit "$EXIT_CODE"

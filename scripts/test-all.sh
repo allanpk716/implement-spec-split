@@ -128,6 +128,7 @@ TESTS=(
   'bash scripts/test-stage-route.sh'
   'bash scripts/test-skill-docs.sh'
   'bash scripts/test-merge-ticket.sh'
+  'bash scripts/test-platform-ci-evidence.sh'
   'bash scripts/test-stage-dispatch.sh'
   'bash scripts/test-test-all.sh'
   'bash find-next/scripts/test-run-state.sh'

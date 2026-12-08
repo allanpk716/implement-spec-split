@@ -149,6 +149,7 @@ expect_has 'bash scripts/selftest-codex.sh --only V1' 'the codex self-test runs 
 expect_has 'bash find-next/scripts/test-launch-wave.sh' 'the list carries the launch-wave test' "$WORK/print.out"
 expect_has 'bash scripts/test-release.sh' 'the list carries the release test' "$WORK/print.out"
 expect_has 'bash scripts/test-test-all.sh' 'the list carries this test itself' "$WORK/print.out"
+expect_has 'bash scripts/test-platform-ci-evidence.sh' 'the list carries the platform-ci-evidence test' "$WORK/print.out"
 # The five tests that used to sit outside the 自测 list are in it now (票 #112).
 expect_has 'bash find-next/scripts/test-run-state.sh' 'the list carries the run-state test' "$WORK/print.out"
 expect_has 'bash find-next/scripts/test-watch-specs.sh' 'the list carries the watch-specs test' "$WORK/print.out"
