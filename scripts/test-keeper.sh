@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Isolated fake-dependency tests for scripts/keeper.sh.
 # No network, no Orca, no launchd: gh, claim.sh, launch-wave.sh and lock.sh are
-# fakes injected through PATH and KEEPER_* environment variables; orca is a fake
-# outside PATH, named by ISS_ORCA (the one Orca replacement variable). It answers
-# the liveness queries keeper makes of Orca (worker-list, worker-show) from
-# fixture files and records them apart from the one action it logs (terminal
-# close), and refuses every other call.
+# fakes injected through PATH and KEEPER_* environment variables. Orca is the
+# shared fake (scripts/testing/fake-orca.sh) outside PATH, named by ISS_ORCA
+# (the one Orca replacement variable). What it answers -- repo list, the
+# worker-list pages (`--cursor` picks the page), worker-show (`--dispatch`
+# picks the receipt) and the one action, terminal close -- is scenario data
+# under a per-case scenario root. Every call lands in the fake's one call log;
+# the assertions below filter that log by its leading command rather than
+# reading a query log and an action log apart. The shared guard `orca` on the
+# tests' PATH refuses every call and logs any it gets, so a keeper.sh that stops
+# going through ISS_ORCA fails here instead of quietly reading the real Orca.
 
 set -u
 
@@ -15,9 +20,18 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/keeper-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 BIN=$WORK/bin
-# The fake orca lives outside PATH on purpose: keeper.sh must reach Orca only
-# through ISS_ORCA, never through an `orca` that happens to be on PATH.
+# The shared fake orca lives outside PATH on purpose: keeper.sh must reach Orca
+# only through ISS_ORCA, never through an `orca` that happens to be on PATH.
 ORCA_BIN=$WORK/orca-bin
+# The guard's own log; `orca` on the tests' PATH is the shared refusing guard,
+# and every case asserts at the end that it was never called.
+ORCA_GUARD_LOG=$WORK/orca-guard.log
+# The unified call log rendered for the assertions: one line per call, its argv
+# words space-joined, plus the two filtered views the old query/action
+# assertions read (lines whose leading command is orchestration / terminal).
+ORCA_VIEW=$WORK/orca-calls.txt
+ORCA_ACTIONS=$WORK/orca-actions.txt
+ORCA_QUERIES=$WORK/orca-queries.txt
 REPO_PATH=$WORK/repo
 WT=$WORK/wt/spec-19
 PASSED=0
@@ -141,64 +155,11 @@ printf 'fake gh: unexpected arguments: %s\n' "$*" >&2
 exit 2
 EOF
 
-cat >"$ORCA_BIN/orca" <<'EOF'
-#!/usr/bin/env bash
-set -u
-case "${1:-} ${2:-}" in
-  "repo list")
-    cat "$FIXTURE_DIR/orca-repos.json" 2>/dev/null || printf '{"ok":true,"result":{"repos":[]}}'
-    exit 0
-    ;;
-  "orchestration worker-list")
-    # A query, not an action: recorded apart from ORCA_LOG so that the
-    # "dry-run writes no orca action" assertions stay about actions alone.
-    printf '%s\n' "$*" >>"$ORCA_QUERY_LOG"
-    if [ -f "$FIXTURE_DIR/orca-worker-list-fail" ]; then
-      printf 'orca offline\n' >&2
-      exit 1
-    fi
-    cursor=
-    while [ $# -gt 0 ]; do
-      [ "$1" = --cursor ] && cursor=${2:-}
-      shift
-    done
-    if [ -z "$cursor" ]; then
-      cat "$FIXTURE_DIR/workers.json" 2>/dev/null || printf '{"ok":true,"result":{"workers":[]}}'
-    elif [ -f "$FIXTURE_DIR/workers-$cursor.json" ]; then
-      cat "$FIXTURE_DIR/workers-$cursor.json"
-    else
-      printf 'fake orca: no workers-%s.json fixture\n' "$cursor" >&2
-      exit 1
-    fi
-    exit 0
-    ;;
-  "orchestration worker-show")
-    printf '%s\n' "$*" >>"$ORCA_QUERY_LOG"
-    if [ -f "$FIXTURE_DIR/orca-worker-show-fail" ]; then
-      printf 'orca offline\n' >&2
-      exit 1
-    fi
-    dispatch=
-    while [ $# -gt 0 ]; do
-      [ "$1" = --dispatch ] && dispatch=${2:-}
-      shift
-    done
-    if [ -n "$dispatch" ] && [ -f "$FIXTURE_DIR/worker-show-$dispatch.json" ]; then
-      cat "$FIXTURE_DIR/worker-show-$dispatch.json"
-    else
-      printf 'fake orca: no worker-show fixture for %s\n' "${dispatch:-<none>}" >&2
-      exit 1
-    fi
-    exit 0
-    ;;
-  "terminal close")
-    printf '%s\n' "$*" >>"$ORCA_LOG"
-    exit 0
-    ;;
-esac
-printf 'fake orca: unexpected arguments: %s\n' "$*" >&2
-exit 2
-EOF
+# The shared fake orca (#255): one file every workflow suite installs outside
+# PATH and names through ISS_ORCA. Its answers come only from the case's
+# scenario root (FAKE_ORCA_FIXTURE_DIR) and its one call log and queue live in
+# the case's run directory (FAKE_ORCA_RUN_DIR), both replaced by new_fixture.
+cp "$ROOT/scripts/testing/fake-orca.sh" "$ORCA_BIN/orca"
 
 cat >"$BIN/claim.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -276,16 +237,13 @@ EOF
 
 chmod +x "$BIN/gh" "$ORCA_BIN/orca" "$BIN/claim.sh" "$BIN/launch-wave.sh" "$BIN/lock.sh" "$BIN/sweep-worktrees.sh"
 
-# Guard rail: this machine has a real `orca` on PATH. The one on the tests' PATH
-# refuses every call, so a keeper.sh that stops going through ISS_ORCA fails
-# here instead of quietly reading the real Orca.
-cat >"$BIN/orca" <<'EOF'
-#!/usr/bin/env bash
-printf 'PATH orca called: %s\n' "$*" >>"$ORCA_LOG"
-printf 'test-keeper: orca on PATH was called instead of ISS_ORCA\n' >&2
-exit 99
-EOF
+# Guard rail: this machine has a real `orca` on PATH. The shared guard on the
+# tests' PATH refuses every call and logs any it gets to its own log, so a
+# keeper.sh that stops going through ISS_ORCA fails here instead of quietly
+# reading the real Orca.
+cp "$ROOT/scripts/testing/guard-orca.sh" "$BIN/orca"
 chmod +x "$BIN/orca"
+: >"$ORCA_GUARD_LOG"
 
 # --- fixtures ----------------------------------------------------------------
 
@@ -300,8 +258,6 @@ new_fixture() {
   rm -rf "$FIXTURE"
   mkdir -p "$FIXTURE"
   : >"$WORK/gh.log"
-  : >"$WORK/orca.log"
-  : >"$WORK/orca-query.log"
   : >"$WORK/claim.log"
   : >"$WORK/launch.log"
   : >"$NOTIFY_LOG"
@@ -327,14 +283,59 @@ JSON
 JSON
   : >"$FIXTURE/claims.txt"
   printf '[]' >"$FIXTURE/comments-20.json"
+  # The shared fake's two protocol roots, fresh for every case: the run
+  # directory holds the one call log and the queue state (a new root resets
+  # both), the scenario root holds this case's answers.
+  ORCA_RUNTIME=$FIXTURE/orca-run
+  ORCA_SCENARIO=$FIXTURE/orca-scenario
+  ORCA_CALLS=$ORCA_RUNTIME/calls.log
+  mkdir -p "$ORCA_RUNTIME" "$ORCA_SCENARIO"
+  FAKE_ORCA_RUN_DIR=$ORCA_RUNTIME
+  FAKE_ORCA_FIXTURE_DIR=$ORCA_SCENARIO
+  export FAKE_ORCA_RUN_DIR FAKE_ORCA_FIXTURE_DIR
+  WORKER_SHOW_ENTRY_N=0
+  WORKER_LIST_ENTRY_N=0
+  # repo list answers the registry this case wrote; the answer is a default, so
+  # every round of the case is answered without being consumed.
+  mkdir -p "$ORCA_SCENARIO/repo/list/default"
+  printf '%s\n' "$FIXTURE/orca-repos.json" >"$ORCA_SCENARIO/repo/list/default/ref"
+  # worker-list is addressed by --cursor: the first page comes from the unkeyed
+  # default (workers.json, rewritten by write_workers), later pages from the
+  # expect-cursor entries write_workers_page adds. An empty first page is the
+  # base so that a case which never writes one still gets "no worker".
+  mkdir -p "$ORCA_SCENARIO/orchestration/worker-list/default"
+  printf '%s\n' '--cursor' >"$ORCA_SCENARIO/orchestration/worker-list/keys"
+  printf '%s\n' "$FIXTURE/workers.json" >"$ORCA_SCENARIO/orchestration/worker-list/default/ref"
+  write_workers ''
+  # worker-show is addressed by --dispatch: write_worker_show declares the
+  # receipt entries, fail_worker_show a failing one.
+  mkdir -p "$ORCA_SCENARIO/orchestration/worker-show"
+  printf '%s\n' '--dispatch' >"$ORCA_SCENARIO/orchestration/worker-show/keys"
+  # terminal close is the one action; its default answers exit 0 with no output.
+  mkdir -p "$ORCA_SCENARIO/terminal/close/default"
+}
+
+# The unified call log, rendered for the assertions: one line per call, its
+# argv words space-joined. The filtered views select lines by their leading
+# command, which is how the old separate query and action logs are replaced
+# without narrowing any assertion.
+render_orca_calls() {
+  if [ -f "$ORCA_CALLS" ]; then
+    tr $'\x1f' ' ' <"$ORCA_CALLS" >"$ORCA_VIEW"
+  else
+    : >"$ORCA_VIEW"
+  fi
+  grep -E '^orchestration ' "$ORCA_VIEW" >"$ORCA_QUERIES" || true
+  grep -E '^terminal ' "$ORCA_VIEW" >"$ORCA_ACTIONS" || true
 }
 
 run_keeper() { # out [keeper arguments]
   out=$1
   shift
   env HOME="$WORK/home" \
-      FIXTURE_DIR="$FIXTURE" GH_LOG="$WORK/gh.log" ORCA_LOG="$WORK/orca.log" \
-      ORCA_QUERY_LOG="$WORK/orca-query.log" \
+      FIXTURE_DIR="$FIXTURE" GH_LOG="$WORK/gh.log" \
+      FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
+      FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
       CLAIM_LOG="$WORK/claim.log" LAUNCH_LOG="$WORK/launch.log" \
       NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" \
       KEEPER_SWEEP="$SWEEP_SCRIPT" \
@@ -353,6 +354,7 @@ run_keeper() { # out [keeper arguments]
       PATH="$BIN:$PATH" \
       bash "$SCRIPT" --once --state "$STATE" "$@" >"$out" 2>&1
   RUN_EXIT=$?
+  render_orca_calls
 }
 
 # run_keeper_at <home> <out> [keeper arguments]: run_keeper without --state, so
@@ -364,8 +366,9 @@ run_keeper_at() {
   local home=$1 out=$2
   shift 2
   env HOME="$home" \
-      FIXTURE_DIR="$FIXTURE" GH_LOG="$WORK/gh.log" ORCA_LOG="$WORK/orca.log" \
-      ORCA_QUERY_LOG="$WORK/orca-query.log" \
+      FIXTURE_DIR="$FIXTURE" GH_LOG="$WORK/gh.log" \
+      FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
+      FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
       CLAIM_LOG="$WORK/claim.log" LAUNCH_LOG="$WORK/launch.log" \
       NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" \
       KEEPER_SWEEP="$SWEEP_SCRIPT" \
@@ -385,6 +388,7 @@ run_keeper_at() {
       PATH="$BIN:$PATH" \
       bash "$SCRIPT" --once "$@" >"$out" 2>&1
   RUN_EXIT=$?
+  render_orca_calls
 }
 
 write_transcript() { # mtime-epoch
@@ -413,10 +417,11 @@ stall_spec_19() { # an active claim whose transcript and Run directory went sile
   write_transcript "$(epoch_at -7200)"
 }
 
-# --- Orca worker fixtures: what the fake orca answers about the Spec 19 worker --
+# --- Orca worker scenario data: what the shared fake answers about the worker --
 # A worker-list page holds worker_record objects and names the page after it in
-# nextCursor (workers-<cursor>.json; empty for the last page). worker_show is the
-# worker-show receipt of one dispatch; keeper acts on its liveness, terminal and
+# nextCursor (workers-<cursor>.json; empty for the last page; the first page is
+# workers.json, answered by the unkeyed default). worker_show is the worker-show
+# receipt of one dispatch; keeper acts on its liveness, terminal and
 # terminalState. The workspace is <repo-id>::<path>, the path as Orca writes it.
 
 worker_record() { # dispatchId liveness [terminal] [terminalState] [workspace]
@@ -433,6 +438,34 @@ worker_show() { # dispatchId liveness [terminal] [terminalState] -> a worker-sho
 
 write_worker_show() { # dispatchId liveness [terminal] [terminalState]
   worker_show "$@" >"$FIXTURE/worker-show-$1.json"
+  add_worker_show_entry "$1" "$FIXTURE/worker-show-$1.json"
+}
+
+# The worker-show answers are scenario entries addressed by --dispatch. Each ask
+# consumes one entry; two are declared so that a case which runs a second round
+# is answered too. An entry left over stays declared, harmless.
+add_worker_show_entry() { # dispatchId receipt-file
+  local n entry
+  for n in 1 2; do
+    WORKER_SHOW_ENTRY_N=$((WORKER_SHOW_ENTRY_N + 1))
+    entry=$ORCA_SCENARIO/orchestration/worker-show/entries/$WORKER_SHOW_ENTRY_N
+    mkdir -p "$entry"
+    printf '%s\n' "$1" >"$entry/expect-dispatch"
+    printf '%s\n' "$2" >"$entry/ref"
+  done
+}
+
+fail_worker_show() { # dispatchId [times]: worker-show answers this dispatch by failing
+  local dispatch=$1 times=${2:-1} entry
+  while [ "$times" -gt 0 ]; do
+    WORKER_SHOW_ENTRY_N=$((WORKER_SHOW_ENTRY_N + 1))
+    entry=$ORCA_SCENARIO/orchestration/worker-show/entries/$WORKER_SHOW_ENTRY_N
+    mkdir -p "$entry"
+    printf '%s\n' "$dispatch" >"$entry/expect-dispatch"
+    printf 'orca offline\n' >"$entry/stderr"
+    printf '1\n' >"$entry/exit"
+    times=$((times - 1))
+  done
 }
 
 write_workers_page() { # file nextCursor worker records... (nextCursor empty: last page)
@@ -445,6 +478,32 @@ write_workers_page() { # file nextCursor worker records... (nextCursor empty: la
     if [ -n "$next" ]; then printf '"%s"' "$next"; else printf 'null'; fi
     printf '}}\n'
   } >"$file"
+  # A later page is scenario data addressed by its --cursor: workers-<c>.json
+  # declares the entry answering worker-list --cursor <c>.
+  case ${file##*/} in
+    workers-*.json) add_worker_list_page_entry "${file##*/workers-}" "$file" ;;
+  esac
+}
+
+add_worker_list_page_entry() { # cursor file -> a worker-list entry for that cursor
+  local cursor=${1%.json} entry
+  WORKER_LIST_ENTRY_N=$((WORKER_LIST_ENTRY_N + 1))
+  entry=$ORCA_SCENARIO/orchestration/worker-list/entries/$WORKER_LIST_ENTRY_N
+  mkdir -p "$entry"
+  printf '%s\n' "$cursor" >"$entry/expect-cursor"
+  printf '%s\n' "$2" >"$entry/ref"
+}
+
+fail_worker_list() { # [times]: worker-list answers an unkeyed page by failing
+  local times=${1:-1} entry
+  while [ "$times" -gt 0 ]; do
+    WORKER_LIST_ENTRY_N=$((WORKER_LIST_ENTRY_N + 1))
+    entry=$ORCA_SCENARIO/orchestration/worker-list/entries/$WORKER_LIST_ENTRY_N
+    mkdir -p "$entry"
+    printf 'orca offline\n' >"$entry/stderr"
+    printf '1\n' >"$entry/exit"
+    times=$((times - 1))
+  done
 }
 
 write_workers() { # nextCursor worker records... -> the first page worker-list answers
@@ -640,9 +699,9 @@ expect_has "没有 workspace 为 $WT 的 worker" "interrupted, no worker: the lo
 expect_has $'\tRESUME\t' "interrupted, no worker: resumes" "$WORK/interrupted.out"
 expect_has "--only 19 --apply" "interrupted, no worker: launch-wave resumes spec 19" "$WORK/launch.log"
 expect_count "release 19 --force" 0 "interrupted, no worker: keeps the claim record launch-wave resumes through" "$WORK/claim.log"
-expect_count "" 0 "interrupted, no worker: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, no worker: closes nothing" "$ORCA_ACTIONS"
 expect_count "" 0 "interrupted, no worker: no notification" "$NOTIFY_LOG"
-expect_has "orchestration worker-list --json" "interrupted, no worker: asks Orca first" "$WORK/orca-query.log"
+expect_has "orchestration worker-list --json" "interrupted, no worker: asks Orca first" "$ORCA_QUERIES"
 
 # A session still working in the worktree: not resumed (launch-wave would start
 # a second one in the same worktree), reported once per Spec.
@@ -658,7 +717,7 @@ expect_has "认领已断（claim interrupted）：Orca 报告会话仍在运行�
 expect_count "" 1 "interrupted, live: notifies once" "$NOTIFY_LOG"
 expect_without "launched" "interrupted, live: launches nothing" "$WORK/launch.log"
 expect_count "release 19 --force" 0 "interrupted, live: releases nothing" "$WORK/claim.log"
-expect_count "" 0 "interrupted, live: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, live: closes nothing" "$ORCA_ACTIONS"
 expect_file "$STATE" "interrupted, live: records the notification"
 expect_has '"interrupted-live:test/repo#19"' "interrupted, live: the record is keyed on the Spec" "$STATE"
 run_keeper "$WORK/interrupted-live-2.out"
@@ -666,7 +725,7 @@ expect_exit 0 "interrupted, live second round: exits 0"
 expect_count "" 1 "interrupted, live: notifies only once" "$NOTIFY_LOG"
 expect_has $'\tSKIP\tclaim interrupted，' "interrupted, live second round: says it already told" "$WORK/interrupted-live-2.out"
 expect_without "launched" "interrupted, live second round: still launches nothing" "$WORK/launch.log"
-expect_count "" 0 "interrupted, live second round: still closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, live second round: still closes nothing" "$ORCA_ACTIONS"
 
 # exited is the one conclusion keeper acts on: the terminal Orca has not
 # released is closed and the Spec resumed, the claim record left for
@@ -679,8 +738,8 @@ write_worker_show ctx_19 exited term_19 active
 run_keeper "$WORK/interrupted-exited.out"
 expect_exit 0 "interrupted, exited: exits 0"
 expect_has $'\tEXITED\tclaim interrupted，会话已死（liveness=exited dispatch=ctx_19）' "interrupted, exited: logs the conclusion with the evidence" "$WORK/interrupted-exited.out"
-expect_has "terminal close --terminal term_19 --tab" "interrupted, exited: closes the terminal Orca still lists" "$WORK/orca.log"
-expect_count "terminal close" 1 "interrupted, exited: closes it once" "$WORK/orca.log"
+expect_has "terminal close --terminal term_19 --tab" "interrupted, exited: closes the terminal Orca still lists" "$ORCA_ACTIONS"
+expect_count "terminal close" 1 "interrupted, exited: closes it once" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 0 "interrupted, exited: keeps the claim record launch-wave resumes through" "$WORK/claim.log"
 expect_has "--repo test/repo --only 19 --apply" "interrupted, exited: launch-wave resumes the spec" "$WORK/launch.log"
 expect_has $'\tRESUME\t会话已死（claim interrupted，liveness=exited dispatch=ctx_19），没有新的报告' "interrupted, exited: the resume says why, with the evidence" "$WORK/interrupted-exited.out"
@@ -694,7 +753,7 @@ write_worker_show ctx_19 exited term_19 released
 run_keeper "$WORK/interrupted-exited-released.out"
 expect_exit 0 "interrupted, exited, terminal released: exits 0"
 expect_has $'\tEXITED\t' "interrupted, exited, terminal released: logs the conclusion" "$WORK/interrupted-exited-released.out"
-expect_count "" 0 "interrupted, exited, terminal released: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, exited, terminal released: closes nothing" "$ORCA_ACTIONS"
 expect_has "--only 19 --apply" "interrupted, exited, terminal released: resumes the spec" "$WORK/launch.log"
 
 # unverifiable: Orca's own rule is that nothing is stopped, retried or released
@@ -711,7 +770,7 @@ expect_has "认领已断（claim interrupted）：Orca 无法确认会话是否�
 expect_count "" 1 "interrupted, unverifiable: notifies once" "$NOTIFY_LOG"
 expect_count "release 19 --force" 0 "interrupted, unverifiable: releases nothing" "$WORK/claim.log"
 expect_without "launched" "interrupted, unverifiable: launches nothing" "$WORK/launch.log"
-expect_count "" 0 "interrupted, unverifiable: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, unverifiable: closes nothing" "$ORCA_ACTIONS"
 expect_file "$STATE" "interrupted, unverifiable: records the notification"
 expect_has '"interrupted-unverifiable:test/repo#19:ctx_19"' "interrupted, unverifiable: the record is keyed on the Spec and the evidence" "$STATE"
 run_keeper "$WORK/interrupted-unverifiable-2.out"
@@ -724,7 +783,7 @@ expect_without "launched" "interrupted, unverifiable second round: still launche
 # An Orca that cannot answer is not a confirmed death: reported once, not resumed.
 new_fixture interrupted-orca-down
 interrupt_spec_19
-touch "$FIXTURE/orca-worker-list-fail"
+fail_worker_list
 run_keeper "$WORK/interrupted-orca-down.out"
 expect_exit 0 "interrupted, Orca down: exits 0"
 expect_has $'\tUNVERIFIABLE\t' "interrupted, Orca down: is unverifiable, not resumed" "$WORK/interrupted-orca-down.out"
@@ -732,6 +791,8 @@ expect_has "orca worker-list 失败：orca offline" "interrupted, Orca down: car
 expect_has "orca worker-list 失败：orca offline" "interrupted, Orca down: the notification carries Orca's message" "$NOTIFY_LOG"
 expect_count "" 1 "interrupted, Orca down: notifies once" "$NOTIFY_LOG"
 expect_without "launched" "interrupted, Orca down: resumes nothing" "$WORK/launch.log"
+expect_without "worker-show" "interrupted, Orca down: asks about no dispatch" "$ORCA_QUERIES"
+expect_count "" 0 "interrupted, Orca down: closes nothing" "$ORCA_ACTIONS"
 
 # "No worker" out of a list cut short before its end is not "no worker": the
 # Spec's may sit behind the pages walked. Reported, not resumed.
@@ -756,7 +817,7 @@ run_keeper "$WORK/interrupted-mixed-live.out"
 expect_has $'\tLIVE\t' "interrupted, exited session with a live fix worker: the worktree is live" "$WORK/interrupted-mixed-live.out"
 expect_has "liveness=exited dispatch=ctx_19; liveness=live dispatch=ctx_fix" "interrupted, exited session with a live fix worker: the evidence names both" "$WORK/interrupted-mixed-live.out"
 expect_without "launched" "interrupted, exited session with a live fix worker: launches nothing" "$WORK/launch.log"
-expect_count "" 0 "interrupted, exited session with a live fix worker: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, exited session with a live fix worker: closes nothing" "$ORCA_ACTIONS"
 
 # No worktree to ask about: nothing can be live in it, resumed without a query.
 new_fixture interrupted-no-worktree
@@ -766,7 +827,7 @@ run_keeper "$WORK/interrupted-no-worktree.out"
 expect_exit 0 "interrupted, no worktree: exits 0"
 expect_has $'\tRESUME\t会话已死（claim interrupted，找不到 spec-19 的 worktree），没有新的报告' "interrupted, no worktree: resumes, and says why" "$WORK/interrupted-no-worktree.out"
 expect_has "--only 19 --apply" "interrupted, no worktree: launch-wave is called" "$WORK/launch.log"
-expect_count "" 0 "interrupted, no worktree: asks Orca about nothing" "$WORK/orca-query.log"
+expect_count "" 0 "interrupted, no worktree: asks Orca about nothing" "$ORCA_QUERIES"
 
 # --dry-run reaches the same conclusions from the same queries and only prints
 # what it would do.
@@ -792,7 +853,7 @@ expect_exit 0 "interrupted, exited dry-run: exits 0"
 expect_has $'\tEXITED\t' "interrupted, exited dry-run: reaches the conclusion" "$WORK/interrupted-exited-dry.out"
 expect_has $'\tWOULD_CLOSE_TERMINAL\tterm_19' "interrupted, exited dry-run: would close the terminal" "$WORK/interrupted-exited-dry.out"
 expect_has $'\tWOULD_RESUME\t会话已死（claim interrupted，liveness=exited dispatch=ctx_19），没有新的报告' "interrupted, exited dry-run: would resume, and says why" "$WORK/interrupted-exited-dry.out"
-expect_count "" 0 "interrupted, exited dry-run: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, exited dry-run: closes nothing" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 0 "interrupted, exited dry-run: releases nothing" "$WORK/claim.log"
 expect_without "launched" "interrupted, exited dry-run: launches nothing" "$WORK/launch.log"
 expect_no_file "$STATE" "interrupted, exited dry-run: writes no state"
@@ -829,7 +890,7 @@ run_keeper "$WORK/interrupted-exited-over-limit.out"
 expect_exit 0 "interrupted, exited over the limit: exits 0"
 expect_has $'\tEXITED\t' "interrupted, exited over the limit: still reaches the conclusion" "$WORK/interrupted-exited-over-limit.out"
 expect_has "今日自动恢复已达 3 次" "interrupted, exited over the limit: notifies instead" "$NOTIFY_LOG"
-expect_count "" 0 "interrupted, exited over the limit: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "interrupted, exited over the limit: closes nothing" "$ORCA_ACTIONS"
 expect_without "launched" "interrupted, exited over the limit: launches nothing" "$WORK/launch.log"
 
 # --- stalled session: Orca's liveness decides (ticket #43) ---------------------
@@ -846,14 +907,14 @@ STALL_MIN=0 run_keeper "$WORK/live.out"
 expect_exit 0 "live: exits 0"
 expect_has $'\tLIVE\t' "live: logs the conclusion" "$WORK/live.out"
 expect_has "liveness=live dispatch=ctx_19" "live: the log line carries the evidence" "$WORK/live.out"
-expect_count "" 0 "live: sends 继续 to nothing" "$WORK/orca.log"
-expect_count "" 0 "live: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "live: sends 继续 to nothing" "$ORCA_ACTIONS"
+expect_count "" 0 "live: closes nothing" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 0 "live: releases nothing" "$WORK/claim.log"
 expect_without "launched" "live: launches nothing" "$WORK/launch.log"
 expect_count "" 0 "live: no notification" "$NOTIFY_LOG"
 expect_no_file "$STATE" "live: writes no state"
-expect_has "orchestration worker-list --json" "live: asks Orca for the worker list" "$WORK/orca-query.log"
-expect_has "orchestration worker-show --dispatch ctx_19 --json" "live: asks Orca about that dispatch" "$WORK/orca-query.log"
+expect_has "orchestration worker-list --json" "live: asks Orca for the worker list" "$ORCA_QUERIES"
+expect_has "orchestration worker-show --dispatch ctx_19 --json" "live: asks Orca about that dispatch" "$ORCA_QUERIES"
 
 # exited is the one conclusion keeper acts on: the terminal Orca has not
 # released is closed, the claim released, the Spec resumed — at once, with no
@@ -866,9 +927,9 @@ STALL_MIN=0 run_keeper "$WORK/exited.out"
 expect_exit 0 "exited: exits 0"
 expect_has $'\tEXITED\t' "exited: logs the conclusion" "$WORK/exited.out"
 expect_has "liveness=exited dispatch=ctx_19" "exited: the log line carries the evidence" "$WORK/exited.out"
-expect_has "terminal close --terminal term_19 --tab" "exited: closes the terminal Orca still lists" "$WORK/orca.log"
-expect_count "terminal close" 1 "exited: closes it once" "$WORK/orca.log"
-expect_count "terminal send" 0 "exited: sends 继续 to nothing" "$WORK/orca.log"
+expect_has "terminal close --terminal term_19 --tab" "exited: closes the terminal Orca still lists" "$ORCA_ACTIONS"
+expect_count "terminal close" 1 "exited: closes it once" "$ORCA_ACTIONS"
+expect_count "terminal send" 0 "exited: sends 继续 to nothing" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 1 "exited: releases the claim once" "$WORK/claim.log"
 expect_has "--repo test/repo --only 19 --apply" "exited: launch-wave resumes the spec" "$WORK/launch.log"
 expect_has $'\tRESUME\tOrca 报告会话已退出（liveness=exited dispatch=ctx_19）' "exited: the resume says why, with the evidence" "$WORK/exited.out"
@@ -883,7 +944,7 @@ write_worker_show ctx_19 exited term_19 released
 STALL_MIN=0 run_keeper "$WORK/exited-released.out"
 expect_exit 0 "exited, terminal released: exits 0"
 expect_has $'\tEXITED\t' "exited, terminal released: logs the conclusion" "$WORK/exited-released.out"
-expect_count "" 0 "exited, terminal released: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "exited, terminal released: closes nothing" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 1 "exited, terminal released: releases the claim" "$WORK/claim.log"
 expect_has "--only 19 --apply" "exited, terminal released: resumes the spec" "$WORK/launch.log"
 
@@ -900,7 +961,7 @@ STALL_MIN=0 run_keeper "$WORK/exited-terminal-empty.out"
 expect_exit 0 "exited, terminal empty: exits 0"
 expect_has $'\tEXITED\t' "exited, terminal empty: logs the conclusion" "$WORK/exited-terminal-empty.out"
 expect_has 'liveness=exited dispatch=ctx_19' "exited, terminal empty: the log line carries the evidence" "$WORK/exited-terminal-empty.out"
-expect_count "" 0 "exited, terminal empty: closes nothing, released being a state and not a handle" "$WORK/orca.log"
+expect_count "" 0 "exited, terminal empty: closes nothing, released being a state and not a handle" "$ORCA_ACTIONS"
 expect_without $'\tCLOSE_TERMINAL\t' "exited, terminal empty: no close is logged" "$WORK/exited-terminal-empty.out"
 expect_without $'\tERROR\t' "exited, terminal empty: no failed close, so no error" "$WORK/exited-terminal-empty.out"
 expect_count "release 19 --force" 1 "exited, terminal empty: releases the claim" "$WORK/claim.log"
@@ -928,7 +989,7 @@ expect_has "无法确认会话是否已退出，未自动恢复" "unverifiable: 
 expect_has "liveness=unverifiable dispatch=ctx_19" "unverifiable: the notification carries the evidence" "$NOTIFY_LOG"
 expect_count "release 19 --force" 0 "unverifiable: releases nothing" "$WORK/claim.log"
 expect_without "launched" "unverifiable: launches nothing" "$WORK/launch.log"
-expect_count "" 0 "unverifiable: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "unverifiable: closes nothing" "$ORCA_ACTIONS"
 expect_file "$STATE" "unverifiable: records the notification"
 STALL_MIN=0 run_keeper "$WORK/unverifiable-2.out"
 expect_exit 0 "unverifiable second round: exits 0"
@@ -961,7 +1022,7 @@ expect_has $'\tUNVERIFIABLE\t' "no worker: logs the conclusion" "$WORK/no-worker
 expect_has "没有 workspace 为 $WT 的 worker" "no worker: the evidence names the worktree it looked for" "$WORK/no-worker-1.out"
 expect_has "没有 workspace 为 $WT 的 worker" "no worker: the notification carries the evidence" "$NOTIFY_LOG"
 expect_without "（）" "no worker: no empty note where the page count would go" "$WORK/no-worker-1.out"
-expect_without "worker-show" "no worker: asks Orca about no dispatch" "$WORK/orca-query.log"
+expect_without "worker-show" "no worker: asks Orca about no dispatch" "$ORCA_QUERIES"
 expect_count "release 19 --force" 0 "no worker: releases nothing" "$WORK/claim.log"
 expect_without "launched" "no worker: launches nothing" "$WORK/launch.log"
 STALL_MIN=0 run_keeper "$WORK/no-worker-2.out"
@@ -989,7 +1050,7 @@ expect_has "liveness=live dispatch=ctx_19" "canonical workspace path: asks Orca 
 # it is one more thing keeper cannot conclude from, reported once like the rest.
 new_fixture orca-worker-list-down
 stall_spec_19
-touch "$FIXTURE/orca-worker-list-fail"
+fail_worker_list 2
 STALL_MIN=0 run_keeper "$WORK/list-down-1.out"
 expect_exit 0 "orca worker-list down: exits 0"
 expect_has $'\tUNVERIFIABLE\t' "orca worker-list down: is unverifiable, not exited" "$WORK/list-down-1.out"
@@ -997,14 +1058,14 @@ expect_has "orca worker-list 失败：orca offline" "orca worker-list down: carr
 expect_has "orca worker-list 失败：orca offline" "orca worker-list down: the notification carries Orca's message" "$NOTIFY_LOG"
 expect_count "release 19 --force" 0 "orca worker-list down: releases nothing" "$WORK/claim.log"
 expect_without "launched" "orca worker-list down: resumes nothing" "$WORK/launch.log"
-expect_count "" 0 "orca worker-list down: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "orca worker-list down: closes nothing" "$ORCA_ACTIONS"
 STALL_MIN=0 run_keeper "$WORK/list-down-2.out"
 expect_count "" 1 "orca worker-list down: notifies only once" "$NOTIFY_LOG"
 
 new_fixture orca-worker-show-down
 stall_spec_19
 write_workers '' "$(worker_record ctx_19 live)"
-touch "$FIXTURE/orca-worker-show-fail"
+fail_worker_show ctx_19
 STALL_MIN=0 run_keeper "$WORK/show-down.out"
 expect_exit 0 "orca worker-show down: exits 0"
 expect_has $'\tUNVERIFIABLE\t' "orca worker-show down: is unverifiable, not live and not exited" "$WORK/show-down.out"
@@ -1012,6 +1073,8 @@ expect_has "worker-show 失败：orca offline" "orca worker-show down: carries O
 expect_count "release 19 --force" 0 "orca worker-show down: releases nothing" "$WORK/claim.log"
 expect_without "launched" "orca worker-show down: resumes nothing" "$WORK/launch.log"
 expect_count "" 1 "orca worker-show down: notifies once" "$NOTIFY_LOG"
+expect_count "orchestration worker-list" 1 "orca worker-show down: asks the list once" "$ORCA_QUERIES"
+expect_count "" 0 "orca worker-show down: closes nothing" "$ORCA_ACTIONS"
 
 new_fixture orca-worker-list-garbage
 stall_spec_19
@@ -1019,6 +1082,7 @@ printf 'not json\n' >"$FIXTURE/workers.json"
 STALL_MIN=0 run_keeper "$WORK/list-garbage.out"
 expect_has $'\tUNVERIFIABLE\t' "worker-list not JSON: is unverifiable" "$WORK/list-garbage.out"
 expect_has "无法解析" "worker-list not JSON: says the page could not be read" "$WORK/list-garbage.out"
+expect_without "worker-show" "worker-list not JSON: asks about no dispatch" "$ORCA_QUERIES"
 expect_count "release 19 --force" 0 "worker-list not JSON: releases nothing" "$WORK/claim.log"
 
 # The Spec worktree holds more than the session: fix and merge roles open their
@@ -1035,7 +1099,7 @@ expect_has $'\tLIVE\t' "exited session, live fix worker: the worktree is live" "
 expect_has "liveness=exited dispatch=ctx_19; liveness=live dispatch=ctx_fix" "exited session, live fix worker: the evidence names both" "$WORK/mixed-live.out"
 expect_count "release 19 --force" 0 "exited session, live fix worker: releases nothing" "$WORK/claim.log"
 expect_without "launched" "exited session, live fix worker: launches nothing" "$WORK/launch.log"
-expect_count "" 0 "exited session, live fix worker: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "exited session, live fix worker: closes nothing" "$ORCA_ACTIONS"
 
 new_fixture stalled-all-exited
 stall_spec_19
@@ -1045,8 +1109,8 @@ write_worker_show ctx_fix exited term_fix retained
 STALL_MIN=0 run_keeper "$WORK/all-exited.out"
 expect_has $'\tEXITED\t' "all exited: the failure is confirmed" "$WORK/all-exited.out"
 expect_has "liveness=exited dispatch=ctx_19; liveness=exited dispatch=ctx_fix" "all exited: the evidence names both" "$WORK/all-exited.out"
-expect_has "terminal close --terminal term_fix --tab" "all exited: closes the terminal Orca kept" "$WORK/orca.log"
-expect_without "terminal close --terminal term_19 --tab" "all exited: does not close the terminal Orca already released" "$WORK/orca.log"
+expect_has "terminal close --terminal term_fix --tab" "all exited: closes the terminal Orca kept" "$ORCA_ACTIONS"
+expect_without "terminal close --terminal term_19 --tab" "all exited: does not close the terminal Orca already released" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 1 "all exited: releases once" "$WORK/claim.log"
 expect_count "only 19 --apply" 1 "all exited: resumes once" "$WORK/launch.log"
 
@@ -1072,7 +1136,7 @@ expect_has $'\tLIVE\t' "worker on the second page: found" "$WORK/second-page.out
 expect_has "liveness=live dispatch=ctx_19" "worker on the second page: asked about that dispatch" "$WORK/second-page.out"
 expect_same "orchestration worker-list --json
 orchestration worker-list --json --cursor c2
-orchestration worker-show --dispatch ctx_19 --json" "$(cat "$WORK/orca-query.log")" \
+orchestration worker-show --dispatch ctx_19 --json" "$(cat "$ORCA_QUERIES")" \
   "worker on the second page: the walk is list, list --cursor, then the one worker-show"
 
 # A list that never ends (Orca keeps a nextCursor) cannot loop the round: the
@@ -1084,7 +1148,7 @@ write_workers_page "$FIXTURE/workers-c2.json" c2 "$(worker_record ctx_new live '
 WORKER_PAGES=2 STALL_MIN=0 run_keeper "$WORK/endless-list.out"
 expect_has $'\tUNVERIFIABLE\t' "endless list: is unverifiable" "$WORK/endless-list.out"
 expect_has "（只查了前 2 页）" "endless list: the evidence says how far it looked" "$WORK/endless-list.out"
-expect_count "orchestration worker-list" 2 "endless list: two pages, no more" "$WORK/orca-query.log"
+expect_count "orchestration worker-list" 2 "endless list: two pages, no more" "$ORCA_QUERIES"
 expect_count "release 19 --force" 0 "endless list: releases nothing" "$WORK/claim.log"
 
 # "Every worker exited" is a claim about the whole worktree: a list cut short
@@ -1109,7 +1173,7 @@ STALL_MIN=0 run_keeper "$WORK/live-dry.out" --dry-run
 expect_exit 0 "live dry-run: exits 0"
 expect_has $'\tLIVE\t' "live dry-run: reaches the conclusion" "$WORK/live-dry.out"
 expect_without "WOULD_" "live dry-run: would do nothing" "$WORK/live-dry.out"
-expect_count "orchestration" 2 "live dry-run: Orca is still asked (list, then show)" "$WORK/orca-query.log"
+expect_count "orchestration" 2 "live dry-run: Orca is still asked (list, then show)" "$ORCA_QUERIES"
 expect_no_file "$STATE" "live dry-run: writes no state"
 
 new_fixture stalled-exited-dry-run
@@ -1122,7 +1186,7 @@ expect_has $'\tEXITED\t' "exited dry-run: reaches the conclusion" "$WORK/exited-
 expect_has $'\tWOULD_CLOSE_TERMINAL\tterm_19' "exited dry-run: would close the terminal" "$WORK/exited-dry.out"
 expect_has $'\tWOULD_RELEASE_CLAIM\t' "exited dry-run: would release the claim" "$WORK/exited-dry.out"
 expect_has $'\tWOULD_RESUME\tOrca 报告会话已退出（liveness=exited dispatch=ctx_19）' "exited dry-run: would resume, and says why" "$WORK/exited-dry.out"
-expect_count "" 0 "exited dry-run: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "exited dry-run: closes nothing" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 0 "exited dry-run: releases nothing" "$WORK/claim.log"
 expect_without "launched" "exited dry-run: launches nothing" "$WORK/launch.log"
 expect_no_file "$STATE" "exited dry-run: writes no state"
@@ -1158,7 +1222,7 @@ STALL_MIN=0 run_keeper "$WORK/exited-over-limit.out"
 expect_exit 0 "exited over the limit: exits 0"
 expect_has $'\tEXITED\t' "exited over the limit: still reaches the conclusion" "$WORK/exited-over-limit.out"
 expect_has "今日自动恢复已达 3 次" "exited over the limit: notifies instead" "$NOTIFY_LOG"
-expect_count "" 0 "exited over the limit: closes nothing" "$WORK/orca.log"
+expect_count "" 0 "exited over the limit: closes nothing" "$ORCA_ACTIONS"
 expect_count "release 19 --force" 0 "exited over the limit: releases nothing" "$WORK/claim.log"
 expect_without "launched" "exited over the limit: launches nothing" "$WORK/launch.log"
 
@@ -1190,8 +1254,8 @@ run_keeper "$WORK/fresh.out"
 expect_exit 0 "fresh: exits 0"
 expect_without $'\tNUDGE\t' "fresh: no nudge" "$WORK/fresh.out"
 expect_without "WOULD_" "fresh: no action" "$WORK/fresh.out"
-expect_count "" 0 "fresh: orca send not called" "$WORK/orca.log"
-expect_count "" 0 "fresh: Orca is not asked about any worker (the file times already say all is well)" "$WORK/orca-query.log"
+expect_count "" 0 "fresh: orca send not called" "$ORCA_ACTIONS"
+expect_count "" 0 "fresh: Orca is not asked about any worker (the file times already say all is well)" "$ORCA_QUERIES"
 expect_without "launched" "fresh: launch-wave not called" "$WORK/launch.log"
 
 # --- handoff reservation: live waits, expired is judged as usual --------------
@@ -1272,7 +1336,7 @@ expect_has $'\tWOULD_RESUME\t' "dry-run: prints the resume it would do" "$WORK/d
 expect_no_file "$STATE" "dry-run: writes no state"
 expect_count "" 0 "dry-run: sends no notification" "$NOTIFY_LOG"
 expect_without "launched" "dry-run: calls no launch-wave" "$WORK/launch.log"
-expect_count "" 0 "dry-run: writes no orca action" "$WORK/orca.log"
+expect_count "" 0 "dry-run: writes no orca action" "$ORCA_ACTIONS"
 
 # --- non-auto_land repository ------------------------------------------------
 
@@ -1347,7 +1411,7 @@ expect_has "removed=1" "sweep: the summary carries the counts" "$WORK/sweep.out"
 expect_has $'\tREMOVE_WORKTREE\t' "sweep: a removal is logged" "$WORK/sweep.out"
 expect_has "/w/wt-spec-22" "sweep: the removal names the worktree" "$WORK/sweep.out"
 expect_without "/w/repo" "sweep: a kept worktree is not logged one by one" "$WORK/sweep.out"
-expect_count "" 0 "sweep: the round asks no orca action for it" "$WORK/orca.log"
+expect_count "" 0 "sweep: the round asks no orca action for it" "$ORCA_ACTIONS"
 
 new_fixture sweep-dry
 touch "$FIXTURE/sweep-would"
@@ -1441,6 +1505,13 @@ expect_no_file "$WORK/override/wrong.json" "--state over KEEPER_STATE: the overr
 bash "$SCRIPT" --help > "$WORK/help.out" 2>&1
 expect_has "~/.local/state/implement-spec-split/state.json" "usage: the default state file is the new directory" "$WORK/help.out"
 expect_without "~/ops" "usage: the old ~/ops default is gone" "$WORK/help.out"
+
+# --- the shared guard on PATH was never called --------------------------------
+# Every case runs keeper.sh with the shared refusing guard as `orca` on PATH;
+# the fake is reached only through ISS_ORCA. A nonempty guard log means some
+# round started Orca by bare name instead.
+expect_same "" "$(cat "$ORCA_GUARD_LOG" 2>/dev/null)" \
+  "no run calls the orca on PATH instead of ISS_ORCA (the shared guard was never called)"
 
 printf '\n%s\n' "passed=$PASSED failed=$FAILED"
 printf 'KEEPER_COUNT=%d\n' "$PASSED"
