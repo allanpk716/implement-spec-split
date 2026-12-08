@@ -355,7 +355,7 @@ worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
 # #243): its state (free/active/interrupted, or unknown when the command said
 # nothing or a word the model does not know), the raw status word for the log,
 # the record's worktree, and whether a Handoff reservation is still live (the
-# current time is passed in, not read inside the model). Tab-separated fields.
+# current time is passed in, not read inside the model). Unit-separator-separated fields.
 claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved
   local spec=$1 line
   line=$("$CLAIM" status "$spec" </dev/null 2>"$WORK/claim.err" | sed -n '1p')

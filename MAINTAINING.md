@@ -437,7 +437,7 @@
 80. **2026-12-08：Claim status 的文本协议收进状态模型 `scripts/lib-state.js`（规格 #240，票 #243）。** 起因：`claim.sh status` 的首行在完成报告、keeper、清扫和 launch-wave 各解析一份——取首个词、拆 record JSON、判 pid 与 Handoff 到期。这一刀把读取集中到第一刀（第 78 条）建立的纯 node 模块，不另起形状、不做 bash 库。决定：
     - **唯一读取点**：`claimStatus(line)` 接收首行，归一化成 `free`/`active`/`interrupted`/`unknown` 与记录字段（`worktree`、`pid`、`handoff`、`handoff_until_epoch` 等）；`isClaimStarted`、`handoffReservationLive(claim, now)` 给派生事实。模块不做 I/O，不让模型自己读时钟——比较用的当前时间由调用方显式传入。
     - **unknown 绝不折算 `free`**：空输出、命令没答上来的空行和不认识的状态词都是 `unknown`，与三种领域状态分开；四个调用方各自沿用原策略（完成报告保留 graph、keeper 继续报告/恢复、清扫保守保留并 exit 1、launch-wave 不误报已启动）。`claimStatus` 同时回带原始状态词，keeper `do_resume` 的 `claim=<词>` 文案因此逐字不变。
-    - **Handoff 预留按 `claim.sh` 的严格枚举**：只有 `handoff` 为 `fresh`/`resume` 且 `handoff_until_epoch` 是 safe integer、晚于传入时间才算有效，和 `lib-owner.sh` 的 alive 规则一致；空 pid 不算已启动。
+    - **Handoff 预留按 `claim.sh` 的严格枚举**：只有 `handoff` 为 `fresh`/`resume` 且 `handoff_until_epoch` 是 safe integer、晚于传入时间才算有效，和 `lib-owner.sh` 的 alive 规则一致；空 pid 不算已启动。`scripts/lib-owner.sh` 的 `claim_record_alive`（131–145 行）是这条规则在产生侧（`claim.sh status` 判 active/interrupted 的依据）的又一份同形实现，本刀未收编；改这条规则时两处一起改。
     - **加载方式**：四处 shell 都用 `ISS_LIB_STATE` 传按脚本目录解析的模块路径（完成报告 `$HERE`、keeper/sweep `$SCRIPT_DIR`、launch-wave `$SKILL_ROOT/scripts`），保住安装后技能目录的符号链接。
     - **测试**：直测扩在 `scripts/test-lib-state.js`（时间显式注入），四个 workflow suite 只增断言；Claim record 磁盘格式、claim 命令文本协议和 Launch state 字段名都不变。
 
