@@ -52,8 +52,9 @@
 # The bounded wait's real default matches CI's length (120 minutes, the
 # workflow's Windows cap); a test shortens it through
 # ISS_PLATFORM_CI_TIMEOUT_SECONDS / ISS_PLATFORM_CI_POLL_SECONDS, the same
-# ISS_RELEASE_CI_* spelling release.sh uses. The index is read with node (the
-# repository's JSON reader, scripts/lib-json.sh).
+# ISS_RELEASE_CI_* spelling release.sh uses. The index is read by inline node
+# scripts (`index_records` / `check_run_record`); lib-json.sh's `json_get` reads
+# a single JSON value and cannot read a line-by-line index.
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
