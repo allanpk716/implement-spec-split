@@ -448,7 +448,7 @@
     - **不可得与停车类别**：不可得行带 `category=transient|error`，由证据命令自己判（下载前先查产物列表：产物不存在或已过期 = `error`，gh 调用失败 = `transient`）；`工作区不干净`、`不在该分支`、`规格未启用` 不带 category（前两者会话自己收拾，后者走手工关票）。其余没有 category 的原因按默认规则一律 `error`（如 `未登记本族失败特征`、推送被拒、Windows job 缺失/未完成）。基线按「基线选择」判据选、不要求自带产物；基线产物或结果索引缺失按「产物缺失」停 `error`，恢复动作是等 main 出现带 Windows 产物的合格 push run 后重跑证据命令。
     - **attended / unattended**：attended Run 第一次推集成分支前先问用户，拒绝时不推、不收证据、不关票、只报告；无人值守 Run 由规格正文启用行授权本机制的所有集成分支推送，但不授权推 main。
     - **恢复**：恢复后的 Run 对已合入待证据的票重跑证据命令并按三态走同一条路。
-    - **远端分支收尾**：落地收尾只删本机制推上去且已并入 `origin/main` 的 `origin/spec-<n>`——判据是本规格执行票上的平台 CI 证据评论（不是规格带启用行）且 `git merge-base --is-ancestor origin/spec-<n> origin/main` 成立，执行非 force 的 `git push origin --delete spec-<n>`；历史遗留远端分支不触碰，删除失败写进 close-self 日志与输出、不吞错。
+    - **远端分支收尾**：落地收尾只删本机制推上去且已并入 `origin/main` 的 `origin/spec-<n>`——判据是本规格执行票上的平台 CI 证据评论（不是规格带启用行）且 `git merge-base --is-ancestor origin/spec-<n> origin/main` 成立，执行非 force 的 `git push origin --delete spec-<n>`；执行票按 SKILL.md 的取票规则找：先查规格的原生 sub-issues（`gh api --paginate repos/{owner}/{repo}/issues/<n>/sub_issues`），再并上正文 `实现票：` 行（正则对齐 `pipeline-status.sh` 的 lineReferences；地图规格正文没有这一行）；正文、sub-issues 或某张票的评论任一步读不到都保留远端分支、记 `remote_branch=kept … reason=<body-unreadable|subissues-unreadable|comments-unreadable>`、不中断 close-self。历史遗留远端分支不触碰，删除失败写进 close-self 日志与输出、不吞错。
     - **文档与测试**：根 `SKILL.md` 新增「Platform CI red-green loop」小节，`GLOSSARY.md` 新增同名词条，`docs/agents/issue-tracker.md` 的 Close 条补一句；`scripts/test-skill-docs.sh` 新增独立钉句块。`scripts/platform-ci-evidence.sh` 与 `scripts/test-platform-ci-evidence.sh` 按拍板乙例外改动（category 字段、产物列表预查、基线产物缺失用例），三态判定、推送、回填、冒烟模式不动；`scripts/close-self.sh` 与 `scripts/test-close-self.sh` 增加远端分支收尾。均为本票自测清单里既有条目的扩展，命令未变。
 
 ## flash 模式设计要点（2026-11-20 规格定稿，ADR 0001）

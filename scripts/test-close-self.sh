@@ -195,6 +195,7 @@ run_close() { # OUT [arguments]
       ORCA_CLOSE_LOG="${ORCA_CLOSE_LOG:-}" ORCA_ORDER_LOG="${ORCA_ORDER_LOG:-}" \
       CLOSE_SELF_STAGE_DISPATCH="${CLOSE_SELF_STAGE_DISPATCH:-}" \
       GH_LOG="$GH_LOG" GH_FIXTURE_DIR="${GH_FIXTURE_DIR:-$GH_FIXTURE}" \
+      GH_SUBSUES_FAIL="${GH_SUBSUES_FAIL:-0}" \
       ISS_ORCA="$ORCA_EXE" \
       PATH="$BIN:$PATH" \
       bash "$SCRIPT" "$@" > "$out" 2> "$out.err"
@@ -322,15 +323,30 @@ exit 99
 EOF
 chmod +x "$BIN/orca"
 
-# The fake gh: only the two reads close-self.sh makes — a Spec's body and a
-# Ticket's comments — answered from GH_FIXTURE_DIR. Anything else, or a fixture
-# file that is absent, exits 1 so the real gh is never reached. Every call is
-# one line in GH_LOG.
+# The fake gh: the reads close-self.sh makes — a Spec's body, its sub-issues and
+# a Ticket's comments — answered from GH_FIXTURE_DIR. A missing sub-<n> fixture
+# answers "no sub-issues" (exit 0, empty); GH_SUBSUES_FAIL=1 simulates the
+# sub-issues read failing. Anything else exits 1 so the real gh is never
+# reached. Every call is one line in GH_LOG.
 cat > "$BIN/gh" <<'EOF'
 #!/usr/bin/env bash
 set -u
 printf '%s\n' "$*" >> "${GH_LOG:-/dev/null}"
 dir=${GH_FIXTURE_DIR:-}
+if [ "${1:-}" = api ]; then
+  case "$*" in
+    *'/sub_issues'*)
+      if [ "${GH_SUBSUES_FAIL:-0}" = 1 ]; then
+        printf 'fake gh: sub-issues read failed\n' >&2
+        exit 1
+      fi
+      n=$(printf '%s\n' "$*" | sed -n 's#.*/issues/\([0-9][0-9]*\)/sub_issues.*#\1#p')
+      [ -n "$dir" ] && [ -f "$dir/sub-$n" ] && cat "$dir/sub-$n"
+      exit 0
+      ;;
+  esac
+  exit 1
+fi
 if [ "${1:-}" = issue ] && [ "${2:-}" = view ]; then
   n=${3:-}
   case "$*" in
@@ -1391,6 +1407,67 @@ else
   bad "remote: a failed delete leaves the remote branch" "refs/heads/spec-204 is gone"
 fi
 expect_has 'remote_branch=failed spec=204' "remote: the failed delete is recorded in the close log" "$RUN_RM/close-self.log"
+
+# 6. A Spec whose execution tickets are native sub-issues (no `实现票：` line): a
+# sub-issue with an evidence comment is found and the branch deleted.
+new_spec_worktree 206 WT_RMS1
+git -C "$WT_RMS1" push --quiet origin spec-206
+printf '规格 #206\n' > "$GH_FIXTURE/issue-206.body"
+printf '560\n' > "$GH_FIXTURE/sub-206"
+printf '## 平台 CI 证据（执行票 #560）\n' > "$GH_FIXTURE/issue-560.comments"
+write_orca_fixture "$WORK/orca-rms1.json" "$WT_RMS1"
+rm -f "$GH_LOG" "$RUN_RM/close-self.log"
+ORCA_FIXTURE=$WORK/orca-rms1.json
+run_close "$WORK/rm-sub-evidence.out" --run-dir "$RUN_RM" --remove-worktree "$WT_RMS1"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "remote: a sub-issue-only spec lands cleanly"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-206 >/dev/null; then
+  bad "remote: a sub-issue with evidence deletes the branch" "refs/heads/spec-206 still exists"
+else
+  ok "remote: a sub-issue with evidence deletes the branch"
+fi
+expect_has 'remote_branch=deleted spec=206' "remote: the sub-issue delete is recorded" "$RUN_RM/close-self.log"
+expect_has 'sub_issues' "remote: the spec's sub-issues are read" "$GH_LOG"
+expect_has 'issue view 560 --json comments' "remote: the sub-issue's comments are read" "$GH_LOG"
+
+# 7. A sub-issue without an evidence comment: the branch is kept.
+new_spec_worktree 207 WT_RMS2
+git -C "$WT_RMS2" push --quiet origin spec-207
+printf '规格 #207\n' > "$GH_FIXTURE/issue-207.body"
+printf '570\n' > "$GH_FIXTURE/sub-207"
+printf '普通评论，没有平台 CI 证据\n' > "$GH_FIXTURE/issue-570.comments"
+write_orca_fixture "$WORK/orca-rms2.json" "$WT_RMS2"
+rm -f "$RUN_RM/close-self.log"
+ORCA_FIXTURE=$WORK/orca-rms2.json
+run_close "$WORK/rm-sub-noevidence.out" --run-dir "$RUN_RM" --remove-worktree "$WT_RMS2"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "remote: a sub-issue without evidence lands cleanly"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-207 >/dev/null; then
+  ok "remote: a sub-issue without evidence keeps the branch"
+else
+  bad "remote: a sub-issue without evidence keeps the branch" "refs/heads/spec-207 was deleted"
+fi
+expect_has 'remote_branch=kept spec=207' "remote: the sub-issue keep is recorded" "$RUN_RM/close-self.log"
+expect_has 'no-evidence-comment' "remote: the sub-issue keep says the evidence comment is missing" "$RUN_RM/close-self.log"
+
+# 8. The sub-issues read failing keeps the branch, records the reason, and does
+# not abort the close.
+new_spec_worktree 208 WT_RMS3
+git -C "$WT_RMS3" push --quiet origin spec-208
+printf '规格 #208\n' > "$GH_FIXTURE/issue-208.body"
+write_orca_fixture "$WORK/orca-rms3.json" "$WT_RMS3"
+rm -f "$RUN_RM/close-self.log"
+ORCA_FIXTURE=$WORK/orca-rms3.json
+GH_SUBSUES_FAIL=1 run_close "$WORK/rm-sub-fail.out" --run-dir "$RUN_RM" --remove-worktree "$WT_RMS3"
+ORCA_FIXTURE=$WORK/orca-clean.json
+expect_exit 0 "remote: an unreadable sub-issue list still lands (exit 0)"
+if git -C "$ORIGIN" rev-parse --verify --quiet refs/heads/spec-208 >/dev/null; then
+  ok "remote: an unreadable sub-issue list keeps the branch"
+else
+  bad "remote: an unreadable sub-issue list keeps the branch" "refs/heads/spec-208 was deleted"
+fi
+expect_has 'remote_branch=kept spec=208' "remote: the unreadable sub-issue keep is recorded" "$RUN_RM/close-self.log"
+expect_has 'subissues-unreadable' "remote: the record says the sub-issues could not be read" "$RUN_RM/close-self.log"
 
 # --- the orca on PATH was never used ------------------------------------------
 if [ -s "$GUARD_LOG" ]; then
