@@ -22,16 +22,35 @@ WT_CLEAN=$WORK/wt-clean
 WT_DIRTY=$WORK/wt-dirty
 WT_UNMERGED=$WORK/wt-unmerged
 WT_MISMATCH=$WORK/wt-mismatch
-ORCA_LOG=$WORK/orca.log
+# The shared fake Orca (#255) writes one line per call, the full argv separated
+# by the unit separator, to $FAKE_ORCA_RUN_DIR/calls.log. ORCA_CALLS names that
+# unified log of the last run; CALLS_VIEW is the same calls with the separator
+# shown as a space, which is the shape the assertions below read (same facts,
+# same order, same counts as the old space-joined line).
+ORCA_CALLS=
+CALLS_VIEW=$WORK/orca-calls.view
 GUARD_LOG=$WORK/orca-guard.log
 SHOW_DIR=$WORK/show
+# The shared scenario root (addresses under it are built once below) and the
+# files whose content a case rewrites, so a fresh run directory per case always
+# answers with that case's data.
+ORCA_FIXTURES=$WORK/orca-fixtures
+ORCA_DATA=$WORK/orca-data
+ORCA_RUN_N=0
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
+SCENARIO_WORKERS=
+SCENARIO_LIST_FAIL=0
+SCENARIO_WORKERS_FAIL=0
+SCENARIO_RELEASE=released
+SCENARIO_RM_FAIL=0
+SCENARIO_RM_SIGNAL=
+SCENARIO_RM_BREAK_LOG=0
 PASSED=0
 FAILED=0
 RUN_EXIT=
 TAB_ID=tab-1
 PANE=tab-1:leaf-1
 HANDLE=
-ORCA_FIXTURE=$WORK/orca-clean.json
 ORCA_EXE=$ORCA_BIN/orca
 
 ok() { PASSED=$((PASSED + 1)); printf 'PASS %s\n' "$1"; }
@@ -179,43 +198,169 @@ write_dispatch_show() { # dispatch state stage
 run_close() { # OUT [arguments]
   out=$1
   shift
+  ORCA_RUN_N=$((ORCA_RUN_N + 1))
+  ORCA_RUN=$WORK/orca-run-$ORCA_RUN_N
+  mkdir -p "$ORCA_RUN" || exit 1
+  # Materialise this case's answers. Every run directory is new, so each
+  # selector table starts at its first entry; these files pick the variant the
+  # case asked for without the fake knowing any suite.
+  cp "$SCENARIO_TERMINAL_LIST" "$ORCA_DATA/terminal-list.json"
+  if [ "${SCENARIO_LIST_FAIL:-0}" = 1 ]; then
+    printf '1\n' > "$ORCA_FIXTURES/terminal/list/default/exit"
+    printf '%s\n' 'orca offline' > "$ORCA_FIXTURES/terminal/list/default/stderr"
+  else
+    printf '0\n' > "$ORCA_FIXTURES/terminal/list/default/exit"
+    : > "$ORCA_FIXTURES/terminal/list/default/stderr"
+  fi
+  if [ -n "${SCENARIO_WORKERS:-}" ]; then
+    cp "$SCENARIO_WORKERS" "$ORCA_DATA/workers.json"
+  else
+    printf '%s\n' '{"ok":true,"result":{"workers":[],"scope":{"source":"all"},"nextCursor":null}}' > "$ORCA_DATA/workers.json"
+  fi
+  if [ "${SCENARIO_WORKERS_FAIL:-0}" = 1 ]; then
+    printf '1\n' > "$ORCA_FIXTURES/orchestration/worker-list/default/exit"
+    printf '%s\n' 'orca offline' > "$ORCA_FIXTURES/orchestration/worker-list/default/stderr"
+  else
+    printf '0\n' > "$ORCA_FIXTURES/orchestration/worker-list/default/exit"
+    : > "$ORCA_FIXTURES/orchestration/worker-list/default/stderr"
+  fi
+  case "${SCENARIO_RELEASE:-released}" in
+    refused)
+      : > "$ORCA_DATA/release.json"
+      printf '%s\n' 'fake orca: dispatch is not settled' > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/stderr"
+      printf '1\n' > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/exit"
+      ;;
+    retained)
+      printf '%s\n' '{"ok":true,"result":{"state":"retained","reason":"external_terminal"}}' > "$ORCA_DATA/release.json"
+      : > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/stderr"
+      printf '0\n' > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/exit"
+      ;;
+    *)
+      printf '%s\n' '{"ok":true,"result":{"state":"released","processAction":"closed_agent_terminal"}}' > "$ORCA_DATA/release.json"
+      : > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/stderr"
+      printf '0\n' > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/exit"
+      ;;
+  esac
+  if [ "${SCENARIO_RM_FAIL:-0}" = 1 ]; then
+    : > "$ORCA_DATA/rm.stdout"
+    printf '%s\n' 'fake orca: worktree rm failed' > "$ORCA_FIXTURES/worktree/rm/default/stderr"
+    printf '1\n' > "$ORCA_FIXTURES/worktree/rm/default/exit"
+  else
+    printf '%s\n' '{"ok":true,"result":{"removed":true}}' > "$ORCA_DATA/rm.stdout"
+    : > "$ORCA_FIXTURES/worktree/rm/default/stderr"
+    printf '0\n' > "$ORCA_FIXTURES/worktree/rm/default/exit"
+  fi
   env ORCA_TAB_ID="$TAB_ID" ORCA_AGENT_PANE="$PANE" ORCA_TERMINAL_HANDLE="$HANDLE" \
-      ORCA_LOG="$ORCA_LOG" ORCA_GUARD_LOG="$GUARD_LOG" ORCA_FIXTURE="$ORCA_FIXTURE" \
-      ORCA_SHOW_DIR="$SHOW_DIR" REPO_PATH="$MAIN" ORCA_WORKERS="${ORCA_WORKERS:-}" \
-      ORCA_LIST_FAIL="${ORCA_LIST_FAIL:-0}" ORCA_FAIL="${ORCA_FAIL:-0}" \
-      ORCA_RELEASE_REFUSE="${ORCA_RELEASE_REFUSE:-}" \
-      ORCA_RELEASE_RETAIN="${ORCA_RELEASE_RETAIN:-}" \
-      ORCA_RM_FAIL="${ORCA_RM_FAIL:-0}" ORCA_RM_KILL="${ORCA_RM_KILL:-}" \
-      ORCA_RM_BREAK_LOG="${ORCA_RM_BREAK_LOG:-}" \
+      REPO_PATH="$MAIN" \
       ORCA_CLOSE_LOG="${ORCA_CLOSE_LOG:-}" ORCA_ORDER_LOG="${ORCA_ORDER_LOG:-}" \
+      SCENARIO_RM_FAIL="${SCENARIO_RM_FAIL:-0}" \
+      SCENARIO_RM_SIGNAL="${SCENARIO_RM_SIGNAL:-}" \
+      SCENARIO_RM_BREAK_LOG="${SCENARIO_RM_BREAK_LOG:-0}" \
       CLOSE_SELF_STAGE_DISPATCH="${CLOSE_SELF_STAGE_DISPATCH:-}" \
+      FAKE_ORCA_FIXTURE_DIR="$ORCA_FIXTURES" \
+      FAKE_ORCA_RUN_DIR="$ORCA_RUN" \
+      FAKE_ORCA_GUARD_LOG="$GUARD_LOG" \
       ISS_ORCA="$ORCA_EXE" \
       PATH="$BIN:$PATH" \
       bash "$SCRIPT" "$@" > "$out" 2> "$out.err"
   RUN_EXIT=$?
+  ORCA_CALLS=$ORCA_RUN/calls.log
+  if [ -f "$ORCA_CALLS" ]; then
+    tr '\037' ' ' < "$ORCA_CALLS" > "$CALLS_VIEW"
+  else
+    rm -f "$CALLS_VIEW"
+  fi
 }
 
-mkdir -p "$BIN" "$ORCA_BIN" "$SHOW_DIR" "$MAIN" || exit 1
+mkdir -p "$BIN" "$ORCA_BIN" "$SHOW_DIR" "$MAIN" "$ORCA_FIXTURES" "$ORCA_DATA" "$WORK/hooks" || exit 1
 
-# The fake Orca, outside PATH: every call is logged as one line with all its
-# arguments. terminal list answers with $ORCA_FIXTURE (or fails when
-# ORCA_FAIL=1); terminal show with $ORCA_SHOW_DIR/<handle>.json; worker-list
-# with $ORCA_WORKERS; worker-show with $ORCA_SHOW_DIR/dispatch-<id>.json;
-# worker-release succeeds unless $ORCA_RELEASE_REFUSE exists (then Orca refuses
-# a worker that is not settled) and answers "retained" when
-# $ORCA_RELEASE_RETAIN exists (a terminal the caller opened itself). worktree rm
-# really removes the git worktree of $REPO_PATH and its branch, as Orca does,
-# so that what is left on disk can be asserted. ticket #190 adds: when
-# ORCA_ORDER_LOG is set, every close-ish call checks that close-self.log already
-# holds the entry that call should follow (check_close_log); ORCA_RM_FAIL=1
-# makes worktree rm fail before it removes anything; ORCA_RM_KILL signals the
-# calling close-self.sh (its $PPID) instead of removing anything.
-cat > "$ORCA_BIN/orca" <<'EOF'
-#!/usr/bin/env bash
-set -u
-printf '%s\n' "$*" >> "$ORCA_LOG"
-# ticket #190: a call that close-self.sh makes only after logging must find
-# its entry already in the log.
+# The shared fake Orca (#255) sits outside PATH and is reached only through
+# ISS_ORCA; the shared guard is what PATH gets. Both are copied, never edited:
+# the answer depends on the argv, the protocol variables and the scenario data
+# under $ORCA_FIXTURES, never on which suite is asking.
+cp "$ROOT/scripts/testing/fake-orca.sh" "$ORCA_BIN/orca"
+chmod +x "$ORCA_BIN/orca"
+cp "$ROOT/scripts/testing/guard-orca.sh" "$BIN/orca"
+chmod +x "$BIN/orca"
+
+# The scenario root: one address per Orca command close-self.sh and
+# stage-dispatch.sh use. Responses that vary per case point at files under
+# $ORCA_DATA, rewritten by run_close before each case; a new run directory per
+# case restarts every selector queue, so the first entry always answers.
+mkdir -p "$ORCA_FIXTURES/terminal/list/default" \
+  "$ORCA_FIXTURES/terminal/show/entries/1" "$ORCA_FIXTURES/terminal/show/default" \
+  "$ORCA_FIXTURES/terminal/close/default" \
+  "$ORCA_FIXTURES/terminal/read/default" \
+  "$ORCA_FIXTURES/orchestration/worker-list/default" \
+  "$ORCA_FIXTURES/orchestration/worker-show/default" \
+  "$ORCA_FIXTURES/orchestration/worker-release/entries/1" \
+  "$ORCA_FIXTURES/orchestration/worker-release/default" \
+  "$ORCA_FIXTURES/worktree/rm/default"
+
+# terminal list: the receipt comes from a ref; a case that wants Orca to fail
+# writes a nonzero exit and its stderr into the same entry's files.
+printf '%s\n' "$ORCA_DATA/terminal-list.json" > "$ORCA_FIXTURES/terminal/list/default/ref"
+printf '0\n' > "$ORCA_FIXTURES/terminal/list/default/exit"
+: > "$ORCA_FIXTURES/terminal/list/default/stderr"
+
+# terminal show: picked by --terminal. term_self answers from the show fixture;
+# any other handle falls to the default, which is Orca not having it.
+printf '%s\n' '--terminal' > "$ORCA_FIXTURES/terminal/show/keys"
+printf '%s\n' 'term_self' > "$ORCA_FIXTURES/terminal/show/entries/1/expect-terminal"
+printf '%s\n' "$SHOW_DIR/term_self.json" > "$ORCA_FIXTURES/terminal/show/entries/1/ref"
+printf '1\n' > "$ORCA_FIXTURES/terminal/show/default/exit"
+printf '%s\n' 'fake orca: no such terminal' > "$ORCA_FIXTURES/terminal/show/default/stderr"
+
+# worker list: the page and its failure share one default entry.
+printf '%s\n' "$ORCA_DATA/workers.json" > "$ORCA_FIXTURES/orchestration/worker-list/default/ref"
+printf '0\n' > "$ORCA_FIXTURES/orchestration/worker-list/default/exit"
+: > "$ORCA_FIXTURES/orchestration/worker-list/default/stderr"
+
+# worker show: picked by --dispatch. Two entries per dispatch, because
+# stage-dispatch.sh asks once for the settled check and once with --full for the
+# model reading; both answer from the same receipt. An unknown dispatch is the
+# default, Orca not having it.
+printf '%s\n' '--dispatch' > "$ORCA_FIXTURES/orchestration/worker-show/keys"
+n=0
+for dispatch in ctx_self ctx_t7 ctx_t8 ctx_t9 ctx_t10 ctx_t11 ctx_t12 ctx_t14 ctx_t15 ctx_t20; do
+  n=$((n + 1))
+  mkdir -p "$ORCA_FIXTURES/orchestration/worker-show/entries/$n"
+  printf '%s\n' "$dispatch" > "$ORCA_FIXTURES/orchestration/worker-show/entries/$n/expect-dispatch"
+  printf '%s\n' "$SHOW_DIR/dispatch-$dispatch.json" > "$ORCA_FIXTURES/orchestration/worker-show/entries/$n/ref"
+  n=$((n + 1))
+  mkdir -p "$ORCA_FIXTURES/orchestration/worker-show/entries/$n"
+  printf '%s\n' "$dispatch" > "$ORCA_FIXTURES/orchestration/worker-show/entries/$n/expect-dispatch"
+  printf '%s\n' "$SHOW_DIR/dispatch-$dispatch.json" > "$ORCA_FIXTURES/orchestration/worker-show/entries/$n/ref"
+done
+printf '1\n' > "$ORCA_FIXTURES/orchestration/worker-show/default/exit"
+printf '%s\n' 'fake orca: no such dispatch' > "$ORCA_FIXTURES/orchestration/worker-show/default/stderr"
+
+# worker release: ctx_self from the mutable release files (released, retained
+# or refused); every other dispatch, the Ticket releases, answers released.
+printf '%s\n' '--dispatch' > "$ORCA_FIXTURES/orchestration/worker-release/keys"
+printf '%s\n' 'ctx_self' > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/expect-dispatch"
+printf '%s\n' "$ORCA_DATA/release.json" > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/ref"
+printf '0\n' > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/exit"
+: > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/stderr"
+printf '%s\n' '{"ok":true,"result":{"state":"released","processAction":"closed_agent_terminal"}}' > "$ORCA_DATA/release-ok.json"
+printf '%s\n' "$ORCA_DATA/release-ok.json" > "$ORCA_FIXTURES/orchestration/worker-release/default/ref"
+
+# terminal close and worktree rm: the default entry answers; its before hook is
+# ticket #190's order check (and, for rm, the git side effect the real Orca
+# would make). terminal read has no model in its screen, so stale or absent
+# answers are never read as a model.
+printf '%s\n' '{"ok":true,"result":{"terminal":{"tail":[]}}}' > "$ORCA_FIXTURES/terminal/read/default/stdout"
+printf '%s\n' "$WORK/hooks/terminal-close.sh" > "$ORCA_FIXTURES/terminal/close/default/before"
+printf '%s\n' "$ORCA_DATA/rm.stdout" > "$ORCA_FIXTURES/worktree/rm/default/ref"
+printf '0\n' > "$ORCA_FIXTURES/worktree/rm/default/exit"
+: > "$ORCA_FIXTURES/worktree/rm/default/stderr"
+printf '%s\n' "$WORK/hooks/worktree-rm.sh" > "$ORCA_FIXTURES/worktree/rm/default/before"
+printf '%s\n' "$WORK/hooks/worker-release.sh" > "$ORCA_FIXTURES/orchestration/worker-release/entries/1/before"
+printf '%s\n' "$WORK/hooks/worker-release.sh" > "$ORCA_FIXTURES/orchestration/worker-release/default/before"
+
+# The before hooks. check_close_log is ticket #190's pre-answer check, so
+# ORCA_ORDER_LOG keeps the same evidence: it is written before the answer.
+cat > "$WORK/hooks/check-close-log.sh" <<'EOF'
 check_close_log() { # label required-text
   [ -n "${ORCA_ORDER_LOG:-}" ] || return 0
   if [ -n "${ORCA_CLOSE_LOG:-}" ] && [ -f "$ORCA_CLOSE_LOG" ] &&
@@ -225,96 +370,55 @@ check_close_log() { # label required-text
     printf '%s log=missing\n' "$1" >> "$ORCA_ORDER_LOG"
   fi
 }
-case "$*" in
-  'terminal list --json')
-    if [ "${ORCA_FAIL:-0}" = 1 ]; then
-      printf '%s\n' 'orca offline' >&2
-      exit 1
-    fi
-    cat "$ORCA_FIXTURE"
-    ;;
-  'terminal show --terminal '*)
-    handle=$4
-    if [ -f "$ORCA_SHOW_DIR/$handle.json" ]; then
-      cat "$ORCA_SHOW_DIR/$handle.json"
-    else
-      printf 'fake orca: no such terminal: %s\n' "$handle" >&2
-      exit 1
-    fi
-    ;;
-  'orchestration worker-list --json'|'orchestration worker-list --json --cursor '*)
-    if [ "${ORCA_LIST_FAIL:-0}" = 1 ]; then
-      printf '%s\n' 'orca offline' >&2
-      exit 1
-    fi
-    if [ -f "${ORCA_WORKERS:-}" ]; then cat "$ORCA_WORKERS"; else
-      printf '%s\n' '{"ok":true,"result":{"workers":[],"scope":{"source":"all"},"nextCursor":null}}'
-    fi
-    ;;
-  'orchestration worker-show --dispatch '*)
-    dispatch=$4
-    if [ -f "$ORCA_SHOW_DIR/dispatch-$dispatch.json" ]; then
-      cat "$ORCA_SHOW_DIR/dispatch-$dispatch.json"
-    else
-      printf 'fake orca: no such dispatch: %s\n' "$dispatch" >&2
-      exit 1
-    fi
-    ;;
-  'orchestration worker-release --dispatch '*)
-    dispatch=$4
-    check_close_log worker-release "close method=worker-release dispatch=$dispatch"
-    if [ -f "${ORCA_RELEASE_REFUSE:-}" ]; then
-      printf '%s\n' 'fake orca: dispatch is not settled' >&2
-      exit 1
-    fi
-    if [ -f "${ORCA_RELEASE_RETAIN:-}" ]; then
-      printf '%s\n' '{"ok":true,"result":{"state":"retained","reason":"external_terminal"}}'
-    else
-      printf '%s\n' '{"ok":true,"result":{"state":"released","processAction":"closed_agent_terminal"}}'
-    fi
-    ;;
-  'terminal close --terminal '*)
-    check_close_log terminal-close "close method=terminal-close"
-    exit 0
-    ;;
-  'worktree rm --worktree path:'*)
-    path=${4#path:}
-    if [ "${ORCA_RM_BREAK_LOG:-0}" = 1 ] && [ -n "${ORCA_CLOSE_LOG:-}" ]; then
-      chmod 444 "$ORCA_CLOSE_LOG" 2>/dev/null || true
-    fi
-    if [ "${ORCA_RM_FAIL:-0}" = 1 ]; then
-      printf 'fake orca: worktree rm failed for %s\n' "$path" >&2
-      exit 1
-    fi
-    if [ -n "${ORCA_RM_KILL:-}" ]; then
-      kill -s "$ORCA_RM_KILL" "$PPID" 2>/dev/null || true
-      exit 0
-    fi
-    check_close_log worktree-rm "reason=about to run orca worktree rm"
-    branch=
-    if [ -d "$path" ]; then branch=$(git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null || true); fi
-    git -C "$REPO_PATH" worktree remove --force "$path" 2>/dev/null || true
-    [ -z "$branch" ] || git -C "$REPO_PATH" branch -D "$branch" >/dev/null 2>&1 || true
-    printf '%s\n' '{"ok":true,"result":{"removed":true}}'
-    ;;
-  *)
-    printf 'fake orca: unexpected arguments: %s\n' "$*" >&2
-    exit 2
-    ;;
-esac
 EOF
-chmod +x "$ORCA_BIN/orca"
 
-# Guard rail: this machine has a real `orca` on PATH. The one on the tests'
-# PATH refuses every call, so a close-self.sh (or a script it runs) that stops
-# going through ISS_ORCA fails here instead of reaching the real Orca.
-cat > "$BIN/orca" <<'EOF'
+cat > "$WORK/hooks/worker-release.sh" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$ORCA_GUARD_LOG"
-printf 'test-close-self: orca on PATH was called instead of ISS_ORCA\n' >&2
-exit 99
+set -u
+. "$(dirname "$0")/check-close-log.sh"
+dispatch=
+previous=
+for argument in "$@"; do
+  [ "$previous" = --dispatch ] && dispatch=$argument
+  previous=$argument
+done
+check_close_log worker-release "close method=worker-release dispatch=$dispatch"
 EOF
-chmod +x "$BIN/orca"
+
+cat > "$WORK/hooks/terminal-close.sh" <<'EOF'
+#!/usr/bin/env bash
+set -u
+. "$(dirname "$0")/check-close-log.sh"
+check_close_log terminal-close "close method=terminal-close"
+EOF
+
+cat > "$WORK/hooks/worktree-rm.sh" <<'EOF'
+#!/usr/bin/env bash
+# Before hook of `worktree rm`: ticket #190's order check, then the git side
+# effect the real Orca would make (the shared fake has none). A failure answer
+# skips both; a signal answers by signalling the caller and removing nothing; a
+# broken log is made unwritable first.
+set -u
+. "$(dirname "$0")/check-close-log.sh"
+[ "${SCENARIO_RM_FAIL:-0}" = 1 ] && exit 0
+if [ "${SCENARIO_RM_BREAK_LOG:-0}" = 1 ] && [ -n "${ORCA_CLOSE_LOG:-}" ]; then
+  chmod 444 "$ORCA_CLOSE_LOG" 2>/dev/null || true
+fi
+if [ -n "${SCENARIO_RM_SIGNAL:-}" ]; then
+  # The fake is this hook's parent; its parent is the close-self.sh that made
+  # the call (ps walks the parent portably across bash and Git Bash).
+  caller=$(ps -o ppid= -p "$PPID" 2>/dev/null | tr -d ' ')
+  [ -n "$caller" ] && kill -s "$SCENARIO_RM_SIGNAL" "$caller" 2>/dev/null || true
+  exit 0
+fi
+check_close_log worktree-rm "reason=about to run orca worktree rm"
+path=${4#path:}
+branch=
+if [ -d "$path" ]; then branch=$(git -C "$path" symbolic-ref --quiet --short HEAD 2>/dev/null || true); fi
+git -C "$REPO_PATH" worktree remove --force "$path" 2>/dev/null || true
+[ -z "$branch" ] || git -C "$REPO_PATH" branch -D "$branch" >/dev/null 2>&1 || true
+EOF
+chmod +x "$WORK/hooks/worker-release.sh" "$WORK/hooks/terminal-close.sh" "$WORK/hooks/worktree-rm.sh"
 
 # A repository with a bare origin, so origin/HEAD and origin/main both exist.
 git init --quiet --initial-branch=main "$MAIN"
@@ -371,18 +475,18 @@ expect_exit 0 "--help exits 0"
 expect_has 'usage:' "--help prints usage" "$WORK/help.out"
 
 # --- outside Orca -------------------------------------------------------------
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 TAB_ID= PANE= HANDLE=
 run_close "$WORK/skip.out"
 TAB_ID=tab-1 PANE=tab-1:leaf-1
 expect_exit 0 "outside Orca exits 0"
 expect_has 'skip: not in Orca' "outside Orca prints skip" "$WORK/skip.out"
-if [ -e "$ORCA_LOG" ]; then
-  bad "outside Orca calls no orca" "$(cat "$ORCA_LOG")"
+if [ -e "$CALLS_VIEW" ]; then
+  bad "outside Orca calls no orca" "$(cat "$CALLS_VIEW")"
 else
   ok "outside Orca calls no orca"
 fi
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 
 # --- ISS_ORCA is the only way to reach orca -----------------------------------
 # An `orca` on PATH must not be used when ISS_ORCA names a program that does
@@ -399,57 +503,57 @@ else
 fi
 
 # --- terminal not found -------------------------------------------------------
-ORCA_FIXTURE=$WORK/orca-other-tab.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-other-tab.json
 run_close "$WORK/notfound.out"
 expect_exit 1 "a missing terminal exits 1"
 expect_has 'no Orca terminal matches' "a missing terminal warns" "$WORK/notfound.out.err"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 
 # Only ORCA_TAB_ID, no ORCA_AGENT_PANE and no inherited handle: a tab id alone
 # does not name a pane, nothing can be looked up, and a session that says it is
 # in Orca exits 1 instead of skipping.
 TAB_ID=tab-1 PANE= HANDLE=
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/tab-only.out"
 TAB_ID=tab-1 PANE=tab-1:leaf-1
 expect_exit 1 "only ORCA_TAB_ID set exits 1"
 expect_has "ORCA_TAB_ID and ORCA_AGENT_PANE do not name a pane, got tab 'tab-1' pane ''" "only ORCA_TAB_ID set says what it got" "$WORK/tab-only.out.err"
-expect_without 'terminal close' "only ORCA_TAB_ID set closes nothing" "$ORCA_LOG"
+expect_without 'terminal close' "only ORCA_TAB_ID set closes nothing" "$CALLS_VIEW"
 expect_without 'skip: not in Orca' "only ORCA_TAB_ID set is not read as a session outside Orca" "$WORK/tab-only.out"
 
 # Orca itself failing is said as such, and nothing is closed.
-rm -f "$ORCA_LOG"
-ORCA_FAIL=1
+rm -f "$CALLS_VIEW"
+SCENARIO_LIST_FAIL=1
 run_close "$WORK/orca-down.out"
-ORCA_FAIL=0
+SCENARIO_LIST_FAIL=0
 expect_exit 1 "an Orca that cannot answer exits 1"
 expect_has 'orca terminal list failed' "an Orca that cannot answer is reported as such" "$WORK/orca-down.out.err"
 expect_has 'orca offline' "an Orca that cannot answer: its message is passed through" "$WORK/orca-down.out.err"
-expect_without 'terminal close' "an Orca that cannot answer closes nothing" "$ORCA_LOG"
+expect_without 'terminal close' "an Orca that cannot answer closes nothing" "$CALLS_VIEW"
 
 # --- default: close only this tab ---------------------------------------------
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/default.out"
 expect_exit 0 "default run exits 0"
-expect_has 'terminal close --terminal term_self --tab' "default run closes its own tab" "$ORCA_LOG"
-expect_without 'worktree rm' "default run does not remove a worktree" "$ORCA_LOG"
-expect_without '--all' "default run never uses --all" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "default run closes its own tab" "$CALLS_VIEW"
+expect_without 'worktree rm' "default run does not remove a worktree" "$CALLS_VIEW"
+expect_without '--all' "default run never uses --all" "$CALLS_VIEW"
 expect_dir "$WT_CLEAN" "default run keeps the worktree"
 
 # --- the adopted form: no tab variables, the inherited handle (规格 #26) -------
 # A session Orca dispatched or adopted may carry neither ORCA_TAB_ID nor
 # ORCA_AGENT_PANE. The handle every Orca terminal inherits,
 # ORCA_TERMINAL_HANDLE, is asked of Orca with terminal show instead.
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 TAB_ID= PANE= HANDLE=term_self
 run_close "$WORK/handle.out"
 TAB_ID=tab-1 PANE=tab-1:leaf-1 HANDLE=
 expect_exit 0 "with only the inherited handle exits 0"
-expect_has 'terminal show --terminal term_self --json' "asks Orca about the inherited handle" "$ORCA_LOG"
-expect_without 'terminal list' "does not list terminals for a handle it already has" "$ORCA_LOG"
-expect_has 'terminal close --terminal term_self --tab' "with only the inherited handle closes its own tab" "$ORCA_LOG"
+expect_has 'terminal show --terminal term_self --json' "asks Orca about the inherited handle" "$CALLS_VIEW"
+expect_without 'terminal list' "does not list terminals for a handle it already has" "$CALLS_VIEW"
+expect_has 'terminal close --terminal term_self --tab' "with only the inherited handle closes its own tab" "$CALLS_VIEW"
 
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 TAB_ID= PANE= HANDLE=term_self
 run_close "$WORK/handle-dry.out" --remove-worktree "$WT_CLEAN" --dry-run
 TAB_ID=tab-1 PANE=tab-1:leaf-1 HANDLE=
@@ -459,27 +563,27 @@ expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete
 
 # A tab that Orca no longer lists, with the inherited handle present: the
 # handle still resolves, and the session is closed through it.
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-other-tab.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-other-tab.json
 HANDLE=term_self
 run_close "$WORK/handle-fallback.out"
 HANDLE=
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a stale pane with a live handle exits 0"
 expect_has 'no Orca terminal matches' "a stale pane with a live handle warns about the pane" "$WORK/handle-fallback.out.err"
-expect_has 'terminal show --terminal term_self --json' "a stale pane with a live handle asks Orca about the handle" "$ORCA_LOG"
-expect_has 'terminal close --terminal term_self --tab' "a stale pane with a live handle closes its own tab" "$ORCA_LOG"
+expect_has 'terminal show --terminal term_self --json' "a stale pane with a live handle asks Orca about the handle" "$CALLS_VIEW"
+expect_has 'terminal close --terminal term_self --tab' "a stale pane with a live handle closes its own tab" "$CALLS_VIEW"
 
 # A handle Orca does not have: the session says it is in Orca, so this is an
 # error, not a skip.
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 TAB_ID= PANE= HANDLE=term_gone
 run_close "$WORK/handle-gone.out"
 TAB_ID=tab-1 PANE=tab-1:leaf-1
 expect_exit 1 "an inherited handle Orca does not have exits 1"
 expect_has 'inherited handle term_gone' "an inherited handle Orca does not have warns" "$WORK/handle-gone.out.err"
 expect_without 'skip: not in Orca' "a session that names a terminal is never said to be outside Orca" "$WORK/handle-gone.out"
-expect_without 'terminal close' "nothing is closed for a handle Orca does not have" "$ORCA_LOG"
+expect_without 'terminal close' "nothing is closed for a handle Orca does not have" "$CALLS_VIEW"
 
 # --- a session that is an Orca dispatch ends with worker-release (规格 #26) ----
 # When the terminal is the agent terminal of a dispatch (worker-list names a
@@ -488,153 +592,151 @@ expect_without 'terminal close' "nothing is closed for a handle Orca does not ha
 # case closes the terminal with terminal close --tab.
 write_workers_fixture "$WORK/workers-self.json" term_self ctx_self retained
 write_dispatch_show ctx_self succeeded settled
-rm -f "$ORCA_LOG"
-ORCA_WORKERS=$WORK/workers-self.json
+rm -f "$CALLS_VIEW"
+SCENARIO_WORKERS=$WORK/workers-self.json
 run_close "$WORK/dispatch.out"
-ORCA_WORKERS=
+SCENARIO_WORKERS=
 expect_exit 0 "a settled dispatch of this terminal exits 0"
-expect_has 'orchestration worker-list --json' "asks Orca for the workers" "$ORCA_LOG"
-expect_has 'orchestration worker-show --dispatch ctx_self --json' "asks Orca whether the dispatch is settled" "$ORCA_LOG"
-expect_has 'orchestration worker-release --dispatch ctx_self --json' "a settled dispatch is released" "$ORCA_LOG"
-expect_without 'terminal close' "a released dispatch needs no terminal close" "$ORCA_LOG"
+expect_has 'orchestration worker-list --json' "asks Orca for the workers" "$CALLS_VIEW"
+expect_has 'orchestration worker-show --dispatch ctx_self --json' "asks Orca whether the dispatch is settled" "$CALLS_VIEW"
+expect_has 'orchestration worker-release --dispatch ctx_self --json' "a settled dispatch is released" "$CALLS_VIEW"
+expect_without 'terminal close' "a released dispatch needs no terminal close" "$CALLS_VIEW"
 
-rm -f "$ORCA_LOG"
-ORCA_WORKERS=$WORK/workers-self.json
+rm -f "$CALLS_VIEW"
+SCENARIO_WORKERS=$WORK/workers-self.json
 run_close "$WORK/dispatch-dry.out" --dry-run
-ORCA_WORKERS=
+SCENARIO_WORKERS=
 expect_exit 0 "a settled dispatch in --dry-run exits 0"
 expect_has 'dry-run: orca orchestration worker-release --dispatch ctx_self --json' \
   "--dry-run prints the release" "$WORK/dispatch-dry.out"
-expect_without 'worker-release' "--dry-run releases nothing" "$ORCA_LOG"
-expect_without 'terminal close' "--dry-run closes nothing" "$ORCA_LOG"
+expect_without 'worker-release' "--dry-run releases nothing" "$CALLS_VIEW"
+expect_without 'terminal close' "--dry-run closes nothing" "$CALLS_VIEW"
 
 # A dispatch that is not settled (no worker_done yet): Orca refuses a release,
 # so the terminal is closed and Orca releases the dispatch once it is gone.
 write_dispatch_show ctx_self running working
-rm -f "$ORCA_LOG"
-ORCA_WORKERS=$WORK/workers-self.json
+rm -f "$CALLS_VIEW"
+SCENARIO_WORKERS=$WORK/workers-self.json
 run_close "$WORK/dispatch-running.out"
-ORCA_WORKERS=
+SCENARIO_WORKERS=
 expect_exit 0 "a running dispatch of this terminal exits 0"
-expect_has 'orchestration worker-show --dispatch ctx_self --json' "asks Orca whether the dispatch is settled" "$ORCA_LOG"
-expect_without 'worker-release' "a running dispatch is not released" "$ORCA_LOG"
+expect_has 'orchestration worker-show --dispatch ctx_self --json' "asks Orca whether the dispatch is settled" "$CALLS_VIEW"
+expect_without 'worker-release' "a running dispatch is not released" "$CALLS_VIEW"
 expect_has 'not settled' "a running dispatch is said to be not settled" "$WORK/dispatch-running.out.err"
-expect_has 'terminal close --terminal term_self --tab' "a running dispatch closes its terminal instead" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "a running dispatch closes its terminal instead" "$CALLS_VIEW"
 
 # A release Orca refuses, or one that retains the terminal (a terminal the
 # caller opened itself): the terminal is closed all the same.
 write_dispatch_show ctx_self succeeded settled
-rm -f "$ORCA_LOG"
-ORCA_WORKERS=$WORK/workers-self.json ORCA_RELEASE_REFUSE=$WORK/refuse
-touch "$WORK/refuse"
+rm -f "$CALLS_VIEW"
+SCENARIO_WORKERS=$WORK/workers-self.json SCENARIO_RELEASE=refused
 run_close "$WORK/dispatch-refused.out"
-ORCA_WORKERS= ORCA_RELEASE_REFUSE=
+SCENARIO_WORKERS= SCENARIO_RELEASE=released
 expect_exit 0 "a refused release exits 0"
-expect_has 'orchestration worker-release --dispatch ctx_self --json' "the release was tried" "$ORCA_LOG"
+expect_has 'orchestration worker-release --dispatch ctx_self --json' "the release was tried" "$CALLS_VIEW"
 expect_has 'did not release' "the refused release is reported" "$WORK/dispatch-refused.out.err"
-expect_has 'terminal close --terminal term_self --tab' "a refused release closes the terminal instead" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "a refused release closes the terminal instead" "$CALLS_VIEW"
 
-rm -f "$ORCA_LOG"
-ORCA_WORKERS=$WORK/workers-self.json ORCA_RELEASE_RETAIN=$WORK/retain
-touch "$WORK/retain"
+rm -f "$CALLS_VIEW"
+SCENARIO_WORKERS=$WORK/workers-self.json SCENARIO_RELEASE=retained
 run_close "$WORK/dispatch-retained.out"
-ORCA_WORKERS= ORCA_RELEASE_RETAIN=
+SCENARIO_WORKERS= SCENARIO_RELEASE=released
 expect_exit 0 "a retained terminal exits 0"
-expect_has 'orchestration worker-release --dispatch ctx_self --json' "the release was tried" "$ORCA_LOG"
-expect_has 'terminal close --terminal term_self --tab' "a terminal Orca retained is closed here" "$ORCA_LOG"
+expect_has 'orchestration worker-release --dispatch ctx_self --json' "the release was tried" "$CALLS_VIEW"
+expect_has 'terminal close --terminal term_self --tab' "a terminal Orca retained is closed here" "$CALLS_VIEW"
 
 # A worker-list Orca cannot answer, a worker whose terminal is another's, or a
 # worker Orca already released: none of them is this session, which is closed
 # as a plain terminal.
-rm -f "$ORCA_LOG"
-ORCA_LIST_FAIL=1
+rm -f "$CALLS_VIEW"
+SCENARIO_WORKERS_FAIL=1
 run_close "$WORK/dispatch-orca-down.out"
-ORCA_LIST_FAIL=0
+SCENARIO_WORKERS_FAIL=0
 expect_exit 0 "a failing worker-list exits 0"
 expect_has 'worker-list failed' "a failing worker-list is reported" "$WORK/dispatch-orca-down.out.err"
-expect_has 'terminal close --terminal term_self --tab' "a failing worker-list still closes the terminal" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "a failing worker-list still closes the terminal" "$CALLS_VIEW"
 
 write_workers_fixture "$WORK/workers-others.json" term_other ctx_other retained term_self ctx_old released
-rm -f "$ORCA_LOG"
-ORCA_WORKERS=$WORK/workers-others.json
+rm -f "$CALLS_VIEW"
+SCENARIO_WORKERS=$WORK/workers-others.json
 run_close "$WORK/dispatch-others.out"
-ORCA_WORKERS=
+SCENARIO_WORKERS=
 expect_exit 0 "other workers in the list exit 0"
-expect_without 'worker-release' "another terminal's worker is not released" "$ORCA_LOG"
-expect_without 'worker-show' "a released worker of this terminal is not this session" "$ORCA_LOG"
-expect_has 'terminal close --terminal term_self --tab' "only this terminal is closed" "$ORCA_LOG"
+expect_without 'worker-release' "another terminal's worker is not released" "$CALLS_VIEW"
+expect_without 'worker-show' "a released worker of this terminal is not this session" "$CALLS_VIEW"
+expect_has 'terminal close --terminal term_self --tab' "only this terminal is closed" "$CALLS_VIEW"
 
 # --- --remove-worktree matches, dirty -----------------------------------------
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-dirty.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-dirty.json
 run_close "$WORK/dirty.out" --remove-worktree "$WT_DIRTY"
 expect_exit 0 "dirty worktree exits 0"
-expect_has 'terminal close --terminal term_self --tab' "dirty worktree only closes the tab" "$ORCA_LOG"
-expect_without 'worktree rm' "dirty worktree is not removed" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "dirty worktree only closes the tab" "$CALLS_VIEW"
+expect_without 'worktree rm' "dirty worktree is not removed" "$CALLS_VIEW"
 expect_has 'uncommitted' "dirty worktree explains why" "$WORK/dirty.out.err"
 expect_dir "$WT_DIRTY" "dirty worktree still exists"
 
 # --- --remove-worktree matches, unmerged --------------------------------------
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-unmerged.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-unmerged.json
 run_close "$WORK/unmerged.out" --remove-worktree "$WT_UNMERGED"
 expect_exit 0 "unmerged worktree exits 0"
-expect_has 'terminal close --terminal term_self --tab' "unmerged worktree only closes the tab" "$ORCA_LOG"
-expect_without 'worktree rm' "unmerged worktree is not removed" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "unmerged worktree only closes the tab" "$CALLS_VIEW"
+expect_without 'worktree rm' "unmerged worktree is not removed" "$CALLS_VIEW"
 expect_has 'not merged' "unmerged worktree explains why" "$WORK/unmerged.out.err"
 expect_dir "$WT_UNMERGED" "unmerged worktree still exists"
 
 # --- --remove-worktree pointing at the main worktree --------------------------
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-main.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-main.json
 run_close "$WORK/keep-main.out" --remove-worktree "$MAIN"
 expect_exit 0 "pointing at the main worktree exits 0"
 expect_has 'main worktree' "pointing at the main worktree warns" "$WORK/keep-main.out.err"
-expect_has 'terminal close --terminal term_self --tab' "pointing at the main worktree still closes its own tab" "$ORCA_LOG"
-expect_without 'worktree rm' "pointing at the main worktree removes nothing" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "pointing at the main worktree still closes its own tab" "$CALLS_VIEW"
+expect_without 'worktree rm' "pointing at the main worktree removes nothing" "$CALLS_VIEW"
 expect_dir "$MAIN" "the main worktree still exists"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 
 # --- --dry-run ----------------------------------------------------------------
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/dry.out" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "--dry-run exits 0"
 expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
   "--dry-run prints the worktree removal" "$WORK/dry.out"
-expect_without 'worktree rm --worktree' "--dry-run executes no worktree removal" "$ORCA_LOG"
-expect_without 'terminal close' "--dry-run executes no terminal close" "$ORCA_LOG"
+expect_without 'worktree rm --worktree' "--dry-run executes no worktree removal" "$CALLS_VIEW"
+expect_without 'terminal close' "--dry-run executes no terminal close" "$CALLS_VIEW"
 expect_dir "$WT_CLEAN" "--dry-run keeps the worktree"
 
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/dry-default.out" --dry-run
 expect_exit 0 "--dry-run without --remove-worktree exits 0"
 expect_has 'dry-run: orca terminal close --terminal term_self --tab' \
   "--dry-run prints the terminal close" "$WORK/dry-default.out"
-expect_without 'terminal close --terminal' "--dry-run executes no terminal close by default" "$ORCA_LOG"
+expect_without 'terminal close --terminal' "--dry-run executes no terminal close by default" "$CALLS_VIEW"
 
 # --- progress tabs are no longer close-self's business (规格 #26) --------------
 # progress-tab.sh is retired by 规格 #26: close-self.sh neither runs it nor
 # closes any progress tab, not even the ones of this very worktree. Only this
 # session's own tab is closed.
 write_progress_fixture "$WORK/orca-progress.json" "$WT_CLEAN"
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-progress.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-progress.json
 run_close "$WORK/progress.out"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "with progress tabs in the worktree exits 0"
-expect_has 'terminal close --terminal term_self --tab' "closes its own tab" "$ORCA_LOG"
-expect_without 'terminal close --terminal term_prog --tab' "does not close the worktree's progress tab" "$ORCA_LOG"
-expect_without 'terminal close --terminal term_other_wt --tab' "does not close another worktree's progress tab" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "closes its own tab" "$CALLS_VIEW"
+expect_without 'terminal close --terminal term_prog --tab' "does not close the worktree's progress tab" "$CALLS_VIEW"
+expect_without 'terminal close --terminal term_other_wt --tab' "does not close another worktree's progress tab" "$CALLS_VIEW"
 
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-progress.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-progress.json
 run_close "$WORK/progress-dry.out" --dry-run
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "with progress tabs in --dry-run exits 0"
 expect_has 'dry-run: orca terminal close --terminal term_self --tab' \
   "--dry-run still prints its own close" "$WORK/progress-dry.out"
 expect_without 'term_prog' "--dry-run prints no progress tab close" "$WORK/progress-dry.out"
-expect_without 'terminal close --terminal' "--dry-run executes no close" "$ORCA_LOG"
+expect_without 'terminal close --terminal' "--dry-run executes no close" "$CALLS_VIEW"
 
 # --- Tickets before the Spec (规格 #26, US20) -----------------------------------
 # The sidecars of the Spec's run directory name the Ticket worktrees that are
@@ -648,17 +750,17 @@ write_orca_fixture "$WORK/orca-a.json" "$WT_A"
 write_show_fixture "$SHOW_DIR" "$WT_A"
 write_sidecar "$WORK/run-a" implement-7 7 105 "$WT_TA" ctx_t7
 write_dispatch_show ctx_t7 succeeded settled
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-a.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-a.json
 SPEC_WORKTREE=$WT_A run_close "$WORK/tickets.out" --run-dir "$WORK/run-a" --remove-worktree "$WT_A"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a Spec with one merged, settled Ticket exits 0"
-expect_has 'orchestration worker-release --dispatch ctx_t7 --json' "the Ticket's worker is released" "$ORCA_LOG"
-expect_has 'terminal close --terminal term_ctx_t7 --tab' "the Ticket's terminal is closed" "$ORCA_LOG"
-expect_has "worktree rm --worktree path:$WT_TA --force --delete-branch" "the Ticket worktree is removed with its branch" "$ORCA_LOG"
-expect_has "worktree rm --worktree path:$WT_A --force --delete-branch" "the Spec worktree is removed with its branch" "$ORCA_LOG"
+expect_has 'orchestration worker-release --dispatch ctx_t7 --json' "the Ticket's worker is released" "$CALLS_VIEW"
+expect_has 'terminal close --terminal term_ctx_t7 --tab' "the Ticket's terminal is closed" "$CALLS_VIEW"
+expect_has "worktree rm --worktree path:$WT_TA --force --delete-branch" "the Ticket worktree is removed with its branch" "$CALLS_VIEW"
+expect_has "worktree rm --worktree path:$WT_A --force --delete-branch" "the Spec worktree is removed with its branch" "$CALLS_VIEW"
 expect_before "worktree rm --worktree path:$WT_TA --force --delete-branch" \
-  "worktree rm --worktree path:$WT_A --force --delete-branch" "the Ticket worktree goes before the Spec worktree" "$ORCA_LOG"
+  "worktree rm --worktree path:$WT_A --force --delete-branch" "the Ticket worktree goes before the Spec worktree" "$CALLS_VIEW"
 expect_no_dir "$WT_TA" "the Ticket worktree is gone"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-105-t7; then
   bad "the Ticket branch is gone" "branch spec-105-t7 still exists"
@@ -681,18 +783,18 @@ write_orca_fixture "$WORK/orca-b.json" "$WT_B"
 write_show_fixture "$SHOW_DIR" "$WT_B"
 write_sidecar "$WORK/run-b" implement-8 8 106 "$WT_TB" ctx_t8
 write_dispatch_show ctx_t8 succeeded settled
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-b.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-b.json
 run_close "$WORK/tickets-dry.out" --run-dir "$WORK/run-b" --remove-worktree "$WT_B" --dry-run
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "Tickets first in --dry-run exits 0"
 expect_has "dry-run: stage-dispatch.sh release --sidecar $WORK/run-b/dispatch-implement-8.json" \
   "--dry-run prints the Ticket release" "$WORK/tickets-dry.out"
 expect_has "path:$WT_TB --force --delete-branch" "--dry-run names the Ticket worktree and its branch" "$WORK/tickets-dry.out"
 expect_has "dry-run: orca worktree rm --worktree path:$WT_B --force --delete-branch" \
   "--dry-run prints the Spec worktree removal after it" "$WORK/tickets-dry.out"
-expect_without 'worktree rm --worktree' "--dry-run removes no Ticket worktree" "$ORCA_LOG"
-expect_without 'worker-release' "--dry-run releases no worker" "$ORCA_LOG"
+expect_without 'worktree rm --worktree' "--dry-run removes no Ticket worktree" "$CALLS_VIEW"
+expect_without 'worker-release' "--dry-run releases no worker" "$CALLS_VIEW"
 expect_dir "$WT_TB" "--dry-run keeps the Ticket worktree"
 expect_dir "$WT_B" "--dry-run keeps the Spec worktree"
 expect_without 'released_at' "--dry-run leaves the sidecar alone" "$WORK/run-b/dispatch-implement-8.json"
@@ -705,17 +807,17 @@ write_orca_fixture "$WORK/orca-c.json" "$WT_C"
 write_show_fixture "$SHOW_DIR" "$WT_C"
 write_sidecar "$WORK/run-c" implement-9 9 107 "$WT_TC" ctx_t9
 write_dispatch_show ctx_t9 running working
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-c.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-c.json
 run_close "$WORK/ticket-running.out" --run-dir "$WORK/run-c" --remove-worktree "$WT_C"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a Spec with a running Ticket worker exits 0"
-expect_has 'orchestration worker-show --dispatch ctx_t9 --json' "the Ticket's worker is asked about" "$ORCA_LOG"
-expect_without 'worker-release' "a running Ticket worker is not released" "$ORCA_LOG"
-expect_without 'worktree rm' "nothing is removed while a Ticket worker runs" "$ORCA_LOG"
+expect_has 'orchestration worker-show --dispatch ctx_t9 --json' "the Ticket's worker is asked about" "$CALLS_VIEW"
+expect_without 'worker-release' "a running Ticket worker is not released" "$CALLS_VIEW"
+expect_without 'worktree rm' "nothing is removed while a Ticket worker runs" "$CALLS_VIEW"
 expect_has 'release refused' "the refused release is reported" "$WORK/ticket-running.out.err"
 expect_has 'not merged, or a worker not done' "the Spec worktree is said to be kept for the Ticket" "$WORK/ticket-running.out.err"
-expect_has 'terminal close --terminal term_self --tab' "the session still closes its own tab" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "the session still closes its own tab" "$CALLS_VIEW"
 expect_dir "$WT_TC" "the Ticket worktree stays"
 expect_dir "$WT_C" "the Spec worktree stays"
 
@@ -729,13 +831,13 @@ write_orca_fixture "$WORK/orca-d.json" "$WT_D"
 write_show_fixture "$SHOW_DIR" "$WT_D"
 write_sidecar "$WORK/run-d" implement-10 10 108 "$WT_TD" ctx_t10
 write_dispatch_show ctx_t10 succeeded settled
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-d.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-d.json
 run_close "$WORK/ticket-unmerged.out" --run-dir "$WORK/run-d" --remove-worktree "$WT_D"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a Spec with an unmerged Ticket exits 0"
-expect_without 'worker-show' "an unmerged Ticket is not asked of Orca" "$ORCA_LOG"
-expect_without 'worktree rm' "an unmerged Ticket worktree is not removed" "$ORCA_LOG"
+expect_without 'worker-show' "an unmerged Ticket is not asked of Orca" "$CALLS_VIEW"
+expect_without 'worktree rm' "an unmerged Ticket worktree is not removed" "$CALLS_VIEW"
 expect_has 'keeping Ticket worktree' "the unmerged Ticket is said to be kept" "$WORK/ticket-unmerged.out.err"
 expect_has 'spec-108-t10 is not merged into spec-108' "the reason names the branch" "$WORK/ticket-unmerged.out.err"
 expect_dir "$WT_TD" "the unmerged Ticket worktree stays"
@@ -749,12 +851,12 @@ write_orca_fixture "$WORK/orca-f.json" "$WT_F"
 write_show_fixture "$SHOW_DIR" "$WT_F"
 write_sidecar "$WORK/run-f" implement-12 12 110 "$WT_TF" ctx_t12
 write_dispatch_show ctx_t12 succeeded settled
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-f.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-f.json
 run_close "$WORK/ticket-dirty.out" --run-dir "$WORK/run-f" --remove-worktree "$WT_F"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a Spec with a dirty Ticket exits 0"
-expect_without 'worktree rm' "a dirty Ticket worktree is not removed" "$ORCA_LOG"
+expect_without 'worktree rm' "a dirty Ticket worktree is not removed" "$CALLS_VIEW"
 expect_has 'uncommitted or untracked changes' "the dirty Ticket is said to be kept" "$WORK/ticket-dirty.out.err"
 expect_dir "$WT_TF" "the dirty Ticket worktree stays"
 expect_dir "$WT_F" "the Spec worktree stays with it"
@@ -776,14 +878,14 @@ node -e '
   value.base_branch = "";
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
 ' "$WORK/run-h/dispatch-implement-14.json"
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-g.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-g.json
 run_close "$WORK/ticket-no-base.out" --run-dir "$WORK/run-h" --remove-worktree "$WT_G"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a sidecar without base_branch exits 0"
-expect_has "worktree rm --worktree path:$WT_TG --force --delete-branch" "a Ticket without base_branch is released, the base taken from its branch" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$WT_TG --force --delete-branch" "a Ticket without base_branch is released, the base taken from its branch" "$CALLS_VIEW"
 expect_no_dir "$WT_TG" "the Ticket worktree without base_branch is gone"
-expect_has "worktree rm --worktree path:$WT_G --force --delete-branch" "the Spec worktree goes after it" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$WT_G --force --delete-branch" "the Spec worktree goes after it" "$CALLS_VIEW"
 
 # A sidecar whose branch is empty cannot be checked for a merge: the Ticket is
 # kept. (With a tab between the columns, read folded the empty one away, base
@@ -802,12 +904,12 @@ node -e '
   value.branch = "";
   fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
 ' "$WORK/run-i/dispatch-implement-15.json"
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-h.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-h.json
 run_close "$WORK/ticket-no-branch.out" --run-dir "$WORK/run-i" --remove-worktree "$WT_H"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a sidecar without a branch exits 0"
-expect_without "worktree rm --worktree path:$WT_TH" "a Ticket without a branch is not released unchecked" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$WT_TH" "a Ticket without a branch is not released unchecked" "$CALLS_VIEW"
 expect_has 'not merged into spec-112' "the reason names the base it could not check against" "$WORK/ticket-no-branch.out.err"
 expect_dir "$WT_TH" "the Ticket worktree without a branch stays"
 expect_dir "$WT_H" "the Spec worktree stays with it"
@@ -820,29 +922,29 @@ write_orca_fixture "$WORK/orca-e.json" "$WT_E"
 write_show_fixture "$SHOW_DIR" "$WT_E"
 write_sidecar "$WORK/run-e" implement-11 11 109 "$WT_TE" ctx_t11
 write_dispatch_show ctx_t11 succeeded settled
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-e.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-e.json
 run_close "$WORK/parking.out" --run-dir "$WORK/run-e"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "after parking exits 0"
-expect_has "worktree rm --worktree path:$WT_TE --force --delete-branch" "a merged Ticket is released after parking too" "$ORCA_LOG"
-expect_without "worktree rm --worktree path:$WT_E --force" "the Spec worktree is not removed after parking" "$ORCA_LOG"
-expect_has 'terminal close --terminal term_self --tab' "after parking the session closes its own tab" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$WT_TE --force --delete-branch" "a merged Ticket is released after parking too" "$CALLS_VIEW"
+expect_without "worktree rm --worktree path:$WT_E --force" "the Spec worktree is not removed after parking" "$CALLS_VIEW"
+expect_has 'terminal close --terminal term_self --tab' "after parking the session closes its own tab" "$CALLS_VIEW"
 expect_dir "$WT_E" "the Spec worktree stays after parking"
 
 # A sidecar already released is left alone.
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 SPEC_WORKTREE=$WT_CLEAN write_sidecar "$WORK/run-g" implement-13 13 101 "$WORK/wt-spec-101-t13" ctx_t13 released
 run_close "$WORK/ticket-released.out" --run-dir "$WORK/run-g"
 expect_exit 0 "a released Ticket sidecar exits 0"
-expect_without 'worker-show' "a released Ticket is not asked of Orca" "$ORCA_LOG"
-expect_without 'worktree rm' "a released Ticket removes nothing" "$ORCA_LOG"
-expect_has 'terminal close --terminal term_self --tab' "still closes its own tab" "$ORCA_LOG"
+expect_without 'worker-show' "a released Ticket is not asked of Orca" "$CALLS_VIEW"
+expect_without 'worktree rm' "a released Ticket removes nothing" "$CALLS_VIEW"
+expect_has 'terminal close --terminal term_self --tab' "still closes its own tab" "$CALLS_VIEW"
 
 # A Ticket worktree of the Spec that no sidecar names still counts: the Spec
 # worktree is kept, since removing it would orphan that child.
 new_ticket_worktree 101 99 WT_T99
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/ticket-unknown.out" --run-dir "$WORK/run-g" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "a Spec with an unrecorded Ticket worktree exits 0"
 expect_without "dry-run: orca worktree rm --worktree path:$WT_CLEAN" \
@@ -853,7 +955,7 @@ git -C "$MAIN" worktree remove --force "$WT_T99"
 git -C "$MAIN" branch -D spec-101-t99 >/dev/null 2>&1
 
 # A run directory that does not exist releases nothing and says so.
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/run-dir-missing.out" --run-dir "$WORK/no-such-run-dir" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "a missing run directory exits 0"
 expect_has 'run directory' "a missing run directory is reported" "$WORK/run-dir-missing.out.err"
@@ -876,7 +978,7 @@ mkdir -p "$RUN_LOG2"
 # A parked close: mode=park, exit=park, with the close method logged before the
 # terminal is closed.
 rm -f "$RUN_LOG/close-self.log"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 run_close "$WORK/log-park.out" --run-dir "$RUN_LOG"
 expect_exit 0 "logging: a parked close exits 0"
 expect_has 'mode=park exit=park' "logging: a parked close records mode=park exit=park" "$RUN_LOG/close-self.log"
@@ -903,11 +1005,11 @@ expect_without 'close-self log' "logging: a close without --run-dir writes no lo
 
 # A Spec Run root that is missing: one warn on stderr, the same exit code, and
 # the terminal still closed.
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/log-missing-root.out" --run-dir "$WORK/no-such-root"
 expect_exit 0 "logging: a missing run root keeps the exit code"
 expect_has 'could not write the close-self log' "logging: a missing run root warns on stderr" "$WORK/log-missing-root.out.err"
-expect_has 'terminal close --terminal term_self --tab' "logging: a missing run root still closes the terminal" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "logging: a missing run root still closes the terminal" "$CALLS_VIEW"
 
 # The exit-key closed set, one record each ------------------------------------
 
@@ -915,35 +1017,35 @@ expect_has 'terminal close --terminal term_self --tab' "logging: a missing run r
 # path_norm still names the normalised --remove-worktree path (assumption (i)).
 new_spec_worktree 120 WT_LOG_CC
 write_orca_fixture "$WORK/orca-empty-wt.json" ""
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-empty-wt.json
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-empty-wt.json
 run_close "$WORK/log-cannot.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_CC"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "logging: an empty worktreePath exits 0"
 expect_has 'mode=landing exit=cannot_compare' "logging: cannot_compare records its branch" "$RUN_LOG/close-self.log"
 expect_has "orca_wt= path_norm=$WT_LOG_CC" "logging: cannot_compare keeps an empty orca_wt and the normalised path" "$RUN_LOG/close-self.log"
 expect_dir "$WT_LOG_CC" "logging: cannot_compare removes nothing"
 
 # main_checkout_guard: the path is the main worktree.
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-main.json
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-main.json
 run_close "$WORK/log-main.out" --run-dir "$RUN_LOG" --remove-worktree "$MAIN"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "logging: the main worktree exits 0"
 expect_has 'mode=landing exit=main_checkout_guard' "logging: the main worktree guard is recorded" "$RUN_LOG/close-self.log"
 
 # dirty and not_merged: the worktree is kept, only the terminal closes.
 rm -f "$RUN_LOG/close-self.log"
-ORCA_FIXTURE=$WORK/orca-dirty.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-dirty.json
 run_close "$WORK/log-dirty.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_DIRTY"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_has 'mode=landing exit=dirty' "logging: a dirty worktree is recorded as dirty" "$RUN_LOG/close-self.log"
 expect_has 'uncommitted or untracked changes' "logging: the dirty reason is recorded" "$RUN_LOG/close-self.log"
 
 rm -f "$RUN_LOG/close-self.log"
-ORCA_FIXTURE=$WORK/orca-unmerged.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-unmerged.json
 run_close "$WORK/log-unmerged.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_UNMERGED"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_has 'mode=landing exit=not_merged' "logging: an unmerged worktree is recorded as not_merged" "$RUN_LOG/close-self.log"
 
 # ticket_warn and ticket_worktree_left from the earlier Ticket runs: a kept
@@ -966,12 +1068,12 @@ cat > "$WORK/stage-release-fail.sh" <<'EOS'
 exit 1
 EOS
 chmod +x "$WORK/stage-release-fail.sh"
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-log-tw.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-log-tw.json
 CLOSE_SELF_STAGE_DISPATCH=$WORK/stage-release-fail.sh
 run_close "$WORK/log-ticket-release-fail.out" --run-dir "$WORK/run-tw" --remove-worktree "$WT_LOG_TW"
 CLOSE_SELF_STAGE_DISPATCH=
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "logging: a failed Ticket release exits 0"
 expect_has 'exit=ticket_warn reason=stage-dispatch.sh release exited 1' \
   "logging: a failed Ticket release is a ticket_warn record with rc" "$WORK/run-tw/close-self.log"
@@ -980,8 +1082,8 @@ expect_dir "$WT_LOG_TW_T" "logging: a failed Ticket release keeps the Ticket wor
 
 # plain_git_remove: a path that is not this terminal's worktree.
 new_spec_worktree 128 WT_LOG_PG
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-clean.json
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 run_close "$WORK/log-plain.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_PG"
 expect_exit 0 "logging: a plain git removal exits 0"
 expect_has 'mode=landing exit=plain_git_remove' "logging: a plain git removal is recorded" "$RUN_LOG/close-self.log"
@@ -992,8 +1094,8 @@ expect_no_dir "$WT_LOG_PG" "logging: the plain git removal removed the worktree"
 # still holds makes `git branch -d` fail with 1; each real code reaches the log.
 new_spec_worktree 140 WT_LOG_PGFAIL
 printf '%s\n' 'untracked' > "$WT_LOG_PGFAIL/untracked.txt"
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-clean.json
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 run_close "$WORK/log-plainfail.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_PGFAIL"
 expect_exit 0 "logging: a failed plain git removal exits 0"
 expect_has 'mode=landing exit=plain_git_remove' "logging: a failed plain git removal is recorded" "$RUN_LOG/close-self.log"
@@ -1003,10 +1105,10 @@ expect_dir "$WT_LOG_PGFAIL" "logging: a failed plain git removal leaves the work
 
 # no_terminal: a session that names a terminal Orca does not list, and one run
 # where Orca itself is not installed.
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-other-tab.json
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-other-tab.json
 run_close "$WORK/log-noterm.out" --run-dir "$RUN_LOG"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 1 "logging: a named but missing terminal exits 1"
 expect_has 'mode=park exit=no_terminal' "logging: a missing terminal is recorded as no_terminal" "$RUN_LOG/close-self.log"
 
@@ -1022,7 +1124,7 @@ expect_has 'exit=no_terminal' "logging: a missing Orca is recorded as no_termina
 # so that landing record is never read as the last exit and misnamed.
 new_spec_worktree 133 WT_LOG_OUTSIDE
 TAB_ID= PANE= HANDLE=
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
 run_close "$WORK/log-outside.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_OUTSIDE"
 TAB_ID=tab-1 PANE=tab-1:leaf-1
 expect_exit 0 "logging: the outside-Orca early exit keeps exit 0"
@@ -1047,8 +1149,8 @@ expect_has 'mode=landing exit=bad_path_arg' "logging: an unresolvable path is re
 # orca worktree rm runs, its output and exit code follow.
 new_spec_worktree 121 WT_LOG_RM
 write_orca_fixture "$WORK/orca-log-rm.json" "$WT_LOG_RM"
-rm -f "$RUN_LOG/close-self.log" "$WORK/order-rm.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-log-rm.json
+rm -f "$RUN_LOG/close-self.log" "$WORK/order-rm.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-log-rm.json
 ORCA_ORDER_LOG=$WORK/order-rm.log ORCA_CLOSE_LOG=$RUN_LOG/close-self.log
 run_close "$WORK/log-rm.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_RM"
 ORCA_ORDER_LOG= ORCA_CLOSE_LOG=
@@ -1066,15 +1168,15 @@ expect_no_dir "$WT_LOG_RM" "logging: the rm branch removes the worktree"
 # and the exit code is passed through unchanged.
 new_spec_worktree 122 WT_LOG_RMFAIL
 write_orca_fixture "$WORK/orca-log-rmfail.json" "$WT_LOG_RMFAIL"
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-log-rmfail.json
-ORCA_RM_FAIL=1
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-log-rmfail.json
+SCENARIO_RM_FAIL=1
 run_close "$WORK/log-rmfail.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_RMFAIL"
-ORCA_RM_FAIL=0
+SCENARIO_RM_FAIL=0
 expect_exit 1 "logging: a failed rm passes its exit code through"
 expect_has 'rc=1' "logging: the failed rm records its exit code" "$RUN_LOG/close-self.log"
 expect_has 'stderr: fake orca: worktree rm failed' "logging: the failed rm's stderr is recorded with a prefix" "$RUN_LOG/close-self.log"
-expect_has 'terminal close --terminal term_self --tab' "logging: a failed rm still closes the terminal" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "logging: a failed rm still closes the terminal" "$CALLS_VIEW"
 expect_dir "$WT_LOG_RMFAIL" "logging: a failed rm leaves the worktree"
 
 # A log that stops being writable while orca worktree rm runs: the stream
@@ -1082,14 +1184,14 @@ expect_dir "$WT_LOG_RMFAIL" "logging: a failed rm leaves the worktree"
 # the exit code is unchanged, and the terminal still closes.
 new_spec_worktree 134 WT_LOG_BREAK
 write_orca_fixture "$WORK/orca-log-break.json" "$WT_LOG_BREAK"
-rm -f "$RUN_LOG/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-log-break.json
-ORCA_CLOSE_LOG=$RUN_LOG/close-self.log ORCA_RM_BREAK_LOG=1
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-log-break.json
+ORCA_CLOSE_LOG=$RUN_LOG/close-self.log SCENARIO_RM_BREAK_LOG=1
 run_close "$WORK/log-break.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_BREAK"
-ORCA_CLOSE_LOG= ORCA_RM_BREAK_LOG=0
-ORCA_FIXTURE=$WORK/orca-clean.json
+ORCA_CLOSE_LOG= SCENARIO_RM_BREAK_LOG=0
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "logging: an unwritable log does not change the exit code"
-expect_has 'terminal close --terminal term_self --tab' "logging: an unwritable log still closes the terminal" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "logging: an unwritable log still closes the terminal" "$CALLS_VIEW"
 warn_count=$(grep -cF 'could not write the close-self log' "$WORK/log-break.out.err" 2>/dev/null || true)
 [ "$warn_count" = 1 ] && ok "logging: an unwritable log warns exactly once" ||
   bad "logging: an unwritable log warns exactly once" "count=${warn_count:-none}"
@@ -1099,10 +1201,10 @@ warn_count=$(grep -cF 'could not write the close-self log' "$WORK/log-break.out.
 new_spec_worktree 123 WT_LOG_HUP
 write_orca_fixture "$WORK/orca-log-hup.json" "$WT_LOG_HUP"
 rm -f "$RUN_LOG/close-self.log"
-ORCA_FIXTURE=$WORK/orca-log-hup.json
-ORCA_RM_KILL=HUP
+SCENARIO_TERMINAL_LIST=$WORK/orca-log-hup.json
+SCENARIO_RM_SIGNAL=HUP
 run_close "$WORK/log-rm-hup.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_HUP"
-ORCA_RM_KILL=
+SCENARIO_RM_SIGNAL=
 expect_exit 0 "logging: a HUP during the removal is survived"
 expect_has 'reason=about to run orca worktree rm (dispatch none)' "logging: the about-to-rm record survives a HUP" "$RUN_LOG/close-self.log"
 expect_has 'rc=0' "logging: after a HUP the rm exit code is written" "$RUN_LOG/close-self.log"
@@ -1110,10 +1212,10 @@ expect_has 'rc=0' "logging: after a HUP the rm exit code is written" "$RUN_LOG/c
 new_spec_worktree 124 WT_LOG_KILL
 write_orca_fixture "$WORK/orca-log-kill.json" "$WT_LOG_KILL"
 rm -f "$RUN_LOG/close-self.log"
-ORCA_FIXTURE=$WORK/orca-log-kill.json
-ORCA_RM_KILL=KILL
+SCENARIO_TERMINAL_LIST=$WORK/orca-log-kill.json
+SCENARIO_RM_SIGNAL=KILL
 run_close "$WORK/log-rm-kill.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_KILL"
-ORCA_RM_KILL=
+SCENARIO_RM_SIGNAL=
 expect_has 'reason=about to run orca worktree rm (dispatch none)' \
   "logging: the about-to-rm record is on disk after a SIGKILL" "$RUN_LOG/close-self.log"
 
@@ -1122,11 +1224,11 @@ expect_has 'reason=about to run orca worktree rm (dispatch none)' \
 RUN_REL=$WORK/run-log-release
 mkdir -p "$RUN_REL"
 rm -f "$WORK/order-release.log"
-ORCA_WORKERS=$WORK/workers-self.json
+SCENARIO_WORKERS=$WORK/workers-self.json
 write_dispatch_show ctx_self succeeded settled
 ORCA_ORDER_LOG=$WORK/order-release.log ORCA_CLOSE_LOG=$RUN_REL/close-self.log
 run_close "$WORK/log-release.out" --run-dir "$RUN_REL"
-ORCA_ORDER_LOG= ORCA_CLOSE_LOG= ORCA_WORKERS=
+ORCA_ORDER_LOG= ORCA_CLOSE_LOG= SCENARIO_WORKERS=
 expect_exit 0 "logging: a settled dispatch close exits 0"
 expect_has 'close method=worker-release dispatch=ctx_self settled=1' \
   "logging: the worker-release close method is recorded" "$RUN_REL/close-self.log"
@@ -1134,14 +1236,14 @@ expect_has 'worker-release log=has' \
   "logging: the close method is already in the log when Orca is asked to release" "$WORK/order-release.log"
 
 # --- --remove-worktree does not match this terminal ---------------------------
-rm -f "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-main.json
+rm -f "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-main.json
 run_close "$WORK/mismatch.out" --remove-worktree "$WT_MISMATCH"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "mismatching path exits 0"
-expect_has 'terminal close --terminal term_self --tab' "mismatching path closes only its own tab" "$ORCA_LOG"
-expect_without 'worktree rm' "mismatching path does not call orca worktree rm" "$ORCA_LOG"
-expect_without '--all' "mismatching path never uses --all" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_self --tab' "mismatching path closes only its own tab" "$CALLS_VIEW"
+expect_without 'worktree rm' "mismatching path does not call orca worktree rm" "$CALLS_VIEW"
+expect_without '--all' "mismatching path never uses --all" "$CALLS_VIEW"
 expect_no_dir "$WT_MISMATCH" "mismatching path removes the worktree with git"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-104; then
   bad "mismatching path deletes the merged branch" "branch spec-104 still exists"
@@ -1150,12 +1252,12 @@ else
 fi
 
 # --- --remove-worktree matches, clean and merged ------------------------------
-rm -f "$ORCA_LOG"
+rm -f "$CALLS_VIEW"
 run_close "$WORK/removed.out" --remove-worktree "$WT_CLEAN"
 expect_exit 0 "matching clean merged worktree exits 0"
 expect_has "worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
-  "matching clean merged worktree is removed through orca" "$ORCA_LOG"
-expect_without '--all' "worktree removal never uses --all" "$ORCA_LOG"
+  "matching clean merged worktree is removed through orca" "$CALLS_VIEW"
+expect_without '--all' "worktree removal never uses --all" "$CALLS_VIEW"
 expect_no_dir "$WT_CLEAN" "matching clean merged worktree is gone"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-101; then
   bad "matching clean merged worktree takes its branch along" "branch spec-101 still exists"
@@ -1165,12 +1267,12 @@ fi
 # Orca ends the session with the removal; were the terminal still there
 # afterwards (the fake Orca closes nothing), the only thing that may follow is
 # this session's own close.
-rm=$(grep -nF 'worktree rm' "$ORCA_LOG" | head -n 1 | cut -d: -f1)
-last=$(wc -l < "$ORCA_LOG" | tr -d ' ')
-if [ "$last" -eq "$((rm + 1))" ] && tail -n 1 "$ORCA_LOG" | grep -Fq -- 'terminal close --terminal term_self --tab'; then
+rm=$(grep -nF 'worktree rm' "$CALLS_VIEW" | head -n 1 | cut -d: -f1)
+last=$(wc -l < "$CALLS_VIEW" | tr -d ' ')
+if [ "$last" -eq "$((rm + 1))" ] && tail -n 1 "$CALLS_VIEW" | grep -Fq -- 'terminal close --terminal term_self --tab'; then
   ok "nothing but this session's own close follows the worktree removal"
 else
-  bad "nothing but this session's own close follows the worktree removal" "rm at $rm of $last lines: $(tail -n 2 "$ORCA_LOG")"
+  bad "nothing but this session's own close follows the worktree removal" "rm at $rm of $last lines: $(tail -n 2 "$CALLS_VIEW")"
 fi
 
 # --- the temporary landing worktree is checked, never deleted (票 #191; 规格 #189)
@@ -1191,26 +1293,26 @@ LAND_PARENT=$WORK/main-wt
 new_spec_worktree 130 WT_LOG_LAND
 git -C "$MAIN" worktree add --quiet --detach "$LAND_PARENT/land-130" origin/main
 write_orca_fixture "$WORK/orca-land-left.json" "$WT_LOG_LAND"
-rm -f "$RUN_LAND/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-land-left.json
+rm -f "$RUN_LAND/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-land-left.json
 run_close "$WORK/log-land-left.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "land: a landing close with land-130 left exits 0"
 expect_has "mode=landing land=leftover land_path=$LAND_PARENT/land-130 land_n=130" \
   "land: a leftover land-<n> is recorded with its path" "$RUN_LAND/close-self.log"
 expect_dir "$LAND_PARENT/land-130" "land: the leftover land-<n> worktree is left untouched"
 expect_without "worktree rm --worktree path:$LAND_PARENT/land-130" \
-  "land: the leftover land-<n> worktree is never removed" "$ORCA_LOG"
+  "land: the leftover land-<n> worktree is never removed" "$CALLS_VIEW"
 expect_no_dir "$WT_LOG_LAND" "land: the Spec worktree itself is still removed"
 
 # A land worktree 9.3 already removed: recorded as removed, still naming where
 # it would have been.
 new_spec_worktree 131 WT_LOG_LAND_GONE
 write_orca_fixture "$WORK/orca-land-gone.json" "$WT_LOG_LAND_GONE"
-rm -f "$RUN_LAND/close-self.log" "$ORCA_LOG"
-ORCA_FIXTURE=$WORK/orca-land-gone.json
+rm -f "$RUN_LAND/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-land-gone.json
 run_close "$WORK/log-land-gone.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND_GONE"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "land: a landing close after 9.3 removed land-131 exits 0"
 expect_has "land=removed land_path=$LAND_PARENT/land-131 land_n=131" \
   "land: a land-<n> already gone is recorded as removed" "$RUN_LAND/close-self.log"
@@ -1220,9 +1322,9 @@ expect_has "land=removed land_path=$LAND_PARENT/land-131 land_n=131" \
 git -C "$MAIN" worktree add --quiet --detach "$WORK/wt-land-detached" origin/main
 write_orca_fixture "$WORK/orca-land-detached.json" "$WORK/wt-land-detached"
 rm -f "$RUN_LAND/close-self.log"
-ORCA_FIXTURE=$WORK/orca-land-detached.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-land-detached.json
 run_close "$WORK/log-land-nobranch.out" --run-dir "$RUN_LAND" --remove-worktree "$WORK/wt-land-detached"
-ORCA_FIXTURE=$WORK/orca-clean.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "land: a detached --remove-worktree path exits 0"
 expect_has 'land=unknown' "land: a path with no spec-<n> branch records land=unknown" "$RUN_LAND/close-self.log"
 expect_has 'is not spec-<n>' "land: the unknown record says why <n> could not be had" "$RUN_LAND/close-self.log"
