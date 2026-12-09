@@ -498,7 +498,7 @@ add_worker_list_page_entry() { # cursor file -> two worker-list entries for that
   done
 }
 
-fail_worker_list() { # [ignored times]: worker-list answers every unkeyed call by failing
+fail_worker_list() { # worker-list answers every unkeyed call by failing
   local entry=$ORCA_SCENARIO/orchestration/worker-list/default
   # The failure is the default answer, not a consumed entry (close-self's
   # run_close does the same): an "Orca is down" case stays down for every
