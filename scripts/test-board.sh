@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Isolated tests for scripts/board.sh.  No invocation here may touch the real
 # HOME or ~/.cache: every run gets a temporary HOME, state directory and board.
-# orca is a fake outside PATH, named by ISS_ORCA (the one Orca replacement
-# variable, read by scripts/lib-orca.sh); the `orca` on the tests' PATH refuses
-# every call.
+# orca is the shared fake (scripts/testing/fake-orca.sh) outside PATH, named by
+# ISS_ORCA (the one Orca replacement variable, read by scripts/lib-orca.sh);
+# the shared guard `orca` on the tests' PATH refuses every call.
 
 set -u
 
@@ -17,13 +17,24 @@ BIN=$WORK/bin
 ORCA_BIN=$WORK/orca-bin
 GRAPHS=$WORK/graphs
 REGISTRY=$WORK/registry.json
-ORCA_LOG=$WORK/orca.log
+ORCA_RUNTIME=$WORK/orca-runtime
+ORCA_LOG=$ORCA_RUNTIME/calls.log
 ORCA_GUARD_LOG=$WORK/orca-guard.log
+ORCA_FIXTURES=$WORK/orca-fixtures
+ORCA_FAIL_FIXTURES=$WORK/orca-fixtures-fail
+ORCA_INVALID_FIXTURES=$WORK/orca-fixtures-invalid
 PIPELINE_LOG=$WORK/pipeline.log
 PASSED=0
 FAILED=0
 RUN_EXIT=
 export REGISTRY ORCA_LOG ORCA_GUARD_LOG PIPELINE_LOG GRAPHS
+# The shared fake Orca's protocol variables (#255): the run directory holds the
+# call log and the queue state; the scenario root is overridden per case by
+# BOARD_ORCA_SCENARIO; the guard writes its own log.
+FAKE_ORCA_RUN_DIR=$ORCA_RUNTIME
+FAKE_ORCA_FIXTURE_DIR=$ORCA_FIXTURES
+FAKE_ORCA_GUARD_LOG=$ORCA_GUARD_LOG
+export FAKE_ORCA_RUN_DIR FAKE_ORCA_FIXTURE_DIR FAKE_ORCA_GUARD_LOG
 
 cleanup() {
   [ -z "${BOARD_TEST_KEEP:-}" ] || return 0
@@ -107,11 +118,12 @@ run_board() {
   env HOME="$HOME_DIR" ISS_STATE_DIR="$STATE" BOARD_DIR="$BOARD" \
     BOARD_NOW="$NOW_ISO" BOARD_PIPELINE_STATUS="$BIN/fake-pipeline" \
     BOARD_CONCURRENCY=2 ISS_ORCA="$ORCA_BIN/orca" \
+    FAKE_ORCA_FIXTURE_DIR="${BOARD_ORCA_SCENARIO:-$ORCA_FIXTURES}" \
     PATH="$BIN:$PATH" bash "$SCRIPT" "$@" > "$output" 2> "$output.err"
   RUN_EXIT=$?
 }
 
-mkdir -p "$HOME_DIR" "$STATE/runs" "$BOARD" "$BIN" "$ORCA_BIN" "$GRAPHS" || exit 125
+mkdir -p "$HOME_DIR" "$STATE/runs" "$BOARD" "$BIN" "$ORCA_BIN" "$GRAPHS" "$ORCA_RUNTIME" || exit 125
 
 # A fixed epoch keeps cache ages deterministic; run-directory names are in
 # local time, so derive them from the same epoch with Node rather than duplicating
@@ -239,30 +251,25 @@ const one = p => ({path: p, gitRemoteIdentity: {canonicalKey: `github.com/owner/
 fs.writeFileSync(out, JSON.stringify({result: {repos: paths.map(one).concat([{path: '/tmp/non-github', gitRemoteIdentity: {canonicalKey: 'gitlab.com/owner/other'}}])}}, null, 2) + '\n');
 NODE
 
-# The fake orca lives outside PATH on purpose: board.sh must reach Orca only
-# through ISS_ORCA, never through an `orca` that happens to be on PATH.
-cat > "$ORCA_BIN/orca" <<EOF
-#!/usr/bin/env bash
-set -u
-printf '%s\\n' "\$(pwd) \$*" >> "$ORCA_LOG"
-[ "\${BOARD_ORCA_FAIL:-0}" = 0 ] || exit 23
-if [ "\${BOARD_ORCA_INVALID:-0}" = 1 ]; then
-  printf '%s\n' '{not valid json'
-  exit 0
-fi
-cat "$REGISTRY"
-EOF
+# The shared fake orca (#255) lives outside PATH on purpose: board.sh must
+# reach Orca only through ISS_ORCA, never through an `orca` that happens to be
+# on PATH.
+cp "$ROOT/scripts/testing/fake-orca.sh" "$ORCA_BIN/orca"
 chmod +x "$ORCA_BIN/orca"
 
-# Guard rail: this machine has a real `orca` on PATH. The one on the tests' PATH
-# refuses every call, so a board.sh that spawns orca itself fails here instead
-# of quietly reading the real Orca.
-cat > "$BIN/orca" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$ORCA_GUARD_LOG"
-printf 'test-board: orca on PATH was called instead of ISS_ORCA\n' >&2
-exit 99
-EOF
+# `repo list` answers are scenario data: the registry (read from the fixture
+# file on every call, so a case can rewrite it), an Orca failure and invalid
+# JSON. The failure and invalid cases point the scenario root at their own tree.
+mkdir -p "$ORCA_FIXTURES/repo/list/default" \
+  "$ORCA_FAIL_FIXTURES/repo/list/default" "$ORCA_INVALID_FIXTURES/repo/list/default"
+printf '%s\n' "$REGISTRY" > "$ORCA_FIXTURES/repo/list/default/ref"
+printf '23\n' > "$ORCA_FAIL_FIXTURES/repo/list/default/exit"
+printf '%s\n' '{not valid json' > "$ORCA_INVALID_FIXTURES/repo/list/default/stdout"
+
+# Guard rail: this machine has a real `orca` on PATH. The shared guard on the
+# tests' PATH refuses every call, so a board.sh that spawns orca itself fails
+# here instead of quietly reading the real Orca.
+cp "$ROOT/scripts/testing/guard-orca.sh" "$BIN/orca"
 chmod +x "$BIN/orca"
 : > "$ORCA_GUARD_LOG"
 
@@ -354,8 +361,10 @@ expect_exit 0 "snapshot succeeds"
 [ -f "$BOARD/snapshot.json" ] && ok "machine snapshot written" || bad "machine snapshot written" "missing snapshot"
 
 check "github registry cache written" "$BOARD/registry.json" 'j.repos.some(r => r.repo === "owner/alpha")' true
-# Orca is asked through ISS_ORCA for the registry and for nothing else.
-if [ -s "$ORCA_LOG" ] && ! grep -v ' repo list --json$' "$ORCA_LOG" | grep -q .; then
+# Orca is asked through ISS_ORCA for the registry and for nothing else. Each
+# call log line is the full argv separated by the unit separator (#255).
+repo_list_line=$(printf 'repo\x1flist\x1f--json')
+if [ -s "$ORCA_LOG" ] && [ -z "$(grep -Fxv -- "$repo_list_line" "$ORCA_LOG")" ]; then
   ok "the program ISS_ORCA names is asked for repo list --json only"
 else
   bad "the program ISS_ORCA names is asked for repo list --json only" "$(cat "$ORCA_LOG")"
@@ -378,21 +387,15 @@ check "loose spec embeds object" "$BOARD/repos/owner__alpha.json" 'j.loose_specs
 
 # Orca failure falls back to cache; failure with no cache is fatal.
 : > "$ORCA_LOG"
-export BOARD_ORCA_FAIL=1
-run_board "$WORK/orca-cache.out" snapshot
-unset BOARD_ORCA_FAIL
+BOARD_ORCA_SCENARIO=$ORCA_FAIL_FIXTURES run_board "$WORK/orca-cache.out" snapshot
 expect_exit 0 "orca failure uses cached registry"
 check "cached registry source recorded" "$BOARD/snapshot.json" 'j.registry.source' cache
 check "cached registry still contains alpha" "$BOARD/snapshot.json" 'j.repos.some(r => r.repo === "owner/alpha")' true
-export BOARD_ORCA_INVALID=1
-run_board "$WORK/orca-invalid-cache.out" snapshot
-unset BOARD_ORCA_INVALID
+BOARD_ORCA_SCENARIO=$ORCA_INVALID_FIXTURES run_board "$WORK/orca-invalid-cache.out" snapshot
 expect_exit 0 "invalid orca JSON uses cached registry"
 check "invalid orca cache source recorded" "$BOARD/snapshot.json" 'j.registry.source' cache
 mv "$BOARD/registry.json" "$WORK/registry.json.saved"
-export BOARD_ORCA_FAIL=1
-run_board "$WORK/orca-no-cache.out" snapshot
-unset BOARD_ORCA_FAIL
+BOARD_ORCA_SCENARIO=$ORCA_FAIL_FIXTURES run_board "$WORK/orca-no-cache.out" snapshot
 expect_exit 1 "orca failure without cache exits one"
 expect_has 'registry' "orca no-cache failure explains registry" "$WORK/orca-no-cache.out.err"
 mv "$WORK/registry.json.saved" "$BOARD/registry.json"
@@ -808,7 +811,7 @@ for f in "$PR105" "$PR106" "$PR107" "$PR108" "$GHOST_RUN" "$GHOST_RUN2" "$LAUNCH
 done
 
 run_board "$WORK/prune-refresh.out" snapshot --force  # refresh the cached registry
-BOARD_ORCA_FAIL=1 run_board "$WORK/prune-orca-fail.out" prune --yes
+BOARD_ORCA_SCENARIO=$ORCA_FAIL_FIXTURES run_board "$WORK/prune-orca-fail.out" prune --yes
 expect_exit 0 "prune with orca down exits zero"
 expect_has "orca repo list 失败" "orca failure reason printed" "$WORK/prune-orca-fail.out"
 [ -e "$GHOST_RUN" ] && [ -e "$LAUNCH/gone__ghost.json" ] && [ -e "$BOARD/repos/gone__ghost.json" ] \
