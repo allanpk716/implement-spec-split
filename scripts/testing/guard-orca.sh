@@ -9,6 +9,7 @@ set -u
 
 US=$'\x1f'
 
+# Escaping rule: copied in fake-orca.sh and test-launch-wave.sh's fake-max-workers/fake-claim — change all copies together.
 escape_arg() { # argument: one log field
   local value=$1 literal_us=$'\x1f'
   value=${value//\\/\\\\}

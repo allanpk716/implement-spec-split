@@ -55,7 +55,10 @@
 #
 # Selector keys: a declared key is picked from the call's argv in declaration
 # order (`--key value`); the first declared key present selects the call's
-# table. Entries of that key's table are consumed in numeric order, one per
+# table. A boolean flag can be a key too: declare it, and the word that always
+# follows it is the value (`--full --json`: the flag borrows the --json word
+# that always follows it).
+# Entries of that key's table are consumed in numeric order, one per
 # call. An unkeyed call consumes only entries with no expect-* file. Queue
 # state is per run directory; a claim is an atomic `mkdir`, so concurrent calls
 # consume distinct entries without loss or duplication.
@@ -106,6 +109,7 @@ die() { # code message
   exit "$1"
 }
 
+# Escaping rule: copied in guard-orca.sh and find-next's fake-max-workers/fake-claim — change all copies together.
 escape_arg() { # argument: one log field
   local value=$1 literal_us=$'\x1f'
   value=${value//\\/\\\\}
@@ -139,6 +143,7 @@ mkdir -p "$run_dir" || die "$EXIT_USAGE" "cannot create the run directory: $run_
 
 # One line per call, one append. Logged before dispatch, so even an unsupported
 # call is on the record of what the program under test asked for.
+# Escaping rule: copied in guard-orca.sh and find-next's fake-max-workers/fake-claim — change all copies together.
 line=
 separator=
 for argument in "$@"; do

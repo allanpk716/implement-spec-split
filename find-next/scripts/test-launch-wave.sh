@@ -576,6 +576,7 @@ cat > "$BIN/fake-max-workers" <<'EOF'
 # so "max-workers before run-create" is one order on one log. Each call writes
 # exactly once.
 emit_call() { # argv...
+  # Escaping rule: copied in scripts/testing/fake-orca.sh, scripts/testing/guard-orca.sh and fake-claim below — change all copies together.
   local literal_us=$'\x1f' value line= separator=
   for value in "$@"; do
     value=${value//\\/\\\\}
@@ -607,6 +608,7 @@ cat > "$BIN/fake-claim" <<'EOF'
 #!/usr/bin/env bash
 set -u
 emit_call() { # argv...
+  # Escaping rule: copied in scripts/testing/fake-orca.sh, scripts/testing/guard-orca.sh and fake-max-workers above — change all copies together.
   local literal_us=$'\x1f' value line= separator=
   for value in "$@"; do
     value=${value//\\/\\\\}
