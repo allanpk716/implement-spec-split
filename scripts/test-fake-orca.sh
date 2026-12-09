@@ -290,6 +290,18 @@ expect_out 'from-terminal' 'a call carrying the other declared key uses that tab
 fake orchestration worker-start --run r1 --json
 expect_rc 66 'an unkeyed call does not consume a keyed table or its default'
 
+# A boolean flag can be a selector key by borrowing the word that always follows
+# it: stage-dispatch declares --full on worker-show, whose value is the --json
+# it always carries.
+new_case
+BF=$FIX/orchestration/worker-show
+mkdir -p "$BF/entries/1"
+printf '%s\n' '--full' > "$BF/keys"
+printf '%s\n' '--json' > "$BF/entries/1/expect-full"
+printf 'full-record\n' > "$BF/entries/1/stdout"
+fake orchestration worker-show --full --json
+expect_out 'full-record' 'a boolean flag declared as a selector key takes the word after it as its value'
+
 # --- generic entries, defaults and exhaustion --------------------------------
 
 new_case
