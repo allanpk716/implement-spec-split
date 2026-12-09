@@ -41,6 +41,7 @@ fix / 冲突角色（--role fix / --role merge）沿用本模板：把「票内�
 5. Run any `rm` as its own Bash command with literal paths: no variables, globs, `$(...)`, or `sh -c` strings, and never chained with `&&`, `;` or pipes. Do not pass `rm` as an argument to a wrapper script; call `docker rm <name>` directly. Prefer fresh directory names over deleting and recreating one.
 6. 范围：只做「期望改动」列出的修改点。范围外的问题写进报告，不要顺手改。设计级或微妙正确性的问题不要猜，写进报告交回，由调用方决定。某一步只有放宽安全边界（护栏、hook、权限这类）才能做时不执行：把该项记进报告的「未执行的放宽项」，该条验收按「已记录」算过；不要替调用方决定放宽。
 7. git 命令因已存在的 `.lock` 文件失败时（多个 Run 共用一个仓库），等几秒重试，最多 3 次；绝不删 `.lock` 文件。
+8. 平台 CI 失败特征登记（仅启用规格：规格正文有独立一行 `平台 CI：Windows`）：开工归因时，从基线 run 的 Windows 产物 `results.jsonl` 的 `failure_signatures` 原样抄出本族的失败标识，在票面写独立行 `平台 CI 失败特征：<标识>`（可多行）。查基线 push run：`gh run list --workflow test.yml --branch <默认分支> --event push --limit 20`；下载其 Windows 产物：`gh run download <run-id> -n test-evidence-windows-latest -D <临时目录>`。未登记时证据命令会以 `未登记本族失败特征` 退出 2。
 
 ### ops 票（仅在票是 ops 票时保留本节；ops 票不要求第 1、2 条）
 

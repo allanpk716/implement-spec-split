@@ -58,6 +58,7 @@ requirement under 期望改法.
 - 只做本 Brief 范围内的事；发现范围外的问题写进报告，不要顺手改。
 - 测试与验证一律前台跑完再交最终报告；不得把测试放到后台然后结束回合——空闲后不会被唤醒，后台收尾等于失联。
 - 不得用 `bash -c`、`sh -c`、`$'…'` 内联包裹多行脚本（含 `rm` / `del` 等删除类命令时尤其如此）：多行脚本写进 `mktemp -d` 目录下的脚本文件执行，或拆成多次独立调用；临时目录的清理照上面「不要递归删除目录」那条，在报告里说明。
+- 平台 CI 失败特征登记（仅启用规格：规格正文有独立一行 `平台 CI：Windows`）：开工归因时，从基线 run 的 Windows 产物 `results.jsonl` 的 `failure_signatures` 原样抄出本族标识，写独立行 `平台 CI 失败特征：<标识>` 到票面（可多行）；查基线 run 用 `gh run list --workflow test.yml --branch <默认分支> --event push --limit 20`，下载产物用 `gh run download <run-id> -n test-evidence-windows-latest -D <临时目录>`。
 
 ## 报告要求（写进最终回复，即 result.md）
 

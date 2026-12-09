@@ -255,6 +255,9 @@ BRIEF_LOOSE=$ROOT/find-next/templates/brief-loose.md
 CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
+# The three-platform CI workflow: the evidence upload step that survives a
+# failed test step is pinned here (票 #261).
+TEST_WORKFLOW=$ROOT/.github/workflows/test.yml
 # What a user or a session reads as current wording. MAINTAINING's numbered
 # records, the ADRs and the smoke record keep the old names as history, and
 # docs/codex-backend.md keeps its experiment record, so none of them is listed.
@@ -293,7 +296,7 @@ count_at_least() { # text n name file -- a rule several places must each carry
   if [ "$n" -ge "$2" ]; then ok "$3"; else bad "$3" "expected at least $2 occurrences of [$1] in ${4#$ROOT/}, found $n"; fi
 }
 
-for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$CLEANUP_DOC" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD"; do
+for file in "$SKILL" "$BRIEF_FIND_NEXT" "$BRIEF_ROOT_TEMPLATE" "$HOOKS" "$GLOSSARY" "$FIND_NEXT" "$CLEANUP_DOC" "$LIB_TRANSCRIPT" "$DELEGATE_GUARD" "$TEST_WORKFLOW"; do
   [ -f "$file" ] || { bad "file exists" "$file"; summary; exit "$FAILED"; }
 done
 
@@ -2337,6 +2340,251 @@ without '（主 checkout 是 ${target}）' \
   'scripts/doctor.sh: the old "（主 checkout 是 ${target}）" wording is gone' "$ROOT/scripts/doctor.sh"
 without '(the main checkout is ${target})' \
   'scripts/doctor.sh: the old "(the main checkout is ${target})" wording is gone' "$ROOT/scripts/doctor.sh"
+
+# --- 票 #261: the CI evidence upload step -------------------------------------
+# The workflow uploads the run's evidence after the test step whatever its
+# outcome: without `if: always()` a red Windows job would never reach the
+# upload, which is exactly the run whose logs matter. The artifact name must
+# name the platform, because the evidence command downstream consumes the
+# Windows artifact by name, and the path must be the fixed evidence directory
+# test-all.sh writes (TEST_ALL_EVIDENCE_DIR) rather than its random mktemp
+# scratch. Each pin is on text this ticket added; removing any turns the check
+# red.
+has 'if: always()' \
+  'test.yml: the evidence upload runs even when the test step fails' "$TEST_WORKFLOW"
+has 'actions/upload-artifact@v4' \
+  'test.yml: the evidence upload uses upload-artifact v4' "$TEST_WORKFLOW"
+has 'name: test-evidence-${{ matrix.os }}' \
+  'test.yml: the evidence artifact name tells the platforms apart' "$TEST_WORKFLOW"
+has 'TEST_ALL_EVIDENCE_DIR: ${{ runner.temp }}/test-evidence' \
+  'test.yml: the test step writes its evidence to a fixed path' "$TEST_WORKFLOW"
+has 'path: ${{ runner.temp }}/test-evidence' \
+  'test.yml: the upload takes the fixed evidence directory' "$TEST_WORKFLOW"
+
+# --- 票 #263: platform CI evidence drives the close (规格 #252) ----------------
+# An enabled Spec (a standalone `平台 CI：Windows` line in its body) makes the
+# merger defer every close and print a machine-readable status; the session then
+# runs the evidence command and closes through `merge-ticket.sh --close-only`,
+# which keeps item 6's guard. `frontier.sh` moves a merged-but-open Ticket to
+# `# blocked` with `（等平台 CI 证据）`, and landing-check.sh still counts it
+# `# open`. Each pin is on a sentence this ticket added, so deleting one turns
+# the check red.
+has '**On an enabled Spec** — one whose body carries a standalone `平台 CI：Windows` line' \
+  'SKILL.md step 5 says the merger reads an enabled Spec body itself' "$SKILL"
+has 'merge-ticket: platform_ci=deferred spec=<n> ticket=<m> reason=<enabled|body-unreadable|no-spec-number>' \
+  'SKILL.md step 5 quotes the deferred status format' "$SKILL"
+has 'merge-ticket.sh --close-only --worktree <integration worktree> --integration spec-<n> --close-ticket <m> --sidecar <its sidecar> --evidence-sha <sha>' \
+  'SKILL.md step 5 gives the --close-only invocation with --evidence-sha' "$SKILL"
+has 'the frontier lists it under `# blocked` as `（等平台 CI 证据）`' \
+  'SKILL.md says the frontier lists a merged-but-open Ticket under # blocked' "$SKILL"
+has 'a merged Ticket is not hand-closed, however it merged' \
+  'SKILL.md step 5 does not hand-close any merged Ticket on an enabled Spec' "$SKILL"
+has 'a merged Ticket under `# open` waits for platform CI evidence' \
+  'SKILL.md step 9 does not hand-close a merged Ticket waiting for evidence' "$SKILL"
+has 'Closed tickets count as already merged; only the open ones form the frontier. An open Ticket already merged into the integration branch' \
+  'SKILL.md Recovery says a merged-but-open Ticket is not re-dispatched' "$SKILL"
+has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI：Windows`）下，merger 在测试通过后不关票' \
+  'MAINTAINING 第 55 条: the close is deferred for an enabled Spec' "$ROOT/MAINTAINING.md"
+has '84. **2026-12-08：平台 CI 证据接入关票——merger 延迟关票、共用关票路径与前沿口径' \
+  'MAINTAINING 第 84 条: the platform CI close decision is recorded' "$ROOT/MAINTAINING.md"
+has '`--close-only`（`merge-ticket.sh --close-only --worktree <集成工作区> --integration spec-<n> --close-ticket <m> --sidecar <该票 sidecar>`，`--close-ticket` 可重复，`--report` 亦可替代 `--sidecar`；必传 `--evidence-sha <sha>`' \
+  'MAINTAINING 第 84 条: the --close-only invocation carries the required --evidence-sha' "$ROOT/MAINTAINING.md"
+has 'On an enabled Spec (a standalone `平台 CI：Windows` line in the Spec body) the merger closes nothing as it merges' \
+  'issue-tracker Close: the merger defers on an enabled Spec' "$TRACKER_DOC"
+has '`scripts/merge-ticket.sh --close-only --worktree <integration worktree> --integration spec-<n> --close-ticket <m> --sidecar <path> --evidence-sha <sha>`' \
+  'issue-tracker Close: the close-only path is named with --evidence-sha and --worktree' "$TRACKER_DOC"
+has '（2026-12-08 注，票 #263：启用规格（正文独立一行 `平台 CI：Windows`）下' \
+  'GLOSSARY Unattended landing notes the enabled-Spec deferral' "$GLOSSARY"
+has '`frontier.sh` 把已合入待证据的票列在 `# blocked` 并注明「等平台 CI 证据」' \
+  'GLOSSARY Unattended landing notes the frontier blocked line' "$GLOSSARY"
+
+# --- 票 #264: the platform CI red-green loop and its cleanup (规格 #252) ------
+# A red evidence run goes to one fix role (step 8's form) that attributes the red
+# from the evidence first and may re-push an empty commit for a flake; at most 2
+# rounds per Ticket, the count read from the Ticket's evidence comments, and a
+# second red parks with `error`. A still-running run is re-hung under the
+# session idle cap (≤3000 s, no `nohup`). An unavailable run carries
+# `category=transient|error`, with the session-fixed and hand-close reasons
+# exempt and everything else defaulting to `error`. A baseline without its
+# artifact parks with `error` (产物缺失). Attended Runs ask before the first
+# push; Unattended landings take the enable line, never for main. Fix commits are
+# reviewed once before landing, a resumed Run reruns the evidence command, and
+# the landing cleanup deletes only an evidenced, already-in-main remote branch,
+# non-force. Each pin is on a sentence this ticket added.
+has 'dispatch one fix role in the step-8 form' \
+  'SKILL.md platform CI red: one fix role in step 8 form' "$SKILL"
+has 'its exit code and its machine-readable line decide the next move, never a local result' \
+  'SKILL.md the evidence exit code decides, never a local result' "$SKILL"
+has 'no `--ticket`, the integration worktree and the integration branch' \
+  'SKILL.md the platform CI fix role has no ticket and works on the integration branch' "$SKILL"
+has 'the parking report lists each round'"'"'s run id, feature hits and new failures' \
+  'SKILL.md the second-red parking report lists the rounds' "$SKILL"
+has 'the session sets the same-level 3000-second fallback wake-up' \
+  'SKILL.md the platform CI wait sets the same-level fallback wake-up' "$SKILL"
+without 'concurrency:' 'test.yml: no concurrency group, so an in-progress Windows run never blocks another branch'"'"'s merge' "$TEST_WORKFLOW"
+has 'with a Brief carrying the run id, the per-suite index, the failure-feature hits, the baseline diff and the complete failure-log artifact link' \
+  'SKILL.md platform CI fix Brief carries the full evidence' "$SKILL"
+has 're-pushes one empty commit for a fresh run (that round counts)' \
+  'SKILL.md platform CI fix re-pushes an empty commit for a suspected flake' "$SKILL"
+has 'At most 2 rounds per Ticket, and the rounds used are the evidence comments on the Ticket minus one (the first red comment is not a round' \
+  'SKILL.md platform CI loop is capped at 2 rounds, counted as evidence comments minus one' "$SKILL"
+has 'the evidence command'"'"'s `evidence_comments=<k>` line makes this k − 1' \
+  'SKILL.md names the evidence_comments field as the round source' "$SKILL"
+has 'A second red parks with category `error` and never a third round' \
+  'SKILL.md a second red parks with error, never a third round' "$SKILL"
+has '建议：无建议：<原因>' \
+  'SKILL.md the platform CI parking item carries no recommendation' "$SKILL"
+has 'One wait lasts at most 3000 seconds and is re-armed after it exits' \
+  'SKILL.md the platform CI wait obeys the 3000-second session idle cap' "$SKILL"
+has '`nohup` never detaches the wait from the session' \
+  'SKILL.md the platform CI wait forbids nohup' "$SKILL"
+has 'while a Ticket waits for evidence, other execution Tickets keep merging and each pushes its own run' \
+  'SKILL.md other Tickets keep merging while evidence is awaited' "$SKILL"
+has 'while a platform CI fix role is live, no other Ticket is merged' \
+  'SKILL.md no Ticket merges while a platform CI fix role is live' "$SKILL"
+has 'park by the `category=` field on the unavailable line' \
+  'SKILL.md an unavailable run parks by the category field' "$SKILL"
+has 'Any other reason with no `category=` falls to the same default: `error`.' \
+  'SKILL.md the category fallback default is error' "$SKILL"
+has 'a baseline whose Windows artifact or result index is missing parks with category `error` (产物缺失)' \
+  'SKILL.md a baseline without its artifact parks with error (产物缺失)' "$SKILL"
+has 'the recovery is to rerun the evidence command once main has a qualifying push run with a Windows artifact' \
+  'SKILL.md the baseline artifact recovery is named' "$SKILL"
+has 'ask the user before the first push of the integration branch' \
+  'SKILL.md an attended Run asks before the first platform CI push' "$SKILL"
+has 'it never authorises a push to main' \
+  'SKILL.md the enable line never authorises a push to main' "$SKILL"
+has 'Platform CI fix commits are reviewed once before they land' \
+  'SKILL.md platform CI fix commits are reviewed once before landing' "$SKILL"
+has 'A resumed Run reruns the evidence command for every merged Ticket still waiting for evidence' \
+  'SKILL.md a resumed Run reruns the evidence command' "$SKILL"
+has 'Landing cleanup deletes `origin/spec-<n>` only when the Spec'"'"'s execution tickets carry an evidence comment' \
+  'SKILL.md the remote branch cleanup needs an evidence comment' "$SKILL"
+has 'with a non-force `git push origin --delete spec-<n>`' \
+  'SKILL.md the remote branch delete is non-force' "$SKILL"
+has 'a historical remote branch without an evidence comment is never touched' \
+  'SKILL.md a historical remote branch is never touched' "$SKILL"
+has '**Platform CI red-green loop (平台 CI 红绿闭环)**:' \
+  'GLOSSARY defines the platform CI red-green loop' "$GLOSSARY"
+has 'a red run goes to one fix role, at most 2 rounds per Ticket' \
+  'GLOSSARY: the red loop goes to a fix role, 2 rounds' "$GLOSSARY"
+has 'an exit 2 with `status=waiting` is re-hung, never parked' \
+  'GLOSSARY: waiting is re-hung, never parked' "$GLOSSARY"
+has 'the delete is non-force and only when the branch is already in `origin/main`' \
+  'GLOSSARY: the remote branch cleanup is non-force and only when in main' "$GLOSSARY"
+has 'Evidence that is red or unavailable never closes a Ticket' \
+  'issue-tracker Close: red or unavailable evidence never closes a Ticket' "$TRACKER_DOC"
+has '85. **2026-12-08：平台 CI 红绿闭环' \
+  'MAINTAINING 第 85 条: the red-green loop decision is recorded' "$ROOT/MAINTAINING.md"
+has '不可得行带 `category=transient|error`' \
+  'MAINTAINING 第 85 条: the category field is recorded' "$ROOT/MAINTAINING.md"
+has '落地收尾只删本机制推上去且已并入 `origin/main` 的 `origin/spec-<n>`' \
+  'MAINTAINING 第 85 条: the remote branch cleanup is recorded' "$ROOT/MAINTAINING.md"
+has '不可得行带 `category=transient|error`（产物缺失为 error、gh 调用失败为 transient）' \
+  'MAINTAINING 自测: the platform CI entry covers the category field' "$ROOT/MAINTAINING.md"
+has '落地收尾只删本机制推上去、已并入 `origin/main` 的远端 `spec-<n>`' \
+  'MAINTAINING 自测: the close-self entry covers the remote branch cleanup' "$ROOT/MAINTAINING.md"
+
+# --- r1: review findings on the platform CI loop (规格 #252) ------------------
+# The deferred status line's no-spec-number exception, the failure-feature
+# registration rule, the exact evidence-command invocation and smoke exception,
+# the deferred-line/release disambiguation, the evidence-comment round count,
+# and the MAINTAINING date notes pointing entries 7/35 at 84/85. Each pin is on
+# text this round added.
+has '`reason=no-spec-number` carries no `spec=` field' \
+  'SKILL.md: the deferred status line names the no-spec-number exception' "$SKILL"
+has '其余不可得原因都由命令显式归类；万一出现不带 category 的新原因，会话按默认 `error` 停车' \
+  'MAINTAINING 第 85 条: the category examples are the command-typed default' "$ROOT/MAINTAINING.md"
+has 'add one rule to every implementer'"'"'s Brief: at the start of attribution, copy this family'"'"'s failure identifier verbatim from the baseline run'"'"'s Windows artifact `results.jsonl`' \
+  'SKILL.md: the failure-feature registration rule is written into every Brief' "$SKILL"
+has '平台 CI 失败特征：<标识>' \
+  'SKILL.md: the registration line form is named' "$SKILL"
+has '平台 CI 失败特征：<标识>' \
+  'find-next Brief template: the registration rule is carried' "$BRIEF_FIND_NEXT"
+has '平台 CI 失败特征：<标识>' \
+  'root Brief template: the registration rule is carried' "$BRIEF_ROOT_TEMPLATE"
+has 'bash scripts/platform-ci-evidence.sh --branch spec-<n> --ticket <m>' \
+  'SKILL.md: the exact evidence-command invocation is named' "$SKILL"
+has 'Run it in the clean integration worktree on `spec-<n>`' \
+  'SKILL.md: the evidence command runs in the clean integration worktree' "$SKILL"
+has 'In smoke mode (`--smoke`) zero failure-feature registrations are allowed, and a red smoke run is only recorded' \
+  'SKILL.md: smoke mode allows zero registrations and records a red without a fix role' "$SKILL"
+has 'invoked as `bash scripts/platform-ci-evidence.sh --branch spec-<n> --ticket <m>` in the clean integration worktree' \
+  'GLOSSARY: the evidence-command invocation is named' "$GLOSSARY"
+has 'In smoke mode (`--smoke`) zero failure-feature registrations are allowed and a red run is only recorded' \
+  'GLOSSARY: smoke mode is named' "$GLOSSARY"
+has 'the deferred line does not hold the implementer: read it, release the implementer as for `0` and go to step 6 at once' \
+  'SKILL.md: a deferred line releases the implementer before the evidence wait' "$SKILL"
+has 'the evidence wait is always a background hang (each wait ≤3000 seconds, re-armed' \
+  'SKILL.md: the evidence wait is always a background hang' "$SKILL"
+has 'the rounds used are the evidence comments on the Ticket minus one (the first red comment is not a round' \
+  'GLOSSARY: the round count is evidence comments minus one' "$GLOSSARY"
+has '已用轮数 = 票面证据评论条数 − 1（首条判红评论不算轮）' \
+  'MAINTAINING 第 85 条: the round count is evidence comments minus one' "$ROOT/MAINTAINING.md"
+has '（2026-12-08 注，规格 #252 票 #263/#264：启用规格（正文独立一行 `平台 CI：Windows`）下' \
+  'MAINTAINING 第 7 条: the enabled-Spec push exception points at 84/85' "$ROOT/MAINTAINING.md"
+has '2026-12-08 注（规格 #252 票 #263）：已合入集成分支但仍开着的执行票不进前沿' \
+  'MAINTAINING 第 35 条: the frontier merged-ticket note points at 84' "$ROOT/MAINTAINING.md"
+has '先查规格的原生 sub-issues（`gh api --paginate repos/{owner}/{repo}/issues/<n>/sub_issues`）' \
+  'MAINTAINING 第 85 条: the execution tickets come from sub-issues' "$ROOT/MAINTAINING.md"
+
+# --- r2: review findings on the platform CI loop (规格 #252) ------------------
+# --close-only requires --evidence-sha in all three call forms; the three
+# session-fixed/hand-close exceptions are aligned in the tracker doc; the
+# merger's enabled-Spec exception reaches docs/ai-agents.md; a red arriving
+# while a fix role runs is recorded, not dispatched; the remote branch is deleted
+# only in the unattended close and an abandoned pushed Run needs a manual
+# delete; a rejected attended push parks with error.
+has '`--evidence-sha <sha>` is required, not optional' \
+  'SKILL.md: --evidence-sha is required, not optional' "$SKILL"
+has 'exits 64 and closes no Ticket' \
+  'SKILL.md: a close-only without --evidence-sha exits 64 and closes nothing' "$SKILL"
+has '`--evidence-sha <sha>` is required, not optional' \
+  'issue-tracker Close: --evidence-sha is required, not optional' "$TRACKER_DOC"
+has 'exits 64 and closes no Ticket' \
+  'issue-tracker Close: a close-only without --evidence-sha exits 64 and closes nothing' "$TRACKER_DOC"
+has '必传 `--evidence-sha <sha>`（证据命令输出' \
+  'MAINTAINING 第 84 条: --evidence-sha is required' "$ROOT/MAINTAINING.md"
+without '可传 `--evidence-sha <sha>`' \
+  'MAINTAINING 第 84 条: the old optional --evidence-sha wording is gone' "$ROOT/MAINTAINING.md"
+has 'except the three reasons that carry none: `工作区不干净` and `不在该分支` are the session'"'"'s own to clear, and `规格未启用` takes the hand-close path' \
+  'issue-tracker Close: the three uncategorised reasons do not park' "$TRACKER_DOC"
+has 'On an enabled Spec (a standalone `平台 CI：Windows` line in the Spec body) the merger closes nothing as it merges and prints `merge-ticket: platform_ci=deferred' \
+  'docs/ai-agents.md: the merger defers on an enabled Spec' "$ROOT/docs/ai-agents.md"
+has 'closes the Ticket through `merge-ticket.sh --close-only … --evidence-sha <sha>`' \
+  'docs/ai-agents.md: the enabled-Spec close goes through --close-only' "$ROOT/docs/ai-agents.md"
+has 'A red that reaches the session while a platform CI fix role is running is only recorded, not dispatched' \
+  'SKILL.md: a red during a fix role is recorded, not dispatched' "$SKILL"
+has 'rerun the evidence command for each recorded Ticket at the new tip and take that three-way result' \
+  'SKILL.md: recorded reds are judged at the new tip after the fix role' "$SKILL"
+has 'This delete runs only in the unattended landing'"'"'s close (`close-self.sh --remove-worktree`)' \
+  'SKILL.md: the remote branch delete runs only in the unattended close' "$SKILL"
+has 'abandoning a pushed Run needs the old remote branch deleted by hand too, or the new Run'"'"'s first evidence push is rejected non-fast-forward' \
+  'SKILL.md: an abandoned pushed Run needs the old remote branch deleted' "$SKILL"
+has 'run only in the unattended landing'"'"'s close (`close-self.sh --remove-worktree`)' \
+  'GLOSSARY: the remote branch delete runs only in the unattended close' "$GLOSSARY"
+has 'attended Run'"'"'s landing leaves `origin/spec-<n>` for the user to delete after confirming' \
+  'GLOSSARY: an attended landing leaves the remote branch for the user' "$GLOSSARY"
+has 'then park with category `error`, and the Ticket stays merged and unclosed' \
+  'SKILL.md: a rejected attended push parks with error, Ticket stays merged' "$SKILL"
+
+# --- r3: review findings on the platform CI loop (规格 #252) ------------------
+# A `3` or `4` that merged on an enabled Spec waits for evidence, not the hand
+# close; the exception covers every merge path; a background evidence wait is
+# something in flight at step 9, not a parking reason; and a --close-only that
+# exits 1 or 2 has a named recovery. Each pin is on text this round added.
+has 'and step 6. On an enabled Spec the Ticket then waits for platform CI evidence instead of the hand close' \
+  'SKILL.md step 5 `3` row: an enabled Spec waits for evidence, not the hand close' "$SKILL"
+has 'then park. On an enabled Spec the Ticket then waits for platform CI evidence instead of the hand close' \
+  'SKILL.md step 5 `4` row: an enabled Spec waits for evidence, not the hand close' "$SKILL"
+has 'a merged Ticket is not hand-closed, however it merged' \
+  'SKILL.md step 5: every enabled-Spec merge path skips the hand close' "$SKILL"
+has 'That background wait is something in flight' \
+  'SKILL.md step 9: an evidence wait is in flight, not a parking reason' "$SKILL"
+has 'a second `1` parks with category `error`' \
+  'SKILL.md platform CI: a second --close-only 1 parks with error' "$SKILL"
+has '`--close-only` exiting `1` (a stale evidence commit, or a Ticket not on the integration branch'"'"'s merge record) or `2` (its worktree gate) closes nothing' \
+  'SKILL.md platform CI: a --close-only 1 or 2 closes nothing and is recovered' "$SKILL"
 
 summary
 exit "$FAILED"

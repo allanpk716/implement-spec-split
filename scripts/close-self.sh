@@ -68,6 +68,17 @@
 #   removed is not released by this script (the removal ends the session
 #   first); Orca releases it once it sees the terminal gone.
 #
+# A landing close also cleans up the remote integration branch: origin/spec-<n>
+# is deleted (non-force) only when this mechanism pushed it — one of the Spec's
+# execution tickets carries a platform CI evidence comment — and its commits are
+# already in origin/main. The execution tickets are the Spec's sub-issues (the
+# same rule SKILL.md uses: a native sub-issue list wins), plus any numbers on the
+# Spec body's `实现票：` line (a map Spec lists none there). Any read along the
+# way — the body, the sub-issues, a Ticket's comments — keeps the branch and is
+# recorded with its reason; it never interrupts the close. A historical leftover
+# remote branch is never touched; a failed delete is reported, not swallowed
+# (规格 #252, 票 #264).
+#
 # --dry-run prints every orca/git write command instead of running it. Read-only
 # checks (orca terminal list / terminal show / worker-list / worker-show, git
 # status, git merge-base) still run, and stage-dispatch.sh release is printed
@@ -174,16 +185,19 @@ spec_number() { # worktree -> n when its branch is spec-<n>, else nothing
 # line. The output of `orca worktree rm` goes into the same file, every line
 # prefixed.
 #
-# The file holds three line shapes, and only the first is an exit record:
+# The file holds four line shapes, and only the first is an exit record:
 #   - exit records:        `mode=<landing|park> exit=<key> reason=... path=...`
 #   - the close-method:    `close method=<worker-release|terminal-close> ...`
 #   - the land check:      `mode=landing land=<leftover|removed|unknown> ...`
+#   - the remote branch:   `remote_branch=<deleted|kept|failed> spec=<n> ...`
 # The reader (find-next/scripts/launch-wave.sh) anchors on `mode=` for the last
 # mode line and on ` exit=<key> reason=` for the last exit, which keeps the
-# close-method and land lines -- they carry neither that exit/reason pair -- out
-# of the reader's way. This is a fixed internal contract: the exit-key closed
-# set is not widened for these helper lines, they gain no `exit=`/`reason=`
-# fields, and the reader's anchoring stays as it is.
+# close-method, land and remote-branch lines out of the reader's way: none of
+# them carries an ` exit=` field. A `remote_branch=kept …` line does carry its
+# own `reason=` (which read kept the branch), but not the exit record's
+# ` exit=<key> reason=` pair. This is a fixed internal contract: the exit-key
+# closed set is not widened for these helper lines, they gain no ` exit=` field,
+# and the reader's anchoring stays as it is.
 #
 # Nothing is written with --dry-run or without --run-dir; a log that cannot be
 # written only warns once and never changes the exit code or the close. The log
@@ -293,6 +307,90 @@ worktree_merged() {
     ref=origin/main
   fi
   git -C "$1" merge-base --is-ancestor HEAD "$ref" >/dev/null 2>&1
+}
+
+# --- the remote integration branch of a landed Spec (规格 #252, 票 #264) --------
+# A landing close touches origin/spec-<n> only when this mechanism pushed it:
+# one of the Spec's execution tickets must carry an evidence comment
+# (`## 平台 CI 证据（执行票 #<m>）`, the shape scripts/platform-ci-evidence.sh
+# writes). The execution tickets are found the way SKILL.md finds them: the
+# Spec's native sub-issues (`gh api …/issues/<n>/sub_issues`) first, plus the
+# numbers on the body's `实现票：` line (regex aligned with
+# pipeline-status.sh's lineReferences). A map Spec has no `实现票：` line; its
+# tickets are only sub-issues. The delete also needs `git merge-base
+# --is-ancestor origin/spec-<n> origin/main`, and it is never forced: plain
+# `git push origin --delete spec-<n>`. A branch that is absent is a silent
+# no-op — there is nothing to keep, so no record is written. A branch that is
+# present but not evidenced or not yet in main is kept and recorded (never a
+# historical leftover), and so is one whose ticket set could not be read (body /
+# sub-issues / a Ticket's comments) — the reason says which read failed. A
+# failed delete warns and is recorded instead of being swallowed. The reads
+# still run under --dry-run, which prints the delete.
+remote_branch_cleanup() { # <spec worktree>
+  local wt=$1 n ref out
+  n=$(spec_number "$wt")
+  [ -n "$n" ] || return 0
+  ref=refs/remotes/origin/spec-$n
+  git -C "$wt" rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || return 0
+  # Refresh the remote-tracking ref first: a stale origin/spec-<n> could hide a
+  # commit that is not in main yet, and this delete must never lose one.
+  if ! git -C "$wt" fetch --quiet origin "spec-$n" >/dev/null 2>&1; then
+    close_log "remote_branch=kept spec=$n reason=fetch-failed"
+    return 0
+  fi
+  if ! git -C "$wt" merge-base --is-ancestor "$ref" refs/remotes/origin/main >/dev/null 2>&1; then
+    close_log "remote_branch=kept spec=$n reason=not-in-main"
+    return 0
+  fi
+  evidence_comment_on_tickets "$wt" "$n"
+  case $? in
+    0) ;;
+    2) close_log "remote_branch=kept spec=$n reason=body-unreadable"; return 0 ;;
+    3) close_log "remote_branch=kept spec=$n reason=subissues-unreadable"; return 0 ;;
+    4) close_log "remote_branch=kept spec=$n reason=comments-unreadable"; return 0 ;;
+    *) close_log "remote_branch=kept spec=$n reason=no-evidence-comment"; return 0 ;;
+  esac
+  if [ "$DRY" -eq 1 ]; then
+    printf 'dry-run: git -C %s push origin --delete spec-%s\n' "$wt" "$n"
+    return 0
+  fi
+  if out=$( cd "$wt" && git push origin --delete "spec-$n" 2>&1 ); then
+    close_log "remote_branch=deleted spec=$n"
+    printf 'close-self: deleted origin/spec-%s (its commits are in origin/main)\n' "$n"
+  else
+    close_log "remote_branch=failed spec=$n reason=$(printf '%s' "$out" | tail -n 1 | tr '\n' ' ')"
+    warn "could not delete origin/spec-$n: $(printf '%s' "$out" | tail -n 1)"
+  fi
+}
+
+# 0 when one of the Spec's execution tickets carries this mechanism's evidence
+# comment; 1 when the reads succeeded but nothing matched; 2/3/4 when the Spec
+# body / its sub-issues / a Ticket's comments could not be read. The caller keeps
+# the remote branch on any of these and records the reason: deleting less is the
+# safe direction.
+evidence_comment_on_tickets() { # <worktree> <spec n>
+  local wt=$1 n=$2 body subs tickets m comments
+  body=$( cd "$wt" && gh issue view "$n" --json body --jq .body 2>/dev/null ) || return 2
+  subs=$( cd "$wt" && gh api --paginate "repos/{owner}/{repo}/issues/$n/sub_issues" --jq '.[].number' 2>/dev/null ) || return 3
+  # The Spec's own sub-issues first, then the numbers on the body's `实现票：`
+  # line (the line-anchored shape pipeline-status.sh reads; a map Spec has none).
+  tickets=$( {
+    printf '%s\n' "$subs"
+    printf '%s\n' "$body" \
+      | grep -E '^[[:space:]]*([-*][[:space:]]+)?(\*\*[[:space:]]*)?(实现票[[:space:]]*([:：]|为|是)|Implementation[[:space:]]+tickets?[[:space:]]*[:：])' \
+      | grep -oE '#[0-9]+' | tr -d '#'
+  } | grep -E '^[0-9]+$' | sort -u)
+  [ -n "$tickets" ] || return 1
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    comments=$( cd "$wt" && gh issue view "$m" --json comments --jq '.comments[].body' 2>/dev/null ) || return 4
+    if printf '%s\n' "$comments" | grep -Fq -- "## 平台 CI 证据（执行票 #${m}）"; then
+      return 0
+    fi
+  done <<EOF
+$tickets
+EOF
+  return 1
 }
 
 ERR_FILE=$(mktemp "${TMPDIR:-/tmp}/close-self.XXXXXX") || exit 1
@@ -626,6 +724,7 @@ if [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" = "$WT_NORM" ]; then
     close_self || { warn "orca terminal close failed"; exit 1; }
     exit 0
   fi
+  remote_branch_cleanup "$REMOVE_NORM"
   printf 'close-self: removing worktree %s (clean and merged)\n' "$REMOVE_NORM"
   if [ "$DRY" -eq 1 ]; then
     printf 'dry-run: orca worktree rm --worktree path:%s --force --delete-branch\n' "$REMOVE_NORM"
