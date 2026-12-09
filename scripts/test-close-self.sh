@@ -740,7 +740,7 @@ ORCA_FIXTURE=$WORK/orca-b.json
 run_close "$WORK/tickets-dry.out" --run-dir "$WORK/run-b" --remove-worktree "$WT_B" --dry-run
 ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "Tickets first in --dry-run exits 0"
-expect_has "dry-run: stage-dispatch.sh release --sidecar $WORK/run-b/dispatch-implement-8.json" \
+expect_has "dry-run: stage-dispatch.sh release --sidecar $(platform_win_path "$WORK/run-b/dispatch-implement-8.json")" \
   "--dry-run prints the Ticket release" "$WORK/tickets-dry.out"
 expect_has "path:$(platform_native_path "$WT_TB") --force --delete-branch" "--dry-run names the Ticket worktree and its branch" "$WORK/tickets-dry.out"
 expect_has "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_B") --force --delete-branch" \
@@ -901,7 +901,7 @@ run_close "$WORK/ticket-unknown.out" --run-dir "$WORK/run-g" --remove-worktree "
 expect_exit 0 "a Spec with an unrecorded Ticket worktree exits 0"
 expect_without "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_CLEAN")" \
   "the Spec worktree is not even printed for removal while a Ticket worktree is left" "$WORK/ticket-unknown.out"
-expect_has "$WT_T99" "the left Ticket worktree is named" "$WORK/ticket-unknown.out.err"
+expect_has "$(platform_native_path "$WT_T99")" "the left Ticket worktree is named" "$WORK/ticket-unknown.out.err"
 expect_has 'not merged, or a worker not done' "the Spec worktree is said to be kept for it" "$WORK/ticket-unknown.out.err"
 git -C "$MAIN" worktree remove --force "$WT_T99"
 git -C "$MAIN" branch -D spec-101-t99 >/dev/null 2>&1
@@ -1250,7 +1250,7 @@ ORCA_FIXTURE=$WORK/orca-land-left.json
 run_close "$WORK/log-land-left.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND"
 ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "land: a landing close with land-130 left exits 0"
-expect_has "mode=landing land=leftover land_path=$LAND_PARENT/land-130 land_n=130" \
+expect_has "mode=landing land=leftover land_path=$(platform_native_path "$LAND_PARENT/land-130") land_n=130" \
   "land: a leftover land-<n> is recorded with its path" "$RUN_LAND/close-self.log"
 expect_dir "$LAND_PARENT/land-130" "land: the leftover land-<n> worktree is left untouched"
 expect_without "worktree rm --worktree path:$LAND_PARENT/land-130" \
@@ -1266,7 +1266,7 @@ ORCA_FIXTURE=$WORK/orca-land-gone.json
 run_close "$WORK/log-land-gone.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND_GONE"
 ORCA_FIXTURE=$WORK/orca-clean.json
 expect_exit 0 "land: a landing close after 9.3 removed land-131 exits 0"
-expect_has "land=removed land_path=$LAND_PARENT/land-131 land_n=131" \
+expect_has "land=removed land_path=$(platform_native_path "$LAND_PARENT/land-131") land_n=131" \
   "land: a land-<n> already gone is recorded as removed" "$RUN_LAND/close-self.log"
 
 # <n> cannot be had: the --remove-worktree path is a detached worktree, so no

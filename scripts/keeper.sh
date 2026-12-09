@@ -318,7 +318,7 @@ repo_path() { # repo -> path, or nothing
       const candidate = String(repo.path || "");
       if (candidate && fs.existsSync(candidate)) { process.stdout.write(candidate); process.exit(0); }
     }
-  ' "$ORCA_REPOS_FILE"
+  ' "$(platform_native_path "$ORCA_REPOS_FILE")"
 }
 
 origin_slug() { # path -> owner/name of origin, or nothing
@@ -342,7 +342,7 @@ spec_list() { # open Spec issues: number<US>title
     }
     rows.sort((a, b) => a[0] - b[0]);
     process.stdout.write(rows.map((row) => row.join("\x1f")).join("\n") + (rows.length ? "\n" : ""));
-  ' "$WORK/issues.json"
+  ' "$(platform_native_path "$WORK/issues.json")"
 }
 
 worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
@@ -353,7 +353,7 @@ worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
     const worktree = worktreeForSpec(worktreeIdentities(text), Number(process.argv[2]));
     if (worktree) process.stdout.write(worktree);
-  ' "$WORK/worktrees.txt" "$1"
+  ' "$(platform_native_path "$WORK/worktrees.txt")" "$1"
 }
 
 # What the Spec's claim is right now, read once through the state model (票
@@ -608,7 +608,7 @@ report_info() { # spec number -> kind<US>id<US>url<US>category<US>recover_at<US>
 
     const recoverText = recover === "" ? "" : (Number.isFinite(recover) ? String(Math.floor(recover / 1000)) : "");
     process.stdout.write([last.kind, last.id, last.url, category, recoverText, source, last.created_at].join("\x1f"));
-  ' "$comments"
+  ' "$(platform_native_path "$comments")"
 }
 
 # --- Orca liveness ------------------------------------------------------------
@@ -898,7 +898,7 @@ EOF
   fi
   local encoded transcript now activity age
   encoded=$(printf '%s' "$worktree" | sed 's#[^A-Za-z0-9]#-#g')
-  transcript=$(newest_jsonl "$PROJECTS/$encoded")
+  transcript=$(newest_jsonl "$(platform_native_path "$PROJECTS/$encoded")")
   if [ "$transcript" = 0 ]; then
     log_line "$REPO" "#$spec" SKIP "找不到会话 transcript：$PROJECTS/$encoded"
     return 0

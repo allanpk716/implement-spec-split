@@ -9,6 +9,8 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/pipeline-status.sh
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/pipeline-status-test.XXXXXX")
 FIXTURE=$WORK/fixture
 BIN=$WORK/bin
@@ -733,11 +735,11 @@ leftover_land spec-630
 REPO_REAL=$(cd "$REPO" && pwd -P)
 cat > "$WORK/orca-terminals.json" <<JSON
 {"ok": true, "result": {"terminals": [
-  {"worktreePath": "$REPO_REAL", "title": "/wayfinder 21 #118", "preview": "", "connected": true, "orphaned": false, "agentIdentity": "claude"},
+  {"worktreePath": "$(platform_native_path "$REPO_REAL")", "title": "/wayfinder 21 #118", "preview": "", "connected": true, "orphaned": false, "agentIdentity": "claude"},
   {"worktreePath": "/elsewhere/other-repo", "title": "#119 task", "preview": "", "connected": true, "orphaned": false, "agentIdentity": "claude"},
-  {"worktreePath": "$REPO_REAL", "title": "spec #1150", "preview": "", "connected": true, "orphaned": false, "agentIdentity": "codex"},
-  {"worktreePath": "$REPO_REAL", "title": "#115 shell", "preview": "", "connected": true, "orphaned": false},
-  {"worktreePath": "$REPO_REAL", "title": "#115 gone", "preview": "", "connected": false, "orphaned": false, "agentIdentity": "claude"}
+  {"worktreePath": "$(platform_native_path "$REPO_REAL")", "title": "spec #1150", "preview": "", "connected": true, "orphaned": false, "agentIdentity": "codex"},
+  {"worktreePath": "$(platform_native_path "$REPO_REAL")", "title": "#115 shell", "preview": "", "connected": true, "orphaned": false},
+  {"worktreePath": "$(platform_native_path "$REPO_REAL")", "title": "#115 gone", "preview": "", "connected": false, "orphaned": false, "agentIdentity": "claude"}
 ]}}
 JSON
 printf '%s\n' 'not json' > "$WORK/orca-broken.json"
@@ -1470,7 +1472,7 @@ const assertions = [
   [plan.per_spec_parallel === 1, 'per_spec_parallel'],
   [plan.resume.length === 1 && plan.resume[0].spec === 380, 'resume spec'],
   // Windows realpath uses backslashes, git metadata uses forward slashes.
-  [String(plan.resume[0].worktree).replace(/\\/g, '/') === expectedWorktree.replace(/\\/g, '/'), 'resume worktree from git metadata'],
+  [(() => { try { return fs.realpathSync(String(plan.resume[0].worktree)).replace(/\\/g, '/') === expectedWorktree.replace(/\\/g, '/'); } catch (_) { return false; } })(), 'resume worktree from git metadata'],
   [plan.resume[0].command.endsWith('--parallel 1'), 'resume command'],
   [plan.active.length === 1 && plan.active[0].spec === 370 && plan.active[0].branch === 'spec-370', 'active spec'],
   [plan.wave1.map((item) => item.spec).join(',') === '300,420,330', 'wave order'],

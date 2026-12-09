@@ -361,7 +361,7 @@ printf '%s\n' 'untracked' > "$INTEGRATION/untracked.txt"
 run_merge "$WORK/dirty-integration.out" --worktree "$INTEGRATION" --integration spec-101 \
   --ticket spec-101-t8 --test 'fake-test'
 expect_exit 2 "an untracked file in the integration worktree exits 2"
-expect_has "integration worktree $(platform_native_path "$INTEGRATION") has uncommitted or untracked changes" \
+expect_has "integration worktree $INTEGRATION has uncommitted or untracked changes" \
   "an untracked file in the integration worktree names the worktree" "$WORK/dirty-integration.out.err"
 expect_test_not_run "an untracked file in the integration worktree runs no tests"
 expect_head "$HEAD_AFTER_CLEAN" "an untracked file in the integration worktree changes nothing"

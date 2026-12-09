@@ -236,5 +236,5 @@ function isPending(ticket) {
 }
 NODE
     cat
-  } | ISS_LIB_STATE="$(platform_native_path "$GRAPH_LIB_ABS/lib-state.js")" node - "$GRAPH_NAME" "$GRAPH_FILE" "$GRAPH_REPO" "$GRAPH_SPEC"
+  } | ISS_LIB_STATE="$(platform_native_path "$GRAPH_LIB_ABS/lib-state.js")" node - "$GRAPH_NAME" "$(platform_native_path "$GRAPH_FILE")" "$GRAPH_REPO" "$GRAPH_SPEC"
 }

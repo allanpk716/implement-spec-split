@@ -69,7 +69,7 @@ mkdir -p "$RUN_A"
 ISS_OWNER_PID=$LIVE_PID "$SCRIPT" init "$RUN_A" --repo me/my-repo --repo-path "$REPO_DIR"
 if [ $? -eq 0 ]; then record PASS "init succeeds"; else record FAIL "init succeeds"; fi
 expect_json "init writes the state fields" "$RUN_A/run-state.json" \
-  "data.version === 1 && data.repo === 'me/my-repo' && data.repo_path === '$REPO_REAL' && data.owner_pid === $LIVE_PID && data.owner_pid_start !== '' && data.step === '1' && data.finished_at === null"
+  "data.version === 1 && data.repo === 'me/my-repo' && data.repo_path === '$(platform_native_path "$REPO_REAL")' && data.owner_pid === $LIVE_PID && data.owner_pid_start !== '' && data.step === '1' && data.finished_at === null"
 "$SCRIPT" step "$RUN_A" 5
 expect_json "step records the step" "$RUN_A/run-state.json" "data.step === '5'"
 

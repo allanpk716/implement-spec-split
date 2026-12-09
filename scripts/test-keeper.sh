@@ -11,6 +11,8 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/keeper.sh
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/keeper-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 
@@ -20,6 +22,10 @@ BIN=$WORK/bin
 ORCA_BIN=$WORK/orca-bin
 REPO_PATH=$WORK/repo
 WT=$WORK/wt/spec-19
+# Paths handed to keeper's node code (the Orca registry, claims, worker
+# workspaces) are native; off Windows that is the path unchanged.
+REPO_PATH_NATIVE=$(platform_native_path "$REPO_PATH")
+WT_NATIVE=$(platform_native_path "$WT")
 PASSED=0
 FAILED=0
 RUN_EXIT=
@@ -315,7 +321,7 @@ new_fixture() {
 JSON
   cat >"$FIXTURE/orca-repos.json" <<JSON
 {"ok": true, "result": {"repos": [
-  {"path": "$REPO_PATH", "gitRemoteIdentity": {"canonicalKey": "github.com/test/repo"}}
+  {"path": "$REPO_PATH_NATIVE", "gitRemoteIdentity": {"canonicalKey": "github.com/test/repo"}}
 ]}}
 JSON
   cat >"$FIXTURE/issues.json" <<'JSON'
@@ -388,7 +394,7 @@ run_keeper_at() {
 }
 
 write_transcript() { # mtime-epoch
-  local dir=$WORK/projects/$(encoded_path "$WT")
+  local dir=$WORK/projects/$(encoded_path "$WT_NATIVE")
   mkdir -p "$dir"
   printf '{"type":"x"}\n' >"$dir/session.jsonl"
   set_mtime "$dir/session.jsonl" "$1"
@@ -408,7 +414,7 @@ JSON
 }
 
 stall_spec_19() { # an active claim whose transcript and Run directory went silent two hours ago
-  printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":1}\n' "$WT" >>"$FIXTURE/claims.txt"
+  printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":1}\n' "$WT_NATIVE" >>"$FIXTURE/claims.txt"
   write_run implement "$(epoch_at -7200)"
   write_transcript "$(epoch_at -7200)"
 }
@@ -421,14 +427,14 @@ stall_spec_19() { # an active claim whose transcript and Run directory went sile
 
 worker_record() { # dispatchId liveness [terminal] [terminalState] [workspace]
   printf '{"dispatchId": "%s", "taskId": "task_x", "state": "running", "liveness": "%s", "terminal": "%s", "terminalState": "%s", "workspace": "%s"}' \
-    "$1" "$2" "${3:-term_$1}" "${4:-active}" "${5:-repo_test::$WT}"
+    "$1" "$2" "${3:-term_$1}" "${4:-active}" "${5:-repo_test::$WT_NATIVE}"
 }
 
 worker_show() { # dispatchId liveness [terminal] [terminalState] -> a worker-show receipt
   # A terminal left out is given a name; an empty one ('') stays empty, as Orca
   # reports a terminal it has already released.
   printf '{"ok": true, "result": {"dispatchId": "%s", "taskId": "task_x", "runId": "run_x", "state": "running", "stage": "running", "liveness": "%s", "terminal": "%s", "terminalState": "%s", "workspace": "repo_test::%s", "waitingOnHuman": "unknown"}}\n' \
-    "$1" "$2" "${3-term_$1}" "${4-active}" "$WT"
+    "$1" "$2" "${3-term_$1}" "${4-active}" "$WT_NATIVE"
 }
 
 write_worker_show() { # dispatchId liveness [terminal] [terminalState]
@@ -627,7 +633,7 @@ expect_count "" 1 "limit: notifies only once" "$NOTIFY_LOG"
 
 interrupt_spec_19() { # an interrupted claim whose record names the Spec worktree
   printf '[]' >"$FIXTURE/comments-19.json"
-  printf '19\tinterrupted\t{"spec":19,"branch":"spec-19","worktree":"%s"}\n' "$WT" >>"$FIXTURE/claims.txt"
+  printf '19\tinterrupted\t{"spec":19,"branch":"spec-19","worktree":"%s"}\n' "$WT_NATIVE" >>"$FIXTURE/claims.txt"
 }
 
 # No worker for the worktree at all: nothing is alive there, resumed as before.
@@ -636,7 +642,7 @@ interrupt_spec_19
 run_keeper "$WORK/interrupted.out"
 expect_exit 0 "interrupted, no worker: exits 0"
 expect_has $'\tEXITED\t' "interrupted, no worker: logs the conclusion" "$WORK/interrupted.out"
-expect_has "没有 workspace 为 $WT 的 worker" "interrupted, no worker: the log line carries the evidence" "$WORK/interrupted.out"
+expect_has "没有 workspace 为 $WT_NATIVE 的 worker" "interrupted, no worker: the log line carries the evidence" "$WORK/interrupted.out"
 expect_has $'\tRESUME\t' "interrupted, no worker: resumes" "$WORK/interrupted.out"
 expect_has "--only 19 --apply" "interrupted, no worker: launch-wave resumes spec 19" "$WORK/launch.log"
 expect_count "release 19 --force" 0 "interrupted, no worker: keeps the claim record launch-wave resumes through" "$WORK/claim.log"
@@ -958,8 +964,8 @@ write_workers '' "$(worker_record ctx_other live '' active "repo_test::$WORK/els
 STALL_MIN=0 run_keeper "$WORK/no-worker-1.out"
 expect_exit 0 "no worker: exits 0"
 expect_has $'\tUNVERIFIABLE\t' "no worker: logs the conclusion" "$WORK/no-worker-1.out"
-expect_has "没有 workspace 为 $WT 的 worker" "no worker: the evidence names the worktree it looked for" "$WORK/no-worker-1.out"
-expect_has "没有 workspace 为 $WT 的 worker" "no worker: the notification carries the evidence" "$NOTIFY_LOG"
+expect_has "没有 workspace 为 $WT_NATIVE 的 worker" "no worker: the evidence names the worktree it looked for" "$WORK/no-worker-1.out"
+expect_has "没有 workspace 为 $WT_NATIVE 的 worker" "no worker: the notification carries the evidence" "$NOTIFY_LOG"
 expect_without "（）" "no worker: no empty note where the page count would go" "$WORK/no-worker-1.out"
 expect_without "worker-show" "no worker: asks Orca about no dispatch" "$WORK/orca-query.log"
 expect_count "release 19 --force" 0 "no worker: releases nothing" "$WORK/claim.log"
@@ -979,7 +985,7 @@ expect_without "launched" "empty worker list: launches nothing" "$WORK/launch.lo
 # git may have given keeper the other one. Both name the same worktree.
 new_fixture stalled-canonical-path
 stall_spec_19
-write_workers '' "$(worker_record ctx_19 live '' active "repo_test::$(cd "$WT" && pwd -P)")"
+write_workers '' "$(worker_record ctx_19 live '' active "repo_test::$WT_NATIVE")"
 write_worker_show ctx_19 live
 STALL_MIN=0 run_keeper "$WORK/canonical.out"
 expect_has $'\tLIVE\t' "canonical workspace path: matches the worktree git named" "$WORK/canonical.out"
@@ -1183,7 +1189,7 @@ expect_without $'\tERROR\t' "legacy nudge state: nothing is sent to the old pane
 # --- fresh writes: no action -------------------------------------------------
 
 new_fixture fresh
-printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":1}\n' "$WT" >>"$FIXTURE/claims.txt"
+printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":1}\n' "$WT_NATIVE" >>"$FIXTURE/claims.txt"
 write_run implement "$(epoch_at 0)"
 write_transcript "$(epoch_at 0)"
 run_keeper "$WORK/fresh.out"
@@ -1199,7 +1205,7 @@ expect_without "launched" "fresh: launch-wave not called" "$WORK/launch.log"
 # what the state model compares against the time keeper passes in (票 #243).
 new_fixture handoff-live
 printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":null,"handoff":"fresh","handoff_until_epoch":%s}\n' \
-  "$WT" "$(( $(date +%s) + 600 ))" >>"$FIXTURE/claims.txt"
+  "$WT_NATIVE" "$(( $(date +%s) + 600 ))" >>"$FIXTURE/claims.txt"
 run_keeper "$WORK/handoff-live.out"
 expect_exit 0 "a live handoff reservation exits 0"
 expect_has $'\tSKIP\tclaim 处于交接预留期，等待会话接管' "a live reservation is waited for" "$WORK/handoff-live.out"
@@ -1207,7 +1213,7 @@ expect_without "launched" "a live reservation launches nothing" "$WORK/launch.lo
 
 new_fixture handoff-expired
 printf '19\tactive\t{"spec":19,"branch":"spec-19","worktree":"%s","pid":null,"handoff":"fresh","handoff_until_epoch":%s}\n' \
-  "$WT" "$(( $(date +%s) - 60 ))" >>"$FIXTURE/claims.txt"
+  "$WT_NATIVE" "$(( $(date +%s) - 60 ))" >>"$FIXTURE/claims.txt"
 run_keeper "$WORK/handoff-expired.out"
 expect_exit 0 "an expired handoff reservation exits 0"
 expect_without '交接预留期' "an expired reservation is no longer waited for" "$WORK/handoff-expired.out"

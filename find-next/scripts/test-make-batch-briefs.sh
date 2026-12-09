@@ -276,7 +276,7 @@ expect_has '地图 #22「Map twenty-two」下的实现票 #62「Ticket alpha」�
   'S1 map and tickets are substituted' "$SUCCESS/S1/brief.md"
 expect_has '地图 #23「Map twenty-three」下的实现票 #74「Ticket gamma」' \
   'S2 map and tickets are substituted' "$SUCCESS/S2/brief.md"
-expect_has "$(platform_win_path "$SUCCESS/S1/spec.md")" 'S1 group directory is absolute' "$SUCCESS/S1/brief.md"
+expect_has "$(platform_win_path "$SUCCESS/S1")/spec.md" 'S1 group directory is absolute' "$SUCCESS/S1/brief.md"
 expect_has '- S1 · 地图 #22 · 覆盖 #62「Ticket alpha」、#63「Ticket beta」' \
   'S1 appears in every groups list' "$SUCCESS/S2/brief.md"
 expect_has '- S2 · 地图 #23 · 覆盖 #74「Ticket gamma」' \

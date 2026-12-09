@@ -105,6 +105,18 @@ while [ $# -gt 0 ]; do
       gh_api "$@"
       exit $?
       ;;
+    --internal-api-file)
+      # The argv arrives NUL-delimited from the node layer (win32): a body can
+      # hold newlines, and a Windows command line cannot carry them through the
+      # native node -> MSYS bash boundary intact.
+      [ $# -ge 2 ] || die "--internal-api-file requires a file"
+      _api_args=()
+      while IFS= read -r -d '' _api_arg; do
+        _api_args+=("$_api_arg")
+      done < "$2"
+      gh_api "${_api_args[@]}"
+      exit $?
+      ;;
     --)
       shift
       while [ $# -gt 0 ]; do
@@ -139,6 +151,7 @@ publish_node() {
   node - "$mode" "$@" <<'NODE'
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const {execFileSync} = require('child_process');
 
 const mode = process.argv[2];
@@ -638,19 +651,32 @@ function validateTicketGraph() {
 function ghApi(endpoint, method, fields = []) {
   const args = method ? ['-X', method, endpoint] : [endpoint];
   for (const [name, value] of fields) args.push(name, String(value));
+  let argFile = null;
   try {
     // win32: a .sh is not a Win32 executable; re-enter through bash like
-    // pipeline-status.sh does for its sh snippets.
-    const command = process.platform === 'win32'
-      ? ['bash', [process.env.PUBLISH_SCRIPT, '--internal-api', ...args]]
-      : [process.env.PUBLISH_SCRIPT, ['--internal-api', ...args]];
-    return execFileSync(command[0], command[1], {
+    // pipeline-status.sh does for its sh snippets. The argv travels through a
+    // NUL-delimited file because a body holds newlines, which a Windows command
+    // line cannot carry through the native node -> MSYS bash boundary.
+    let command, argv;
+    if (process.platform === 'win32') {
+      argFile = path.join(os.tmpdir(),
+        `publish-batch-gh-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.args`);
+      fs.writeFileSync(argFile, args.map((arg) => `${arg}\0`).join(''), 'utf8');
+      command = 'bash';
+      argv = [process.env.PUBLISH_SCRIPT, '--internal-api-file', argFile.replace(/\\/g, '/')];
+    } else {
+      command = process.env.PUBLISH_SCRIPT;
+      argv = ['--internal-api', ...args];
+    }
+    return execFileSync(command, argv, {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (error) {
     const detail = [error.stderr, error.stdout, error.message]
       .filter(Boolean).map(String).join('\n').trim();
     fail(`GitHub request failed at ${method || 'GET'} ${endpoint}${detail ? `:\n${detail}` : ''}`);
+  } finally {
+    if (argFile) { try { fs.unlinkSync(argFile); } catch (_) {} }
   }
 }
 

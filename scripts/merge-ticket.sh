@@ -419,10 +419,16 @@ report_acceptance() { # report_file
     found { if ($0 ~ /^[0-9]+\. / || $0 ~ /^#/) exit 0; print; next }
     $0 ~ /^6\. / && index($0, "待主人做的验收") {
       found = 1
-      line = substr($0, index($0, "待主人做的验收") + length("待主人做的验收"))
+      # Strip the literal prefix piece by piece instead of slicing by
+      # index()+length(): some awk builds mix byte offsets with character
+      # lengths for multibyte labels (the Windows awk did), which cut the value
+      # a character off.
+      line = $0
+      sub(/^6\. /, "", line)
+      sub(/^[ \t]*\*\*/, "", line)
+      sub(/^待主人做的验收/, "", line)
       sub(/^\*\*/, "", line)
-      sub(/^[:：]/, "", line)
-      sub(/^[ \t]+/, "", line)
+      sub(/^[ \t]*[:：]?[ \t]*/, "", line)
       if (line != "") print line
       next
     }

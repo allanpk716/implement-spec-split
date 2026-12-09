@@ -727,7 +727,7 @@ if [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" = "$WT_NORM" ]; then
   remote_branch_cleanup "$REMOVE_NORM"
   printf 'close-self: removing worktree %s (clean and merged)\n' "$REMOVE_NORM"
   if [ "$DRY" -eq 1 ]; then
-    printf 'dry-run: orca worktree rm --worktree path:%s --force --delete-branch\n' "$REMOVE_NORM"
+    printf 'dry-run: orca worktree rm --worktree path:%s --force --delete-branch\n' "$(platform_native_path "$REMOVE_NORM")"
     exit 0
   fi
   close_log "mode=$MODE exit=rm reason=about to run orca worktree rm (dispatch ${SELF_DISPATCH:-none}) path=$REMOVE_NORM orca_wt=$WT_PATH path_norm=$REMOVE_NORM rc=pending"
