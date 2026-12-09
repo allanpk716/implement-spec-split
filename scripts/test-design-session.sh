@@ -607,11 +607,26 @@ else
     "sequence=[$SEQUENCE]"
 fi
 expect_call_arg '--objective' 'Run creation has an objective'
-expect_file_has 'Design session handoff for implement-spec-split' 'Run creation names the repository' "$ORCA_LOG"
+CALL_VALUE=$(call_value_after --objective)
+if [ "$CALL_VALUE" = 'Design session handoff for implement-spec-split' ]; then
+  record PASS 'Run creation names the repository'
+else
+  record FAIL 'Run creation names the repository' "objective=[$CALL_VALUE]"
+fi
 expect_call_arg '--json' 'Run creation emits JSON'
-expect_file_has 'path:' 'the terminal is opened in the repository checkout' "$ORCA_LOG"
+CALL_VALUE=$(call_value_after --worktree)
+if [ "$CALL_VALUE" = "path:$ROOT" ]; then
+  record PASS 'the terminal is opened in the repository checkout'
+else
+  record FAIL 'the terminal is opened in the repository checkout' "worktree=[$CALL_VALUE]"
+fi
 expect_call_arg '--title' 'the Design session terminal gets a title'
-expect_file_has 'Design session feature' 'the title names the kind' "$ORCA_LOG"
+CALL_VALUE=$(call_value_after --title)
+if [ "$CALL_VALUE" = 'Design session feature' ]; then
+  record PASS 'the title names the kind'
+else
+  record FAIL 'the title names the kind' "title=[$CALL_VALUE]"
+fi
 expect_call_arg '--focus' 'the Design session tab is focused'
 # The official claude profile skips permission prompts like every other
 # profile (MAINTAINING entry 69), so the session never falls into auto mode.
@@ -622,9 +637,9 @@ expect_launch_exit_code 'launch.sh records the launcher exit code in the run dir
 expect_file_without 'claude --dangerously-skip-permissions' \
   'the terminal command is no longer the launcher line itself' "$ORCA_LOG"
 expect_call_arg '--terminal' 'worker-start names the terminal'
-expect_file_has 'term_glm' 'worker-start adopts the handle terminal create returned' "$ORCA_LOG"
+expect_call_arg 'term_glm' 'worker-start adopts the handle terminal create returned'
 expect_call_arg '--run' 'worker-start names its Run'
-expect_file_has 'run_test_design' 'worker-start targets the created Run id' "$ORCA_LOG"
+expect_call_arg 'run_test_design' 'worker-start targets the created Run id'
 expect_call_arg '--spec-file' 'worker-start reads the Task from a file'
 expect_file_has '/prompt.txt' 'the Task file is the run directory prompt' "$ORCA_LOG"
 expect_call_arg '--timeout-ms' 'worker-start has a timeout'
@@ -753,7 +768,7 @@ else
   record FAIL 'attach waits on the saved terminal once, checks once, switches and closes' \
     "sequence=[$SEQUENCE]"
 fi
-expect_file_has 'term_glm' 'attach waits on and closes the saved terminal handle' "$ORCA_LOG"
+expect_call_arg 'term_glm' 'attach waits on and closes the saved terminal handle'
 expect_file_has 'run_test_design' 'attach waits on the saved Run id' "$CHECK_LOG"
 expect_same_file "$WORK/expected-attach-topic.md" 'attach does not rewrite topic.md' \
   "$ATTACH_RUN/topic.md"
@@ -792,7 +807,7 @@ printf '%s\n' \
 CASE_REPORT_PATH=$ATTACH_LEGACY_RUN/handoff.md
 run_design_session "$WORK/attach-legacy.out" --attach "$ATTACH_LEGACY_RUN" --timeout 1
 expect_exit 0 'attaching to a session started before routes succeeds'
-expect_file_has 'term_legacy' 'attach finds the terminal handle in an agent launch receipt' "$ORCA_LOG"
+expect_call_arg 'term_legacy' 'attach finds the terminal handle in an agent launch receipt'
 expect_orca_called 'terminal close' 'attach closes a pre-routes session too'
 unset CASE_REPORT_PATH
 
@@ -973,7 +988,12 @@ expect_file_has "to-spec：$TO_SPEC_FILE" \
   'map handoff item 1 has the session Read the installed to-spec SKILL.md' "$PROMPT_LOG"
 expect_file_has "to-tickets：$TO_TICKETS_FILE" \
   'map handoff item 1 has the session Read the installed to-tickets SKILL.md' "$PROMPT_LOG"
-expect_file_has 'Design session map' 'the map terminal title names the kind' "$ORCA_LOG"
+CALL_VALUE=$(call_value_after --title)
+if [ "$CALL_VALUE" = 'Design session map' ]; then
+  record PASS 'the map terminal title names the kind'
+else
+  record FAIL 'the map terminal title names the kind' "title=[$CALL_VALUE]"
+fi
 expect_file_has 'Refactor authentication module' 'map prompt carries the user topic' "$PROMPT_LOG"
 expect_file_has '先到这' 'map prompt allows an early handoff' "$PROMPT_LOG"
 expect_file_has '地图状态和下一步' 'early handoff describes map state' "$PROMPT_LOG"
@@ -1366,7 +1386,11 @@ set_design_route claude/opus/high
 : > "$ORCA_LOG"
 run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 3
 expect_exit 0 'a MINGW design session opens'
-expect_file_has 'path:C:' 'the terminal worktree is handed to Orca in the C:/ form' "$ORCA_LOG"
+CALL_VALUE=$(call_value_after --worktree)
+case "$CALL_VALUE" in
+  'path:C:'*) record PASS 'the terminal worktree is handed to Orca in the C:/ form' ;;
+  *) record FAIL 'the terminal worktree is handed to Orca in the C:/ form' "worktree=[$CALL_VALUE]" ;;
+esac
 expect_file_without 'path:/' 'no path: argument stays in the MSYS form' "$ORCA_LOG"
 MINGW_COMMAND=$(terminal_command)
 case "$MINGW_COMMAND" in
@@ -1399,7 +1423,7 @@ if [ -n "$BEFORE_SWITCH_DIR" ] && [ -d "$BEFORE_SWITCH_DIR" ]; then
   else
     record FAIL 'attaching after a route change launches nothing on the new route' "sequence=[$SEQUENCE]"
   fi
-  expect_file_has 'term_glm' 'attaching after a route change follows the session it was given' "$ORCA_LOG"
+  expect_call_arg 'term_glm' 'attaching after a route change follows the session it was given'
   expect_file_without '本次讨论路由' 'attaching after a route change reports no route' "$RUN_STDERR"
 else
   record FAIL 'the timed-out run before a route change is found' "stderr=$(cat "$RUN_STDERR")"
