@@ -190,12 +190,24 @@ function parsePage(text, number) {
 
 // The open blockers of one issue, ascending, from the endpoint both scripts
 // read. Fails closed when gh does.
+//
+// On Windows a `gh` on PATH may be a `.sh` (the tests' fake gh is), and a shell
+// script is not a Win32 executable: `execFileSync('gh', …)` cannot start it
+// (ENOENT). Re-enter through bash, which runs the script, the same way
+// scripts/board.sh routes its gh calls on win32 (票 #266). A real gh.exe is a
+// Win32 executable and either form runs it; this keeps the test's bash gh runnable.
+function ghApi(args) {
+  return process.platform === 'win32'
+    ? cp.execFileSync('bash', ['-c', 'gh "$@"', '_', ...args],
+        {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+    : cp.execFileSync('gh', args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+}
 function openBlockersOf(number) {
   let text;
   try {
-    text = cp.execFileSync('gh', [
+    text = ghApi([
       'api', '--paginate', `repos/${repo}/issues/${number}/dependencies/blocked_by`,
-    ], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+    ]);
   } catch (error) {
     const detail = error && error.stderr ? `: ${String(error.stderr).trim()}` : '';
     fail(`gh api failed for issue #${number} dependencies/blocked_by${detail}`);
