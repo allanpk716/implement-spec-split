@@ -202,10 +202,28 @@ expect_launch_script() { # text name
   fi
 }
 
-# The generated launch.sh records the exit code where the wrapper reads it.
+# The generated launch.sh records the exit code beside itself, in the run
+# directory the wrapper reads it from. On Windows the terminal command names
+# launch.sh in the native spelling while the script records the shell's, so
+# compare the two directories physicalised (or, if a spelling cannot be
+# entered, their last segment) instead of matching the spelling literally.
 expect_launch_exit_code() { # name
+  local script recorded script_dir recorded_dir
   script=$(launch_script)
-  if [ -n "$script" ] && grep -Fq -- "$(dirname "$script")/exit-code" "$script"; then
+  recorded=$(sed -n 's/^.*echo \$? > //p' "$script" 2>/dev/null | tail -n 1)
+  if [ -z "$script" ] || [ -z "$recorded" ] || [ "${recorded##*/}" != exit-code ]; then
+    record FAIL "$1" "launch script [${script:-none}]"
+    return
+  fi
+  script_dir=$(cd "${script%/*}" 2>/dev/null && pwd -P) || script_dir=
+  recorded_dir=$(cd "${recorded%/*}" 2>/dev/null && pwd -P) || recorded_dir=
+  if [ -z "$script_dir" ] || [ -z "$recorded_dir" ]; then
+    script_dir=${script%/*}
+    script_dir=${script_dir##*/}
+    recorded_dir=${recorded%/*}
+    recorded_dir=${recorded_dir##*/}
+  fi
+  if [ "$script_dir" = "$recorded_dir" ]; then
     record PASS "$1"
   else
     record FAIL "$1" "launch script [${script:-none}]"
