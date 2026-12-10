@@ -55,11 +55,14 @@ normalize_failure_line() { # <root> <line>
     # `Nov 12`). The whitespace collapse below runs last, so this rule must
     # itself allow a run of spaces to hit both forms. 票 #253 拍板 A.
     -e 's/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[[:space:]]+[0-9]{1,2}[[:space:]]+[0-9][0-9]:[0-9][0-9]/<TS>/g'
-    # A scratch directory named for its creation time (`install-20261209-045239`,
-    # word chars + -YYYYMMDD-HHMMSS) keeps the prefix and normalizes the numeric
-    # part, so `install-<TS>`. Only this exact 8-digit-6-digit shape is touched,
-    # never a version (`1.2.3`) or a plain count. 票 #253 拍板 A.
-    -e 's/([[:alnum:]_]+-)[0-9]{8}-[0-9]{6}/\1<TS>/g'
+    # A directory named for its creation time (`install-20261209-045239`,
+    # `implement-spec-split-20261209-0941-feature`; word chars + -YYYYMMDD-HHMM
+    # or -HHMMSS) keeps the prefix and normalizes the numeric part, so
+    # `<prefix>-<TS>`. The product's Run directory uses the 4-digit HHMM form
+    # (design-session.sh / run-phase.sh / lib-state.js); the 6-digit HHMMSS form
+    # is install.sh's backup directory. Only the 8-digit-4/6-digit shape is
+    # touched, never a version (`1.2.3`) or a plain count. 票 #253 拍板 A.
+    -e 's/([[:alnum:]_]+-)[0-9]{8}-[0-9]{4,6}/\1<TS>/g'
     -e 's/[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?/<TS>/g'
     -e 's/[[:space:]]+/ /g'
     -e 's/^ //'

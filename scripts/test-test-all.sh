@@ -785,6 +785,9 @@ tc_norm_case 'an ls -l date with a two-digit day normalizes to <TS>' \
   'FAIL ls date: Nov 12 03:07 tail' 'FAIL ls date: <TS> tail'
 tc_norm_case 'a timestamp scratch-directory name normalizes to install-<TS>' \
   'FAIL ts dir: install-20261209-045239/x' 'FAIL ts dir: install-<TS>/x'
+tc_norm_case 'a four-digit HHMM Run directory name normalizes to <TS>' \
+  'FAIL run dir: implement-spec-split-20261209-0941-feature/x' \
+  'FAIL run dir: implement-spec-split-<TS>-feature/x'
 tc_norm_case 'plain version numbers and counts are not touched' \
   'FAIL plain: version 1.2.3 count 12345' 'FAIL plain: version 1.2.3 count 12345'
 # 幂等：一行已含 <REPO>/<TMP> 与残留 ls 日期，再归一一次结果不变——证据命令靠
