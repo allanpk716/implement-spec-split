@@ -799,7 +799,16 @@ expect_json() {
       if (m) t = "/" + m[1].toLowerCase() + "/" + m[2];
       return t;
     };
-    process.exit(new Function("out", "p", "return (" + process.env.JS + ")")(out, p) ? 0 : 1);
+    // ps(s): p() for a path embedded inside a longer string, such as a keeper
+    // hint (`运行 bash "C:/…/install.sh" --keeper 安装`). On Windows the hint
+    // spells the checkout the native way while the test holds it as a POSIX
+    // `/c/…`; replacing every backslash and every boundary drive letter maps the
+    // hint onto the same POSIX form so a plain `includes` compares like with like
+    // (票 #267). Off Windows it is the identity.
+    const ps = s => String(s == null ? "" : s)
+      .replace(/\\/g, "/")
+      .replace(/(^|[^A-Za-z0-9_])([A-Za-z]):\//g, (m, pre, d) => pre + "/" + d.toLowerCase() + "/");
+    process.exit(new Function("out", "p", "ps", "return (" + process.env.JS + ")")(out, p, ps) ? 0 : 1);
   ' 2>/dev/null; then
     record PASS "$name"
   else
@@ -2233,7 +2242,7 @@ expect_json "keeper (Windows): one keeper row, created" 'out.windows === true &&
 expect_scheduler_call schtasks 1 "/Create /SC MINUTE /MO 10 /TN $KEEPER_LABEL" "keeper (Windows): schtasks creates a task every 10 minutes"
 expect_scheduler_call schtasks 1 '/F' "keeper (Windows): creation overwrites an existing task with /F"
 if [ -f "$KEEPER_TASK" ]; then record PASS "keeper (Windows): the task is recorded"; else record FAIL "keeper (Windows): the task is recorded"; fi
-expect_file_has "$KEEPER_TASK" "$REPO/scripts/keeper.sh" "keeper (Windows): the task runs this checkout's keeper"
+expect_file_has "$KEEPER_TASK" "$(platform_win_path "$REPO/scripts/keeper.sh")" "keeper (Windows): the task runs this checkout's keeper"
 expect_file_has "$KEEPER_TASK" '--once' "keeper (Windows): the task runs one round with --once"
 KEEPER_CREATES=$(scheduler_count schtasks '/Create')
 run_install "$REPO" --keeper --json
@@ -2680,7 +2689,7 @@ expect_json "keeper (linked --check, macOS): a main-checkout keeper is in place,
 rm -f "$KEEPER_PLIST"
 run_install "$LINKED" --keeper --check --json
 expect_exit 1 "keeper (linked --check, macOS): a missing keeper is a FAIL exit"
-expect_json "keeper (linked --check, macOS): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("\"" + process.env.REPO + "/install.sh\" --keeper") && !out.checks.find(c => c.group === "keeper").hint.includes(process.env.CASE_DIR + "/linked/install.sh")'
+expect_json "keeper (linked --check, macOS): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && ps(out.checks.find(c => c.group === "keeper").hint).includes("\"" + ps(process.env.REPO + "/install.sh") + "\" --keeper") && !ps(out.checks.find(c => c.group === "keeper").hint).includes(ps(process.env.CASE_DIR + "/linked/install.sh"))'
 
 # 44c. Windows: the same main-checkout comparison for the scheduled task
 # (规格 #197 审查取舍项 5、6).
@@ -2702,7 +2711,7 @@ expect_json "keeper (linked --check, Windows): a main-checkout keeper is in plac
 rm -f "$KEEPER_TASK"
 run_install "$LINKED" --keeper --check --json
 expect_exit 1 "keeper (linked --check, Windows): a missing keeper is a FAIL exit"
-expect_json "keeper (linked --check, Windows): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("\"" + process.env.REPO + "/install.sh\" --keeper") && !out.checks.find(c => c.group === "keeper").hint.includes(process.env.CASE_DIR + "/linked/install.sh")'
+expect_json "keeper (linked --check, Windows): the missing keeper's hint is the main checkout" 'out.checks.find(c => c.group === "keeper").status === "missing" && ps(out.checks.find(c => c.group === "keeper").hint).includes("\"" + ps(process.env.REPO + "/install.sh") + "\" --keeper") && !ps(out.checks.find(c => c.group === "keeper").hint).includes(ps(process.env.CASE_DIR + "/linked/install.sh"))'
 
 # 45. An independent clone (a full .git of its own, not a linked worktree) is
 # unaffected: --keeper installs and uninstalls there as before.
@@ -2716,7 +2725,7 @@ KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
 run_install "$CASE_DIR/clone" --keeper --json
 expect_exit 0 "keeper (independent clone): the install exits 0"
-expect_json "keeper (independent clone): the keeper is created for the clone" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.CASE_DIR + "/clone/scripts/keeper.sh"'
+expect_json "keeper (independent clone): the keeper is created for the clone" 'out.checks.find(c => c.group === "keeper").status === "created" && p(out.checks.find(c => c.group === "keeper").target) === p(process.env.CASE_DIR + "/clone/scripts/keeper.sh")'
 if [ -f "$KEEPER_PLIST" ]; then
   record PASS "keeper (independent clone): the plist is written"
 else
@@ -2787,7 +2796,7 @@ KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
 run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (gitlink checkout, macOS): the install exits 0"
-expect_json "keeper (gitlink checkout, macOS): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+expect_json "keeper (gitlink checkout, macOS): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && p(out.checks.find(c => c.group === "keeper").target) === p(process.env.REPO + "/scripts/keeper.sh")'
 expect_file_has "$KEEPER_PLIST" "<string>$REPO/scripts/keeper.sh</string>" "keeper (gitlink checkout, macOS): the plist runs this checkout's keeper"
 if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$KEEPER_PLIST"; then
   record FAIL "keeper (gitlink checkout, macOS): the plist does not point into the other checkout"
@@ -2810,7 +2819,7 @@ fi
 KEEPER_BOOTSTRAPS_CHECK=$(scheduler_count launchctl bootstrap)
 run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (gitlink checkout, macOS): --check on the installed keeper exits 0"
-expect_json "keeper (gitlink checkout, macOS): --check reports the keeper in place and names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && out.checks.find(c => c.group === "keeper").target === process.env.REPO + "/scripts/keeper.sh"'
+expect_json "keeper (gitlink checkout, macOS): --check reports the keeper in place and names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && p(out.checks.find(c => c.group === "keeper").target) === p(process.env.REPO + "/scripts/keeper.sh")'
 if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$CASE_DIR/install.out"; then
   record FAIL "keeper (gitlink checkout, macOS): --check names no other checkout"
 else
@@ -2837,7 +2846,7 @@ EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 run_install "$REPO" --keeper --check --json
 expect_exit 1 "keeper (gitlink checkout, macOS): --check on a missing keeper exits 1"
-expect_json "keeper (gitlink checkout, macOS): the missing keeper is reported and its hint names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").hint.includes("bash \"" + process.env.REPO + "/install.sh\" --keeper")'
+expect_json "keeper (gitlink checkout, macOS): the missing keeper is reported and its hint names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && ps(out.checks.find(c => c.group === "keeper").hint).includes("bash \"" + ps(process.env.REPO + "/install.sh") + "\" --keeper")'
 if grep -Fq -- "$MAIN_CHECKOUT/install.sh" "$CASE_DIR/install.out"; then
   record FAIL "keeper (gitlink checkout, macOS): the missing keeper's hint names no other checkout"
 else
@@ -2860,7 +2869,7 @@ KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_TASK=$CASE_DIR/tasks/$KEEPER_LABEL
 run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (gitlink checkout, Windows): the install exits 0"
-expect_json "keeper (gitlink checkout, Windows): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && [process.env.REPO, process.env.REPO_WIN, process.env.REPO_MSYS].map(r => r + "/scripts/keeper.sh").includes(out.checks.find(c => c.group === "keeper").target)'
+expect_json "keeper (gitlink checkout, Windows): the keeper names this checkout" 'out.checks.find(c => c.group === "keeper").status === "created" && [process.env.REPO, process.env.REPO_WIN, process.env.REPO_MSYS].map(r => p(r + "/scripts/keeper.sh")).includes(p(out.checks.find(c => c.group === "keeper").target))'
 expect_file_has "$KEEPER_TASK" "$(platform_win_path "$REPO/scripts/keeper.sh")" "keeper (gitlink checkout, Windows): the task runs this checkout's keeper"
 if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$KEEPER_TASK"; then
   record FAIL "keeper (gitlink checkout, Windows): the task does not point into the other checkout"
@@ -2881,7 +2890,7 @@ fi
 KEEPER_CREATES_CHECK=$(scheduler_count schtasks '/Create')
 run_install "$REPO" --keeper --check --json
 expect_exit 0 "keeper (gitlink checkout, Windows): --check on the installed task exits 0"
-expect_json "keeper (gitlink checkout, Windows): --check reports the task in place and names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && [process.env.REPO, process.env.REPO_WIN, process.env.REPO_MSYS].map(r => r + "/scripts/keeper.sh").includes(out.checks.find(c => c.group === "keeper").target)'
+expect_json "keeper (gitlink checkout, Windows): --check reports the task in place and names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && [process.env.REPO, process.env.REPO_WIN, process.env.REPO_MSYS].map(r => p(r + "/scripts/keeper.sh")).includes(p(out.checks.find(c => c.group === "keeper").target))'
 if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$CASE_DIR/install.out"; then
   record FAIL "keeper (gitlink checkout, Windows): --check names no other checkout"
 else
@@ -2906,7 +2915,7 @@ EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR"
 KEEPER_LABEL=io.github.implement-spec-split.keeper
 run_install "$REPO" --keeper --check --json
 expect_exit 1 "keeper (gitlink checkout, Windows): --check on a missing task exits 1"
-expect_json "keeper (gitlink checkout, Windows): the missing task is reported and its hint names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && [process.env.REPO, process.env.REPO_WIN, process.env.REPO_MSYS].some(r => out.checks.find(c => c.group === "keeper").hint.includes("bash \"" + r + "/install.sh\" --keeper"))'
+expect_json "keeper (gitlink checkout, Windows): the missing task is reported and its hint names this checkout" 'out.windows === true && out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "missing" && ps(out.checks.find(c => c.group === "keeper").hint).includes("bash \"" + ps(process.env.REPO + "/install.sh") + "\" --keeper")'
 if grep -Fq -- "$MAIN_CHECKOUT/install.sh" "$CASE_DIR/install.out"; then
   record FAIL "keeper (gitlink checkout, Windows): the missing task's hint names no other checkout"
 else
