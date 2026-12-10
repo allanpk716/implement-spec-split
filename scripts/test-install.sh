@@ -79,6 +79,16 @@ new_case() {
 exec claude-flash "$@"
 EOF
   chmod +x "$CASE_BIN/openclaude"
+  # On Windows the bash shim alone is not a complete install: install.sh leaves an
+  # openclaude.cmd beside it for cmd.exe and PowerShell, and treats a shim without
+  # its .cmd (in the install directory) as a half-install it must finish, reporting
+  # created/changed. A case that says "our openclaude is already in place" has to
+  # carry that half too, or the product is right to install it (票 #267). These are
+  # install.sh's own openclaude_cmd_text bytes; case 36, which tests that the .cmd
+  # is generated, clears it first.
+  if platform_is_windows; then
+    printf '@echo off\r\nrem installed by implement-spec-split: openclaude -> claude-flash\r\nset "MSYS_NO_PATHCONV=1"\r\nset "MSYS2_ARG_CONV_EXCL=*"\r\n"%s" "%%~dp0claude-flash" %%*\r\n' "$(platform_win_path "$(command -v bash)")" > "$CASE_BIN/openclaude.cmd"
+  fi
 }
 
 # A PATH with only the tools install.sh needs and nothing else (no launcher of
@@ -764,14 +774,32 @@ json_brief() {
 # cygpath may hand back on Windows, so a predicate can accept any of them (票
 # #267): the checkout reaches install.sh as a POSIX path, but git- or
 # cygpath-derived answers may come back native or short-named.
+#
+# p(path) canonicalizes a path before comparing it, the way an assertion compares
+# a value install.sh wrote into its output (a POSIX `/c/...` path, from bash)
+# with the same path passed back in through the environment. On Windows the two
+# sides can be spelled differently -- Git Bash may hand a path-valued environment
+# variable back as a native `C:/...` (or `C:\...`) while the row install.sh wrote
+# into the JSON stays POSIX `/c/...` -- so a raw `===` between them would be a
+# false red (票 #267). It maps both spellings onto the one POSIX form; off Windows
+# the path is already POSIX and p() is the identity. TEST_WINDOWS is the host
+# platform (uname -s) so a predicate that reports install.sh's own `windows` flag
+# can compare it with the platform the fixture ran on.
 expect_json() {
   local name=$1 js=$2
   if OUT_FILE=$CASE_DIR/install.out JS="$js" CASE_DIR="$CASE_DIR" CASE_SKILLS="$CASE_SKILLS" \
     CASE_SETTINGS="$CASE_SETTINGS" REPO="${REPO:-}" \
     REPO_WIN="${REPO:+$(platform_win_path "$REPO")}" \
-    REPO_MSYS="${REPO:+$(platform_msys_path "$(platform_win_path "$REPO")")}" node -e '
+    REPO_MSYS="${REPO:+$(platform_msys_path "$(platform_win_path "$REPO")")}" \
+    TEST_WINDOWS="$(platform_is_windows && printf 1 || printf 0)" node -e '
     const out = JSON.parse(require("fs").readFileSync(process.env.OUT_FILE, "utf8"));
-    process.exit(new Function("out", "return (" + process.env.JS + ")")(out) ? 0 : 1);
+    const p = s => {
+      let t = String(s == null ? "" : s).replace(/\\/g, "/");
+      const m = /^([A-Za-z]):\/(.*)$/.exec(t);
+      if (m) t = "/" + m[1].toLowerCase() + "/" + m[2];
+      return t;
+    };
+    process.exit(new Function("out", "p", "return (" + process.env.JS + ")")(out, p) ? 0 : 1);
   ' 2>/dev/null; then
     record PASS "$name"
   else
@@ -1008,9 +1036,9 @@ expect_json "every check has the row keys in a fixed order" 'out.checks.every(c 
 expect_json "the summary has its keys in a fixed order" 'Object.keys(out.summary).join(",") === "pass,warn,fail,info,changed,drift"'
 expect_json "every row is PASS and created" 'out.checks.length === 3 && out.checks.every(c => c.group === "skills" && c.level === "PASS" && c.status === "created" && c.changed === true)'
 expect_json "rows are named after the frontmatter name, root first" 'out.checks.map(c => c.name).join(",") === "implement-spec-split,find-next,grill-router"'
-expect_json "each row carries its directory, link and target" 'out.checks.every(c => c.dir === (c.name === "implement-spec-split" ? "." : c.name) && c.link === process.env.CASE_SKILLS + "/" + c.name && c.target === (c.dir === "." ? process.env.REPO : process.env.REPO + "/" + c.dir))'
+expect_json "each row carries its directory, link and target" 'out.checks.every(c => c.dir === (c.name === "implement-spec-split" ? "." : c.name) && p(c.link) === p(process.env.CASE_SKILLS + "/" + c.name) && p(c.target) === p(c.dir === "." ? process.env.REPO : process.env.REPO + "/" + c.dir))'
 expect_json "summary counts pass, change and drift" 'JSON.stringify(out.summary) === JSON.stringify({pass:3,warn:0,fail:0,info:0,changed:3,drift:0})'
-expect_json "mode, platform and both locations are reported" 'out.mode === "install" && out.windows === false && out.mainCheckout === process.env.REPO && out.skillsDir === process.env.CASE_SKILLS'
+expect_json "mode, platform and both locations are reported" 'out.mode === "install" && out.windows === (process.env.TEST_WINDOWS === "1") && p(out.mainCheckout) === p(process.env.REPO) && p(out.skillsDir) === p(process.env.CASE_SKILLS)'
 expect_link "$CASE_SKILLS/implement-spec-split" "$REPO" "fixture: the root skill links to the checkout"
 expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "fixture: find-next links into the checkout"
 expect_link "$CASE_SKILLS/grill-router" "$REPO/grill-router" "fixture: grill-router links into the checkout"
@@ -1788,7 +1816,7 @@ run_install "$REPO" --json
 expect_json "the loosen item is a WARN row in checks, after the skill rows" 'JSON.stringify(out.checks.map(c => c.group + ":" + c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["skills:PASS:ok:implement-spec-split","skills:PASS:ok:find-next","config:PASS:ok:delegate-guard-matcher","config:WARN:loosen:delegate-guard-no-notebookedit"])'
 expect_json "the loosen item is in its own array, the same row" 'out.unexecutedLoosenings.length === 1 && out.unexecutedLoosenings[0].name === "delegate-guard-no-notebookedit" && out.unexecutedLoosenings[0].status === "loosen" && out.unexecutedLoosenings[0].level === "WARN" && out.unexecutedLoosenings[0].message.includes("NotebookEdit")'
 expect_json "the loosen row counts as drift, nothing changed" 'out.summary.warn === 1 && out.summary.drift === 1 && out.summary.changed === 0 && out.summary.pass === 3'
-expect_json "config rows have the same keys as skill rows and name the settings file" 'out.checks.filter(c => c.group === "config").every(c => Object.keys(c).join(",") === "group,level,status,changed,name,dir,link,target,message,hint" && c.link === process.env.CASE_SETTINGS && c.dir === "" && c.target === "" && c.changed === false)'
+expect_json "config rows have the same keys as skill rows and name the settings file" 'out.checks.filter(c => c.group === "config").every(c => Object.keys(c).join(",") === "group,level,status,changed,name,dir,link,target,message,hint" && p(c.link) === p(process.env.CASE_SETTINGS) && c.dir === "" && c.target === "" && c.changed === false)'
 expect_lines 1 "--json prints the loosenings inside the object, not as a section"
 write_settings 'Edit|Write|Bash'
 run_install "$REPO" --json
@@ -1861,7 +1889,7 @@ expect_no_backups "an unparseable settings.json gets no backup"
 run_install "$REPO" --check --json
 expect_exit 1 "--check on an unparseable settings.json exits 1"
 expect_json "the unparseable file is one FAIL error row and nothing else from the config segment" 'JSON.stringify(out.checks.filter(c => c.group === "config").map(c => c.level + ":" + c.status)) === JSON.stringify(["FAIL:error"]) && out.summary.fail === 1 && out.summary.changed === 0'
-expect_json "the row names the file and how to go on" 'out.checks.filter(c => c.group === "config")[0].link === process.env.CASE_SETTINGS && out.checks.filter(c => c.group === "config")[0].hint.includes("install.sh")'
+expect_json "the row names the file and how to go on" 'p(out.checks.filter(c => c.group === "config")[0].link) === p(process.env.CASE_SETTINGS) && out.checks.filter(c => c.group === "config")[0].hint.includes("install.sh")'
 
 # 29. Two delegate-guard registrations: judged by the first one, the one
 # doctor.sh judges; the fix goes to that one and the second is left as it is.
@@ -1998,7 +2026,7 @@ else
   record PASS "launcher segment: no placeholder is left in the installed settings"
 fi
 expect_json "launcher segment: one row per profile, then the PATH and openclaude rows" 'JSON.stringify(out.checks.filter(c => c.group === "launchers").map(c => c.status + ":" + c.name)) === JSON.stringify(["created:claude-glm","created:claude-flash","created:claude-deepseek","ok:launcher-path","ok:openclaude"])'
-expect_json "launcher segment: its rows carry the bin and data directories" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.dir === process.env.CASE_DIR + "/bin" && c.link === process.env.CASE_DIR + "/bin/" + c.name && c.target === process.env.CASE_DIR + "/launcher-data/" + c.name.replace("claude-", ""))'
+expect_json "launcher segment: its rows carry the bin and data directories" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => p(c.dir) === p(process.env.CASE_DIR + "/bin") && p(c.link) === p(process.env.CASE_DIR + "/bin/" + c.name) && p(c.target) === p(process.env.CASE_DIR + "/launcher-data/" + c.name.replace("claude-", "")))'
 run_install "$REPO" --json
 expect_exit 0 "a second install of the launchers exits 0"
 expect_json "a second install of the launchers changes nothing" 'out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.level === "PASS" && c.status === "ok" && c.changed === false) && out.summary.changed === 0'
@@ -2026,6 +2054,9 @@ fi
 new_case
 fake_uname MINGW64_NT-10.0-19045
 make_launcher_repo "$CASE_DIR/repo"
+# new_case seeds the openclaude .cmd on a Windows host (a complete prior install);
+# this case tests that the installer writes it, so drop the seed and let it run.
+rm -f "$CASE_BIN/openclaude.cmd"
 run_install "$REPO" --json
 expect_json "Windows: the launcher rows are created all the same" 'out.windows === true && out.checks.filter(c => c.group === "launchers" && c.name.startsWith("claude-")).every(c => c.status === "created" && c.changed === true)'
 for p in glm flash deepseek; do
@@ -2132,7 +2163,7 @@ KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
 run_install "$REPO" --keeper --json
 expect_exit 0 "keeper (macOS): the install exits 0"
 expect_json "keeper (macOS): one keeper row, created" 'out.checks.filter(c => c.group === "keeper").length === 1 && out.checks.find(c => c.group === "keeper").status === "created" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
-expect_json "keeper (macOS): the row names the plist and the keeper script" 'out.checks.find(c => c.group === "keeper").link === process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist" && out.checks.find(c => c.group === "keeper").target === "'"$REPO"'/scripts/keeper.sh"'
+expect_json "keeper (macOS): the row names the plist and the keeper script" 'p(out.checks.find(c => c.group === "keeper").link) === p(process.env.CASE_DIR + "/home/Library/LaunchAgents/io.github.implement-spec-split.keeper.plist") && p(out.checks.find(c => c.group === "keeper").target) === p("'"$REPO"'/scripts/keeper.sh")'
 if [ -f "$KEEPER_PLIST" ]; then record PASS "keeper (macOS): the plist is written"; else record FAIL "keeper (macOS): the plist is written"; fi
 expect_file_has "$KEEPER_PLIST" "<string>$KEEPER_LABEL</string>" "keeper (macOS): the Label carries no author name"
 expect_file_has "$KEEPER_PLIST" '<key>StartInterval</key>' "keeper (macOS): the plist sets StartInterval"
@@ -2143,7 +2174,7 @@ expect_file_has "$KEEPER_PLIST" '<key>RunAtLoad</key>' "keeper (macOS): the job 
 expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (macOS): launchctl bootstraps the plist"
 KEEPER_CALLS=$(scheduler_calls launchctl)
 run_install "$REPO" --keeper --json
-expect_exit 0 "keeper (macOS): a second install exits 0"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (macOS): a second install exits 0"
 expect_json "keeper (macOS): a second install changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
   record PASS "keeper (macOS): a second install calls launchctl not at all"
@@ -2151,7 +2182,7 @@ else
   record FAIL "keeper (macOS): a second install calls launchctl not at all" "$(tr '\n' '|' < "$CASE_DIR/launchctl.log" | head -c 400)"
 fi
 run_install "$REPO" --keeper --check --json
-expect_exit 0 "keeper (macOS): --check on an installed keeper exits 0"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (macOS): --check on an installed keeper exits 0"
 expect_json "keeper (macOS): --check reports the keeper as in place" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 run_install "$REPO" --keeper --uninstall --check --json
 expect_exit 1 "keeper (macOS): --check --uninstall on an installed keeper exits 1"
@@ -2163,11 +2194,11 @@ expect_exit 1 "keeper (macOS): --check with the plist removed exits 1"
 expect_json "keeper (macOS): --check reports the missing plist as FAIL" 'out.checks.find(c => c.group === "keeper").status === "missing" && out.checks.find(c => c.group === "keeper").level === "FAIL" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): --check writes no plist"; else record PASS "keeper (macOS): --check writes no plist"; fi
 run_install "$REPO" --keeper
-expect_exit 0 "keeper (macOS): the install puts the plist back"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (macOS): the install puts the plist back"
 expect_out_has '[PASS] keeper 已安装' "keeper (macOS): the human output names the installed keeper"
 KEEPER_BOOTOUTS=$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")
 run_install "$REPO" --keeper --uninstall --json
-expect_exit 0 "keeper (macOS): uninstall exits 0"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (macOS): uninstall exits 0"
 expect_json "keeper (macOS): uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed" && out.checks.find(c => c.group === "keeper").changed === true && out.checks.find(c => c.group === "keeper").level === "PASS"'
 if [ -e "$KEEPER_PLIST" ]; then record FAIL "keeper (macOS): uninstall removes the plist file"; else record PASS "keeper (macOS): uninstall removes the plist file"; fi
 if [ "$(scheduler_count launchctl "bootout gui/$(id -u)/$KEEPER_LABEL")" -eq $((KEEPER_BOOTOUTS + 1)) ]; then
@@ -2177,7 +2208,7 @@ else
 fi
 KEEPER_CALLS=$(scheduler_calls launchctl)
 run_install "$REPO" --keeper --uninstall --json
-expect_exit 0 "keeper (macOS): a second uninstall exits 0"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (macOS): a second uninstall exits 0"
 expect_json "keeper (macOS): a second uninstall changes nothing" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_calls launchctl)" = "$KEEPER_CALLS" ]; then
   record PASS "keeper (macOS): a second uninstall calls launchctl not at all"
