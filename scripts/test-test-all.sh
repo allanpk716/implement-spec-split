@@ -769,7 +769,7 @@ fi
 source "$ROOT/scripts/lib-failure-signature.sh"
 norm_case() { # <name> <input> <expected>
   local got
-  got=$(normalize_failure_line "$2")
+  got=$(normalize_failure_line "$ROOT" "$2")
   if [ "$got" = "$3" ]; then
     record PASS "$1"
   else
@@ -789,8 +789,8 @@ norm_case 'plain version numbers and counts are not touched' \
 # 幂等：一行已含 <REPO>/<TMP> 与残留 ls 日期，再归一一次结果不变——证据命令靠
 # 这一点把冻结的旧基线签名重新归一（拍板 A 的实现理由）。
 old_sig='FAIL old: at Dec  8 20:58 in <TMP>/x and <REPO> install-20261209-045239'
-once=$(normalize_failure_line "$old_sig")
-twice=$(normalize_failure_line "$once")
+once=$(normalize_failure_line "$ROOT" "$old_sig")
+twice=$(normalize_failure_line "$ROOT" "$once")
 if [ "$once" = "$twice" ]; then
   record PASS 'normalize is idempotent on an already-normalized line'
 else

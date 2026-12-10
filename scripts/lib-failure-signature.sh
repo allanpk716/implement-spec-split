@@ -6,14 +6,11 @@
 # so a rule change can never make the two sides disagree about what a signature
 # is.
 #
-# The sourcing script must set ROOT to the repository root (the path replaced by
-# `<REPO>`) before calling normalize_failure_line. TMPDIR is read the same way;
-# an unset TMPDIR just skips that substitution. Neither variable is defaulted
-# here, so this library has no effect on the caller's own ROOT/TMPDIR meaning.
-ESC_CHAR=$(printf '\033')
-BEL_CHAR=$(printf '\007')
-
-sed_literal() { # <text> -- make text safe inside a sed |...| pattern
+# normalize_failure_line takes the repository root as its first argument (the
+# path replaced by `<REPO>`). TMPDIR is read from the environment; an unset
+# TMPDIR just skips that substitution. Sourcing this file defines one function
+# and runs nothing else, so it never touches the caller's variables.
+sig_sed_literal() { # <text> -- make text safe inside a sed |...| pattern
   printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
 }
 
@@ -22,16 +19,20 @@ sed_literal() { # <text> -- make text safe inside a sed |...| pattern
 # placeholders, timestamps replaced by `<TS>`, whitespace runs collapsed and
 # the ends trimmed. The same platform therefore keeps one identity for one
 # assertion across runs (规格 #252 失败断言标识).
-normalize_failure_line() { # <line>
-  local line=$1 tmp_root=''
+normalize_failure_line() { # <root> <line>
+  local root=$1 line=$2 tmp_root='' esc bel
   local -a subs=()
+  # Literal ESC and BEL, not command substitutions: sourcing this file must not
+  # run a tool (the other lib-*.sh say the same).
+  esc=$'\033'
+  bel=$'\007'
   [ -n "${TMPDIR:-}" ] && tmp_root=${TMPDIR%/}
-  subs+=(-e "s|$(sed_literal "$ROOT")|<REPO>|g")
+  subs+=(-e "s|$(sig_sed_literal "$root")|<REPO>|g")
   # `$TMPDIR`'s root absorbs the one random directory `mktemp -d` puts under it,
   # so a run's random salt never leaks into the signature (票 #264 审查 Spec
   # (c)2). The repo-root patterns below run after it and cannot match a path it
   # already replaced.
-  [ -n "$tmp_root" ] && subs+=(-e "s|$(sed_literal "$tmp_root")(/[^/ ]+)?|<TMP>|g")
+  [ -n "$tmp_root" ] && subs+=(-e "s|$(sig_sed_literal "$tmp_root")(/[^/ ]+)?|<TMP>|g")
   subs+=(
     -e 's|/Users/[A-Za-z0-9._-]+/work/[^ ]*|<REPO>|g'
     -e 's|/home/[A-Za-z0-9._-]+/work/[^ ]*|<REPO>|g'
@@ -65,8 +66,8 @@ normalize_failure_line() { # <line>
     -e 's/ $//'
   )
   printf '%s' "$line" |
-    sed -E -e "s/${ESC_CHAR}\][^${BEL_CHAR}]*${BEL_CHAR}//g" \
-      -e "s/${ESC_CHAR}\[[0-9;?]*[A-Za-z]//g" |
+    sed -E -e "s/${esc}\][^${bel}]*${bel}//g" \
+      -e "s/${esc}\[[0-9;?]*[A-Za-z]//g" |
     tr -d '\000-\010\013-\037\177' |
     sed -E "${subs[@]}"
 }

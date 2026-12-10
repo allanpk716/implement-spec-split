@@ -62,7 +62,8 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 source "$HERE/lib-git.sh"
 # The same normalize_failure_line test-all.sh writes with, so the frozen baseline
 # signatures can be re-normalized under the current rules before the diff
-# (票 #253 拍板 A). ROOT (that library's `<REPO>` path) is set to REPO below.
+# (票 #253 拍板 A). It takes the repository root as its first argument;
+# renormalize_sigs passes REPO.
 # shellcheck source=lib-failure-signature.sh
 source "$HERE/lib-failure-signature.sh"
 
@@ -241,7 +242,7 @@ renormalize_sigs() { # <sigs-file>
   : > "$tmp"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    normalize_failure_line "$line"
+    normalize_failure_line "$REPO" "$line"
     printf '\n'
   done < "$f" > "$tmp"
   mv "$tmp" "$f"
@@ -281,10 +282,6 @@ fi
 
 REPO=$(git -C "$REPO_ARG" rev-parse --show-toplevel 2>/dev/null) ||
   usage_error "not a git repository: $REPO_ARG"
-# lib-failure-signature.sh replaces `$ROOT` (the local repository path) with
-# `<REPO>`; point it at this run's repository so a signature that names it reads
-# the same on both sides.
-ROOT=$REPO
 
 git_default_branch "$REPO"
 DEFAULT_BRANCH=${GIT_DEFAULT_BRANCH:-main}

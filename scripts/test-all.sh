@@ -258,7 +258,7 @@ failure_lines_from_log() { # <logfile>
 failure_signatures_for() { # <command> <logfile>
   local cmd=$1 log=$2 line norm
   failure_lines_from_log "$log" | while IFS= read -r line; do
-    norm=$(normalize_failure_line "$line")
+    norm=$(normalize_failure_line "$ROOT" "$line")
     [ -n "$norm" ] || continue
     printf '%s:%s\n' "$cmd" "$norm"
   done | awk '!seen[$0]++' | head -n 500
