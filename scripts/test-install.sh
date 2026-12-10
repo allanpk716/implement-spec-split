@@ -656,6 +656,18 @@ skip_on_windows() { # <reason>
   return 0
 }
 
+# skip_mode_bits <name>: on Windows print the SKIP line and return 0; elsewhere
+# return 1. Windows does not carry POSIX permission bits -- chmod/stat answer
+# 666 -- so an assertion that a file kept its mode is platform-inequivalent
+# (票 #212 判据一，票 #267 审核): the behaviour it checks has no equivalent on
+# that platform, and the product still runs. The rest of each mode case (the
+# install, the rewrite, the backup) keeps running on every platform.
+skip_mode_bits() { # <name>
+  platform_is_windows || return 1
+  printf 'SKIP %s (Windows does not carry POSIX mode bits)\n' "$1"
+  return 0
+}
+
 # fixture_link <target> <link> <what>: make the directory link a scenario's
 # fixture needs. The capability probe runs first, with the platform's own
 # primitive (票 #267). When even the probe cannot make one, say so instead of
@@ -1679,14 +1691,17 @@ for MODE in 600 640 644; do
   write_settings 'Edit|Write|NotebookEdit'
   chmod "$MODE" "$CASE_SETTINGS"
   cp "$CASE_SETTINGS" "$CASE_DIR/settings.before"
-  expect_mode "$CASE_SETTINGS" "$MODE" "mode $MODE: the fixture starts with that mode"
+  skip_mode_bits "mode $MODE: the fixture starts with that mode" ||
+    expect_mode "$CASE_SETTINGS" "$MODE" "mode $MODE: the fixture starts with that mode"
   run_install "$REPO"
   expect_exit 0 "mode $MODE: the install exits 0"
   expect_settings "mode $MODE: the matcher is fixed" 'return now.hooks.PreToolUse[0].matcher === "Edit|Write|NotebookEdit|Bash"'
   expect_out_count 1 '已补为' "mode $MODE: one modification line"
-  expect_mode "$CASE_SETTINGS" "$MODE" "mode $MODE: the rewritten settings.json keeps its permission bits"
+  skip_mode_bits "mode $MODE: the rewritten settings.json keeps its permission bits" ||
+    expect_mode "$CASE_SETTINGS" "$MODE" "mode $MODE: the rewritten settings.json keeps its permission bits"
   expect_backups 1 "mode $MODE: one backup"
-  expect_mode "$CASE_CLAUDE/backups/install-$(ls "$CASE_CLAUDE/backups" | sed -n 's/^install-//p' | head -n 1)/settings.json" "$MODE" "mode $MODE: the backup keeps the permission bits"
+  skip_mode_bits "mode $MODE: the backup keeps the permission bits" ||
+    expect_mode "$CASE_CLAUDE/backups/install-$(ls "$CASE_CLAUDE/backups" | sed -n 's/^install-//p' | head -n 1)/settings.json" "$MODE" "mode $MODE: the backup keeps the permission bits"
   # Nothing else was left beside settings.json: no temporary file of the fix.
   if [ "$(ls -A "$CASE_CLAUDE" | tr '\n' ' ')" = "backups settings.json " ]; then
     record PASS "mode $MODE: no temporary file is left beside settings.json"
@@ -1705,8 +1720,10 @@ EXTRA_ENV='ISS_INSTALL_FAULT=corrupt-settings'
 run_install "$REPO"
 expect_exit 1 "mode 600: a restore after an unparseable write exits 1"
 expect_same_file "$CASE_SETTINGS" "$CASE_DIR/settings.before" "mode 600: the restored file is the original"
-expect_mode "$CASE_SETTINGS" 600 "mode 600: the restored settings.json keeps its permission bits"
-expect_mode "$CASE_CLAUDE/backups/install-$(ls "$CASE_CLAUDE/backups" | sed -n 's/^install-//p' | head -n 1)/settings.json" 600 "mode 600: the backup of the restored file keeps the permission bits"
+skip_mode_bits "mode 600: the restored settings.json keeps its permission bits" ||
+  expect_mode "$CASE_SETTINGS" 600 "mode 600: the restored settings.json keeps its permission bits"
+skip_mode_bits "mode 600: the backup of the restored file keeps the permission bits" ||
+  expect_mode "$CASE_CLAUDE/backups/install-$(ls "$CASE_CLAUDE/backups" | sed -n 's/^install-//p' | head -n 1)/settings.json" 600 "mode 600: the backup of the restored file keeps the permission bits"
 
 # 24. No delegate-guard registration: not drift, not handled, not reported --
 # a settings.json with other hooks only, or a PreToolUse that is not an array.
