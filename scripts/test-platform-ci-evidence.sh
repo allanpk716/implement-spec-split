@@ -526,11 +526,11 @@ write_baseline_view "$BASE_RUN" "$BASE_SHA" failure
 begin_artifact "$BASE_RUN"
 add_suite "$BASE_RUN" 1 FAIL 'bash scripts/flaky.sh' 'bash scripts/flaky.sh:FAIL saw Dec  8 20:58'
 add_suite "$BASE_RUN" 2 FAIL 'bash scripts/scratch.sh' 'bash scripts/scratch.sh:FAIL under install-20261208-235959/x'
-run_ev "$WORK/j4.out" "$WORK/j4.err" --branch spec-252 --ticket 262
+run_ev "$WORK/j8.out" "$WORK/j8.err" --branch spec-252 --ticket 262
 expect_exit 0 'a baseline frozen with an older date/dirname rule is not new after re-normalization'
 expect_status green 'the re-normalized baseline keeps the ticket green'
 expect_has '基线外新增失败断言：无' 'the comment lists no new failure after re-normalization' "$PCE/comment-262.md"
-expect_without '基线外新增失败：' 'no new-failure red reason survives re-normalization' "$WORK/j4.out"
+expect_without '基线外新增失败：' 'no new-failure red reason survives re-normalization' "$WORK/j8.out"
 
 # 审查 S1（规格 #253 拍板 A）：票面的登记行按 SKILL.md 从基线 `failure_signatures`
 # 原样抄，若它抄的是旧规则字面（带原始 `Dec  8 20:58`），当前 run 同一条断言已是新
