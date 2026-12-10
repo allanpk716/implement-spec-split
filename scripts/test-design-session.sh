@@ -254,8 +254,6 @@ cat > "$WIN_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
 printf 'MINGW64_NT-10.0-19045\n'
 EOF
-cat > "$WIN_BIN/cygpath" <<EOF
-#!/usr/bin/env bash
 # The design session loads the receipt decoder by the script directory, which
 # production converts for a native node (Rule 3, lib-platform.sh). The node in
 # this simulation is the POSIX one, so the repository's scripts directory stays
@@ -266,6 +264,8 @@ cat > "$WIN_BIN/cygpath" <<EOF
 # hook that went through platform_msys_path from one that hand-stripped the
 # drive letter: the two produce the same MSYS path here, and only the call
 # log tells them apart.
+cat > "$WIN_BIN/cygpath" <<EOF
+#!/usr/bin/env bash
 if [ "\${1:-}" = "-m" ] && [ "\${2:-}" != "$ROOT/scripts" ]; then
   printf 'C:%s\n' "\${2:-}"; exit 0
 fi
