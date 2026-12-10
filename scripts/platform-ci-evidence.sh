@@ -594,11 +594,12 @@ extract_index "$BASE_RESULTS" "$BASE_SIGS" "$BASE_SKIPS" "$BASE_SUITES" "$BASE_L
 # Bring both sides under the current normalization rules before the diff, so a
 # baseline frozen with an older rule set cannot disagree with the current run on
 # an assertion that never changed (票 #253 拍板 A). The frozen baseline run is
-# not replaced: select_baseline keeps reusing the run id the Ticket recorded
-# (for this spec, 48157245381), and re-normalizing both sides before comparing
-# is equivalent to re-baselining for this new-failure diff. The known-failure
-# set therefore stays at the 331092c time point — older than main, which has
-# moved on — a known limitation, not a re-baseline.
+# not replaced: select_baseline reuses the run id that the --ticket's own
+# evidence comment recorded (a first round has none, so it queries main), and
+# re-normalizing both sides before comparing is equivalent to re-baselining for
+# this new-failure diff. The known-failure set therefore stays at the baseline
+# the ticket recorded — older than main, which has moved on — a known
+# limitation, not a re-baseline.
 renormalize_sigs "$BASE_SIGS"
 renormalize_sigs "$CUR_SIGS"
 

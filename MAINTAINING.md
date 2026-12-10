@@ -479,7 +479,7 @@
     - **产物布局**：真实 run `48070679538` 只读下载实测（2026-12-09）：`gh run download <id> -n test-evidence-windows-latest -D <dir>` 后 `results.jsonl`、`run.json`、`logs/` 都在产物根下（没有多一层 `test-evidence/`），证据命令按根层读取的路径正确，无需兼容嵌套布局（复审取舍 1A，零代码改动）。
     - **证据评论**：run id 与 URL、Windows/Ubuntu/macOS 三个 job 的状态/结论及各自 `<run URL>/job/<id>` 链接都写进评论（规格 #252 US3 的 job URLs，复审取舍 2A）。
     - **文档与测试**：根 `SKILL.md` 新增「Platform CI red-green loop」小节，`GLOSSARY.md` 新增同名词条，`docs/agents/issue-tracker.md` 的 Close 条补一句；`scripts/test-skill-docs.sh` 新增独立钉句块。`scripts/platform-ci-evidence.sh` 与 `scripts/test-platform-ci-evidence.sh` 按拍板乙例外改动（category 字段、产物列表预查、基线产物缺失用例），三态判定、推送、回填、冒烟模式不动；`scripts/close-self.sh` 与 `scripts/test-close-self.sh` 增加远端分支收尾。均为本票自测清单里既有条目的扩展，命令未变。
-    - （2026-12-10 注，票 #253 拍板 A：normalize 抽到共享库 `scripts/lib-failure-signature.sh`，`test-all.sh` 与证据命令共用一份、遵守同一规则；共享库新增 `ls -l` 日期与时间戳目录名（8 位-4/6 位 HHMM/HHMMSS）归一，仓库根改为函数参数传入、source 时无副作用；证据命令比对前把两侧签名与票面 `平台 CI 失败特征：` 登记行都按当前规则重归一，冻结基线 run 不换（仍复用票面记录的 48157245381），已知失败集合仍是 `331092c` 时点，比 main 偏旧。）
+    - （2026-12-10 注，票 #253 拍板 A：normalize 抽到共享库 `scripts/lib-failure-signature.sh`，`test-all.sh` 与证据命令共用一份、遵守同一规则；共享库新增 `ls -l` 日期与时间戳目录名（8 位-4/6 位 HHMM/HHMMSS）归一，仓库根改为函数参数传入、source 时无副作用；证据命令比对前把两侧签名按当前规则重归一，票面 `平台 CI 失败特征：` 登记行也重归一但只进 `FEATURE_HITS` 比对、不进 `NEW_SIGS` 差分。冻结基线 run 不换：票 #266 的基线钉在 `48157245381`@`331092c`（分支 merge-base），#267–#270 尚无证据评论、首轮证据会现查 main 最新合格 run，其基线比分支分叉点新（main 已领先，含 #251）。）
 
 ## flash 模式设计要点（2026-11-20 规格定稿，ADR 0001）
 
