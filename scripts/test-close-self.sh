@@ -1413,7 +1413,7 @@ expect_exit 0 "land: a landing close with land-130 left exits 0"
 expect_has "mode=landing land=leftover land_path=$(platform_native_path "$LAND_PARENT/land-130") land_n=130" \
   "land: a leftover land-<n> is recorded with its path" "$RUN_LAND/close-self.log"
 expect_dir "$LAND_PARENT/land-130" "land: the leftover land-<n> worktree is left untouched"
-expect_without "worktree rm --worktree path:$LAND_PARENT/land-130" \
+expect_without "worktree rm --worktree path:$(platform_native_path "$LAND_PARENT/land-130")" \
   "land: the leftover land-<n> worktree is never removed" "$CALLS_VIEW"
 expect_no_dir "$WT_LOG_LAND" "land: the Spec worktree itself is still removed"
 

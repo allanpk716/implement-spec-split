@@ -1376,7 +1376,7 @@ expect_calls "$(printf '%s\n' \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
   "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
   'a single-Spec apply makes exactly these Orca calls with these arguments'
 
 rm -f "$LAUNCH_STATE_FILE"
@@ -1454,7 +1454,7 @@ expect_calls "$(printf '%s\n' \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
   "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
   'flash apply makes exactly these Orca calls with these arguments'
 if node -e '
   const fs = require("fs");
@@ -1483,7 +1483,7 @@ expect_calls "$(printf '%s\n' \
   "$(call_line status --json)" \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$WT222" --agent openclaude --spec-file "<dispatch>/spec-222.md" --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$WT222")" --agent openclaude --spec-file "<dispatch>/spec-222.md" --json --timeout-ms 900000)")" \
   'flash resume makes exactly these Orca calls with these arguments'
 
 # A resumed Spec whose worktree Orca does not list is dispatched into it the
@@ -2155,11 +2155,11 @@ expect_calls "$(printf '%s\n' \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
   "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)" \
   "$(call_line terminal read --terminal term_237 --screen --json)" \
   "$(call_line terminal show --terminal term_237 --json)" \
   "$(call_line orchestration worker-stop --dispatch ctx_237 --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --task task_237 --retry-of ctx_237 --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --task task_237 --retry-of ctx_237 --json --timeout-ms 900000)")" \
   'a retry makes exactly these Orca calls with these arguments'
 expect_without 'release' 'a retry keeps the reservation' "$CLAIM_LOG"
 orca_screen_clear

@@ -21,6 +21,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/design-session.sh
+# A `path:` selector handed to Orca is the native form a non-MSYS program reads
+# (Rule 3, lib-platform.sh), so a whole-value expectation is that same form; on
+# macOS it is the physical POSIX path the test builds.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 # The original receipt files the scenario answers reference, so a receipt the
 # suite uses unchanged is not copied a second time.
 RECEIPTS=$ROOT/scripts/testing/orca-fixtures
@@ -626,7 +631,7 @@ else
 fi
 expect_call_arg '--json' 'Run creation emits JSON'
 CALL_VALUE=$(call_value_after --worktree)
-if [ "$CALL_VALUE" = "path:$ROOT" ]; then
+if [ "$CALL_VALUE" = "path:$(platform_native_path "$ROOT")" ]; then
   record PASS 'the terminal is opened in the repository checkout'
 else
   record FAIL 'the terminal is opened in the repository checkout' "worktree=[$CALL_VALUE]"
