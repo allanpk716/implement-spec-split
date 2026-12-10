@@ -592,11 +592,19 @@ renormalize_sigs "$BASE_SIGS"
 renormalize_sigs "$CUR_SIGS"
 
 # --- red judgement -----------------------------------------------------------
+# A registered feature is copied verbatim from the baseline run's
+# failure_signatures (SKILL.md), so a line registered under an older rule set can
+# carry a raw `ls -l` date or timestamp directory name. Compare each one under
+# the same current rules the current signatures were re-normalized with, or a
+# still-failing assertion with a timestamp would never hit. The evidence comment
+# and red_reason still report the ticket's original text, never the normalized
+# form (票 #253 拍板 A / 审查 S1).
 FEATURE_HITS=
 if [ -n "$FEATURES" ]; then
   while IFS= read -r feat; do
     [ -n "$feat" ] || continue
-    if grep -Fxq -- "$feat" "$CUR_SIGS"; then
+    feat_norm=$(normalize_failure_line "$REPO" "$feat")
+    if grep -Fxq -- "$feat_norm" "$CUR_SIGS"; then
       [ -n "$FEATURE_HITS" ] && FEATURE_HITS="$FEATURE_HITS
 $feat" || FEATURE_HITS=$feat
       add_red "登记失败特征仍命中：$feat"

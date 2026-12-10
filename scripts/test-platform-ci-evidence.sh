@@ -532,6 +532,31 @@ expect_status green 'the re-normalized baseline keeps the ticket green'
 expect_has '基线外新增失败断言：无' 'the comment lists no new failure after re-normalization' "$PCE/comment-262.md"
 expect_without '基线外新增失败：' 'no new-failure red reason survives re-normalization' "$WORK/j4.out"
 
+# 审查 S1（规格 #253 拍板 A）：票面的登记行按 SKILL.md 从基线 `failure_signatures`
+# 原样抄，若它抄的是旧规则字面（带原始 `Dec  8 20:58`），当前 run 同一条断言已是新
+# 形态（`<TS>`），字面比对永不命中——从假红变假绿。比对前把登记行也按当前规则重归
+# 一，二者才对得上：命中该登记特征、退出 1、列出「登记失败特征仍命中」；评论与
+# red_reason 仍报票面原文（不报归一后的形态）。
+make_fixture redfeatnorm
+new_pce redfeatnorm
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 Dec  8 20:58 <TMP>/f'
+write_exact_run "$GREEN_RUN" completed "$GREEN_URL" "$SHA" "$BRANCH"
+view_generic completed success "$SHA"
+write_jobs failure
+begin_artifact "$GREEN_RUN"
+add_suite "$GREEN_RUN" 1 FAIL 'bash scripts/lsdate.sh' 'bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 <TS> <TMP>/f'
+write_baseline_line "$BASE_RUN" "$BASE_SHA" main completed failure "$BASE_URL"
+write_baseline_view "$BASE_RUN" "$BASE_SHA" failure
+begin_artifact "$BASE_RUN"
+add_suite "$BASE_RUN" 1 FAIL 'bash scripts/lsdate.sh' 'bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 <TS> <TMP>/f'
+run_ev "$WORK/j7.out" "$WORK/j7.err" --branch spec-252 --ticket 262
+expect_exit 1 'a registered feature with an old date literal still hits after re-normalization'
+expect_status red 'the re-normalized registered feature makes the ticket red'
+expect_has '登记失败特征仍命中' 'the red names the still-hit registered feature' "$WORK/j7.out"
+expect_has 'Dec  8 20:58' 'the red reports the ticket line verbatim, not the normalized form' "$WORK/j7.out"
+expect_without '基线外新增失败：' 'the re-normalized registered feature is not also a new failure' "$WORK/j7.out"
+
 # Red by a failing Ubuntu job.
 make_fixture redlinux
 new_pce redlinux
