@@ -2733,7 +2733,7 @@ else
 fi
 expect_scheduler_call launchctl 1 "bootstrap gui/$(id -u) $KEEPER_PLIST" "keeper (independent clone): launchctl bootstraps the plist"
 run_install "$CASE_DIR/clone" --keeper --uninstall --json
-expect_exit 0 "keeper (independent clone): the uninstall exits 0"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (independent clone): the uninstall exits 0"
 expect_json "keeper (independent clone): the uninstall removes the plist" 'out.checks.find(c => c.group === "keeper").status === "removed"'
 if [ -e "$KEEPER_PLIST" ]; then
   record FAIL "keeper (independent clone): the uninstall removes the plist file"
@@ -2805,7 +2805,7 @@ else
 fi
 KEEPER_BOOTSTRAPS=$(scheduler_count launchctl bootstrap)
 run_install "$REPO" --keeper --json
-expect_exit 0 "keeper (gitlink checkout, macOS): a second install exits 0"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (gitlink checkout, macOS): a second install exits 0"
 expect_json "keeper (gitlink checkout, macOS): a second install sees its own plist in place" 'out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").changed === false'
 if [ "$(scheduler_count launchctl bootstrap)" = "$KEEPER_BOOTSTRAPS" ]; then
   record PASS "keeper (gitlink checkout, macOS): a second install does not bootstrap again"
@@ -2818,7 +2818,7 @@ fi
 # 于是报 stale，提示也把操作者引向另一份 checkout。
 KEEPER_BOOTSTRAPS_CHECK=$(scheduler_count launchctl bootstrap)
 run_install "$REPO" --keeper --check --json
-expect_exit 0 "keeper (gitlink checkout, macOS): --check on the installed keeper exits 0"
+skip_on_windows 'a repeat fake-Darwin install cannot be idempotent here: Git Bash ln -s copies a directory instead of symlinking it, so the copy reads back as a real directory (票 #212 判据一)' || expect_exit 0 "keeper (gitlink checkout, macOS): --check on the installed keeper exits 0"
 expect_json "keeper (gitlink checkout, macOS): --check reports the keeper in place and names this checkout" 'out.mode === "check" && out.checks.find(c => c.group === "keeper").status === "ok" && out.checks.find(c => c.group === "keeper").level === "PASS" && p(out.checks.find(c => c.group === "keeper").target) === p(process.env.REPO + "/scripts/keeper.sh")'
 if grep -Fq -- "$MAIN_CHECKOUT/scripts/keeper.sh" "$CASE_DIR/install.out"; then
   record FAIL "keeper (gitlink checkout, macOS): --check names no other checkout"
