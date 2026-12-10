@@ -340,19 +340,26 @@ platform_win_path() { # <path>
 }
 
 # platform_link_dir <target> <link>: make <link> a directory link to <target>.
-# Windows: a directory junction (`cmd //c mklink /J`), the link form install.sh
+# Windows: a directory junction (`cmd //c mklink //J`), the link form install.sh
 # makes and reads and the only one Git Bash's `ln -s` cannot stand in for
 # (it deep-copies); elsewhere: `ln -s`. Returns nonzero when the link could not
 # be made, e.g. a Windows junction to a target that does not exist. A caller
 # that needs a dangling link keeps its own platform SKIP. Only stdout is
 # discarded: the tool's error stays on stderr for a caller that redirects it
 # (`2>"$FILE"`) to report why (票 #112).
+#
+# The switch is spelled `//J`, not `/J`: Git Bash turns an argument that starts
+# with one `/` into a Windows path (it reads `/J` as `C:/Program Files/Git/J`),
+# so cmd would receive a mangled command and answer `Invalid switch - "<link>"`
+# (票 #267). Doubling the first slash is the same escape `cmd //c` uses; cmd
+# itself still sees `/J`. The path arguments are already native (`C:\...`), so
+# they pass through unchanged.
 platform_link_dir() { # <target> <link>
   local target=${1:-} link=${2:-}
   [ -n "$target" ] && [ -n "$link" ] || return 1
   if platform_is_windows; then
     command -v cmd >/dev/null 2>&1 || return 1
-    cmd //c mklink /J "$(platform_win_path "$link")" "$(platform_win_path "$target")" >/dev/null
+    cmd //c mklink //J "$(platform_win_path "$link")" "$(platform_win_path "$target")" >/dev/null
   else
     ln -s "$target" "$link"
   fi

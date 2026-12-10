@@ -78,7 +78,10 @@ case_tools() {
   local t path
   mkdir -p "$CASE_DIR/tools"
   for t in node git bash sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
-    path=$(command -v "$t" 2>/dev/null) || continue
+    # `type -P` asks for the executable file only: `command -v pwd` answers the
+    # shell builtin's name, and `ln -s` to a name that is not a file fails under
+    # Git Bash (票 #267).
+    path=$(type -P "$t" 2>/dev/null) || continue
     ln -sf "$path" "$CASE_DIR/tools/$t"
   done
   ln -sf "$NODE_BIN" "$CASE_DIR/tools/node"

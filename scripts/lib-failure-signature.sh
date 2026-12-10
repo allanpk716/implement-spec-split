@@ -60,8 +60,9 @@ normalize_failure_line() { # <root> <line>
     # or -HHMMSS) keeps the prefix and normalizes the numeric part, so
     # `<prefix>-<TS>`. The product's Run directory uses the 4-digit HHMM form
     # (design-session.sh / run-phase.sh / lib-state.js); the 6-digit HHMMSS form
-    # is install.sh's backup directory. Only the 8-digit-4/6-digit shape is
-    # touched, never a version (`1.2.3`) or a plain count. 票 #253 拍板 A.
+    # is install.sh's backup directory. Only the 8-digit date followed by a 4- to
+    # 6-digit tail is touched (the regex bound is `{4,6}`), never a version
+    # (`1.2.3`) or a plain count. 票 #253 拍板 A；票 #267 校正注释与正则一致。
     -e 's/([[:alnum:]_]+-)[0-9]{8}-[0-9]{4,6}/\1<TS>/g'
     -e 's/[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?/<TS>/g'
     -e 's/[[:space:]]+/ /g'
