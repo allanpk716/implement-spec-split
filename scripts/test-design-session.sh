@@ -255,8 +255,13 @@ cat > "$WIN_BIN/cygpath" <<EOF
 # production converts for a native node (Rule 3, lib-platform.sh). The node in
 # this simulation is the POSIX one, so the repository's scripts directory stays
 # in MSYS form and node can read it; every other path converts as on Windows.
+# `-u` is the reverse of `-m` (native -> MSYS), so a hook that turns a native
+# path back into the shell's spelling goes through the same conversion.
 if [ "\${1:-}" = "-m" ] && [ "\${2:-}" != "$ROOT/scripts" ]; then
   printf 'C:%s\n' "\${2:-}"; exit 0
+fi
+if [ "\${1:-}" = "-u" ]; then
+  printf '%s\n' "\${2#C:}"; exit 0
 fi
 printf '%s\n' "\${2:-}"
 EOF
@@ -331,15 +336,18 @@ cat > "$HOOKS/late-exit-code.sh" <<'EOF'
 # Orca's terminal outlives what was typed into it, so terminal create schedules
 # the exit code the typed command would write and never reports the exit
 # itself. The command is one bash invocation of <run dir>/launch.sh (ADR 0005);
-# on a MINGW case the path is the C:/ form cygpath -m gave, so the drive prefix
-# is stripped to write beside the real run directory.
+# on a MINGW case the path is the C:/ form cygpath -m gave, so the platform
+# library's platform_msys_path (cygpath -u) turns it back into the MSYS path
+# beside the real run directory -- never a hand-written drive strip, which only
+# happens to match where the repository's own cygpath is the POSIX one.
 set -u
+. "$(cat "$FAKE_ORCA_FIXTURE_DIR/platform-lib")"
 run_dir=
 previous=
 for argument in "$@"; do
   if [ "$previous" = --command ]; then
     rest=$(dirname "${argument#bash }" | tr -d '"')
-    run_dir=${rest#C:}
+    run_dir=$(platform_msys_path "$rest")
   fi
   previous=$argument
 done
@@ -443,6 +451,9 @@ build_check_scenario() {
 build_orca_scenario() {
   printf '%s\n' "$PROMPT_LOG" > "$ORCA_SCENARIO/prompt-log-path"
   printf '%s\n' "$REPORT_LOG" > "$ORCA_SCENARIO/report-log-path"
+  # The late-exit-code hook sources the platform library; the suite writes its
+  # path into the scenario root so the quoted heredoc hook can still find it.
+  printf '%s\n' "$ROOT/scripts/lib-platform.sh" > "$ORCA_SCENARIO/platform-lib"
   [ -z "${CASE_REPORT_PATH:-}" ] ||
     printf '%s\n' "$CASE_REPORT_PATH" > "$ORCA_SCENARIO/check-report-path"
   [ -z "${CASE_HANDOFF_SOURCE:-}" ] ||
@@ -1402,6 +1413,14 @@ expect_file_has 'claude --dangerously-skip-permissions --model opus --effort hig
   'launch.sh is written at the MSYS path bash runs, with the route line' "$MINGW_RUN_DIR/launch.sh"
 expect_file_has "$MINGW_RUN_DIR/exit-code" \
   'launch.sh records the exit code at the MSYS path the wrapper reads' "$MINGW_RUN_DIR/launch.sh"
+# The late-exit-code hook ran under the same PATH, so it turned the C:/ command
+# path back through the platform library's cygpath -u; the file must land at
+# the MSYS run directory, not a drive-stripped path that does not exist here.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+  [ -s "$MINGW_RUN_DIR/exit-code" ] && break
+  sleep 0.1
+done
+expect_file_has '0' 'the exit-code hook writes at the MSYS run directory' "$MINGW_RUN_DIR/exit-code"
 DESIGN_EXTRA_PATH=
 
 # A route change reaches the next new session only: --attach keeps waiting for
