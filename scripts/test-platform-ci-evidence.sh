@@ -549,12 +549,13 @@ add_suite "$GREEN_RUN" 1 FAIL 'bash scripts/lsdate.sh' 'bash scripts/lsdate.sh:F
 write_baseline_line "$BASE_RUN" "$BASE_SHA" main completed failure "$BASE_URL"
 write_baseline_view "$BASE_RUN" "$BASE_SHA" failure
 begin_artifact "$BASE_RUN"
-add_suite "$BASE_RUN" 1 FAIL 'bash scripts/lsdate.sh' 'bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 <TS> <TMP>/f'
+add_suite "$BASE_RUN" 1 FAIL 'bash scripts/lsdate.sh' 'bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 Dec  8 20:58 <TMP>/f'
 run_ev "$WORK/j7.out" "$WORK/j7.err" --branch spec-252 --ticket 262
 expect_exit 1 'a registered feature with an old date literal still hits after re-normalization'
 expect_status red 'the re-normalized registered feature makes the ticket red'
 expect_has '登记失败特征仍命中' 'the red names the still-hit registered feature' "$WORK/j7.out"
 expect_has 'Dec  8 20:58' 'the red reports the ticket line verbatim, not the normalized form' "$WORK/j7.out"
+expect_has 'Dec  8 20:58' 'the evidence comment reports the ticket line verbatim' "$PCE/comment-262.md"
 expect_without '基线外新增失败：' 'the re-normalized registered feature is not also a new failure' "$WORK/j7.out"
 
 # Red by a failing Ubuntu job.
