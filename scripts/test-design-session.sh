@@ -261,11 +261,16 @@ cat > "$WIN_BIN/cygpath" <<EOF
 # this simulation is the POSIX one, so the repository's scripts directory stays
 # in MSYS form and node can read it; every other path converts as on Windows.
 # `-u` is the reverse of `-m` (native -> MSYS), so a hook that turns a native
-# path back into the shell's spelling goes through the same conversion.
+# path back into the shell's spelling goes through the same conversion. It
+# appends every `-u` call to $WORK/cygpath-u.log so the MINGW case can tell a
+# hook that went through platform_msys_path from one that hand-stripped the
+# drive letter: the two produce the same MSYS path here, and only the call
+# log tells them apart.
 if [ "\${1:-}" = "-m" ] && [ "\${2:-}" != "$ROOT/scripts" ]; then
   printf 'C:%s\n' "\${2:-}"; exit 0
 fi
 if [ "\${1:-}" = "-u" ]; then
+  printf -- '-u %s\n' "\${2:-}" >> "$WORK/cygpath-u.log"
   printf '%s\n' "\${2#C:}"; exit 0
 fi
 printf '%s\n' "\${2:-}"
@@ -343,8 +348,10 @@ cat > "$HOOKS/late-exit-code.sh" <<'EOF'
 # itself. The command is one bash invocation of <run dir>/launch.sh (ADR 0005);
 # on a MINGW case the path is the C:/ form cygpath -m gave, so the platform
 # library's platform_msys_path (cygpath -u) turns it back into the MSYS path
-# beside the real run directory -- never a hand-written drive strip, which only
-# happens to match where the repository's own cygpath is the POSIX one.
+# beside the real run directory. The fake cygpath's `-u` is itself a drive
+# strip, so the resulting path alone cannot show the hook went through the
+# platform library; the suite reads the fake's `-u` call log for that, which a
+# hand-written `${rest#C:}` would leave empty.
 set -u
 . "$(cat "$FAKE_ORCA_FIXTURE_DIR/platform-lib")"
 run_dir=
@@ -1400,6 +1407,7 @@ expect_launch_script 'claude --dangerously-skip-permissions --model opus --effor
 DESIGN_EXTRA_PATH=$WIN_BIN
 set_design_route claude/opus/high
 : > "$ORCA_LOG"
+: > "$WORK/cygpath-u.log"
 run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 3
 expect_exit 0 'a MINGW design session opens'
 CALL_VALUE=$(call_value_after --worktree)
@@ -1419,13 +1427,21 @@ expect_file_has 'claude --dangerously-skip-permissions --model opus --effort hig
 expect_file_has "$MINGW_RUN_DIR/exit-code" \
   'launch.sh records the exit code at the MSYS path the wrapper reads' "$MINGW_RUN_DIR/launch.sh"
 # The late-exit-code hook ran under the same PATH, so it turned the C:/ command
-# path back through the platform library's cygpath -u; the file must land at
-# the MSYS run directory, not a drive-stripped path that does not exist here.
+# path back through the platform library's cygpath -u; the fake's `-u` is a
+# drive strip too, so the MSYS file landing here proves only that some strip
+# ran. The `-u` call log below is what tells platform_msys_path apart from a
+# hand-written `${rest#C:}`.
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
   [ -s "$MINGW_RUN_DIR/exit-code" ] && break
   sleep 0.1
 done
 expect_file_has '0' 'the exit-code hook writes at the MSYS run directory' "$MINGW_RUN_DIR/exit-code"
+if grep -Fqx -- "-u C:$MINGW_RUN_DIR" "$WORK/cygpath-u.log" 2>/dev/null; then
+  record PASS 'the late-exit-code hook turns the path back through cygpath -u'
+else
+  record FAIL 'the late-exit-code hook turns the path back through cygpath -u' \
+    "log=$(tr '\n' ' ' < "$WORK/cygpath-u.log" 2>/dev/null)"
+fi
 DESIGN_EXTRA_PATH=
 
 # A route change reaches the next new session only: --attach keeps waiting for
