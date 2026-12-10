@@ -769,7 +769,7 @@ fi
 # 不误伤普通数字。直接对共享库的 normalize_failure_line 做单元断言：日期规则必须
 # 自己容下 `[[:space:]]+`，因为只在 subs 尾部才做空格归并，单/双空格两种形态都要
 # 命中。
-tc_norm_case() { # <name> <input> <expected>
+norm_case() { # <name> <input> <expected>
   local got
   got=$(normalize_failure_line "$ROOT" "$2")
   if [ "$got" = "$3" ]; then
@@ -778,31 +778,31 @@ tc_norm_case() { # <name> <input> <expected>
     record FAIL "$1" "[$got] != [$3]"
   fi
 }
-tc_norm_case 'an ls -l date with a one-digit single-spaced day normalizes to <TS>' \
+norm_case 'an ls -l date with a one-digit single-spaced day normalizes to <TS>' \
   'FAIL ls date: Dec 9 04:51 tail' 'FAIL ls date: <TS> tail'
-tc_norm_case 'an ls -l date with a one-digit double-spaced day normalizes to <TS>' \
+norm_case 'an ls -l date with a one-digit double-spaced day normalizes to <TS>' \
   'FAIL ls date: Dec  8 20:58 tail' 'FAIL ls date: <TS> tail'
-tc_norm_case 'an ls -l date with a two-digit day normalizes to <TS>' \
+norm_case 'an ls -l date with a two-digit day normalizes to <TS>' \
   'FAIL ls date: Nov 12 03:07 tail' 'FAIL ls date: <TS> tail'
-tc_norm_case 'a timestamp scratch-directory name normalizes to install-<TS>' \
+norm_case 'a timestamp scratch-directory name normalizes to install-<TS>' \
   'FAIL ts dir: install-20261209-045239/x' 'FAIL ts dir: install-<TS>/x'
-tc_norm_case 'a four-digit HHMM Run directory name normalizes to <TS>' \
+norm_case 'a four-digit HHMM Run directory name normalizes to <TS>' \
   'FAIL run dir: implement-spec-split-20261209-0941-feature/x' \
   'FAIL run dir: implement-spec-split-<TS>-feature/x'
-tc_norm_case 'plain version numbers and counts are not touched' \
+norm_case 'plain version numbers and counts are not touched' \
   'FAIL plain: version 1.2.3 count 12345' 'FAIL plain: version 1.2.3 count 12345'
 # 幂等：一行已含 <REPO>/<TMP> 与残留 ls 日期，再归一一次结果不变——证据命令靠
 # 这一点把冻结的旧基线签名重新归一（拍板 A 的实现理由）。
-tc_old_sig='FAIL old: at Dec  8 20:58 in <TMP>/x and <REPO> install-20261209-045239'
-tc_once=$(normalize_failure_line "$ROOT" "$tc_old_sig")
-tc_twice=$(normalize_failure_line "$ROOT" "$tc_once")
-if [ "$tc_once" = "$tc_twice" ]; then
+old_sig='FAIL old: at Dec  8 20:58 in <TMP>/x and <REPO> install-20261209-045239'
+once=$(normalize_failure_line "$ROOT" "$old_sig")
+twice=$(normalize_failure_line "$ROOT" "$once")
+if [ "$once" = "$twice" ]; then
   record PASS 'normalize is idempotent on an already-normalized line'
 else
-  record FAIL 'normalize is idempotent on an already-normalized line' "[$tc_once] vs [$tc_twice]"
+  record FAIL 'normalize is idempotent on an already-normalized line' "[$once] vs [$twice]"
 fi
-tc_norm_case 'a pass over an old-form signature strips the date and keeps the placeholders' \
-  "$tc_once" 'FAIL old: at <TS> in <TMP>/x and <REPO> install-<TS>'
+norm_case 'a pass over an old-form signature strips the date and keeps the placeholders' \
+  "$once" 'FAIL old: at <TS> in <TMP>/x and <REPO> install-<TS>'
 
 # A flaky suite's index keeps both attempts: the first failure and the rerun,
 # each with its own exit code and log (规格 #252 结果索引).
