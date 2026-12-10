@@ -789,6 +789,9 @@ norm_case 'a timestamp scratch-directory name normalizes to install-<TS>' \
 norm_case 'a four-digit HHMM Run directory name normalizes to <TS>' \
   'FAIL run dir: implement-spec-split-20261209-0941-feature/x' \
   'FAIL run dir: implement-spec-split-<TS>-feature/x'
+norm_case 'a five-digit tail also normalizes to <TS>' \
+  'FAIL run dir: implement-spec-split-20261209-09412-feature/x' \
+  'FAIL run dir: implement-spec-split-<TS>-feature/x'
 norm_case 'a three-digit tail is not a timestamp directory name' \
   'FAIL run dir: implement-spec-split-20261209-094-feature/x' \
   'FAIL run dir: implement-spec-split-20261209-094-feature/x'
