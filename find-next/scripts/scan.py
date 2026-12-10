@@ -467,7 +467,26 @@ def build(tracker_dir: str | Path) -> dict:
     }
 
 
+def _ensure_utf8_stdout() -> None:
+    """Force UTF-8 JSON output regardless of the console codec (票 #268).
+
+    Windows consoles and pipes default to a legacy codec such as cp1252,
+    which cannot encode non-ASCII ticket titles and crashed ``print`` with
+    ``UnicodeEncodeError``.  Reconfigure only when the stream is not already
+    UTF-8, so macOS/Linux defaults (and any explicit UTF-8 setup) stay
+    untouched; the JSON payload itself is not changed.
+    """
+    stream = sys.stdout
+    encoding = (getattr(stream, "encoding", None) or "").lower()
+    if encoding.replace("-", "").replace("_", "") == "utf8":
+        return
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tracker", required=True, help="tracker directory to scan")
     args = parser.parse_args(argv)
