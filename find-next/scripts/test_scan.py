@@ -454,12 +454,17 @@ class CandidateTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
-    def run_scan(self, *args):
+    def run_scan(self, *args, env=None, isolated=True, text=True):
         script = os.path.join(SCRIPT_DIR, "scan.py")
+        cmd = [sys.executable]
+        if isolated:
+            cmd.append("-I")
+        cmd.extend([script, *args])
         return subprocess.run(
-            [sys.executable, "-I", script, *args],
+            cmd,
             capture_output=True,
-            text=True,
+            text=text,
+            env=env,
         )
 
     def test_nonexistent_tracker_exits_2(self):
@@ -487,6 +492,32 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(data["tickets"]), 1)
             self.assertEqual(data["warnings"], [])
             self.assertTrue(Path(data["tracker"]).is_absolute())
+
+    def test_chinese_output_is_utf8_under_legacy_console_codec(self):
+        # Windows consoles and pipes default to a legacy codec (cp1252) that
+        # cannot encode non-ASCII ticket titles, which made scan.py crash with
+        # UnicodeEncodeError; the scanner must emit valid UTF-8 JSON there
+        # (票 #268). ``-I`` ignores PYTHON* variables, so this test drops
+        # isolation only to force that legacy codec via PYTHONIOENCODING; the
+        # production invocation keeps ``-I``.
+        with TrackerFixture() as fixture:
+            fixture.ticket(1, title="一")
+            env = dict(os.environ, PYTHONIOENCODING="cp1252")
+            proc = self.run_scan(
+                "--tracker",
+                str(fixture.tracker),
+                env=env,
+                isolated=False,
+                text=False,
+            )
+        self.assertEqual(
+            proc.returncode, 0, proc.stderr.decode("utf-8", "replace")
+        )
+        # stdout must decode cleanly as UTF-8 (cp1252 bytes would fail here)
+        # and still carry the scanned content.
+        data = json.loads(proc.stdout.decode("utf-8"))
+        self.assertEqual(len(data["tickets"]), 1)
+        self.assertEqual(data["tickets"][0]["title"], "一")
 
 
 if __name__ == "__main__":
