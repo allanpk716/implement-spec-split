@@ -764,7 +764,8 @@ else
 fi
 
 # 拍板 A（规格 #253）：`ls -l` 的日期（`Dec  8 20:58` 双空格、`Dec 9 04:51` 单空格）
-# 与时间戳目录名（`install-YYYYMMDD-HHMMSS`）也归一成 `<TS>`，normalize 幂等且
+# 与时间戳目录名（`install-YYYYMMDD-HHMMSS` 的 6 位 HHMMSS，以及 Run 目录用的
+# `-YYYYMMDD-HHMM` 4 位 HHMM）也归一成 `<TS>`，normalize 幂等且
 # 不误伤普通数字。直接对共享库的 normalize_failure_line 做单元断言：日期规则必须
 # 自己容下 `[[:space:]]+`，因为只在 subs 尾部才做空格归并，单/双空格两种形态都要
 # 命中。
