@@ -7,11 +7,14 @@
 # bounded poll (queued / in_progress / completed / cancelled), downloads the
 # Windows result index and failing-suite logs, re-reads (or reuses) a main
 # baseline, diffs it against the current index, and comments the full evidence
-# on the Ticket. Both sides of the diff — each signature and each registered
-# `平台 CI 失败特征：` line — are re-normalized under the current rules before
-# comparing, so a baseline frozen under an older rule set cannot read as a new
-# failure (票 #253 拍板 A). It changes no code, pushes nothing but the integration branch,
-# closes no Ticket and makes no release decision. Its verdict line carries
+# on the Ticket. Both sides of the signature diff are re-normalized under the
+# current rules before comparing, so a baseline frozen under an older rule set
+# cannot read as a new failure. Each registered
+# `平台 CI 失败特征：` line is re-normalized, only for the feature-hit
+# comparison — it never enters the new-signature diff — so an old-rule
+# literal still hits instead of reading as green (票 #253 拍板 A). It changes
+# no code, pushes nothing but the integration branch, closes no Ticket and
+# makes no release decision. Its verdict line carries
 # `evidence_comments=<k>` (the Ticket's evidence-comment count) so the session
 # reads the fix-round count as k − 1; a resumed Run that lands on the same run
 # does not post its comment again, so the count never inflates (票 #264).
