@@ -221,9 +221,6 @@ default_jobs() {
 # it. A FAIL suite with no recognised line still gets one signature, the
 # synthetic `<command>:no-failure-line:exit=<rc>`, so a failure can never drop
 # out of a diff for lack of a parseable line (规格 #252 失败断言标识).
-# ESC_CHAR, BEL_CHAR, sed_literal and normalize_failure_line come from
-# scripts/lib-failure-signature.sh (sourced above), shared with the evidence
-# command (票 #253 拍板 A).
 RUN_FINALISED=0
 
 utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -241,11 +238,6 @@ json_escape() { # <text> -- escape for a JSON string body
 json_string() { # <text> -- a quoted JSON string (values are single lines)
   printf '"%s"' "$(json_escape "$1")"
 }
-
-# sed_literal() and normalize_failure_line() are defined in
-# scripts/lib-failure-signature.sh (sourced above), shared with the evidence
-# command so both sides of the baseline diff normalize the same way (票 #253
-# 拍板 A).
 
 # The lines of a failing log that look like a failure assertion, in file order,
 # across the three families the spec names (规格 #252 失败断言标识).
