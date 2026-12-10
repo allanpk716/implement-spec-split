@@ -108,6 +108,7 @@ TESTS=(
   'bash scripts/test-landing-check.sh'
   'node hooks/test-unattended-stop-guard.js'
   'bash scripts/test-keeper.sh'
+  'bash scripts/test-fake-orca.sh'
   'bash scripts/test-board.sh'
   'bash scripts/test-run-phase.sh'
   'bash scripts/test-run-watchdog.sh'
