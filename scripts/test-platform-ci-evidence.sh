@@ -508,6 +508,30 @@ expect_exit 1 'a failure new to the baseline exits 1'
 expect_status red 'the new-failure red says so'
 expect_has 'bash scripts/new.sh:FAIL regression' 'the red names the new failure' "$WORK/j3.out"
 
+# 拍板 A（规格 #253）：基线 run 冻结的签名带着旧的 `ls -l` 日期和时间戳目录名，当前
+# run 同一断言带着不同的日期/目录名。两侧都按当前 normalize 规则重采后就不再判为
+# 基线外新增，票面保持绿。
+make_fixture rednormalize
+new_pce rednormalize
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：bash scripts/known.sh:FAIL old'
+write_exact_run "$GREEN_RUN" completed "$GREEN_URL" "$SHA" "$BRANCH"
+view_generic completed success "$SHA"
+write_jobs failure
+begin_artifact "$GREEN_RUN"
+add_suite "$GREEN_RUN" 1 FAIL 'bash scripts/flaky.sh' 'bash scripts/flaky.sh:FAIL saw Dec 9 04:51'
+add_suite "$GREEN_RUN" 2 FAIL 'bash scripts/scratch.sh' 'bash scripts/scratch.sh:FAIL under install-20261209-045239/x'
+write_baseline_line "$BASE_RUN" "$BASE_SHA" main completed failure "$BASE_URL"
+write_baseline_view "$BASE_RUN" "$BASE_SHA" failure
+begin_artifact "$BASE_RUN"
+add_suite "$BASE_RUN" 1 FAIL 'bash scripts/flaky.sh' 'bash scripts/flaky.sh:FAIL saw Dec  8 20:58'
+add_suite "$BASE_RUN" 2 FAIL 'bash scripts/scratch.sh' 'bash scripts/scratch.sh:FAIL under install-20261208-235959/x'
+run_ev "$WORK/j5.out" "$WORK/j5.err" --branch spec-252 --ticket 262
+expect_exit 0 'a baseline frozen with an older date/dirname rule is not new after re-normalization'
+expect_status green 'the re-normalized baseline keeps the ticket green'
+expect_has '基线外新增失败断言：无' 'the comment lists no new failure after re-normalization' "$PCE/comment-262.md"
+expect_without '基线外新增失败：' 'no new-failure red reason survives re-normalization' "$WORK/j5.out"
+
 # Red by a failing Ubuntu job.
 make_fixture redlinux
 new_pce redlinux

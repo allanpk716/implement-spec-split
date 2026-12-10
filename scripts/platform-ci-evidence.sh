@@ -60,6 +60,11 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=lib-git.sh
 source "$HERE/lib-git.sh"
+# The same normalize_failure_line test-all.sh writes with, so the frozen baseline
+# signatures can be re-normalized under the current rules before the diff
+# (票 #253 拍板 A). ROOT (that library's `<REPO>` path) is set to REPO below.
+# shellcheck source=lib-failure-signature.sh
+source "$HERE/lib-failure-signature.sh"
 
 PROG=platform-ci-evidence.sh
 EVIDENCE_ARTIFACT='test-evidence-windows-latest'
@@ -222,6 +227,26 @@ $raw
 EOF
 }
 
+# Re-normalize a signature file with the current normalize_failure_line before
+# the diff (票 #253 拍板 A). A baseline run froze its signatures under whatever
+# rules ran then; without this, a rule change (an added `ls -l` date or timestamp
+# directory-name rule) makes the same assertion's two sides disagree forever and
+# read as a new failure. normalize_failure_line is idempotent, so applying it to
+# the current side too is harmless and makes the comparison independent of which
+# revision generated each index. Empty lines are dropped; the caller sorts and
+# dedups.
+renormalize_sigs() { # <sigs-file>
+  local f=$1 line tmp=$1.renorm
+  [ -f "$f" ] || return 0
+  : > "$tmp"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    normalize_failure_line "$line"
+    printf '\n'
+  done < "$f" > "$tmp"
+  mv "$tmp" "$f"
+}
+
 # --- arguments ---------------------------------------------------------------
 BRANCH_ARG=
 TICKET=
@@ -256,6 +281,10 @@ fi
 
 REPO=$(git -C "$REPO_ARG" rev-parse --show-toplevel 2>/dev/null) ||
   usage_error "not a git repository: $REPO_ARG"
+# lib-failure-signature.sh replaces `$ROOT` (the local repository path) with
+# `<REPO>`; point it at this run's repository so a signature that names it reads
+# the same on both sides.
+ROOT=$REPO
 
 git_default_branch "$REPO"
 DEFAULT_BRANCH=${GIT_DEFAULT_BRANCH:-main}
@@ -558,6 +587,12 @@ BASE_SKIPS=$ART_ROOT/baseline.skips
 BASE_SUITES=$ART_ROOT/baseline.suites
 BASE_LOGS=$ART_ROOT/baseline.logs
 extract_index "$BASE_RESULTS" "$BASE_SIGS" "$BASE_SKIPS" "$BASE_SUITES" "$BASE_LOGS"
+
+# Bring both sides under the current normalization rules before the diff, so a
+# baseline frozen with an older rule set cannot disagree with the current run on
+# an assertion that never changed (票 #253 拍板 A: 冻结基线作废、按当前规则重采).
+renormalize_sigs "$BASE_SIGS"
+renormalize_sigs "$CUR_SIGS"
 
 # --- red judgement -----------------------------------------------------------
 FEATURE_HITS=
