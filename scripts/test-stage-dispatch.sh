@@ -1456,7 +1456,7 @@ expect_file_has '--timeout-ms' 'the wait has a timeout' "$ORCA_LOG"
 expect_log_arg 1000 'the timeout is converted to milliseconds'
 expect_file_without '--peek' 'the coordinator takes rather than peeks' "$ORCA_LOG"
 expect_json succeeded 'the sidecar records the outcome' "$SIDECAR" worker_done.outcome
-expect_json "$(platform_native_path "$DISPATCH_DIR/report.md")" 'the sidecar records the report path' "$SIDECAR" worker_done.report_path
+expect_json "$DISPATCH_DIR/report.md" 'the sidecar records the report path' "$SIDECAR" worker_done.report_path
 expect_json msg_check-done 'the sidecar records the message id' "$SIDECAR" worker_done.message_id
 if [ -s "$DISPATCH_DIR/wait.json" ]; then
   record PASS 'the taken batch is kept in the dispatch dir'
