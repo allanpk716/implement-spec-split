@@ -502,6 +502,24 @@ testCase('a parsed Run root name round-trips through the name constructor', () =
   assert.strictEqual(state.runRootName(identity.repo, identity.spec, identity.timestamp), name);
 });
 
+// Whether a terminal Orca lists has a live agent in it (规格 #281 票 #282; US9 /
+// US10): the predicate the sweep's Landed cleanup and pipeline-status share is
+// `connected && !orphaned && agentIdentity`, and every part must matter on its
+// own, or an attended session is killed (or a dead tab kept forever).
+testCase('a terminal has a live agent only when connected, not orphaned and named', () => {
+  // All three present: live.
+  assert.strictEqual(state.isLiveAgentTerminal({connected: true, orphaned: false, agentIdentity: 'agent-1'}), true);
+  // A disconnected terminal names an agent that is no longer there: not live.
+  assert.strictEqual(state.isLiveAgentTerminal({connected: false, orphaned: false, agentIdentity: 'agent-1'}), false);
+  // An orphaned terminal (its worktree is gone): not live, even when still
+  // connected and still naming an agent.
+  assert.strictEqual(state.isLiveAgentTerminal({connected: true, orphaned: true, agentIdentity: 'agent-1'}), false);
+  // A terminal with no agentIdentity (a plain shell): not live.
+  assert.strictEqual(state.isLiveAgentTerminal({connected: true, orphaned: false, agentIdentity: ''}), false);
+  // No terminal at all: not live.
+  assert.strictEqual(state.isLiveAgentTerminal(null), false);
+});
+
 // The installed skill directory is a link to the checkout; the module must
 // load by the path relative to the calling script, as board.sh loads
 // board-render.js (票 #224 acceptance). Windows uses a junction -- what the
@@ -562,6 +580,7 @@ if (linkError && process.platform === 'win32') {
       assert.strictEqual(typeof loaded.specBranchNumber, 'function');
       assert.strictEqual(typeof loaded.worktreeForSpec, 'function');
       assert.strictEqual(typeof loaded.mainWorktree, 'function');
+      assert.strictEqual(typeof loaded.isLiveAgentTerminal, 'function');
       assert.strictEqual(typeof loaded.runRootIdentity, 'function');
       assert.strictEqual(typeof loaded.runRootNames, 'function');
       assert.strictEqual(typeof loaded.newestRunRoot, 'function');
