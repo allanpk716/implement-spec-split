@@ -525,6 +525,20 @@ last_land_leftover_path() { # <log file>: land_path of the last land=leftover li
     sed -n 's/.* land_path=\(.*\) land_n=.*/\1/p'
 }
 
+# The last line the keeper's sweep appended about this Spec (规格 #281 票 #282).
+# It carries no `mode=` or ` exit=` anchor (`landed_cleanup=kept … reason=…`,
+# `landed_cleanup=removed …` and the check lines around them), so it is read on
+# its own and never moves the exit anchor above.
+last_landed_cleanup_record() { # <log file>: the last sweep record, else nothing
+  grep -- 'landed_cleanup=' "$1" 2>/dev/null | tail -n 1
+}
+
+# The reason a sweep round kept the worktree, when its last record is a kept one;
+# nothing otherwise. The reason is the single token sweep writes.
+landed_cleanup_reason() { # <sweep line>: the reason, else nothing
+  printf '%s\n' "$1" | sed -n 's/.*landed_cleanup=kept .* reason=\([^ ]*\).*/\1/p'
+}
+
 record_field() { # <field> <line>: a field's value, an exit key or a bare word
   printf '%s\n' "$2" | sed -n "s/.* $1=\([a-z_]*\).*/\1/p"
 }
@@ -536,6 +550,7 @@ record_reason() { # <line>: the reason, between ` reason=` and ` path=`
 list_leftovers() {
   local repo_name parent land_root specs spec wt_path land_path logdir logfile
   local line modeval exitval reasonval joined candidate
+  local keep_line keep_reason
   repo_name=$(basename -- "$MAIN_WORKTREE")
   parent=$(dirname -- "$MAIN_WORKTREE")
   land_root=$parent/$repo_name-wt
@@ -590,6 +605,22 @@ list_leftovers() {
     exitval=$(record_field exit "$line")
     reasonval=$(record_reason "$line")
     [ -n "$exitval" ] || exitval=unknown
+    if [ "$exitval" = deferred_to_landed_cleanup ]; then
+      # The close left its own Spec worktree for the keeper's Landed cleanup
+      # (规格 #281 票 #283, ADR 0007): name it as waiting for the keeper, and
+      # once the keeper has had a round that kept it, name the sweep's reason
+      # instead of a close-self exit.
+      keep_line=$(last_landed_cleanup_record "$logfile")
+      keep_reason=$(landed_cleanup_reason "$keep_line")
+      if [ -n "$keep_reason" ]; then
+        printf ' #%s（残留工作区：%s；等待 keeper 清理；sweep 保留理由：%s）\n' \
+          "$spec" "$joined" "$keep_reason"
+      else
+        printf ' #%s（残留工作区：%s；等待 keeper 清理）\n' \
+          "$spec" "$joined"
+      fi
+      continue
+    fi
     printf ' #%s（残留工作区：%s；close-self：%s/%s）\n' \
       "$spec" "$joined" "$exitval" "$reasonval"
   done

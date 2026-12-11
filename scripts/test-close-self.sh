@@ -663,8 +663,9 @@ TAB_ID= PANE= HANDLE=term_self
 run_close "$WORK/handle-dry.out" --remove-worktree "$WT_CLEAN" --dry-run
 TAB_ID=tab-1 PANE=tab-1:leaf-1 HANDLE=
 expect_exit 0 "with only the inherited handle, --remove-worktree --dry-run exits 0"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
+expect_has "dry-run: leave worktree $WT_CLEAN for Landed cleanup" \
   "the worktree path comes from terminal show" "$WORK/handle-dry.out"
+expect_without 'worktree rm' "the own worktree is never printed for removal" "$WORK/handle-dry.out"
 
 # A tab that Orca no longer lists, with the inherited handle present: the
 # handle still resolves, and the session is closed through it.
@@ -806,8 +807,10 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 rm -f "$CALLS_VIEW"
 run_close "$WORK/dry.out" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "--dry-run exits 0"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
-  "--dry-run prints the worktree removal" "$WORK/dry.out"
+expect_has "dry-run: leave worktree $WT_CLEAN for Landed cleanup" \
+  "--dry-run prints the deferral instead of a worktree removal" "$WORK/dry.out"
+expect_has 'dry-run: orca terminal close --terminal term_self --tab' \
+  "--dry-run still prints its own terminal close after deferring" "$WORK/dry.out"
 expect_without 'worktree rm --worktree' "--dry-run executes no worktree removal" "$CALLS_VIEW"
 expect_without 'terminal close' "--dry-run executes no terminal close" "$CALLS_VIEW"
 expect_dir "$WT_CLEAN" "--dry-run keeps the worktree"
@@ -863,21 +866,22 @@ expect_exit 0 "a Spec with one merged, settled Ticket exits 0"
 expect_has 'orchestration worker-release --dispatch ctx_t7 --json' "the Ticket's worker is released" "$CALLS_VIEW"
 expect_has 'terminal close --terminal term_ctx_t7 --tab' "the Ticket's terminal is closed" "$CALLS_VIEW"
 expect_has "worktree rm --worktree path:$WT_TA --force --delete-branch" "the Ticket worktree is removed with its branch" "$CALLS_VIEW"
-expect_has "worktree rm --worktree path:$WT_A --force --delete-branch" "the Spec worktree is removed with its branch" "$CALLS_VIEW"
-expect_before "worktree rm --worktree path:$WT_TA --force --delete-branch" \
-  "worktree rm --worktree path:$WT_A --force --delete-branch" "the Ticket worktree goes before the Spec worktree" "$CALLS_VIEW"
+expect_without "worktree rm --worktree path:$WT_A --force" \
+  "the Spec worktree is never removed through orca" "$CALLS_VIEW"
 expect_no_dir "$WT_TA" "the Ticket worktree is gone"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-105-t7; then
   bad "the Ticket branch is gone" "branch spec-105-t7 still exists"
 else
   ok "the Ticket branch is gone"
 fi
-expect_no_dir "$WT_A" "the Spec worktree is gone"
+expect_dir "$WT_A" "the Spec worktree is left for Landed cleanup"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-105; then
-  bad "the Spec branch is gone" "branch spec-105 still exists"
+  ok "the Spec branch is left with its worktree"
 else
-  ok "the Spec branch is gone"
+  bad "the Spec branch is left with its worktree" "branch spec-105 is gone"
 fi
+expect_has 'mode=landing exit=deferred_to_landed_cleanup' \
+  "the landing close records the deferral" "$WORK/run-a/close-self.log"
 expect_has 'released_at' "the sidecar records the release" "$WORK/run-a/dispatch-implement-7.json"
 expect_has 'released ctx_t7' "the release is reported on stdout" "$WORK/tickets.out"
 
@@ -896,8 +900,8 @@ expect_exit 0 "Tickets first in --dry-run exits 0"
 expect_has "dry-run: stage-dispatch.sh release --sidecar $WORK/run-b/dispatch-implement-8.json" \
   "--dry-run prints the Ticket release" "$WORK/tickets-dry.out"
 expect_has "path:$WT_TB --force --delete-branch" "--dry-run names the Ticket worktree and its branch" "$WORK/tickets-dry.out"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_B --force --delete-branch" \
-  "--dry-run prints the Spec worktree removal after it" "$WORK/tickets-dry.out"
+expect_has "dry-run: leave worktree $WT_B for Landed cleanup" \
+  "--dry-run prints the Spec worktree deferral after it" "$WORK/tickets-dry.out"
 expect_without 'worktree rm --worktree' "--dry-run removes no Ticket worktree" "$CALLS_VIEW"
 expect_without 'worker-release' "--dry-run releases no worker" "$CALLS_VIEW"
 expect_dir "$WT_TB" "--dry-run keeps the Ticket worktree"
@@ -990,7 +994,9 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a sidecar without base_branch exits 0"
 expect_has "worktree rm --worktree path:$WT_TG --force --delete-branch" "a Ticket without base_branch is released, the base taken from its branch" "$CALLS_VIEW"
 expect_no_dir "$WT_TG" "the Ticket worktree without base_branch is gone"
-expect_has "worktree rm --worktree path:$WT_G --force --delete-branch" "the Spec worktree goes after it" "$CALLS_VIEW"
+expect_without "worktree rm --worktree path:$WT_G --force" \
+  "the Spec worktree is never removed" "$CALLS_VIEW"
+expect_dir "$WT_G" "the Spec worktree is left for Landed cleanup"
 
 # A sidecar whose branch is empty cannot be checked for a merge: the Ticket is
 # kept. (With a tab between the columns, read folded the empty one away, base
@@ -1064,8 +1070,8 @@ rm -f "$CALLS_VIEW"
 run_close "$WORK/run-dir-missing.out" --run-dir "$WORK/no-such-run-dir" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "a missing run directory exits 0"
 expect_has 'run directory' "a missing run directory is reported" "$WORK/run-dir-missing.out.err"
-expect_has "dry-run: orca worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
-  "a missing run directory does not stop the Spec worktree removal" "$WORK/run-dir-missing.out"
+expect_has "dry-run: leave worktree $WT_CLEAN for Landed cleanup" \
+  "a missing run directory does not stop the Spec worktree deferral" "$WORK/run-dir-missing.out"
 
 # --- what close-self leaves in its log (票 #190; 规格 #189) --------------------
 # close-self.sh appends one record per exit branch to
@@ -1250,81 +1256,51 @@ chmod u+rwx "$WORK/noread-dir"
 expect_exit 1 "logging: an unresolvable --remove-worktree path exits 1"
 expect_has 'mode=landing exit=bad_path_arg' "logging: an unresolvable path is recorded as bad_path_arg" "$RUN_LOG/close-self.log"
 
-# The rm branch: the about-to-rm record (path and dispatch id) is written before
-# orca worktree rm runs, its output and exit code follow.
-new_spec_worktree 121 WT_LOG_RM
-write_orca_fixture "$WORK/orca-log-rm.json" "$WT_LOG_RM"
+# The deferred branch: a clean, merged landing close never calls orca worktree
+# rm (Orca refuses to remove the worktree its terminal runs in); it records the
+# deferral with rc=0, leaves the worktree for the keeper's Landed cleanup and
+# still closes its own terminal.
+new_spec_worktree 121 WT_LOG_DEF
+write_orca_fixture "$WORK/orca-log-def.json" "$WT_LOG_DEF"
 rm -f "$RUN_LOG/close-self.log" "$WORK/order-rm.log" "$CALLS_VIEW"
-SCENARIO_TERMINAL_LIST=$WORK/orca-log-rm.json
+SCENARIO_TERMINAL_LIST=$WORK/orca-log-def.json
 ORCA_ORDER_LOG=$WORK/order-rm.log ORCA_CLOSE_LOG=$RUN_LOG/close-self.log
-run_close "$WORK/log-rm.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_RM"
+run_close "$WORK/log-def.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_DEF"
 ORCA_ORDER_LOG= ORCA_CLOSE_LOG=
-expect_exit 0 "logging: a clean merged rm exits 0"
-expect_has 'mode=landing exit=rm' "logging: the rm branch is recorded" "$RUN_LOG/close-self.log"
-expect_has 'reason=about to run orca worktree rm (dispatch none)' \
-  "logging: the about-to-rm record names the dispatch (none here)" "$RUN_LOG/close-self.log"
-expect_has "path=$WT_LOG_RM" "logging: the about-to-rm record names the path" "$RUN_LOG/close-self.log"
-expect_has 'rc=0' "logging: the rm branch records the exit code" "$RUN_LOG/close-self.log"
-expect_has 'worktree-rm log=has' "logging: the log already holds the about-to-rm record when orca worktree rm is called" "$WORK/order-rm.log"
-expect_has 'terminal-close log=has' "logging: the log already holds the close method when terminal close is called" "$WORK/order-rm.log"
-expect_no_dir "$WT_LOG_RM" "logging: the rm branch removes the worktree"
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
+expect_exit 0 "logging: a clean merged landing close exits 0"
+expect_without 'worktree rm' "logging: the own worktree is never removed through orca" "$CALLS_VIEW"
+expect_has 'mode=landing exit=deferred_to_landed_cleanup' \
+  "logging: the landing close records the deferral" "$RUN_LOG/close-self.log"
+expect_has 'reason=left for Landed cleanup' \
+  "logging: the deferral names Landed cleanup" "$RUN_LOG/close-self.log"
+expect_has "path=$WT_LOG_DEF" "logging: the deferral names the path" "$RUN_LOG/close-self.log"
+expect_has 'rc=0' "logging: the deferral records rc=0, not a failure" "$RUN_LOG/close-self.log"
+expect_has 'close method=terminal-close' \
+  "logging: the deferred close still records the close method" "$RUN_LOG/close-self.log"
+expect_has 'terminal-close log=has' \
+  "logging: the close method is in the log when the terminal is closed" "$WORK/order-rm.log"
+expect_has 'terminal close --terminal term_self --tab' \
+  "logging: the deferred close still closes the terminal" "$CALLS_VIEW"
+expect_dir "$WT_LOG_DEF" "logging: the deferred close leaves the worktree"
 
-# A failing orca worktree rm: its exit code and stderr (prefixed) reach the log,
-# and the exit code is passed through unchanged.
-new_spec_worktree 122 WT_LOG_RMFAIL
-write_orca_fixture "$WORK/orca-log-rmfail.json" "$WT_LOG_RMFAIL"
-rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
-SCENARIO_TERMINAL_LIST=$WORK/orca-log-rmfail.json
-RM_VARIANT=fail
-run_close "$WORK/log-rmfail.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_RMFAIL"
-RM_VARIANT=default
-expect_exit 1 "logging: a failed rm passes its exit code through"
-expect_has 'rc=1' "logging: the failed rm records its exit code" "$RUN_LOG/close-self.log"
-expect_has 'stderr: fake orca: worktree rm failed' "logging: the failed rm's stderr is recorded with a prefix" "$RUN_LOG/close-self.log"
-expect_has 'terminal close --terminal term_self --tab' "logging: a failed rm still closes the terminal" "$CALLS_VIEW"
-expect_dir "$WT_LOG_RMFAIL" "logging: a failed rm leaves the worktree"
-
-# A log that stops being writable while orca worktree rm runs: the stream
-# sub-shells write without warning, so the failure is reported exactly once,
-# the exit code is unchanged, and the terminal still closes.
+# A log that cannot be written: warned once, the exit code unchanged, and the
+# terminal still closed.
 new_spec_worktree 134 WT_LOG_BREAK
 write_orca_fixture "$WORK/orca-log-break.json" "$WT_LOG_BREAK"
 rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+: > "$RUN_LOG/close-self.log"
+chmod 444 "$RUN_LOG/close-self.log"
 SCENARIO_TERMINAL_LIST=$WORK/orca-log-break.json
-ORCA_CLOSE_LOG=$RUN_LOG/close-self.log RM_VARIANT=break-log
 run_close "$WORK/log-break.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_BREAK"
-ORCA_CLOSE_LOG= RM_VARIANT=default
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
+chmod u+w "$RUN_LOG/close-self.log" 2>/dev/null || true
 expect_exit 0 "logging: an unwritable log does not change the exit code"
+expect_without 'worktree rm' "logging: an unwritable log still never removes the worktree" "$CALLS_VIEW"
 expect_has 'terminal close --terminal term_self --tab' "logging: an unwritable log still closes the terminal" "$CALLS_VIEW"
 warn_count=$(grep -cF 'could not write the close-self log' "$WORK/log-break.out.err" 2>/dev/null || true)
 [ "$warn_count" = 1 ] && ok "logging: an unwritable log warns exactly once" ||
   bad "logging: an unwritable log warns exactly once" "count=${warn_count:-none}"
-
-# A HUP during the removal: ignored, so the script survives and writes rc; a
-# SIGKILL cannot be caught, but the about-to-rm record is already on disk.
-new_spec_worktree 123 WT_LOG_HUP
-write_orca_fixture "$WORK/orca-log-hup.json" "$WT_LOG_HUP"
-rm -f "$RUN_LOG/close-self.log"
-SCENARIO_TERMINAL_LIST=$WORK/orca-log-hup.json
-RM_VARIANT=signal-HUP
-run_close "$WORK/log-rm-hup.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_HUP"
-RM_VARIANT=default
-expect_exit 0 "logging: a HUP during the removal is survived"
-expect_file "$ORCA_RUN/signal-sent" "logging: the HUP was actually sent to the caller"
-expect_has 'reason=about to run orca worktree rm (dispatch none)' "logging: the about-to-rm record survives a HUP" "$RUN_LOG/close-self.log"
-expect_has 'rc=0' "logging: after a HUP the rm exit code is written" "$RUN_LOG/close-self.log"
-
-new_spec_worktree 124 WT_LOG_KILL
-write_orca_fixture "$WORK/orca-log-kill.json" "$WT_LOG_KILL"
-rm -f "$RUN_LOG/close-self.log"
-SCENARIO_TERMINAL_LIST=$WORK/orca-log-kill.json
-RM_VARIANT=signal-KILL
-run_close "$WORK/log-rm-kill.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_KILL"
-RM_VARIANT=default
-expect_file "$ORCA_RUN/signal-sent" "logging: the SIGKILL was actually sent to the caller"
-expect_has 'reason=about to run orca worktree rm (dispatch none)' \
-  "logging: the about-to-rm record is on disk after a SIGKILL" "$RUN_LOG/close-self.log"
 
 # The close method (worker-release, with the dispatch and whether it is
 # settled) is recorded before Orca is asked to release it.
@@ -1358,28 +1334,23 @@ else
   ok "mismatching path deletes the merged branch"
 fi
 
-# --- --remove-worktree matches, clean and merged ------------------------------
+# --- --remove-worktree matches, clean and merged: deferred, never removed ------
+# Since Orca refuses to remove the worktree its terminal runs in (2026-12-05),
+# a clean merged landing close never calls orca worktree rm: it leaves the
+# worktree and its branch for the keeper's Landed cleanup and closes its own
+# terminal.
 rm -f "$CALLS_VIEW"
-run_close "$WORK/removed.out" --remove-worktree "$WT_CLEAN"
+run_close "$WORK/deferred.out" --remove-worktree "$WT_CLEAN"
 expect_exit 0 "matching clean merged worktree exits 0"
-expect_has "worktree rm --worktree path:$WT_CLEAN --force --delete-branch" \
-  "matching clean merged worktree is removed through orca" "$CALLS_VIEW"
+expect_without 'worktree rm' "matching clean merged worktree is never removed through orca" "$CALLS_VIEW"
 expect_without '--all' "worktree removal never uses --all" "$CALLS_VIEW"
-expect_no_dir "$WT_CLEAN" "matching clean merged worktree is gone"
+expect_has 'terminal close --terminal term_self --tab' \
+  "matching clean merged worktree closes its own terminal" "$CALLS_VIEW"
+expect_dir "$WT_CLEAN" "matching clean merged worktree is left for Landed cleanup"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-101; then
-  bad "matching clean merged worktree takes its branch along" "branch spec-101 still exists"
+  ok "matching clean merged worktree leaves its branch with the worktree"
 else
-  ok "matching clean merged worktree takes its branch along"
-fi
-# Orca ends the session with the removal; were the terminal still there
-# afterwards (the fake Orca closes nothing), the only thing that may follow is
-# this session's own close.
-rm=$(grep -nF 'worktree rm' "$CALLS_VIEW" | head -n 1 | cut -d: -f1)
-last=$(wc -l < "$CALLS_VIEW" | tr -d ' ')
-if [ "$last" -eq "$((rm + 1))" ] && tail -n 1 "$CALLS_VIEW" | grep -Fq -- 'terminal close --terminal term_self --tab'; then
-  ok "nothing but this session's own close follows the worktree removal"
-else
-  bad "nothing but this session's own close follows the worktree removal" "rm at $rm of $last lines: $(tail -n 2 "$CALLS_VIEW")"
+  bad "matching clean merged worktree leaves its branch with the worktree" "branch spec-101 is gone"
 fi
 
 # --- the temporary landing worktree is checked, never deleted (票 #191; 规格 #189)
@@ -1410,7 +1381,7 @@ expect_has "mode=landing land=leftover land_path=$LAND_PARENT/land-130 land_n=13
 expect_dir "$LAND_PARENT/land-130" "land: the leftover land-<n> worktree is left untouched"
 expect_without "worktree rm --worktree path:$LAND_PARENT/land-130" \
   "land: the leftover land-<n> worktree is never removed" "$CALLS_VIEW"
-expect_no_dir "$WT_LOG_LAND" "land: the Spec worktree itself is still removed"
+expect_dir "$WT_LOG_LAND" "land: the Spec worktree itself is left for Landed cleanup"
 
 # A land worktree 9.3 already removed: recorded as removed, still naming where
 # it would have been.

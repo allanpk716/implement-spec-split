@@ -369,6 +369,14 @@ has '`<skill dir>/scripts/close-self.sh --run-dir <Spec Run root> --remove-workt
   'SKILL.md step 10 closes a landed Run with the run directory' "$SKILL"
 has '`<skill dir>/scripts/close-self.sh --run-dir <Spec Run root>`' \
   'SKILL.md step 10 closes a parked Run with the run directory' "$SKILL"
+# A landed Run's close no longer removes its own Spec worktree (规格 #281 票 #283):
+# Orca refuses it, so the close leaves the worktree for the keeper's Landed
+# cleanup and the old "removes the worktree and branch only when clean and
+# merged" reading must be gone.
+has 'leaves its own Spec worktree for Landed cleanup — Orca refuses to remove the worktree its terminal runs in' \
+  'SKILL.md step 10: the landed close leaves its own Spec worktree for Landed cleanup' "$SKILL"
+without 'it removes the worktree and branch only when clean and merged' \
+  'SKILL.md step 10 no longer says the landed close removes its own worktree' "$SKILL"
 # Step 7 in a non-flash session is unchanged: the code-review skill on REVIEW_MODEL.
 has 'mattpocock-skills:code-review' 'step 7 still calls the code-review skill' "$SKILL"
 has 'model: REVIEW_MODEL' 'step 7 still sets the review model' "$SKILL"
@@ -2226,7 +2234,7 @@ has 'use design=claude-glm/glm-5.4/high review=claude-glm/glm-5.3/medium' \
 # before it closes the terminal; the Spec Run root entry lists that log among
 # the Run's files. Each pin is on what this ticket added, so deleting either
 # sentence turns its check red.
-has 'Before it closes the terminal it appends what it decided — the exit it took and why, and, when it removes a worktree, that command'\''s exit code and output — to `<Spec Run root>/close-self.log`, so a Run that dies with the removal can still be read afterwards.' \
+has 'Before it closes the terminal it appends what it decided — the exit it took and why, including that its own Spec worktree is left for Landed cleanup — to `<Spec Run root>/close-self.log`, so a Run that dies can still be read afterwards.' \
   'SKILL.md: close-self appends its decisions before closing the terminal' "$SKILL"
 has 'to `<Spec Run root>/close-self.log`' \
   'SKILL.md: close-self writes the log under the Spec Run root' "$SKILL"
@@ -2245,7 +2253,7 @@ has 'The close-self step checks whether it is gone and records the cleanup resul
 # naming lines it prints itself, and that only before the ALL_DONE summary does
 # it run the read-only --list-leftovers switch and relay that output; the pin is
 # on the sentence this ticket added, so deleting it turns the check red.
-has '残留点名：`--next-wave` 补开下一波时，它自己输出的点名行（landing 收尾遗留的 `spec-<n>` / `land-<n>` 工作区逐行输出为 ` #<n>（残留工作区：…；close-self：<exit>/<reason>）`）原样转述进给用户读的进度行；`ALL_DONE` 总结前才运行 `launch-wave.sh --repo <owner/name> --list-leftovers` 只读开关，把它的输出同样原样转述进总结。这些行都不改写、不省略。' \
+has '残留点名：`--next-wave` 补开下一波时，它自己输出的点名行（landing 收尾遗留的 `spec-<n>` / `land-<n>` 工作区逐行输出为 ` #<n>（残留工作区：…；close-self：<exit>/<reason>）`；close-self 的最后一行为 `deferred_to_landed_cleanup`（规格工作区留给 Landed cleanup）时输出 ` #<n>（残留工作区：…；等待 keeper 清理）`，keeper 跑过一轮仍保留时带上 sweep 的保留理由）原样转述进给用户读的进度行；`ALL_DONE` 总结前才运行 `launch-wave.sh --repo <owner/name> --list-leftovers` 只读开关，把它的输出同样原样转述进总结。这些行都不改写、不省略。' \
   'find-next: the two trigger points relay the landing leftover naming to the user' "$FIND_NEXT"
 
 # --- test-all.sh runs in parallel with a serial group (票 #194; 规格 #193) -----
@@ -2503,6 +2511,34 @@ has '2026-12-11 注：自第 86 条起' \
   'MAINTAINING 第 48 条: a dated note records the Landed cleanup exception' "$ROOT/MAINTAINING.md"
 without 'Landed cleanup 删除远端分支' \
   'MAINTAINING 第 86 条: the exit does not touch the remote branch' "$ROOT/MAINTAINING.md"
+
+# --- close-self defers its own Spec worktree to Landed cleanup (票 #283) ------
+# The landing close no longer removes the worktree it runs in (Orca refuses it);
+# it records `exit=deferred_to_landed_cleanup` and the leftover naming names the
+# Spec as waiting for the keeper's Landed cleanup, with the sweep's keep reason
+# once the keeper has had a round. Each pin is on a sentence this ticket added,
+# with a `without` that the old self-removal reading is gone; the #282 pins above
+# are left untouched.
+has '87. **2026-12-11：close-self 不再删除自己所在的规格工作区' \
+  'MAINTAINING 第 87 条: close-self no longer removes its own Spec worktree' "$ROOT/MAINTAINING.md"
+has 'close-self 不再删除自己所在的规格工作区，改记 deferred、留给 Landed cleanup' \
+  'MAINTAINING 第 87 条: the deferral to Landed cleanup is recorded' "$ROOT/MAINTAINING.md"
+has 'exit=deferred_to_landed_cleanup' \
+  'MAINTAINING 第 87 条: the deferred exit key is recorded' "$ROOT/MAINTAINING.md"
+has '等待 keeper 清理' \
+  'MAINTAINING 第 87 条: a deferred leftover is named as waiting for the keeper' "$ROOT/MAINTAINING.md"
+has 'last_landed_cleanup_record()' \
+  'MAINTAINING 第 87 条: the sweep keep reason is read by its own helper' "$ROOT/MAINTAINING.md"
+has '2026-12-11 注（规格 #281 票 #283）：落地收尾不再删自己所在的规格工作区' \
+  'MAINTAINING 第 29 条: a dated note records the close-self deferral' "$ROOT/MAINTAINING.md"
+has '2026-12-11 已证实并由 Landed cleanup 处理（规格 #281 票 #283）' \
+  'MAINTAINING 第 48 条: the unverified removal point is confirmed and handled by Landed cleanup' "$ROOT/MAINTAINING.md"
+without 'the worktree removal below does it' \
+  'SKILL.md: the partial landing no longer assumes the close removes its worktree' "$SKILL"
+has 'its own terminal and its Ticket worktrees, never its own Spec worktree, which Orca will not remove from a terminal inside it' \
+  'GLOSSARY: Unattended landing leaves its own Spec worktree to Landed cleanup' "$GLOSSARY"
+has 'that worktree goes by **Landed cleanup** (2026-12-11, ADR 0007)' \
+  'GLOSSARY: the Unattended landing entry names Landed cleanup and ADR 0007' "$GLOSSARY"
 
 # --- r1: review findings on the platform CI loop (规格 #252) ------------------
 # The deferred status line's no-spec-number exception, the failure-feature
