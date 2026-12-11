@@ -940,6 +940,54 @@ expect_without "--only 19" "partial landing, frontier fails: launch-wave is not 
 git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
 git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
 
+# frontier says a ticket is startable, but launch-wave exits 0 having started
+# nothing (the fake leaves the claim as it was): the round is a wait naming
+# launch-wave, not a resume and not an ERROR (规格 #281 US3, 审查 r4 Standards 8:
+# the launch-skip knob and this branch get their own case).
+new_fixture partial-landing-launch-skip
+PARTIAL_WT=$WORK/wt-partial-launch-skip/spec-19
+mkdir -p "$WORK/wt-partial-launch-skip"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+touch "$FIXTURE/frontier-startable" "$FIXTURE/launch-skip"
+run_keeper "$WORK/partial-landing-launch-skip.out"
+expect_exit 0 "partial landing, launch skipped: exits 0"
+expect_without $'\tERROR\t' "partial landing, launch skipped: is not an error" "$WORK/partial-landing-launch-skip.out"
+expect_has $'\tWAIT\t部分落地残留：launch-wave 没有可启动的票' "partial landing, launch skipped: waits, naming launch-wave" "$WORK/partial-landing-launch-skip.out"
+expect_without $'\tRESUME\t' "partial landing, launch skipped: is not resumed" "$WORK/partial-landing-launch-skip.out"
+expect_has "--repo test/repo --only 19 --apply" "partial landing, launch skipped: launch-wave was tried" "$WORK/launch.log"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
+
+# --dry-run of a partial landing asks frontier too and reaches what the real run
+# would: no startable ticket is a wait (not the bare WOULD_RESUME it used to
+# print), a startable one is the resume it predicts (规格 #281 US3,
+# 审查 r4 Standards 9).
+new_fixture partial-landing-dry-run
+PARTIAL_WT=$WORK/wt-partial-dry-run/spec-19
+mkdir -p "$WORK/wt-partial-dry-run"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+run_keeper "$WORK/partial-landing-dry-run-wait.out" --dry-run
+expect_exit 0 "partial landing dry-run, none startable: exits 0"
+expect_has $'\tWAIT\t部分落地残留（预判）：frontier 没有可启动的票' "partial landing dry-run, none startable: predicts the same wait" "$WORK/partial-landing-dry-run-wait.out"
+expect_without $'\tWOULD_RESUME\t' "partial landing dry-run, none startable: does not over-report a resume" "$WORK/partial-landing-dry-run-wait.out"
+expect_has "--repo test/repo --spec 19" "partial landing dry-run: asks frontier about the Spec" "$FRONTIER_LOG"
+expect_without "--only 19" "partial landing dry-run: launches nothing" "$WORK/launch.log"
+touch "$FIXTURE/frontier-startable"
+run_keeper "$WORK/partial-landing-dry-run-startable.out" --dry-run
+expect_exit 0 "partial landing dry-run, startable: exits 0"
+expect_has $'\tWOULD_RESUME\t部分落地残留（预判）' "partial landing dry-run, startable: predicts the resume" "$WORK/partial-landing-dry-run-startable.out"
+expect_without "--only 19" "partial landing dry-run, startable: still launches nothing" "$WORK/launch.log"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
+
 # --dry-run reaches the same conclusions from the same queries and only prints
 # what it would do.
 new_fixture interrupted-live-dry-run

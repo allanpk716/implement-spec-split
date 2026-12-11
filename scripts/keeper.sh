@@ -823,16 +823,8 @@ frontier_has_startable() { # spec -> 0/1/2
 }
 
 do_resume() { # spec reason [partial-landing-leftover]
-  local spec=$1 reason=$2 partial=${3:-0} out status=0 claim_state word
+  local spec=$1 reason=$2 partial=${3:-0} out status=0 claim_state word partial_state=0
   if ! can_resume "$spec"; then
-    return 0
-  fi
-  if [ "$DRY" -eq 1 ]; then
-    if [ "$partial" = 1 ]; then
-      log_line "$REPO" "#$spec" WOULD_RESUME "部分落地残留：尝试恢复后续票（claim interrupted，无记录）"
-    else
-      log_line "$REPO" "#$spec" WOULD_RESUME "$reason"
-    fi
     return 0
   fi
   # A partial landing leftover is resumed only when the Spec actually has a
@@ -840,10 +832,31 @@ do_resume() { # spec reason [partial-landing-leftover]
   # would otherwise exit 0 having started nothing, burning a round and one of
   # the 24h resume budget on a Spec whose tickets still wait. frontier.sh is the
   # read-only way to know; a frontier that cannot answer keeps this round from
-  # resuming -- judging nothing on a guess.
+  # resuming -- judging nothing on a guess. --dry-run asks the same question, so
+  # it reaches the same conclusion the real run would (审查 r4 Standards 9).
   if [ "$partial" = 1 ]; then
     frontier_has_startable "$spec"
-    case $? in
+    partial_state=$?
+  fi
+  if [ "$DRY" -eq 1 ]; then
+    case "$partial:$partial_state" in
+      1:0)
+        log_line "$REPO" "#$spec" WOULD_RESUME "部分落地残留（预判）：frontier 有可启动的票，实跑会尝试恢复后续票（claim interrupted，无记录）"
+        ;;
+      1:1)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留（预判）：frontier 没有可启动的票，实跑会等后续票可启动再恢复"
+        ;;
+      1:*)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留（预判）：frontier.sh 失败，实跑本轮判不了有没有可启动票（${FRONTIER_ERR:-判不了}），不恢复"
+        ;;
+      *)
+        log_line "$REPO" "#$spec" WOULD_RESUME "$reason"
+        ;;
+    esac
+    return 0
+  fi
+  if [ "$partial" = 1 ]; then
+    case $partial_state in
       0) ;;
       1)
         log_line "$REPO" "#$spec" WAIT "部分落地残留：frontier 没有可启动的票，等后续票可启动再恢复"
