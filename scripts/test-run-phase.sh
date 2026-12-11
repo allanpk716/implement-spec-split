@@ -9,6 +9,47 @@ trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 PASSED=0; FAILED=0
 ok() { PASSED=$((PASSED+1)); printf 'PASS %s\n' "$1"; }
 bad() { FAILED=$((FAILED+1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
+
+# Cross-platform fault injection (ticket #270): make a directory resist creating
+# files. POSIX enforces chmod's write bits on directories; MSYS/Git-Bash on
+# Windows does not, so there the fault is injected with an icacls deny ACE
+# (Everyone = *S-1-1-0, so no localized group name is needed). Both paths probe
+# the result: deny_dir_write returns 0 only when a create inside the directory
+# really fails. On probe failure the attempt is undone and 1 is returned, so the
+# caller can skip the assertion (#212: the fixture cannot be constructed here,
+# while the other platforms still inject the real fault) instead of asserting
+# against a fixture that applies no fault at all.
+deny_dir_write() { # DIR
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(W)' >/dev/null 2>&1 || return 1
+    if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
+      rm -f "$1/.deny-probe.$$" 2>/dev/null
+      grant_dir_write "$1"
+      return 1
+    fi
+    return 0
+  fi
+  chmod 555 "$1" 2>/dev/null || return 1
+  if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
+    rm -f "$1/.deny-probe.$$" 2>/dev/null
+    chmod 755 "$1" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
+
+grant_dir_write() { # DIR — undo deny_dir_write
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
+    if ( : > "$1/.grant-probe.$$" ) 2>/dev/null; then
+      rm -f "$1/.grant-probe.$$" 2>/dev/null
+    else
+      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
+      ( : > "$1/.grant-probe.$$" ) 2>/dev/null && rm -f "$1/.grant-probe.$$" 2>/dev/null
+    fi
+  fi
+  chmod 755 "$1" 2>/dev/null
+}
 # jget FILE EXPR -> prints JS expression value of parsed json "j"
 jget() { node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=eval(process.argv[2]);console.log(v)' "$1" "$2"; }
 check() { # name file expr expected
@@ -64,10 +105,14 @@ out=$("$RP" 2>&1); rc=$?
 # write failures: warn, exit 0
 out=$("$RP" done --run-dir "$WORK/missing-dir" 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qi warn && ok "missing dir warns, exit 0" || bad "missing dir" "rc=$rc $out"
-mkdir -p "$WORK/ro"; chmod 555 "$WORK/ro"
-out=$("$RP" done --run-dir "$WORK/ro" 2>&1); rc=$?
-[ $rc -eq 0 ] && echo "$out" | grep -qi warn && ok "unwritable dir warns, exit 0" || bad "unwritable dir" "rc=$rc $out"
-chmod 755 "$WORK/ro"
+mkdir -p "$WORK/ro"
+if deny_dir_write "$WORK/ro"; then
+  out=$("$RP" done --run-dir "$WORK/ro" 2>&1); rc=$?
+  [ $rc -eq 0 ] && echo "$out" | grep -qi warn && ok "unwritable dir warns, exit 0" || bad "unwritable dir" "rc=$rc $out"
+  grant_dir_write "$WORK/ro"
+else
+  printf 'SKIP unwritable dir warns, exit 0: this platform cannot inject the unwritable fault into a directory; the fault and its assertions run where the injection is real\n'
+fi
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'RUN_PHASE_COUNT=%d\n' "$PASSED"

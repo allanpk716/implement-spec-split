@@ -39,10 +39,81 @@ record() {
   if [ "$status" = PASS ]; then
     printf 'PASS %s\n' "$name"
     PASSED=$((PASSED + 1))
+  elif [ "$status" = SKIP ]; then
+    printf 'SKIP %s: %s\n' "$name" "$detail"
   else
     printf 'FAIL %s%s\n' "$name" "${detail:+: $detail}"
     FAILED=$((FAILED + 1))
   fi
+}
+
+# Cross-platform fault injection (ticket #270). POSIX enforces chmod's bits;
+# MSYS/Git-Bash on Windows enforces neither read bits nor directory write bits,
+# so there the fault is injected with an icacls deny ACE (Everyone = *S-1-1-0,
+# so no localized group name is needed). Both paths probe the result: a deny_*
+# helper returns 0 only when the fault is real (a read or a create actually
+# fails). On probe failure the attempt is undone and 1 is returned, so the
+# caller can skip the assertions (#212: the fixture cannot be constructed on
+# this platform, while the other platforms still inject the real fault) instead
+# of asserting against a fixture that applies no fault at all.
+deny_file_read() { # FILE
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(R)' >/dev/null 2>&1 || return 1
+    if cat "$1" >/dev/null 2>&1; then
+      grant_file_read "$1"
+      return 1
+    fi
+    return 0
+  fi
+  chmod 000 "$1" 2>/dev/null || return 1
+  if cat "$1" >/dev/null 2>&1; then
+    chmod 644 "$1" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
+
+grant_file_read() { # FILE — undo deny_file_read
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
+    if ! cat "$1" >/dev/null 2>&1; then
+      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
+      cat "$1" >/dev/null 2>&1
+    fi
+  fi
+  chmod 644 "$1" 2>/dev/null
+}
+
+deny_dir_write() { # DIR
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(W)' >/dev/null 2>&1 || return 1
+    if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
+      rm -f "$1/.deny-probe.$$" 2>/dev/null
+      grant_dir_write "$1"
+      return 1
+    fi
+    return 0
+  fi
+  chmod 555 "$1" 2>/dev/null || return 1
+  if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
+    rm -f "$1/.deny-probe.$$" 2>/dev/null
+    chmod 755 "$1" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
+
+grant_dir_write() { # DIR — undo deny_dir_write
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
+    if ( : > "$1/.grant-probe.$$" ) 2>/dev/null; then
+      rm -f "$1/.grant-probe.$$" 2>/dev/null
+    else
+      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
+      ( : > "$1/.grant-probe.$$" ) 2>/dev/null && rm -f "$1/.grant-probe.$$" 2>/dev/null
+    fi
+  fi
+  chmod 755 "$1" 2>/dev/null
 }
 
 expect_exit() {
@@ -1415,17 +1486,23 @@ expect_state 'design=claude-glm/glm-5.4/high@1000000000' 'an old setting whose e
 # An old file that is not a readable regular file is left alone.
 rm -f "$STATE_FILE" "$OLD_JUDGMENT" "$OLD_WORKER"
 printf 'grill=glm-5.4\ngrill.until=\nreview=opus\nreview.until=\n' > "$OLD_JUDGMENT"
-chmod 000 "$OLD_JUDGMENT"
 mkdir "$OLD_WORKER"
-run_router --print design model
-expect_stdout opus 'an unreadable old file carries nothing'
-expect_stderr_empty 'an unreadable old file and one that is a directory are not reported'
-expect_state '' 'nothing is written for old files that cannot be read'
-chmod 644 "$OLD_JUDGMENT"
-expect_file_content 'grill=glm-5.4
+if deny_file_read "$OLD_JUDGMENT"; then
+  run_router --print design model
+  expect_stdout opus 'an unreadable old file carries nothing'
+  expect_stderr_empty 'an unreadable old file and one that is a directory are not reported'
+  expect_state '' 'nothing is written for old files that cannot be read'
+  grant_file_read "$OLD_JUDGMENT"
+  expect_file_content 'grill=glm-5.4
 grill.until=
 review=opus
 review.until=' 'an unreadable old file is not deleted' "$OLD_JUDGMENT"
+else
+  record SKIP 'an unreadable old file carries nothing' 'this platform cannot make a file unreadable (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'an unreadable old file and one that is a directory are not reported' 'this platform cannot make a file unreadable (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'nothing is written for old files that cannot be read' 'this platform cannot make a file unreadable (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'an unreadable old file is not deleted' 'this platform cannot make a file unreadable (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+fi
 if [ -d "$OLD_WORKER" ]; then
   record PASS 'an old path that is a directory is not deleted'
 else
@@ -1438,23 +1515,32 @@ rm -f "$OLD_JUDGMENT"
 # old files stay, and migrate exits 65.
 rm -f "$STATE_FILE"
 printf 'grill=glm-5.4\ngrill.until=\nreview=opus\nreview.until=\n' > "$OLD_JUDGMENT"
-chmod 555 "$WORK/state"
-run_router --print design model
-expect_exit 0 'a first --print still answers when the table cannot be written'
-expect_stdout opus 'a first --print answers from the table on disk, which is none, when it cannot be written'
-expect_stderr_has '迁移没有写入' 'the failed migration is reported'
-expect_file_content 'grill=glm-5.4
+if deny_dir_write "$WORK/state"; then
+  run_router --print design model
+  expect_exit 0 'a first --print still answers when the table cannot be written'
+  expect_stdout opus 'a first --print answers from the table on disk, which is none, when it cannot be written'
+  expect_stderr_has '迁移没有写入' 'the failed migration is reported'
+  expect_file_content 'grill=glm-5.4
 grill.until=
 review=opus
 review.until=' 'the old file stays when the table cannot be written' "$OLD_JUDGMENT"
-run_router migrate
-expect_exit 65 'migrate exits 65 when the table cannot be written'
-expect_stderr_has '迁移没有写入' 'migrate reports the table it could not write'
-expect_file_content 'grill=glm-5.4
+  run_router migrate
+  expect_exit 65 'migrate exits 65 when the table cannot be written'
+  expect_stderr_has '迁移没有写入' 'migrate reports the table it could not write'
+  expect_file_content 'grill=glm-5.4
 grill.until=
 review=opus
 review.until=' 'the old file stays when migrate cannot write the table' "$OLD_JUDGMENT"
-chmod 755 "$WORK/state"
+  grant_dir_write "$WORK/state"
+else
+  record SKIP 'a first --print still answers when the table cannot be written' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'a first --print answers from the table on disk, which is none, when it cannot be written' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the failed migration is reported' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the old file stays when the table cannot be written' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'migrate exits 65 when the table cannot be written' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'migrate reports the table it could not write' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the old file stays when migrate cannot write the table' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+fi
 run_router --print design model
 expect_stdout glm-5.4 'the next run migrates once the table can be written'
 expect_file_missing "$OLD_JUDGMENT" 'the old file goes once the migration is written'

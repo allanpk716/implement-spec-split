@@ -84,10 +84,53 @@ record() {
   if [ "$status" = PASS ]; then
     printf 'PASS %s\n' "$name"
     PASSED=$((PASSED + 1))
+  elif [ "$status" = SKIP ]; then
+    printf 'SKIP %s: %s\n' "$name" "$detail"
   else
     printf 'FAIL %s%s\n' "$name" "${detail:+: $detail}"
     FAILED=$((FAILED + 1))
   fi
+}
+
+# Cross-platform fault injection (ticket #270): make a directory resist
+# creating files. POSIX enforces chmod's write bits on directories; MSYS/Git-
+# Bash on Windows does not, so there the fault is injected with an icacls deny
+# ACE (Everyone = *S-1-1-0, so no localized group name is needed). Both paths
+# probe the result: deny_dir_write returns 0 only when a create inside the
+# directory really fails. On probe failure the attempt is undone and 1 is
+# returned, so the caller can skip the assertions (#212: the fixture cannot be
+# constructed on this platform, while the other platforms still inject the real
+# fault) instead of asserting against a fixture that applies no fault at all.
+deny_dir_write() { # DIR
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(W)' >/dev/null 2>&1 || return 1
+    if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
+      rm -f "$1/.deny-probe.$$" 2>/dev/null
+      grant_dir_write "$1"
+      return 1
+    fi
+    return 0
+  fi
+  chmod 555 "$1" 2>/dev/null || return 1
+  if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
+    rm -f "$1/.deny-probe.$$" 2>/dev/null
+    chmod 755 "$1" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
+
+grant_dir_write() { # DIR — undo deny_dir_write
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
+    if ( : > "$1/.grant-probe.$$" ) 2>/dev/null; then
+      rm -f "$1/.grant-probe.$$" 2>/dev/null
+    else
+      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
+      ( : > "$1/.grant-probe.$$" ) 2>/dev/null && rm -f "$1/.grant-probe.$$" 2>/dev/null
+    fi
+  fi
+  chmod 755 "$1" 2>/dev/null
 }
 
 expect_exit() {
@@ -1851,27 +1894,36 @@ write_check "$WORK/check-52.json" ctx_52 report.md
 CASE_CHECK_JSON=$WORK/check-52.json
 run_module wait --sidecar "$SIDECAR_52" --timeout 1
 mkdir "$RUN_DIR/implement-52/report-from-worktree.md"
-chmod 500 "$RUN_DIR/implement-52/report-from-worktree.md"
-: > "$ORCA_LOG"
-run_module release --sidecar "$SIDECAR_52"
-COPY_EXIT=$RUN_EXIT
-chmod 700 "$RUN_DIR/implement-52/report-from-worktree.md"
-RUN_EXIT=$COPY_EXIT
-expect_exit 6 'a report inside the worktree that cannot be copied out exits 6'
-expect_file_has 'could not be copied' 'the failure says the report could not be copied' "$RUN_STDERR"
-expect_file_has 'nothing was released' 'the refusal says nothing was released' "$RUN_STDERR"
-SEQUENCE=$(orca_sequence)
-if [ "$SEQUENCE" = 'worker-show ' ]; then
-  record PASS 'only worker-show was asked: nothing released, closed or removed'
+if deny_dir_write "$RUN_DIR/implement-52/report-from-worktree.md"; then
+  : > "$ORCA_LOG"
+  run_module release --sidecar "$SIDECAR_52"
+  COPY_EXIT=$RUN_EXIT
+  grant_dir_write "$RUN_DIR/implement-52/report-from-worktree.md"
+  RUN_EXIT=$COPY_EXIT
+  expect_exit 6 'a report inside the worktree that cannot be copied out exits 6'
+  expect_file_has 'could not be copied' 'the failure says the report could not be copied' "$RUN_STDERR"
+  expect_file_has 'nothing was released' 'the refusal says nothing was released' "$RUN_STDERR"
+  SEQUENCE=$(orca_sequence)
+  if [ "$SEQUENCE" = 'worker-show ' ]; then
+    record PASS 'only worker-show was asked: nothing released, closed or removed'
+  else
+    record FAIL 'only worker-show was asked: nothing released, closed or removed' "sequence=[$SEQUENCE]"
+  fi
+  expect_json "$TICKET_WT_52/report.md" 'the sidecar still names the report in the worktree' "$SIDECAR_52" worker_done.report_path
+  expect_json '' 'the sidecar records no release' "$SIDECAR_52" released_at
+  if [ -e "$RUN_DIR/implement-52/report-from-worktree.md/report.md" ]; then
+    record FAIL 'nothing half-copied is left behind' 'a copy landed despite the refusal'
+  else
+    record PASS 'nothing half-copied is left behind'
+  fi
 else
-  record FAIL 'only worker-show was asked: nothing released, closed or removed' "sequence=[$SEQUENCE]"
-fi
-expect_json "$TICKET_WT_52/report.md" 'the sidecar still names the report in the worktree' "$SIDECAR_52" worker_done.report_path
-expect_json '' 'the sidecar records no release' "$SIDECAR_52" released_at
-if [ -e "$RUN_DIR/implement-52/report-from-worktree.md/report.md" ]; then
-  record FAIL 'nothing half-copied is left behind' 'a copy landed despite the refusal'
-else
-  record PASS 'nothing half-copied is left behind'
+  record SKIP 'a report inside the worktree that cannot be copied out exits 6' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the failure says the report could not be copied' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the refusal says nothing was released' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'only worker-show was asked: nothing released, closed or removed' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the sidecar still names the report in the worktree' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the sidecar records no release' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'nothing half-copied is left behind' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
 fi
 rmdir "$RUN_DIR/implement-52/report-from-worktree.md"
 : > "$ORCA_LOG"

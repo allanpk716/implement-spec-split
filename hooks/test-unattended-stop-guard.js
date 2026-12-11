@@ -913,11 +913,14 @@ testCase('unwritable loop counter fails open on stop_hook_active', () => {
       );
       const blocker = path.join(fixture.root, 'not-a-directory');
       fs.writeFileSync(blocker, 'x');
+      // os.tmpdir() (hooks/unattended-stop-guard.js counterFilePath) reads
+      // TEMP/TMP on Windows and only TMPDIR there on POSIX: point all three at
+      // the blocker so the counter directory cannot be created on any platform.
       const allowed = runHook(
         stopPayload(fixture.transcriptPath, fixture.cwd, {
           stop_hook_active: true,
         }),
-        { ...fixture.env, TMPDIR: blocker }
+        { ...fixture.env, TMPDIR: blocker, TEMP: blocker, TMP: blocker }
       );
       assertAllow(allowed, { silent: false });
       assert.match(allowed.stderr, /cannot persist the loop counter/);
