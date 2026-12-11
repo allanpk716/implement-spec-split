@@ -195,10 +195,37 @@ if [ -f "$FIXTURE_DIR/launch-fail" ]; then
   printf 'launch-wave: boom\n' >&2
   exit 1
 fi
+if [ -f "$FIXTURE_DIR/launch-skip" ]; then
+  # launch-wave exits 0 even when --only names a Spec it cannot start (no
+  # startable ticket yet): the claim stays as it was.
+  printf '#%s 已不可启动，跳过\n' "$(printf '%s' "$*" | sed -E 's#.*--only ([0-9]+).*#\1#')"
+  exit 0
+fi
 printf '#launched\n'
 # a real launch reserves the claim, so status becomes active
 launched_spec=$(printf '%s' "$*" | sed -E 's#.*--only ([0-9]+).*#\1#')
 printf '%s\tactive\t{"spec":%s,"handoff":"fresh"}\n' "$launched_spec" "$launched_spec" >>"$FIXTURE_DIR/claims.txt"
+exit 0
+EOF
+
+# The frontier keeper asks before resuming a partial landing (规格 #281 US3,
+# 审查 r3 取舍 1 A): records its arguments and answers with the frontier shape
+# frontier.sh prints -- an empty frontier (only the sections) by default, a
+# startable ticket when the fixture has frontier-startable, or a failure when it
+# has frontier-fail.
+cat >"$BIN/frontier.sh" <<'EOF'
+#!/usr/bin/env bash
+set -u
+printf '%s\n' "$*" >>"${FRONTIER_LOG:-/dev/null}"
+if [ -f "$FIXTURE_DIR/frontier-fail" ]; then
+  printf 'fake frontier: pipeline-status failed\n' >&2
+  exit 1
+fi
+if [ -f "$FIXTURE_DIR/frontier-startable" ]; then
+  printf '#42\n# blocked\n# human\n# decision\n# shelved\n# source\n'
+  exit 0
+fi
+printf '# blocked\n# human\n# decision\n# shelved\n# source\n'
 exit 0
 EOF
 
@@ -226,6 +253,10 @@ cat >"$BIN/sweep-worktrees.sh" <<'EOF'
 #!/usr/bin/env bash
 set -u
 printf '%s\n' "$*" >> "$SWEEP_LOG"
+# What keeper passes the sweep: MAINTAINING 第 86 条 requires SWEEP_GH="$GH" so
+# the sweep reads the same gh the keeper does. A separate log makes that seam
+# observable (the fixture environment could not otherwise be read).
+printf 'SWEEP_GH=%s\n' "${SWEEP_GH:-}" >> "${SWEEP_ENV_LOG:-/dev/null}"
 if [ -f "$FIXTURE_DIR/sweep-fail" ]; then
   printf 'fake sweep: orca offline\n' >&2
   exit 1
@@ -241,7 +272,7 @@ printf 'test/repo\tsummary\t-\tremoved=1 would-remove=0 keep=1 skip=0 failed=0\n
 exit 0
 EOF
 
-chmod +x "$BIN/gh" "$ORCA_BIN/orca" "$BIN/claim.sh" "$BIN/launch-wave.sh" "$BIN/lock.sh" "$BIN/sweep-worktrees.sh"
+chmod +x "$BIN/gh" "$ORCA_BIN/orca" "$BIN/claim.sh" "$BIN/launch-wave.sh" "$BIN/frontier.sh" "$BIN/lock.sh" "$BIN/sweep-worktrees.sh"
 
 # Guard rail: this machine has a real `orca` on PATH. The shared guard on the
 # tests' PATH refuses every call and logs any it gets to its own log, so a
@@ -257,6 +288,8 @@ FIXTURE=$WORK/fixture
 STATE=$WORK/state.json
 NOTIFY_LOG=$WORK/notify.log
 SWEEP_LOG=$WORK/sweep.log
+SWEEP_ENV_LOG=$WORK/sweep-env.log
+FRONTIER_LOG=$WORK/frontier.log
 SWEEP_SCRIPT=$BIN/sweep-worktrees.sh
 
 new_fixture() {
@@ -268,6 +301,8 @@ new_fixture() {
   : >"$WORK/launch.log"
   : >"$NOTIFY_LOG"
   : >"$SWEEP_LOG"
+  : >"$SWEEP_ENV_LOG"
+  : >"$FRONTIER_LOG"
   SWEEP_SCRIPT=$BIN/sweep-worktrees.sh
   rm -f "$STATE" "$(dirname -- "$STATE")/paused"
   rm -rf "$WORK/projects" "$WORK/runs" "$WORK/codex-runs" "$WORK/launch-state"
@@ -343,7 +378,7 @@ run_keeper() { # out [keeper arguments]
       FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
       FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
       CLAIM_LOG="$WORK/claim.log" LAUNCH_LOG="$WORK/launch.log" \
-      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" \
+      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" SWEEP_ENV_LOG="$SWEEP_ENV_LOG" FRONTIER_LOG="$FRONTIER_LOG" \
       KEEPER_SWEEP="$SWEEP_SCRIPT" \
       KEEPER_CLAUDE_PROJECTS="$WORK/projects" \
       KEEPER_RUNS_DIR="$WORK/runs" \
@@ -351,6 +386,7 @@ run_keeper() { # out [keeper arguments]
       KEEPER_LAUNCH_STATE_DIR="$WORK/launch-state" \
       KEEPER_CLAIM="$BIN/claim.sh" \
       KEEPER_LAUNCH_WAVE="$BIN/launch-wave.sh" \
+      KEEPER_FRONTIER="$BIN/frontier.sh" \
       KEEPER_LOCK="$BIN/lock.sh" \
       ISS_ORCA="$ORCA_BIN/orca" \
       KEEPER_GH="$BIN/gh" \
@@ -376,7 +412,7 @@ run_keeper_at() {
       FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
       FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
       CLAIM_LOG="$WORK/claim.log" LAUNCH_LOG="$WORK/launch.log" \
-      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" \
+      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" SWEEP_ENV_LOG="$SWEEP_ENV_LOG" FRONTIER_LOG="$FRONTIER_LOG" \
       KEEPER_SWEEP="$SWEEP_SCRIPT" \
       KEEPER_CLAUDE_PROJECTS="$WORK/projects" \
       KEEPER_RUNS_DIR="$WORK/runs" \
@@ -384,6 +420,7 @@ run_keeper_at() {
       KEEPER_LAUNCH_STATE_DIR="$WORK/launch-state" \
       KEEPER_CLAIM="$BIN/claim.sh" \
       KEEPER_LAUNCH_WAVE="$BIN/launch-wave.sh" \
+      KEEPER_FRONTIER="$BIN/frontier.sh" \
       KEEPER_LOCK="$BIN/lock.sh" \
       ISS_ORCA="$ORCA_BIN/orca" \
       KEEPER_GH="$BIN/gh" \
@@ -414,6 +451,12 @@ write_run() { # phase mtime-epoch
 write_parking() { # body [created_at]
   cat >"$FIXTURE/comments-19.json" <<JSON
 [{"id": 9001, "created_at": "${2:-$(epoch_iso 0)}", "html_url": "https://example.test/issues/19#comment-9001", "body": $(printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(s)))')}]
+JSON
+}
+
+write_landing() { # body [created_at]: the Spec's last report is a landing report
+  cat >"$FIXTURE/comments-19.json" <<JSON
+[{"id": 9002, "created_at": "${2:-$(epoch_iso 0)}", "html_url": "https://example.test/issues/19#comment-9002", "body": $(printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(s)))')}]
 JSON
 }
 
@@ -836,6 +879,120 @@ expect_exit 0 "interrupted, no worktree: exits 0"
 expect_has $'\tRESUME\t会话已死（claim interrupted，找不到 spec-19 的 worktree），没有新的报告' "interrupted, no worktree: resumes, and says why" "$WORK/interrupted-no-worktree.out"
 expect_has "--only 19 --apply" "interrupted, no worktree: launch-wave is called" "$WORK/launch.log"
 expect_count "" 0 "interrupted, no worktree: asks Orca about nothing" "$ORCA_QUERIES"
+
+# A partial landing left only the branch and worktree, with no claim record and
+# a landing report last. Nothing is alive there, and the resume is a retry that
+# must find a startable Ticket first (规格 #281 US3, 审查 r3 取舍 1 A): the
+# keeper asks frontier.sh and, when the frontier names nothing, records a wait
+# -- never a dead session, an ERROR, or a launch-wave round that starts nothing.
+new_fixture partial-landing
+PARTIAL_WT=$WORK/wt-partial/spec-19
+mkdir -p "$WORK/wt-partial"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+run_keeper "$WORK/partial-landing-1.out"
+expect_exit 0 "partial landing: exits 0"
+expect_without $'\tEXITED\t' "partial landing: is not called a dead session" "$WORK/partial-landing-1.out"
+expect_without $'\tERROR\t' "partial landing: is not an error" "$WORK/partial-landing-1.out"
+expect_has $'\tWAIT\t部分落地残留：frontier 没有可启动的票' "partial landing: waits because frontier names no startable ticket" "$WORK/partial-landing-1.out"
+expect_without $'\tRESUME\t' "partial landing: is not resumed" "$WORK/partial-landing-1.out"
+expect_has "--repo test/repo --spec 19" "partial landing: asks frontier about the Spec" "$FRONTIER_LOG"
+expect_without "--only 19" "partial landing: launch-wave is not tried when nothing is startable" "$WORK/launch.log"
+run_keeper "$WORK/partial-landing-2.out"
+expect_exit 0 "partial landing second round: exits 0"
+expect_without $'\tEXITED\t' "partial landing second round: still not a dead session" "$WORK/partial-landing-2.out"
+expect_without $'\tERROR\t' "partial landing second round: still no error" "$WORK/partial-landing-2.out"
+expect_has $'\tWAIT\t部分落地残留' "partial landing second round: waits again" "$WORK/partial-landing-2.out"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
+
+# A startable ticket: frontier names one, so the keeper tries launch-wave, the
+# fake reserves the claim, and the Spec is resumed.
+new_fixture partial-landing-startable
+PARTIAL_WT=$WORK/wt-partial-startable/spec-19
+mkdir -p "$WORK/wt-partial-startable"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+touch "$FIXTURE/frontier-startable"
+run_keeper "$WORK/partial-landing-startable.out"
+expect_exit 0 "partial landing, startable: exits 0"
+expect_has $'\tRESUME\t' "partial landing, startable: resumes the Spec" "$WORK/partial-landing-startable.out"
+expect_has "--repo test/repo --only 19 --apply" "partial landing, startable: launch-wave is called" "$WORK/launch.log"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
+
+# A frontier that cannot answer: nothing is judged or resumed this round.
+new_fixture partial-landing-frontier-fail
+PARTIAL_WT=$WORK/wt-partial-frontier-fail/spec-19
+mkdir -p "$WORK/wt-partial-frontier-fail"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+touch "$FIXTURE/frontier-fail"
+run_keeper "$WORK/partial-landing-frontier-fail.out"
+expect_exit 0 "partial landing, frontier fails: exits 0"
+expect_without $'\tERROR\t' "partial landing, frontier fails: is not an error" "$WORK/partial-landing-frontier-fail.out"
+expect_has $'\tWAIT\t部分落地残留：frontier.sh 失败' "partial landing, frontier fails: waits, naming the frontier failure" "$WORK/partial-landing-frontier-fail.out"
+expect_without $'\tRESUME\t' "partial landing, frontier fails: is not resumed" "$WORK/partial-landing-frontier-fail.out"
+expect_without "--only 19" "partial landing, frontier fails: launch-wave is not tried" "$WORK/launch.log"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
+
+# frontier says a ticket is startable, but launch-wave exits 0 having started
+# nothing (the fake leaves the claim as it was): the round is a wait naming
+# launch-wave, not a resume and not an ERROR (规格 #281 US3, 审查 r4 Standards 8:
+# the launch-skip knob and this branch get their own case).
+new_fixture partial-landing-launch-skip
+PARTIAL_WT=$WORK/wt-partial-launch-skip/spec-19
+mkdir -p "$WORK/wt-partial-launch-skip"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+touch "$FIXTURE/frontier-startable" "$FIXTURE/launch-skip"
+run_keeper "$WORK/partial-landing-launch-skip.out"
+expect_exit 0 "partial landing, launch skipped: exits 0"
+expect_without $'\tERROR\t' "partial landing, launch skipped: is not an error" "$WORK/partial-landing-launch-skip.out"
+expect_has $'\tWAIT\t部分落地残留：launch-wave 没有可启动的票' "partial landing, launch skipped: waits, naming launch-wave" "$WORK/partial-landing-launch-skip.out"
+expect_without $'\tRESUME\t' "partial landing, launch skipped: is not resumed" "$WORK/partial-landing-launch-skip.out"
+expect_has "--repo test/repo --only 19 --apply" "partial landing, launch skipped: launch-wave was tried" "$WORK/launch.log"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
+
+# --dry-run of a partial landing asks frontier too and reaches what the real run
+# would: no startable ticket is a wait (not the bare WOULD_RESUME it used to
+# print), a startable one is the resume it predicts (规格 #281 US3,
+# 审查 r4 Standards 9).
+new_fixture partial-landing-dry-run
+PARTIAL_WT=$WORK/wt-partial-dry-run/spec-19
+mkdir -p "$WORK/wt-partial-dry-run"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+run_keeper "$WORK/partial-landing-dry-run-wait.out" --dry-run
+expect_exit 0 "partial landing dry-run, none startable: exits 0"
+expect_has $'\tWAIT\t部分落地残留（预判）：frontier 没有可启动的票' "partial landing dry-run, none startable: predicts the same wait" "$WORK/partial-landing-dry-run-wait.out"
+expect_without $'\tWOULD_RESUME\t' "partial landing dry-run, none startable: does not over-report a resume" "$WORK/partial-landing-dry-run-wait.out"
+expect_has "--repo test/repo --spec 19" "partial landing dry-run: asks frontier about the Spec" "$FRONTIER_LOG"
+expect_without "--only 19" "partial landing dry-run: launches nothing" "$WORK/launch.log"
+touch "$FIXTURE/frontier-startable"
+run_keeper "$WORK/partial-landing-dry-run-startable.out" --dry-run
+expect_exit 0 "partial landing dry-run, startable: exits 0"
+expect_has $'\tWOULD_RESUME\t部分落地残留（预判）' "partial landing dry-run, startable: predicts the resume" "$WORK/partial-landing-dry-run-startable.out"
+expect_without "--only 19" "partial landing dry-run, startable: still launches nothing" "$WORK/launch.log"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
 
 # --dry-run reaches the same conclusions from the same queries and only prints
 # what it would do.
@@ -1414,6 +1571,7 @@ run_keeper "$WORK/sweep.out"
 expect_exit 0 "sweep: exits 0"
 expect_count "" 1 "sweep: called once, with no argument" "$SWEEP_LOG"
 expect_same "" "$(cat "$SWEEP_LOG")" "sweep: a plain round passes no argument"
+expect_has "SWEEP_GH=$BIN/gh" "sweep: the gh seam (SWEEP_GH) is passed through" "$SWEEP_ENV_LOG"
 expect_has $'\tSWEEP\t' "sweep: the summary is logged" "$WORK/sweep.out"
 expect_has "removed=1" "sweep: the summary carries the counts" "$WORK/sweep.out"
 expect_has $'\tREMOVE_WORKTREE\t' "sweep: a removal is logged" "$WORK/sweep.out"

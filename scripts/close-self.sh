@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Close the Orca terminal (and optionally the worktree) of the unattended Spec
-# session that runs this script. A Spec session calls it as its last step, so
-# that it does not leave an idle tab behind.
+# Close the Orca terminal of the unattended Spec session that runs this script.
+# A Spec session calls it as its last step, so that it does not leave an idle
+# tab behind. It never removes the worktree this terminal runs in: Orca refuses
+# such a removal (since 2026-12-05), and a landed Spec worktree is removed from
+# outside by the keeper's sweep (Landed cleanup, ADR 0007).
 #
 # Progress tabs are not this script's business: progress-tab.sh is retired by
 # 规格 #26 and is neither run nor closed here.
@@ -26,9 +28,10 @@
 #   close-self.sh [--run-dir <dir>] [--remove-worktree <path>] [--dry-run]
 #
 # --run-dir <dir> is the Spec's run directory, the one stage-dispatch.sh wrote
-# its sidecars to; without it no Ticket worktree is released, and the Spec
-# worktree is still removed only when no Ticket worktree of the Spec is left
-# (git worktree list decides that).
+# its sidecars to; without it no Ticket worktree is released. Whether or not a
+# Ticket worktree of the Spec is left (git worktree list decides that) changes
+# only what is recorded: this terminal's own Spec worktree is never removed
+# here, it is left for Landed cleanup either way.
 #
 # It finds its own terminal in one of two forms, and needs Orca, the program
 # ISS_ORCA names (default `orca` on PATH; see lib-orca.sh):
@@ -52,21 +55,18 @@
 # closed with `terminal close --tab` instead, as is every terminal Orca does
 # not list as a worker. This is the last thing the script does.
 #
-# --remove-worktree <path> also removes a worktree:
-#   - when <path> is this terminal's own worktree, it must be clean, its
-#     branch must be merged into origin/<default branch>, and no Ticket
-#     worktree of the Spec may be left; then
-#     `orca worktree rm --worktree "path:<path>" --force --delete-branch` runs
-#     (this also ends the session);
+# --remove-worktree <path> names the worktree of a landing Run:
+#   - when <path> is this terminal's own worktree, it is never removed here:
+#     Orca refuses to remove the worktree a terminal runs in (since
+#     2026-12-05). The clean / merged / Ticket-worktree checks still run as
+#     diagnostics and are recorded, but the worktree is always left for the
+#     keeper's Landed cleanup (ADR 0007); this script then closes this terminal
+#     and exits 0;
 #   - when <path> is another worktree of the same repository (for example the
 #     session runs in a tab of the main worktree), only this terminal is closed
 #     and `git worktree remove <path>` plus `git branch -d <branch>` are run
 #     without --force; a failure only warns;
 #   - otherwise the worktree is kept and only this terminal is closed.
-#   Removing the worktree also ends the session; should the terminal survive
-#   it, only this session's own close follows. A dispatch in a worktree that is
-#   removed is not released by this script (the removal ends the session
-#   first); Orca releases it once it sees the terminal gone.
 #
 # A landing close also cleans up the remote integration branch: origin/spec-<n>
 # is deleted (non-force) only when this mechanism pushed it — one of the Spec's
@@ -111,12 +111,12 @@ usage: $SCRIPT_NAME [--run-dir <dir>] [--remove-worktree <path>] [--dry-run]
 
 Close the Orca terminal this script runs in (ORCA_TAB_ID + ORCA_AGENT_PANE, or
 ORCA_TERMINAL_HANDLE), first releasing the Ticket worktrees of the Spec whose
-sidecars are in --run-dir (merged, clean, worker done: Tickets before the Spec,
-so no child is orphaned). --remove-worktree also removes a worktree when it is
-clean and merged and no Ticket worktree is left; a path that is not this
-terminal's worktree is removed with plain git (never --force) and only this
-terminal is closed. --dry-run prints the commands instead. Outside Orca this
-prints "skip: not in Orca" and exits 0.
+sidecars are in --run-dir (merged, clean, worker done: Tickets before the Spec).
+A --remove-worktree path that is this terminal's own worktree is never removed
+here: it is left for Landed cleanup (the keeper's sweep removes it from
+outside). A path that is another worktree is removed with plain git (never
+--force) and only this terminal is closed. --dry-run prints the commands
+instead. Outside Orca this prints "skip: not in Orca" and exits 0.
 EOF
 }
 
@@ -182,22 +182,26 @@ spec_number() { # worktree -> n when its branch is spec-<n>, else nothing
 # exit record's format is fixed: a timestamp, mode=landing|park, exit=<key>,
 # reason=..., path=..., orca_wt=<the worktreePath Orca returned, verbatim>,
 # path_norm=<the normalised --remove-worktree path> and rc=..., one record per
-# line. The output of `orca worktree rm` goes into the same file, every line
-# prefixed.
+# line. A landing close records `exit=deferred_to_landed_cleanup` instead of a
+# removal: this session never removes its own worktree (Orca refuses it since
+# 2026-12-05), so it is left for the keeper's Landed cleanup (ADR 0007).
 #
-# The file holds four line shapes, and only the first is an exit record:
+# The file holds these line shapes, and only the first is an exit record:
 #   - exit records:        `mode=<landing|park> exit=<key> reason=... path=...`
 #   - the close-method:    `close method=<worker-release|terminal-close> ...`
 #   - the land check:      `mode=landing land=<leftover|removed|unknown> ...`
 #   - the remote branch:   `remote_branch=<deleted|kept|failed> spec=<n> ...`
+#   - the sweep's cleanup: `landed_cleanup=<check|kept|removed|...> spec=<n> ...`
 # The reader (find-next/scripts/launch-wave.sh) anchors on `mode=` for the last
 # mode line and on ` exit=<key> reason=` for the last exit, which keeps the
-# close-method, land and remote-branch lines out of the reader's way: none of
-# them carries an ` exit=` field. A `remote_branch=kept …` line does carry its
-# own `reason=` (which read kept the branch), but not the exit record's
-# ` exit=<key> reason=` pair. This is a fixed internal contract: the exit-key
-# closed set is not widened for these helper lines, they gain no ` exit=` field,
-# and the reader's anchoring stays as it is.
+# close-method, land, remote-branch and sweep lines out of the reader's way:
+# none of them carries an ` exit=` field. A `remote_branch=kept …` line does
+# carry its own `reason=` (which read kept the branch), but not the exit
+# record's ` exit=<key> reason=` pair; a `landed_cleanup=kept … reason=…` line
+# (written later by scripts/sweep-worktrees.sh, 规格 #281 票 #282) is read by a
+# helper of its own so it cannot move the exit anchor. This is a fixed internal
+# contract: the exit-key closed set is not widened for these helper lines, they
+# gain no ` exit=` field, and the reader's anchoring stays as it is.
 #
 # Nothing is written with --dry-run or without --run-dir; a log that cannot be
 # written only warns once and never changes the exit code or the close. The log
@@ -221,16 +225,6 @@ close_log() { # <text>: one timestamped line; warn once if it cannot be written
 
 log_exit() { # exit_key reason path orca_wt path_norm rc
   close_log "mode=$MODE exit=$1 reason=$2 path=$3 orca_wt=$4 path_norm=$5 rc=$6"
-}
-
-close_log_stream() { # prefix: every line of `orca worktree rm` output, prefixed
-  local line
-  while IFS= read -r line || [ -n "$line" ]; do
-    # This runs in a process-substitution sub-shell: write only, never warn. A
-    # warn here cannot clear the parent's CLOSE_LOG, so each stream would warn
-    # again; the main process warns once if the log cannot be written.
-    [ -n "$CLOSE_LOG" ] && close_log_write "mode=$MODE exit=rm $1$line"
-  done
 }
 
 close_log_init() {
@@ -725,36 +719,19 @@ if [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" = "$WT_NORM" ]; then
     exit 0
   fi
   remote_branch_cleanup "$REMOVE_NORM"
-  printf 'close-self: removing worktree %s (clean and merged)\n' "$REMOVE_NORM"
+  # This worktree is never removed from here: Orca refuses to remove the
+  # worktree its terminal runs in (since 2026-12-05). The checks above are
+  # diagnostics only; the worktree is left for the keeper's sweep, which removes
+  # a landed Spec from outside (Landed cleanup, ADR 0007). The exit is rc=0.
+  printf 'close-self: leaving worktree %s for Landed cleanup (the keeper sweep removes it)\n' "$REMOVE_NORM"
   if [ "$DRY" -eq 1 ]; then
-    printf 'dry-run: orca worktree rm --worktree path:%s --force --delete-branch\n' "$(platform_native_path "$REMOVE_NORM")"
+    printf 'dry-run: leave worktree %s for Landed cleanup (the keeper sweep removes it)\n' "$REMOVE_NORM"
+    close_self
     exit 0
   fi
-  close_log "mode=$MODE exit=rm reason=about to run orca worktree rm (dispatch ${SELF_DISPATCH:-none}) path=$REMOVE_NORM orca_wt=$WT_PATH path_norm=$REMOVE_NORM rc=pending"
-  # This ends the session; should the terminal survive it, only this
-  # session's own close follows. A HUP while the removal runs is ignored so the
-  # script can still write the exit code afterwards; a SIGKILL cannot be caught.
-  #
-  # The rm output goes through a process substitution rather than a plain
-  # `>>"$CLOSE_LOG" 2>&1`: decision 4 wants every line to carry a fixed prefix,
-  # which only a reader can add. The reader sub-shell inherits `trap '' HUP`, so
-  # a hang-up does not kill it; and `orca` runs in this same process group, so a
-  # SIGTERM/SIGKILL that recycles the terminal generally takes both down, and the
-  # output lost then is the same either way.
-  trap '' HUP
-  if [ -n "$CLOSE_LOG" ]; then
-    orca_worktree_rm "$REMOVE_NORM" \
-      > >(close_log_stream 'stdout: ') \
-      2> >(close_log_stream 'stderr: ')
-  else
-    orca_worktree_rm "$REMOVE_NORM"
-  fi
-  status=$?
-  wait 2>/dev/null
-  trap - HUP
-  close_log "mode=$MODE exit=rm reason=orca worktree rm finished path=$REMOVE_NORM orca_wt=$WT_PATH path_norm=$REMOVE_NORM rc=$status"
-  close_self
-  exit "$status"
+  log_exit deferred_to_landed_cleanup "left for Landed cleanup (the keeper sweep removes it from outside)" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" 0
+  close_self || { warn "orca terminal close failed"; exit 1; }
+  exit 0
 fi
 
 # The path is not this terminal's worktree: never remove the main worktree and

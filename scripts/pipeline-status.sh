@@ -1181,9 +1181,9 @@ if (mode === 'collect') {
       const list = value && value.result && Array.isArray(value.result.terminals)
         ? value.result.terminals : null;
       if (!list || value.ok === false) return null;
-      return list.filter((terminal) => (
-        terminal && terminal.connected && !terminal.orphaned && terminal.agentIdentity
-      ));
+      // The one live-agent-terminal predicate, shared with the sweep's Landed
+      // cleanup (规格 #281 票 #282, 取舍 1 B).
+      return list.filter((terminal) => stateModel.isLiveAgentTerminal(terminal));
     } catch (_) {
       return null;
     }

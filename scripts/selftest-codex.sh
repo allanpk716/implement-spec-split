@@ -26,9 +26,10 @@
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-# The platform library answers how a path at a native boundary is spelled; the
-# V1 checks compare a recorded Codex home against the worker's own answer, so
-# both sides ask the same helper (ADR 0005, 票 #266).
+# The platform library answers how a path at a native boundary is spelled; the V1
+# checks compare paths the worker recorded (a codex home, a prompt's run-dir line)
+# against ones the test computed, so both sides of each comparison ask the same
+# helper (ADR 0005, 票 #266 与 #285).
 # shellcheck source=lib-platform.sh
 . "$HERE/lib-platform.sh"
 WORKER="$HERE/codex-worker.sh"
@@ -220,17 +221,53 @@ EOF
   }
   check_prompt_run_dir() {
     local description="$1" prompt="$2" expected="$3"
-    if node -e '
-      const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
-      const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
-      const brief = p.findIndex(l => l.includes("Say hello."));
-      process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
-    ' "$prompt" "$expected" >/dev/null 2>&1; then
+    # The comparison itself is prompt_states_run_dir's: both spellings normalized
+    # through the platform boundary (票 #285). Only a failure prints the diagnostic
+    # (票 #269): raw line value and expected pwd as JSON and hex, byte for byte.
+    if prompt_states_run_dir "$prompt" "$expected"; then
       pass "$description"
     else
       fail "$description"
       run_dir_diag "$prompt" "$expected"
     fi
+  }
+  # The prompt line and the expected pwd are two spellings of one directory (the
+  # worker's cd/pwd and the test's; on win32 a POSIX "/c/…" against a native
+  # "C:/…"). Normalize both through the platform boundary before comparing, so
+  # neither side is assumed to be the one that needs converting (票 #285).
+  prompt_states_run_dir() { # <prompt> <expected pwd>
+    local prompt="$1" expected="$2" actual at brief line
+    line=$(grep -n -m1 '^运行目录：' "$prompt") || return 1
+    at=${line%%:*}
+    actual=${line#*:}
+    actual=${actual#运行目录：}
+    brief=$(grep -n -m1 -F 'Say hello.' "$prompt" | cut -d: -f1)
+    [ -n "$at" ] && [ -n "$brief" ] && [ "$at" -lt "$brief" ] || return 1
+    [ "$(platform_native_path "$actual")" = "$(platform_native_path "$expected")" ]
+  }
+  # Historical note: 83ac537's red run passed the "./route" spelling as a skip
+  # argument to the then three-argument version of this function; the signature
+  # has since narrowed to <root> <want model> and that argument is gone (票 #285).
+  codex_args_on_model() { # <root> <want model>
+    node -e '
+      const fs = require("fs"), path = require("path");
+      const root = process.argv[1], want = process.argv[2];
+      const bad = [];
+      const walk = d => {
+        for (const e of fs.readdirSync(d, {withFileTypes: true})) {
+          const p = path.join(d, e.name);
+          if (e.isDirectory()) { if (path.relative(root, p) !== "route") walk(p); continue; }
+          if (e.name !== "fake-codex-args.jsonl") continue;
+          for (const line of fs.readFileSync(p, "utf8").split("\n").filter(Boolean)) {
+            const a = JSON.parse(line), i = a.indexOf("-m");
+            if (a[i + 1] !== want) bad.push(p + ": " + a[i + 1]);
+          }
+        }
+      };
+      walk(root);
+      if (bad.length) console.error(bad.join("\n"));
+      process.exit(bad.length ? 1 : 0);
+    ' "$1" "$2"
   }
 
   run_case ok ok ok-run --idle-timeout 20
@@ -1343,28 +1380,67 @@ EOF
     if (st.session_id !== id) process.exit(1);
   ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry.claude-args.jsonl")" "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry/status.json")"
 
+  # 票 #285 path-shape cases. Each comparison's two sides are spelled by different
+  # sources: the model walk joins names with path.join while the route path came from
+  # cygpath -m (on win32 "C:\…" vs "C:/…"), and the worker's run-dir line and the
+  # test's expected pwd are two cd/pwd spellings of one directory (a POSIX "/c/…" vs
+  # a native "C:/…"). The comparison must hold when the spellings differ. The MINGW
+  # fixture is a second copy of the same shape as the one in test-design-session.sh
+  # (fake uname + fake cygpath -m), kept separate rather than merged: the behaviors
+  # have diverged (this one only maps /c/* to C:/…, that one prefixes C: on every
+  # -m argument); it lives only ahead of PATH for these cases.
+  MINGW_BIN="$ROOT/mingw-bin"; mkdir -p "$MINGW_BIN"
+  cat > "$MINGW_BIN/uname" <<'EOF'
+#!/usr/bin/env bash
+printf 'MINGW64_NT-10.0-19045\n'
+EOF
+  cat > "$MINGW_BIN/cygpath" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-m" ]; then
+  case "${2:-}" in
+    /c/*) printf 'C:%s\n' "${2#/c}" ;;
+    *) printf '%s\n' "${2:-}" ;;
+  esac
+else
+  printf '%s\n' "${2:-}"
+fi
+EOF
+  chmod +x "$MINGW_BIN/uname" "$MINGW_BIN/cygpath"
+  with_mingw_path() { PATH="$MINGW_BIN:$PATH" "$@"; }
+  not() { ! "$@"; }
+
+  RUN_DIR_SHAPE="$ROOT/run-dir-shape"; mkdir -p "$RUN_DIR_SHAPE"
+  printf '运行目录：/c/foo/run\n效率要求：只读。\nSay hello.\n' > "$RUN_DIR_SHAPE/prompt-ok.md"
+  check "run-dir check compares the worker's POSIX form with the native form" \
+    with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-ok.md" "C:/foo/run"
+  printf 'Say hello.\n运行目录：/c/foo/run\n' > "$RUN_DIR_SHAPE/prompt-late.md"
+  check "run-dir check still requires the line before the Brief" \
+    not with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-late.md" "C:/foo/run"
+  printf '运行目录：/c/foo/other\nSay hello.\n' > "$RUN_DIR_SHAPE/prompt-wrong.md"
+  check "run-dir check still rejects a different directory" \
+    not with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-wrong.md" "C:/foo/run"
+  printf '运行目录：C:/foo/run\n效率要求：只读。\nSay hello.\n' > "$RUN_DIR_SHAPE/prompt-ok-mirror.md"
+  check "run-dir check compares the worker's native form with the POSIX form" \
+    with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-ok-mirror.md" "/c/foo/run"
+
+  # The fixture lives under $ROOT/route so the aggregate walk below, which skips
+  # that directory, never counts it. Its own root is the nested model-shape dir,
+  # passed through codex_home_for_platform like every other path node reads.
+  MODEL_SHAPE="$ROUTE_DIR/model-shape"
+  mkdir -p "$MODEL_SHAPE/default" "$MODEL_SHAPE/route/claude/deepseek"
+  printf '[ "-m", "%s" ]\n' "$MODEL" > "$MODEL_SHAPE/default/fake-codex-args.jsonl"
+  printf '[ "-m", "not-the-model-under-test" ]\n' > "$MODEL_SHAPE/route/claude/deepseek/fake-codex-args.jsonl"
+  check "model walk skips the route directory by relative name, not by spelling" \
+    codex_args_on_model "$(codex_home_for_platform "$MODEL_SHAPE")" "$MODEL"
+  check "model walk still catches a mismatch outside route" \
+    not codex_args_on_model "$(codex_home_for_platform "$MODEL_SHAPE")" "not-the-model-under-test"
+
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
-  # On a mismatch print the offending case paths and their model values (the walk below
-  # already computes them; they used to go to a discarded stderr). A clean run prints
-  # nothing but the PASS line, so the PASS path is unchanged.
-  V1_MODEL_MISMATCH=$(node -e '
-    const fs = require("fs"), path = require("path");
-    const root = process.argv[1], want = process.argv[2], skip = process.argv[3];
-    const bad = [];
-    const walk = d => {
-      for (const e of fs.readdirSync(d, {withFileTypes: true})) {
-        const p = path.join(d, e.name);
-        if (e.isDirectory()) { if (p !== skip) walk(p); continue; }
-        if (e.name !== "fake-codex-args.jsonl") continue;
-        for (const line of fs.readFileSync(p, "utf8").split("\n").filter(Boolean)) {
-          const a = JSON.parse(line), i = a.indexOf("-m");
-          if (a[i + 1] !== want) bad.push(p + ": " + a[i + 1]);
-        }
-      }
-    };
-    walk(root);
-    if (bad.length) { process.stdout.write(bad.join("\n") + "\n"); process.exit(1); }
-  ' "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")" 2>&1)
+  # On a mismatch print the offending case paths and their model values (the walk in
+  # codex_args_on_model already computes them; they used to go to a discarded stderr,
+  # and its route skip is by relative name, so route fixtures never enter the list).
+  # A clean run prints nothing but the PASS line, so the PASS path is unchanged.
+  V1_MODEL_MISMATCH=$(codex_args_on_model "$(codex_home_for_platform "$ROOT")" "$MODEL" 2>&1)
   V1_MODEL_CHECK_RC=$?
   if [ "$V1_MODEL_CHECK_RC" -eq 0 ]; then
     pass "every existing V1 case ran codex on \$MODEL ($MODEL)"

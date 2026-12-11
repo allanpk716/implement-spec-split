@@ -52,8 +52,8 @@
 #   KEEPER_LOG           action log (default
 #                        ~/.local/state/implement-spec-split/actions.log)
 #   KEEPER_PAUSED        pause flag (default <state dir>/paused)
-#   KEEPER_LOCK, KEEPER_CLAIM, KEEPER_LAUNCH_WAVE, KEEPER_GH, KEEPER_SWEEP
-#                        overrides for the scripts and CLIs, used by the tests
+#   KEEPER_LOCK, KEEPER_CLAIM, KEEPER_LAUNCH_WAVE, KEEPER_FRONTIER, KEEPER_GH,
+#   KEEPER_SWEEP        overrides for the scripts and CLIs, used by the tests
 #   ISS_ORCA             the Orca executable (default `orca`), read by
 #                        scripts/lib-orca.sh; every Orca call goes through it
 #
@@ -77,6 +77,7 @@ GH=${KEEPER_GH:-gh}
 GIT=${KEEPER_GIT:-git}
 CLAIM=${KEEPER_CLAIM:-$SKILL_ROOT/scripts/claim.sh}
 LAUNCH_WAVE=${KEEPER_LAUNCH_WAVE:-$SKILL_ROOT/find-next/scripts/launch-wave.sh}
+FRONTIER=${KEEPER_FRONTIER:-$SKILL_ROOT/scripts/frontier.sh}
 LOCK=${KEEPER_LOCK:-$SKILL_ROOT/scripts/lock.sh}
 SWEEP=${KEEPER_SWEEP:-$SKILL_ROOT/scripts/sweep-worktrees.sh}
 
@@ -102,8 +103,8 @@ session transcripts and Orca; with --dry-run it writes nothing.
 
 Environment: KEEPER_STALL_MIN (45), KEEPER_MAX_RESUMES (3), KEEPER_WORKER_PAGES
 (10), KEEPER_NOTIFY_CMD, KEEPER_LOG, KEEPER_PAUSED, KEEPER_LOCK, KEEPER_CLAIM,
-KEEPER_LAUNCH_WAVE, KEEPER_GH, KEEPER_SWEEP, ISS_ORCA (the Orca executable, see
-lib-orca.sh).
+KEEPER_LAUNCH_WAVE, KEEPER_FRONTIER, KEEPER_GH, KEEPER_SWEEP, ISS_ORCA (the Orca
+executable, see lib-orca.sh).
 EOF
 }
 
@@ -359,9 +360,11 @@ worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
 # What the Spec's claim is right now, read once through the state model (票
 # #243): its state (free/active/interrupted, or unknown when the command said
 # nothing or a word the model does not know), the raw status word for the log,
-# the record's worktree, and whether a Handoff reservation is still live (the
-# current time is passed in, not read inside the model). Unit-separator-separated fields.
-claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved
+# the record's worktree, whether a Handoff reservation is still live (the
+# current time is passed in, not read inside the model), and whether a record
+# exists at all (0 for an interrupted claim a partial landing left: only the
+# branch remains). Unit-separator-separated fields.
+claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved<US>recorded
   local spec=$1 line
   line=$("$CLAIM" status "$spec" </dev/null 2>"$WORK/claim.err" | sed -n '1p')
   CLAIM_LINE=$line CLAIM_NOW=$(date +%s) ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
@@ -373,6 +376,7 @@ claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved
       claim.word,
       typeof record.worktree === "string" ? record.worktree : "",
       handoffReservationLive(claim, Number(process.env.CLAIM_NOW)) ? "1" : "0",
+      claim.record ? "1" : "0",
     ].join("\x1f"));
   '
 }
@@ -800,14 +804,73 @@ can_resume() { # spec -> 0 while under the 24h limit, else 1 after notifying onc
   return 1
 }
 
-do_resume() { # spec reason
-  local spec=$1 reason=$2 out status=0 claim_state word
+# Whether a partially landed Spec has a startable Ticket right now (规格 #281
+# US3, 审查 r3 取舍 1 A): ask frontier.sh for the Spec and read its frontier --
+# the `#<t>` lines before the first `# ` section heading. Any one of them means
+# launch-wave has something to start now; none means a resume would only burn a
+# round (and the 24h resume budget) starting nothing. Returns 0 startable, 1
+# none, 2 could not tell (frontier.sh failed: judge nothing, resume nothing this
+# round). FRONTIER_ERR names the failure for the log.
+frontier_has_startable() { # spec -> 0/1/2
+  local out rc
+  out=$(cd "$REPO_PATH" && "$FRONTIER" --repo "$REPO" --spec "$1" 2>"$WORK/frontier.err"); rc=$?
+  if [ "$rc" -ne 0 ]; then
+    FRONTIER_ERR=$(head -n 1 "$WORK/frontier.err" 2>/dev/null)
+    [ -n "$FRONTIER_ERR" ] || FRONTIER_ERR="退出码 $rc"
+    return 2
+  fi
+  printf '%s\n' "$out" | awk '
+    /^# / { exit }
+    /^#[0-9]+$/ { found = 1; exit }
+    END { exit found ? 0 : 1 }
+  '
+}
+
+do_resume() { # spec reason [partial-landing-leftover]
+  local spec=$1 reason=$2 partial=${3:-0} out status=0 claim_state word partial_state=0
   if ! can_resume "$spec"; then
     return 0
   fi
+  # A partial landing leftover is resumed only when the Spec actually has a
+  # startable Ticket right now (规格 #281 US3, 审查 r3 取舍 1 A): launch-wave
+  # would otherwise exit 0 having started nothing, burning a round and one of
+  # the 24h resume budget on a Spec whose tickets still wait. frontier.sh is the
+  # read-only way to know; a frontier that cannot answer keeps this round from
+  # resuming -- judging nothing on a guess. --dry-run asks the same question, so
+  # it reaches the same conclusion the real run would (审查 r4 Standards 9).
+  if [ "$partial" = 1 ]; then
+    frontier_has_startable "$spec"
+    partial_state=$?
+  fi
   if [ "$DRY" -eq 1 ]; then
-    log_line "$REPO" "#$spec" WOULD_RESUME "$reason"
+    case "$partial:$partial_state" in
+      1:0)
+        log_line "$REPO" "#$spec" WOULD_RESUME "部分落地残留（预判）：frontier 有可启动的票，实跑会尝试恢复后续票（claim interrupted，无记录）"
+        ;;
+      1:1)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留（预判）：frontier 没有可启动的票，实跑会等后续票可启动再恢复"
+        ;;
+      1:*)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留（预判）：frontier.sh 失败，实跑本轮判不了有没有可启动票（${FRONTIER_ERR:-判不了}），不恢复"
+        ;;
+      *)
+        log_line "$REPO" "#$spec" WOULD_RESUME "$reason"
+        ;;
+    esac
     return 0
+  fi
+  if [ "$partial" = 1 ]; then
+    case $partial_state in
+      0) ;;
+      1)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留：frontier 没有可启动的票，等后续票可启动再恢复"
+        return 0
+        ;;
+      *)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留：frontier.sh 失败，本轮判不了有没有可启动票（${FRONTIER_ERR:-判不了}），不恢复"
+        return 0
+        ;;
+    esac
   fi
   out=$WORK/launch-$spec.out
   if [ "$FLASH" -eq 1 ]; then
@@ -820,12 +883,18 @@ do_resume() { # spec reason
   cat "$out" 2>/dev/null || true
   # launch-wave exits 0 even when --only names a Spec it cannot start; a real
   # resume leaves the claim active (a fresh launch reserves it).
-  IFS=$'\x1f' read -r claim_state word _ _ <<EOF
+  IFS=$'\x1f' read -r claim_state word _ _ _ <<EOF
 $(claim_snapshot "$spec")
 EOF
   if [ "$status" -eq 0 ] && [ "$claim_state" = active ]; then
     state_op add "$REPO#$spec" "$(date +%s)"
     log_line "$REPO" "#$spec" RESUME "$reason"
+  elif [ "$status" -eq 0 ] && [ "$partial" = 1 ]; then
+    # A partial landing left this Spec waiting: its tickets wait for another
+    # Spec or a person, so launch-wave has nothing to start yet and exits 0.
+    # That is a wait, not a failure; the next round tries again and resumes the
+    # Spec as soon as one of its tickets is startable (规格 #281 US3, 取舍 2 B).
+    log_line "$REPO" "#$spec" WAIT "部分落地残留：launch-wave 没有可启动的票（claim=${word}），等后续票可启动再恢复"
   elif [ "$status" -eq 0 ]; then
     log_line "$REPO" "#$spec" ERROR "launch-wave 没有启动 #${spec}（claim=${word}）：$(tail -n 1 "$out" 2>/dev/null)"
   else
@@ -966,11 +1035,11 @@ EOF
 #                 resumes through it)
 #   no worker     nothing is alive in the worktree; resumed the same way
 #   unverifiable  left alone; a human is told once per Spec and evidence
-interrupted_check() { # spec worktree
-  local spec=$1 worktree=$2 verdict key evidence handles
+interrupted_check() { # spec worktree [partial-landing-leftover]
+  local spec=$1 worktree=$2 partial=${3:-0} verdict key evidence handles
   if [ -z "$worktree" ]; then
     # No worktree, so no session to be live in one: nothing to ask Orca.
-    do_resume "$spec" "会话已死（claim interrupted，找不到 spec-$spec 的 worktree），没有新的报告"
+    do_resume "$spec" "会话已死（claim interrupted，找不到 spec-$spec 的 worktree），没有新的报告" "$partial"
     return 0
   fi
   IFS=$'\x1f' read -r verdict key evidence handles <<<"$(worker_liveness "$worktree")"
@@ -985,14 +1054,23 @@ interrupted_check() { # spec worktree
       return 0
       ;;
   esac
-  log_line "$REPO" "#$spec" EXITED "claim interrupted，会话已死（${evidence}）"
+  # A partial landing leftover has no session to confirm dead: its branch is
+  # all that is left, and the resume is a retry that may find nothing to start.
+  # It gets no "session is dead" line; do_resume logs the wait or the resume.
+  if [ "$partial" != 1 ]; then
+    log_line "$REPO" "#$spec" EXITED "claim interrupted，会话已死（${evidence}）"
+  fi
   if ! can_resume "$spec"; then
     return 0
   fi
   local handle
   if [ "$DRY" -eq 1 ]; then
     for handle in $handles; do log_line "$REPO" "#$spec" WOULD_CLOSE_TERMINAL "$handle"; done
-    log_line "$REPO" "#$spec" WOULD_RESUME "会话已死（claim interrupted，${evidence}），没有新的报告"
+    if [ "$partial" = 1 ]; then
+      do_resume "$spec" "部分落地残留（claim interrupted，无记录），没有新的报告" 1
+    else
+      log_line "$REPO" "#$spec" WOULD_RESUME "会话已死（claim interrupted，${evidence}），没有新的报告"
+    fi
     return 0
   fi
   # A terminal Orca has not released is closed here; one it released is gone.
@@ -1003,13 +1081,17 @@ interrupted_check() { # spec worktree
       log_line "$REPO" "#$spec" ERROR "orca terminal close 失败：$handle"
     fi
   done
-  do_resume "$spec" "会话已死（claim interrupted，${evidence}），没有新的报告"
+  if [ "$partial" = 1 ]; then
+    do_resume "$spec" "部分落地残留（claim interrupted，无记录），尝试恢复后续票" 1
+  else
+    do_resume "$spec" "会话已死（claim interrupted，${evidence}），没有新的报告"
+  fi
 }
 
 process_spec() { # spec title
   local spec=$1 title=$2
-  local claim_state claim_worktree claim_reserved worktree report
-  IFS=$'\x1f' read -r claim_state _ claim_worktree claim_reserved <<EOF
+  local claim_state claim_worktree claim_reserved claim_recorded worktree report
+  IFS=$'\x1f' read -r claim_state _ claim_worktree claim_reserved claim_recorded <<EOF
 $(claim_snapshot "$spec")
 EOF
   worktree=$(worktree_for "$spec")
@@ -1056,7 +1138,14 @@ EOF
     return 0
   fi
   if [ "$claim_state" = interrupted ]; then
-    interrupted_check "$spec" "$worktree"
+    # A partial landing left the branch and worktree behind with no claim
+    # record: its last report is a landing report, and the claim is only the
+    # branch. Resuming cannot kill a session (none is alive), and its tickets
+    # may become startable later, so it is retried as a wait, never as a dead
+    # session nor an ERROR (规格 #281 US3, 取舍 2 B).
+    local partial=0
+    [ "$kind" = landing ] && [ "$claim_recorded" = 0 ] && partial=1
+    interrupted_check "$spec" "$worktree" "$partial"
   fi
 }
 
@@ -1147,6 +1236,7 @@ sweep_round() {
   [ "$DRY" -eq 1 ] && args+=(--dry-run)
   [ -n "$ONLY_REPO" ] && args+=(--repo "$ONLY_REPO")
   SWEEP_CLAIM="$CLAIM" SWEEP_LAUNCH_STATE_DIR="$LAUNCH_STATE_DIR" SWEEP_RUNS_DIR="$RUNS_ROOT" \
+    SWEEP_GH="$GH" \
     "$SWEEP" ${args[@]+"${args[@]}"} >"$out" 2>"$err" || status=$?
   # The sweep's lines are tab-separated; read folds runs of tabs, so the four
   # fields are re-joined with the unit separator first.
