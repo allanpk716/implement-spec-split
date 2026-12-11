@@ -2492,6 +2492,9 @@ EOF
 # #909's rm finished rc= line is written before its prefixed stdout/stderr
 # lines, the order bash 3.2's `wait` not covering the process substitution
 # produces. The naming must pick the reason-bearing line, not the stream line.
+# A sweep round then kept it (`landed_cleanup=kept … reason=worktree-dirty`):
+# an older rc=1 record the sweep kept still names the keep reason after the
+# close-self exit (审查 r3 取舍 2 A).
 write_leftover_log 909 20261202-1400 <<EOF
 2026-12-02T14:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-909 land_n=909
 2026-12-02T14:00:01Z mode=landing exit=rm reason=about to run orca worktree rm (dispatch none) path=$WORK/wt-spec-909 orca_wt= path_norm=$WORK/wt-spec-909 rc=pending
@@ -2499,6 +2502,7 @@ write_leftover_log 909 20261202-1400 <<EOF
 2026-12-02T14:00:03Z mode=landing exit=rm stdout: removing $WORK/wt-spec-909
 2026-12-02T14:00:04Z mode=landing exit=rm stderr: fake orca: worktree rm failed
 2026-12-02T14:00:05Z close method=terminal-close dispatch=none settled=na
+2026-12-03T06:00:00Z landed_cleanup=kept spec=909 reason=worktree-dirty
 EOF
 
 # #910 is the real close-self order from a dispatch that is not settled: the
@@ -2506,7 +2510,10 @@ EOF
 # not covering the process substitution), and every exit record is followed by
 # the close-method record `close method=terminal-close ... reason=dispatch not
 # settled`. That close-method line carries ` reason=` but no ` exit=`; the
-# naming must still pick the last exit record, not this trailing line.
+# naming must still pick the last exit record, not this trailing line. A sweep
+# round then failed to remove it (`landed_cleanup=rm_failed … rc=1`): the
+# failure is named after the close-self exit, and the sweep line still does not
+# move the exit anchor (审查 r3 取舍 2 A).
 write_leftover_log 910 20261202-1500 <<EOF
 2026-12-02T15:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-910 land_n=910
 2026-12-02T15:00:01Z mode=landing exit=rm reason=about to run orca worktree rm (dispatch none) path=$WORK/wt-spec-910 orca_wt= path_norm=$WORK/wt-spec-910 rc=pending
@@ -2514,6 +2521,7 @@ write_leftover_log 910 20261202-1500 <<EOF
 2026-12-02T15:00:03Z mode=landing exit=rm stdout: removing $WORK/wt-spec-910
 2026-12-02T15:00:04Z mode=landing exit=rm stderr: fake orca: worktree rm failed
 2026-12-02T15:00:05Z close method=terminal-close dispatch=disp_910 settled=0 reason=dispatch not settled
+2026-12-03T06:30:00Z landed_cleanup=rm_failed spec=910 rc=1 stderr=fake orca: worktree rm failed
 EOF
 
 # #911's close deferred its own worktree to the keeper's Landed cleanup
@@ -2598,10 +2606,10 @@ expect_has " #907（残留工作区：$WORK_REAL/wt-spec-907；close-self：dirt
   'the newest Run root decides, not an older parked one' "$WORK/leftover-readonly.out"
 expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
   'a spec that left both a spec and a land worktree names both' "$WORK/leftover-readonly.out"
-expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished）" \
-  'the reason-bearing rc line wins over later stdout/stderr lines' "$WORK/leftover-readonly.out"
-expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
-  'the last exit record wins over a trailing close-method reason line' "$WORK/leftover-readonly.out"
+expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
+  'the reason-bearing rc line wins over later stdout/stderr lines, and the sweep keep reason follows' "$WORK/leftover-readonly.out"
+expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished；sweep 删除失败：rm_failed rc=1）" \
+  'the last exit record wins over a trailing line, and the sweep failure follows' "$WORK/leftover-readonly.out"
 expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
   'the Run root glob keeps a sibling repository out of this repository name' "$WORK/leftover-readonly.out"
 expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清理）" \
@@ -2658,10 +2666,10 @@ expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
   'next wave names a leftover land worktree' "$WORK/leftover-next-wave.out"
 expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
   'next wave names both worktrees a spec left behind' "$WORK/leftover-next-wave.out"
-expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished）" \
-  'next wave picks the reason-bearing rc line over later stream lines' "$WORK/leftover-next-wave.out"
-expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished）" \
-  'next wave picks the last exit record over a trailing close-method reason line' "$WORK/leftover-next-wave.out"
+expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
+  'next wave picks the reason-bearing rc line and the sweep keep reason' "$WORK/leftover-next-wave.out"
+expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished；sweep 删除失败：rm_failed rc=1）" \
+  'next wave picks the last exit record and the sweep failure' "$WORK/leftover-next-wave.out"
 expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
   'next wave keeps a sibling repository out of this repository name' "$WORK/leftover-next-wave.out"
 expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清理）" \

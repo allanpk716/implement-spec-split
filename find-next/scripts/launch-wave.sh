@@ -616,19 +616,25 @@ list_leftovers() {
     exitval=$(record_field exit "$line")
     reasonval=$(record_reason "$line")
     [ -n "$exitval" ] || exitval=unknown
+    # The sweep's last decision about this Spec, whatever close-self's own last
+    # exit was: a `kept` reason or a failed step (`landed_cleanup=…`, 规格 #281
+    # 票 #282). Any landing record carries it once the keeper has had a round --
+    # not only a `deferred_to_landed_cleanup` one -- so an older rc=1 leftover
+    # the sweep then kept names the keep reason instead of the stale
+    # `close-self：rm/…` line (审查 r3 取舍 2 A).
+    keep_line=$(last_landed_cleanup_record "$logfile")
+    keep_reason=$(landed_cleanup_reason "$keep_line")
+    keep_failure=$(landed_cleanup_failure "$keep_line")
     if [ "$exitval" = deferred_to_landed_cleanup ]; then
       # The close left its own Spec worktree for the keeper's Landed cleanup
       # (规格 #281 票 #283, ADR 0007): name it as waiting for the keeper, and
       # once the keeper has had a round that kept it, name the sweep's reason
       # instead of a close-self exit.
-      keep_line=$(last_landed_cleanup_record "$logfile")
-      keep_reason=$(landed_cleanup_reason "$keep_line")
-      keep_failure=$(landed_cleanup_failure "$keep_line")
       if [ -n "$keep_reason" ]; then
         if [ "$keep_reason" = issue-open ]; then
           # The Spec is still open (a partial landing left it so): waiting for
           # the keeper to clean it up is wrong, and the keeper resumes it once
-          # one of its tickets is startable (规格 #281 US3, 取舍 2 B).
+          # one of its tickets is startable (规格 #281 US3, 取舍 1 A).
           printf ' #%s（残留工作区：%s；规格未关闭（部分落地残留）；sweep 保留理由：%s）\n' \
             "$spec" "$joined" "$keep_reason"
         else
@@ -644,8 +650,16 @@ list_leftovers() {
       fi
       continue
     fi
-    printf ' #%s（残留工作区：%s；close-self：%s/%s）\n' \
-      "$spec" "$joined" "$exitval" "$reasonval"
+    if [ -n "$keep_reason" ]; then
+      printf ' #%s（残留工作区：%s；close-self：%s/%s；sweep 保留理由：%s）\n' \
+        "$spec" "$joined" "$exitval" "$reasonval" "$keep_reason"
+    elif [ -n "$keep_failure" ]; then
+      printf ' #%s（残留工作区：%s；close-self：%s/%s；sweep 删除失败：%s）\n' \
+        "$spec" "$joined" "$exitval" "$reasonval" "$keep_failure"
+    else
+      printf ' #%s（残留工作区：%s；close-self：%s/%s）\n' \
+        "$spec" "$joined" "$exitval" "$reasonval"
+    fi
   done
 }
 
