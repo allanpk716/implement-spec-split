@@ -220,6 +220,10 @@ cat >"$BIN/sweep-worktrees.sh" <<'EOF'
 #!/usr/bin/env bash
 set -u
 printf '%s\n' "$*" >> "$SWEEP_LOG"
+# What keeper passes the sweep: MAINTAINING 第 86 条 requires SWEEP_GH="$GH" so
+# the sweep reads the same gh the keeper does. A separate log makes that seam
+# observable (the fixture environment could not otherwise be read).
+printf 'SWEEP_GH=%s\n' "${SWEEP_GH:-}" >> "${SWEEP_ENV_LOG:-/dev/null}"
 if [ -f "$FIXTURE_DIR/sweep-fail" ]; then
   printf 'fake sweep: orca offline\n' >&2
   exit 1
@@ -251,6 +255,7 @@ FIXTURE=$WORK/fixture
 STATE=$WORK/state.json
 NOTIFY_LOG=$WORK/notify.log
 SWEEP_LOG=$WORK/sweep.log
+SWEEP_ENV_LOG=$WORK/sweep-env.log
 SWEEP_SCRIPT=$BIN/sweep-worktrees.sh
 
 new_fixture() {
@@ -262,6 +267,7 @@ new_fixture() {
   : >"$WORK/launch.log"
   : >"$NOTIFY_LOG"
   : >"$SWEEP_LOG"
+  : >"$SWEEP_ENV_LOG"
   SWEEP_SCRIPT=$BIN/sweep-worktrees.sh
   rm -f "$STATE" "$(dirname -- "$STATE")/paused"
   rm -rf "$WORK/projects" "$WORK/runs" "$WORK/codex-runs" "$WORK/launch-state"
@@ -337,7 +343,7 @@ run_keeper() { # out [keeper arguments]
       FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
       FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
       CLAIM_LOG="$WORK/claim.log" LAUNCH_LOG="$WORK/launch.log" \
-      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" \
+      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" SWEEP_ENV_LOG="$SWEEP_ENV_LOG" \
       KEEPER_SWEEP="$SWEEP_SCRIPT" \
       KEEPER_CLAUDE_PROJECTS="$WORK/projects" \
       KEEPER_RUNS_DIR="$WORK/runs" \
@@ -370,7 +376,7 @@ run_keeper_at() {
       FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
       FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
       CLAIM_LOG="$WORK/claim.log" LAUNCH_LOG="$WORK/launch.log" \
-      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" \
+      NOTIFY_LOG="$NOTIFY_LOG" SWEEP_LOG="$SWEEP_LOG" SWEEP_ENV_LOG="$SWEEP_ENV_LOG" \
       KEEPER_SWEEP="$SWEEP_SCRIPT" \
       KEEPER_CLAUDE_PROJECTS="$WORK/projects" \
       KEEPER_RUNS_DIR="$WORK/runs" \
@@ -1408,6 +1414,7 @@ run_keeper "$WORK/sweep.out"
 expect_exit 0 "sweep: exits 0"
 expect_count "" 1 "sweep: called once, with no argument" "$SWEEP_LOG"
 expect_same "" "$(cat "$SWEEP_LOG")" "sweep: a plain round passes no argument"
+expect_has "SWEEP_GH=$BIN/gh" "sweep: the gh seam (SWEEP_GH) is passed through" "$SWEEP_ENV_LOG"
 expect_has $'\tSWEEP\t' "sweep: the summary is logged" "$WORK/sweep.out"
 expect_has "removed=1" "sweep: the summary carries the counts" "$WORK/sweep.out"
 expect_has $'\tREMOVE_WORKTREE\t' "sweep: a removal is logged" "$WORK/sweep.out"
