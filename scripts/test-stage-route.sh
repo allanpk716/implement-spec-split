@@ -401,6 +401,13 @@ expect_state 'design=claude-glm/glm-5.3/high
 implementation=claude-glm/glm-5.3/medium
 review=claude-glm/glm-5.4/high
 diagnosis=claude-glm/glm-5.3/high' 'a glm-5.4 review route can be set back'
+# 规格 #288: claude-glm / glm-5.3-flash is verified for implementation only.
+run_router use implementation=claude-glm/glm-5.3-flash/high
+expect_exit 0 'claude-glm/glm-5.3-flash is accepted for implementation'
+expect_state 'design=claude-glm/glm-5.3/high
+implementation=claude-glm/glm-5.3-flash/high
+review=claude-glm/glm-5.4/high
+diagnosis=claude-glm/glm-5.3/high' 'a glm-5.3-flash implementation route is recorded'
 run_router use design=claude-glm/glm-5.4/high review=claude/opus/high diagnosis=claude/opus/high implementation=claude-glm/glm-5.3/high
 expect_exit 0 'the baseline route is restored before the refusals'
 expect_state "$BEFORE_STATE" 'the table is back to the baseline before the refusals'
@@ -409,7 +416,7 @@ expect_state "$BEFORE_STATE" 'the table is back to the baseline before the refus
 run_router use implementation=claude/opus/high
 expect_exit 64 'claude/opus is not accepted for implementation'
 expect_stderr_has 'not in the verified catalog for implementation' 'the refusal names the stage'
-expect_stderr_has 'verified for implementation: claude-glm/glm-5.3, claude-glm/glm-5.4, claude-deepseek/deepseek-flash, codex-glm/glm-5.3, codex-glm/glm-5.4, codex-deepseek/deepseek-flash' \
+expect_stderr_has 'verified for implementation: claude-glm/glm-5.3, claude-glm/glm-5.4, claude-glm/glm-5.3-flash, claude-deepseek/deepseek-flash, codex-glm/glm-5.3, codex-glm/glm-5.4, codex-deepseek/deepseek-flash' \
   'the refusal lists what is verified for the stage, its default first'
 run_router use design=codex-glm/glm-5.4/high
 expect_exit 64 'codex-glm is not accepted for design'
@@ -426,6 +433,14 @@ expect_exit 64 'claude-flash is not accepted for diagnosis'
 run_router use research=codex-glm/glm-5.3-flash/high
 expect_exit 64 'an unverified model is refused even on the right profile'
 expect_stderr_has 'codex-glm/glm-5.3-flash' 'the refusal repeats the combination asked for'
+# 规格 #288: glm-5.3-flash is verified for implementation only; the other
+# four stages still refuse it.
+for stage in research review diagnosis design; do
+  run_router use "$stage=claude-glm/glm-5.3-flash/high"
+  expect_exit 64 "claude-glm/glm-5.3-flash is not accepted for $stage"
+  expect_stderr_has "not in the verified catalog for $stage" "the refusal for $stage names the stage"
+done
+expect_state "$BEFORE_STATE" 'the refused glm-5.3-flash stages leave the table alone'
 
 # The locked stage cannot be set, not even to its own default.
 run_router use orchestration=claude-flash/glm-5.3-flash/high
