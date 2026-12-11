@@ -62,8 +62,9 @@
 # `connected && !orphaned && agentIdentity`, lib-state.js
 # isLiveAgentTerminal). A qualifying Spec is removed in order: each of its
 # Ticket worktrees (branch spec-<n>-t<m>, found in git's worktree list, not in
-# the candidate order; any one that is not clean, not merged or has an agent
-# the witness cannot rule out keeps the whole Spec) is removed first, then the
+# the candidate order; any one that is not clean, not merged, is the main
+# worktree or the worktree this command runs in (rule 3), or has an agent the
+# witness cannot rule out, keeps the whole Spec) is removed first, then the
 # Spec worktree's terminals with no live agent are closed, then the Spec
 # worktree is removed with its branch (`orca worktree rm --force
 # --delete-branch`). A step that fails stops that Spec and is logged; the next
@@ -71,8 +72,11 @@
 # Ticket branch, a parked Spec, an active claim and a Spec that is not this
 # pipeline's are untouched; the remote branch is never deleted. A parked Spec
 # never reaches the exit: its issue is open, and the general parked rule keeps
-# it before gh is asked. --dry-run lists the would-be removal of the Spec
-# worktree and of each Ticket worktree that goes with it, and writes nothing.
+# it before gh is asked. A Spec parked and then merged and its issue closed by
+# hand is outside this: its newest run.json still says parked, so the parked
+# rule keeps it before gh is asked and it needs one manual cleanup (审查 r3
+# 取舍 3 A). --dry-run lists the would-be removal of the Spec worktree and of
+# each Ticket worktree that goes with it, and writes nothing.
 # Each step is appended to the Spec Run's close-self.log when its Run root is
 # known (timestamped landed_cleanup=... lines, carrying no `mode=` or
 # ` exit=` anchor, which are close-self's; an external tool's stderr is
@@ -297,15 +301,15 @@ origin_slug() { # path -> owner/name of origin, or nothing
 # is this repository's -- so a left-over registration git does not know is out
 # of reach.
 candidates() { # repo id
-  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
-    const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
+    const {realPath} = require(process.env.ISS_LIB_FS);
     const hostOf = (item) => String(item.hostId || (item.identity && item.identity.executionHostId) || "");
     const rows = new Map();
     const add = (path, branch, flags) => {
       if (!path) return;
-      const key = real(path);
+      const key = realPath(path);
       const row = rows.get(key) || {path: key, branch: "", isMain: 0, orphan: 0, exists: 0, inOrca: 0, host: ""};
       if (branch) row.branch = branch;
       for (const name of flags) row[name] = 1;
@@ -325,20 +329,20 @@ candidates() { # repo id
       if (!item || !item.path) continue;
       // Without a repo id the list covers every repository: an entry counts
       // only when git already lists its path (the path is the evidence).
-      if (repoId ? String(item.repoId || "") !== repoId : !rows.has(real(item.path))) continue;
+      if (repoId ? String(item.repoId || "") !== repoId : !rows.has(realPath(item.path))) continue;
       const branch = String(item.branch || "");
       const identity = branchIdentity(branch);
       const flags = ["inOrca"];
       if (item.isMainWorktree === true) flags.push("isMain");
       if (identity.kind === "ticket" && item.parentWorktreeId == null) flags.push("orphan");
       add(item.path, branch, flags);
-      const row = rows.get(real(item.path));
+      const row = rows.get(realPath(item.path));
       if (row && !row.host) row.host = hostOf(item);
     }
     // A git worktree Orca never registered sits on the machine of the checkout.
     let anchor = "";
     for (const row of rows.values()) if (row.isMain && row.host) anchor = row.host;
-    const here = process.env.HERE_WT ? real(process.env.HERE_WT) : "";
+    const here = process.env.HERE_WT ? realPath(process.env.HERE_WT) : "";
     for (const row of rows.values()) {
       const marks = [row.isMain, row.orphan, row.exists, row.inOrca, here && row.path === here ? 1 : 0];
       // The Spec number of the branch (empty when the branch is not this
@@ -365,10 +369,10 @@ walk_workers() {
   while :; do
     page=$((page + 1))
     list=$(orca_orchestration_worker_list ${cursor:+--cursor "$cursor"} 2>"$WORK/worker-list.err") || return 1
-    rows=$(printf '%s' "$list" | node -e '
+    rows=$(printf '%s' "$list" | ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
       const fs = require("fs"), path = require("path");
       const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
-      const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
+      const {realPath} = require(process.env.ISS_LIB_FS);
       let value;
       try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
       const page = workerListPage(value);
@@ -381,7 +385,7 @@ walk_workers() {
         if (!worker.dispatchId) continue;
         const workspace = worker.workspace;
         const cut = workspace.indexOf("::");
-        out.push(real(cut >= 0 ? workspace.slice(cut + 2) : workspace) + "\t" + worker.dispatchId);
+        out.push(realPath(cut >= 0 ? workspace.slice(cut + 2) : workspace) + "\t" + worker.dispatchId);
       }
       out.push("cursor\t" + (page.nextCursor == null ? "" : String(page.nextCursor)));
       process.stdout.write(out.join("\n") + "\n");
@@ -450,9 +454,9 @@ ps_index() {
     printf 'orca worktree ps 失败：%s' "$(head -n 1 "$WORK/ps.err" 2>/dev/null)"
     return 1
   }
-  node -e '
+  ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
     const fs = require("fs");
-    const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
+    const {realPath} = require(process.env.ISS_LIB_FS);
     const source = process.argv[1], rows = process.argv[2];
     let value;
     try { value = JSON.parse(fs.readFileSync(source, "utf8")); } catch { process.stdout.write("orca worktree ps 的输出无法解析"); process.exit(2); }
@@ -484,7 +488,7 @@ ps_index() {
         .filter((agent) => agent && live(agent, worktree))
         .map((agent) => String(agent.agentType || "agent") + " " + String(agent.state || "unknown") +
           (agent.address ? " (" + agent.address + ")" : ""));
-      lines.push([real(worktree.path), open.join(", ")].join("\t"));
+      lines.push([realPath(worktree.path), open.join(", ")].join("\t"));
     }
     fs.writeFileSync(rows, lines.join("\n") + (lines.length ? "\n" : ""));
     process.stdout.write(scope.hostIds.map(String).join(","));
@@ -594,25 +598,32 @@ gh_issue_state() { # repo, spec -> closed|open, gh's exit status when it cannot 
 }
 
 # The Ticket worktrees git still registers under a Spec: the ones on a branch
-# exactly spec-<n>-t<m>, one path<TAB>branch-ref per line. Read from git's
-# worktree list rather than from the candidate order so every Ticket of the
-# Spec is seen; the worktree identity and the branch classification come from
-# lib-state.js (worktreeIdentities, branchIdentity), never from a regex here
-# (MAINTAINING 第 83 条: the module is the one place both live).
-ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-t<m>
+# exactly spec-<n>-t<m>, one real-path<TAB>branch-ref<TAB>isMain line per line.
+# Read from git's worktree list rather than from the candidate order so every
+# Ticket of the Spec is seen; the worktree identity and the branch
+# classification come from lib-state.js (worktreeIdentities, branchIdentity),
+# never from a regex here (MAINTAINING 第 83 条: the module is the one place
+# both live). The path is fs.realpathSync's -- the same spelling the candidate
+# rows, the worker list and the terminal index are keyed on (审查 r3 Standards
+# 1) -- and isMain marks the repository's main worktree, so rule 3 (never the
+# main worktree) can hold for a Ticket worktree too (审查 r3 Standards 2).
+ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-t<m><TAB>isMain
   local rc
   "$GIT" -C "$1" worktree list --porcelain > "$WORK/tickets.txt" 2>"$WORK/tickets.err"; rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
+    const {realPath} = require(process.env.ISS_LIB_FS);
     const want = Number(process.env.SPEC_N);
     let text = "";
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
     const out = [];
     for (const worktree of worktreeIdentities(text)) {
       const identity = branchIdentity(worktree.branch);
-      if (identity.kind === "ticket" && identity.spec === want) out.push(worktree.path + "\t" + worktree.branch);
+      if (identity.kind === "ticket" && identity.spec === want) {
+        out.push([realPath(worktree.path), worktree.branch, worktree.isMain ? "1" : "0"].join("\t"));
+      }
     }
     process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));
   ' "$WORK/tickets.txt"
@@ -628,10 +639,10 @@ terminal_index() {
   local list rc
   list=$(orca_terminal_list 2>"$WORK/terminal.err"); rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  printf '%s' "$list" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  printf '%s' "$list" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
     const fs = require("fs");
     const {isLiveAgentTerminal} = require(process.env.ISS_LIB_STATE);
-    const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
+    const {realPath} = require(process.env.ISS_LIB_FS);
     let value;
     try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(2); }
     const terminals = value && value.result && Array.isArray(value.result.terminals)
@@ -640,7 +651,7 @@ terminal_index() {
     const lines = [];
     for (const terminal of terminals) {
       if (!terminal || !terminal.handle) continue;
-      lines.push([real(String(terminal.worktreePath || "")), String(terminal.handle),
+      lines.push([realPath(String(terminal.worktreePath || "")), String(terminal.handle),
         isLiveAgentTerminal(terminal) ? "live" : "idle"].join("\t"));
     }
     fs.writeFileSync(process.argv[1], lines.join("\n") + (lines.length ? "\n" : ""));
@@ -651,12 +662,6 @@ terminal_index() {
 terminals_of() { # worktree realpath, live|idle
   [ -f "$WORK/terminals.tsv" ] || return 0
   awk -F'\t' -v w="$1" -v k="$2" '$1 == w && $3 == k { print $2 }' "$WORK/terminals.tsv"
-}
-
-# A path's real path (itself when it cannot be resolved), for joining the
-# terminal index and the candidate rows, which are keyed on real paths.
-real_path() { # path -> real path
-  (cd -P -- "$1" 2>/dev/null && pwd) || printf '%s' "$1"
 }
 
 # The host a candidate row carries for a worktree, by its real path: a Ticket
@@ -742,6 +747,20 @@ verdict_of() { # witness, worktree realpath, host
   fi
 }
 
+# What a verdict means, in one place (审查 r3 Standards 4): pass (no live worker
+# -- none or exited), live (a live worker, by the list or by ps), uncovered (a
+# host ps left out) or unverifiable (Orca cannot vouch). The three call sites
+# differ only in their reason text and the judgement flag; the classification
+# lives here so a new verdict is added once, not three times.
+verdict_kind() { # verdict -> pass | live | uncovered | unverifiable
+  case "$1" in
+    none|exited) printf 'pass' ;;
+    live$'\t'*|ps-live$'\t'*) printf 'live' ;;
+    uncovered$'\t'*) printf 'uncovered' ;;
+    *) printf 'unverifiable' ;;
+  esac
+}
+
 # Whether this round's Landed cleanup took a Spec: its number is recorded as the
 # cleanup commits, and its Ticket worktrees' candidate rows (built before that
 # removal) are skipped rather than reported a second time.
@@ -782,7 +801,7 @@ emit() { # repo action path reason
 # how many rows this exit emitted for the caller to count.
 landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   local repo=$1 main_path=$2 wt=$3 branch=$4 host=$5 spec=$6 name=$7 witness=$8
-  local root reason= out rc state tickets tlist= tpath tpath_real tref verdict handles handle why verdict_text why_ticket
+  local root out rc state tickets tlist= tpath tref tisMain verdict handles handle why verdict_text why_ticket
   local checks=
   LANDED_REASON=
   LANDED_RESULT=
@@ -792,7 +811,6 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   LANDED_JUDGEMENT=0
   root=$(run_root_for "$name" "$spec")
 
-  checks="landed_cleanup=check spec=$spec step=issue_state"
   state=$(gh_issue_state "$repo" "$spec"); rc=$?
   if [ "$rc" -ne 0 ]; then
     LANDED_REASON=issue-state-unreadable
@@ -804,18 +822,32 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
     landed_log_kept "$root" "$spec" issue-open " state=$state"
     return 1
   fi
-  checks="${checks}"$'\n'"landed_cleanup=check spec=$spec step=issue_state state=closed rc=0"
+  checks="landed_cleanup=check spec=$spec step=issue_state state=closed rc=0"
 
   # Every Ticket worktree of the Spec must be clean and merged; any one that is
-  # not keeps the whole Spec (nothing unlanded is ever removed).
+  # not keeps the whole Spec (nothing unlanded is ever removed). Rule 3 holds
+  # here too (审查 r3 Standards 2): the repository's main worktree and the
+  # worktree this sweep runs in are never removed, even when one happens to sit
+  # on a Ticket branch (the main checkout checked out onto spec-<n>-t<m>, or the
+  # sweep run by hand from inside a Ticket worktree) -- the whole Spec is kept.
   tickets=$(ticket_worktrees_list "$wt" "$spec"); rc=$?
   if [ "$rc" -ne 0 ]; then
     LANDED_REASON=ticket-list-failed
     landed_log_kept "$root" "$spec" ticket-list-failed " rc=$rc stderr=$(err_line "$WORK/tickets.err")"
     return 1
   fi
-  while IFS=$'\t' read -r tpath tref; do
+  while IFS=$'\t' read -r tpath tref tisMain; do
     [ -n "$tpath" ] || continue
+    if [ "$tisMain" = 1 ]; then
+      LANDED_REASON=ticket-worktree-main
+      landed_log_kept "$root" "$spec" ticket-worktree-main " path=$tpath"
+      return 1
+    fi
+    if [ -n "${HERE_WT:-}" ] && [ "$tpath" = "$HERE_WT" ]; then
+      LANDED_REASON=ticket-worktree-here
+      landed_log_kept "$root" "$spec" ticket-worktree-here " path=$tpath"
+      return 1
+    fi
     out=$("$GIT" -C "$tpath" status --porcelain 2>"$WORK/ticket-clean.err"); rc=$?
     if [ "$rc" -ne 0 ]; then
       LANDED_REASON=ticket-status-failed
@@ -862,10 +894,10 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   # said: a live worker (agent-live), an uncovered host (uncovered, also a
   # judgement failure), or an Orca that cannot vouch for it (unverifiable).
   verdict=$(verdict_of "$witness" "$wt" "$host")
-  case "$verdict" in
-    none|exited) ;;
-    live$'\t'*|ps-live$'\t'*) LANDED_REASON=agent-live ;;
-    uncovered$'\t'*) LANDED_REASON=uncovered; LANDED_JUDGEMENT=1 ;;
+  case "$(verdict_kind "$verdict")" in
+    pass) ;;
+    live) LANDED_REASON=agent-live ;;
+    uncovered) LANDED_REASON=uncovered; LANDED_JUDGEMENT=1 ;;
     *) LANDED_REASON=unverifiable ;;
   esac
   if [ -n "$LANDED_REASON" ]; then
@@ -882,12 +914,11 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   # said.
   while IFS= read -r tpath; do
     [ -n "$tpath" ] || continue
-    tpath_real=$(real_path "$tpath")
-    verdict=$(verdict_of "$witness" "$tpath_real" "$(candidate_host "$tpath_real")")
-    case "$verdict" in
-      none|exited) ;;
-      live$'\t'*|ps-live$'\t'*) LANDED_REASON=ticket-agent-live ;;
-      uncovered$'\t'*) LANDED_REASON=ticket-uncovered; LANDED_JUDGEMENT=1 ;;
+    verdict=$(verdict_of "$witness" "$tpath" "$(candidate_host "$tpath")")
+    case "$(verdict_kind "$verdict")" in
+      pass) ;;
+      live) LANDED_REASON=ticket-agent-live ;;
+      uncovered) LANDED_REASON=ticket-uncovered; LANDED_JUDGEMENT=1 ;;
       *) LANDED_REASON=ticket-unverifiable ;;
     esac
     if [ -n "$LANDED_REASON" ]; then
@@ -917,7 +948,7 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   fi
   while IFS= read -r tpath; do
     [ -n "$tpath" ] || continue
-    if [ -n "$(terminals_of "$(real_path "$tpath")" live)" ]; then
+    if [ -n "$(terminals_of "$tpath" live)" ]; then
       LANDED_REASON=ticket-agent-live
       landed_log_kept "$root" "$spec" ticket-agent-live " path=$tpath verdict=terminal live"
       return 1
@@ -1093,11 +1124,15 @@ judge_candidate() { # path branch isMain orphan exists inOrca here host spec kin
   # A verdict that keeps the worktree carries its reason whole; an empty
   # keep_reason lets the candidate on to the remaining conditions.
   keep_reason=
-  case "$verdict" in
-    none|exited) ;;
-    live$'\t'*) keep_reason="有活跃 worker（dispatch ${verdict#live$'\t'}），不删" ;;
-    ps-live$'\t'*) keep_reason="有活跃 worker（orca worktree ps）：${verdict#ps-live$'\t'}，不删" ;;
-    uncovered$'\t'*) keep_reason=${verdict#uncovered$'\t'}; judgement=1 ;;
+  case "$(verdict_kind "$verdict")" in
+    pass) ;;
+    live)
+      case "$verdict" in
+        ps-live$'\t'*) keep_reason="有活跃 worker（orca worktree ps）：${verdict#ps-live$'\t'}，不删" ;;
+        *) keep_reason="有活跃 worker（dispatch ${verdict#live$'\t'}），不删" ;;
+      esac
+      ;;
+    uncovered) keep_reason=${verdict#uncovered$'\t'}; judgement=1 ;;
     *) keep_reason="无法确认 worker 状态（${verdict#unverifiable$'\t'}），不删" ;;
   esac
   if [ -n "$keep_reason" ]; then

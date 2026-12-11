@@ -98,10 +98,6 @@ expect_no_dir() {
   if [ -d "$1" ]; then bad "$2" "unexpected directory [$1]"; else ok "$2"; fi
 }
 
-expect_file() {
-  if [ -f "$1" ]; then ok "$2"; else bad "$2" "missing file [$1]"; fi
-}
-
 expect_no_file() {
   if [ -f "$1" ]; then bad "$2" "unexpected file [$1]"; else ok "$2"; fi
 }
