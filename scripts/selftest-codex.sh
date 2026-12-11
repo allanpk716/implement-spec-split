@@ -26,6 +26,11 @@
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The platform library answers how a path at a native boundary is spelled; the V1
+# run-dir checks compare a path the worker recorded with one the test computed, so
+# both sides ask the same helper (ADR 0005, 票 #285).
+# shellcheck source=lib-platform.sh
+. "$HERE/lib-platform.sh"
 WORKER="$HERE/codex-worker.sh"
 PROGRESS="$HERE/progress.sh"
 FAKE="$HERE/testing/fake-codex.sh"
@@ -193,23 +198,31 @@ EOF
   codex_home_for_platform() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
   }
+  # The prompt line and the expected pwd are two spellings of one directory (the
+  # worker's cd/pwd and the test's; on win32 a POSIX "/c/…" against a native
+  # "C:/…"). Normalize both through the platform boundary before comparing, so
+  # neither side is assumed to be the one that needs converting (票 #285).
   prompt_states_run_dir() { # <prompt> <expected pwd>
-    node -e '
-      const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
-      const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
-      const brief = p.findIndex(l => l.includes("Say hello."));
-      process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
-    ' "$1" "$2"
+    local prompt="$1" expected="$2" actual at brief
+    actual=$(grep -m1 '^运行目录：' "$prompt") || return 1
+    actual=${actual#运行目录：}
+    at=$(grep -n -m1 '^运行目录：' "$prompt" | cut -d: -f1)
+    brief=$(grep -n -m1 -F 'Say hello.' "$prompt" | cut -d: -f1)
+    [ -n "$at" ] && [ -n "$brief" ] && [ "$at" -lt "$brief" ] || return 1
+    [ "$(platform_native_path "$actual")" = "$(platform_native_path "$expected")" ]
   }
-  codex_args_on_model() { # <root> <want model> <route dir>
+  # Skip the route directory by its name relative to the walk root, not by
+  # comparing the absolute path path.join produced with a separately converted
+  # one: on win32 those two spellings never match (票 #285).
+  codex_args_on_model() { # <root> <want model>
     node -e '
       const fs = require("fs"), path = require("path");
-      const root = process.argv[1], want = process.argv[2], skip = process.argv[3];
+      const root = process.argv[1], want = process.argv[2];
       const bad = [];
       const walk = d => {
         for (const e of fs.readdirSync(d, {withFileTypes: true})) {
           const p = path.join(d, e.name);
-          if (e.isDirectory()) { if (p !== skip) walk(p); continue; }
+          if (e.isDirectory()) { if (path.relative(root, p) !== "route") walk(p); continue; }
           if (e.name !== "fake-codex-args.jsonl") continue;
           for (const line of fs.readFileSync(p, "utf8").split("\n").filter(Boolean)) {
             const a = JSON.parse(line), i = a.indexOf("-m");
@@ -220,7 +233,7 @@ EOF
       walk(root);
       if (bad.length) console.error(bad.join("\n"));
       process.exit(bad.length ? 1 : 0);
-    ' "$1" "$2" "$3"
+    ' "$1" "$2"
   }
 
   run_case ok ok ok-run --idle-timeout 20
@@ -1388,7 +1401,7 @@ EOF
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
   check "every existing V1 case ran codex on \$MODEL ($MODEL)" codex_args_on_model \
-    "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")"
+    "$(codex_home_for_platform "$ROOT")" "$MODEL"
   # The levels below run the real codex: back on the real HOME, and without the
   # V1 fake still exported — a leaked CODEX_WORKER_CODEX would make V2/L1/V3 run
   # the fake codex and never reach their provider, and the leaked scratch worker
