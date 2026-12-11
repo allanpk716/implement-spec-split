@@ -220,7 +220,7 @@ echo "takeover race stress"
 # 的持有者是同一轮里仍然存活的进程，且没有锁目录残留。保留并发，把队列预算放宽到
 # 慢平台够用；外层看门狗覆盖等待预算加上启动与释放。
 RACE_ACQUIRE_WAIT=60
-RACE_RACER_TIMEOUT=90
+RACE_RACER_TIMEOUT=$((RACE_ACQUIRE_WAIT + 30))
 for race_round in $(seq 1 5); do
   LOCK_NAME="race-lock-$race_round"
   ISS_OWNER_PID=$$ "$LOCK" acquire "$LOCK_NAME" --scope global >/dev/null
