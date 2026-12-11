@@ -519,6 +519,27 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(data["tickets"]), 1)
         self.assertEqual(data["tickets"][0]["title"], "一")
 
+    def test_chinese_stderr_is_utf8_under_legacy_console_codec(self):
+        # The usage error prints the tracker path to stderr; a non-ASCII path
+        # under a cp1252 console crashed that print with UnicodeEncodeError
+        # before stderr was pinned alongside stdout (票 #253 审查 4, the same
+        # legacy-codec setup as the stdout case above). The exit code must
+        # stay 2 and stderr must decode cleanly as UTF-8 and name the path.
+        with tempfile.TemporaryDirectory() as root:
+            missing = os.path.join(root, "不存在")
+            env = dict(os.environ, PYTHONIOENCODING="cp1252")
+            proc = self.run_scan(
+                "--tracker",
+                missing,
+                env=env,
+                isolated=False,
+                text=False,
+            )
+        self.assertEqual(proc.returncode, 2, proc.stderr.decode("utf-8", "replace"))
+        stderr = proc.stderr.decode("utf-8")
+        self.assertIn("does not exist", stderr)
+        self.assertIn("不存在", stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
