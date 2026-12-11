@@ -198,6 +198,40 @@ EOF
   codex_home_for_platform() { # <path>: the form the worker recorded it in
     platform_native_path "$1"
   }
+  # A prompt's run-dir line must be 运行目录：<pwd> and precede the Brief. On a failure
+  # the aggregate FAIL line says nothing about why, so print the prompt's actual line
+  # value and the check's expected value as JSON (visible escapes such as "\" and "\r")
+  # and as hex: a Windows forward-vs-back-slash or CRLF mismatch shows byte for byte
+  # (票 #266 path family, ADR 0005). A passing check prints nothing extra.
+  run_dir_diag() {
+    node -e '
+      const fs = require("fs");
+      const prompt = process.argv[1], expected = process.argv[2];
+      const lines = fs.readFileSync(prompt, "utf8").split("\n");
+      const line = lines.find(l => l.startsWith("运行目录：")) ?? "";
+      const actual = line.slice("运行目录：".length);
+      const hex = s => Buffer.from(s, "utf8").toString("hex");
+      console.log("      run-dir line (JSON): " + JSON.stringify(line));
+      console.log("      run-dir actual value (JSON): " + JSON.stringify(actual));
+      console.log("      run-dir actual value (hex): " + hex(actual));
+      console.log("      run-dir expected pwd (JSON): " + JSON.stringify(expected));
+      console.log("      run-dir expected pwd (hex): " + hex(expected));
+    ' "$1" "$2"
+  }
+  check_prompt_run_dir() {
+    local description="$1" prompt="$2" expected="$3"
+    if node -e '
+      const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
+      const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
+      const brief = p.findIndex(l => l.includes("Say hello."));
+      process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
+    ' "$prompt" "$expected" >/dev/null 2>&1; then
+      pass "$description"
+    else
+      fail "$description"
+      run_dir_diag "$prompt" "$expected"
+    fi
+  }
 
   run_case ok ok ok-run --idle-timeout 20
   check "ok exit code (got $CASE_EXIT)" test "$CASE_EXIT" -eq 0
@@ -271,12 +305,8 @@ EOF
     const at = p.indexOf(efficiency), brief = p.indexOf("Say hello.");
     process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
   ' "$ROOT/mcp-default-run/prompt-1.md"
-  check "implement prompt states run dir before Brief" node -e '
-    const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
-    const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
-    const brief = p.findIndex(l => l.includes("Say hello."));
-    process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
-  ' "$ROOT/mcp-default-run/prompt-1.md" "$(cd "$ROOT/mcp-default-run" && pwd)"
+  check_prompt_run_dir "implement prompt states run dir before Brief" \
+    "$ROOT/mcp-default-run/prompt-1.md" "$(cd "$ROOT/mcp-default-run" && pwd)"
 
   free_port() {
     node -e 'const n=require("net"),s=n.createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'
@@ -439,12 +469,8 @@ EOF
     const at = [p.indexOf("本任务只读"), p.indexOf("效率要求："), p.indexOf("Say hello.")];
     process.exit(at.slice(1).every((value, i) => value >= 0 && value > at[i]) ? 0 : 1);
   ' "$ROOT/ro-clean-run/prompt-1.md"
-  check "read-only prompt states run dir before Brief" node -e '
-    const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
-    const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
-    const brief = p.findIndex(l => l.includes("Say hello."));
-    process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
-  ' "$ROOT/ro-clean-run/prompt-1.md" "$(cd "$ROOT/ro-clean-run" && pwd)"
+  check_prompt_run_dir "read-only prompt states run dir before Brief" \
+    "$ROOT/ro-clean-run/prompt-1.md" "$(cd "$ROOT/ro-clean-run" && pwd)"
 
   new_readonly_repo ro-large-repo
   for i in $(seq 1 2000); do
@@ -1318,7 +1344,10 @@ EOF
   ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry.claude-args.jsonl")" "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry/status.json")"
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
-  check "every existing V1 case ran codex on \$MODEL ($MODEL)" node -e '
+  # On a mismatch print the offending case paths and their model values (the walk below
+  # already computes them; they used to go to a discarded stderr). A clean run prints
+  # nothing but the PASS line, so the PASS path is unchanged.
+  V1_MODEL_MISMATCH=$(node -e '
     const fs = require("fs"), path = require("path");
     const root = process.argv[1], want = process.argv[2], skip = process.argv[3];
     const bad = [];
@@ -1334,9 +1363,16 @@ EOF
       }
     };
     walk(root);
-    if (bad.length) console.error(bad.join("\n"));
-    process.exit(bad.length ? 1 : 0);
-  ' "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")"
+    if (bad.length) { process.stdout.write(bad.join("\n") + "\n"); process.exit(1); }
+  ' "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")" 2>&1)
+  V1_MODEL_CHECK_RC=$?
+  if [ "$V1_MODEL_CHECK_RC" -eq 0 ]; then
+    pass "every existing V1 case ran codex on \$MODEL ($MODEL)"
+  else
+    fail "every existing V1 case ran codex on \$MODEL ($MODEL)"
+    printf '      cases not on %s (path: model):\n' "$MODEL"
+    printf '%s\n' "$V1_MODEL_MISMATCH" | sed 's/^/        /'
+  fi
   # The levels below run the real codex: back on the real HOME, and without the
   # V1 fake still exported — a leaked CODEX_WORKER_CODEX would make V2/L1/V3 run
   # the fake codex and never reach their provider, and the leaked scratch worker
