@@ -525,12 +525,15 @@ last_land_leftover_path() { # <log file>: land_path of the last land=leftover li
     sed -n 's/.* land_path=\(.*\) land_n=.*/\1/p'
 }
 
-# The last line the keeper's sweep appended about this Spec (规格 #281 票 #282).
-# It carries no `mode=` or ` exit=` anchor (`landed_cleanup=kept … reason=…`,
-# `landed_cleanup=removed …` and the check lines around them), so it is read on
-# its own and never moves the exit anchor above.
-last_landed_cleanup_record() { # <log file>: the last sweep record, else nothing
-  grep -- 'landed_cleanup=' "$1" 2>/dev/null | tail -n 1
+# The last decision the keeper's sweep recorded about this Spec (规格 #281 票
+# #282): a `kept` line or a failed step, never a `check` line. Since r2 the
+# sweep buffers its check lines and appends them only when it is about to
+# remove, so a kept Spec's log ends with its `kept` line; this filter keeps the
+# read right even for a log that still has a check line after the decision
+# (发现 2). It carries no `mode=` or ` exit=` anchor, so it is read on its own
+# and never moves the exit anchor above.
+last_landed_cleanup_record() { # <log file>: the last sweep decision, else nothing
+  grep -E -- 'landed_cleanup=(kept|ticket_failed|terminal_failed|rm_failed) ' "$1" 2>/dev/null | tail -n 1
 }
 
 # The reason a sweep round kept the worktree, when its last record is a kept one;
@@ -622,8 +625,16 @@ list_leftovers() {
       keep_reason=$(landed_cleanup_reason "$keep_line")
       keep_failure=$(landed_cleanup_failure "$keep_line")
       if [ -n "$keep_reason" ]; then
-        printf ' #%s（残留工作区：%s；等待 keeper 清理；sweep 保留理由：%s）\n' \
-          "$spec" "$joined" "$keep_reason"
+        if [ "$keep_reason" = issue-open ]; then
+          # The Spec is still open (a partial landing left it so): waiting for
+          # the keeper to clean it up is wrong, and the keeper resumes it once
+          # one of its tickets is startable (规格 #281 US3, 取舍 2 B).
+          printf ' #%s（残留工作区：%s；规格未关闭（部分落地残留）；sweep 保留理由：%s）\n' \
+            "$spec" "$joined" "$keep_reason"
+        else
+          printf ' #%s（残留工作区：%s；等待 keeper 清理；sweep 保留理由：%s）\n' \
+            "$spec" "$joined" "$keep_reason"
+        fi
       elif [ -n "$keep_failure" ]; then
         printf ' #%s（残留工作区：%s；等待 keeper 清理；sweep 删除失败：%s）\n' \
           "$spec" "$joined" "$keep_failure"

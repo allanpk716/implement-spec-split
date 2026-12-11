@@ -2435,6 +2435,7 @@ git -C "$REPO" worktree add --quiet "$WORK/wt-spec-910" -b spec-910
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-911" -b spec-911
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-912" -b spec-912
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-913" -b spec-913
+git -C "$REPO" worktree add --quiet "$WORK/wt-spec-914" -b spec-914
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-1" -b spec-1
 
 write_leftover_log 900 20261201-1000 <<EOF
@@ -2525,15 +2526,18 @@ write_leftover_log 911 20261202-1600 <<EOF
 EOF
 
 # #912 deferred too, and a sweep round then kept it (`landed_cleanup=kept …
-# reason=worktree-dirty`, 规格 #281 票 #282). The keep reason is named, and the
-# sweep line does not move the exit anchor: the naming still reads the deferral,
-# not a `close-self:` exit.
+# reason=worktree-dirty`, 规格 #281 票 #282). A later round appended a `check`
+# line after the decision (the log shape before r2 buffered them); the read
+# must still take the kept line's reason, not the check line, and the sweep
+# line does not move the exit anchor: the naming still reads the deferral, not
+# a `close-self:` exit (审查 r2 发现 2).
 write_leftover_log 912 20261202-1700 <<EOF
 2026-12-02T17:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-912 land_n=912
 2026-12-02T17:00:01Z mode=landing exit=deferred_to_landed_cleanup reason=left for Landed cleanup (the keeper sweep removes it from outside) path=$WORK/wt-spec-912 orca_wt= path_norm=$WORK/wt-spec-912 rc=0
 2026-12-02T17:00:02Z close method=terminal-close dispatch=none settled=na
 2026-12-03T03:00:00Z landed_cleanup=check spec=912 step=issue_state
 2026-12-03T03:00:01Z landed_cleanup=kept spec=912 reason=worktree-dirty
+2026-12-03T03:10:00Z landed_cleanup=check spec=912 step=issue_state
 EOF
 
 # #913 deferred too, and a sweep round then failed to remove a Ticket worktree
@@ -2544,6 +2548,15 @@ write_leftover_log 913 20261202-1800 <<EOF
 2026-12-02T18:00:02Z close method=terminal-close dispatch=none settled=na
 2026-12-03T04:00:00Z landed_cleanup=check spec=913 step=issue_state
 2026-12-03T04:00:01Z landed_cleanup=ticket_failed spec=913 path=$WORK/wt-spec-913-t1 rc=1 stderr=fake orca: worktree rm failed
+EOF
+
+# #914 deferred too, and the sweep kept it because the Spec is still open (a
+# partial landing): the naming says so and no longer calls it waiting for the
+# keeper to clean up (审查 r2 取舍 2 B).
+write_leftover_log 914 20261202-1900 <<EOF
+2026-12-02T19:00:00Z mode=landing exit=deferred_to_landed_cleanup reason=left for Landed cleanup (the keeper sweep removes it from outside) path=$WORK/wt-spec-914 orca_wt= path_norm=$WORK/wt-spec-914 rc=0
+2026-12-02T19:00:02Z close method=terminal-close dispatch=none settled=na
+2026-12-03T05:00:00Z landed_cleanup=kept spec=914 reason=issue-open state=open
 EOF
 
 # #1's Run root shares a prefix with another repository's: on one machine a repo
@@ -2597,6 +2610,10 @@ expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清
   'the read-only switch names the sweep keep reason after a round' "$WORK/leftover-readonly.out"
 expect_has " #913（残留工作区：$WORK_REAL/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
   'the read-only switch names a failed sweep step and its rc' "$WORK/leftover-readonly.out"
+expect_has " #914（残留工作区：$WORK_REAL/wt-spec-914；规格未关闭（部分落地残留）；sweep 保留理由：issue-open）" \
+  'the read-only switch names an open Spec as a partial-landing leftover' "$WORK/leftover-readonly.out"
+expect_without " #914（残留工作区：$WORK_REAL/wt-spec-914；等待 keeper 清理" \
+  'an open Spec is no longer called waiting for the keeper' "$WORK/leftover-readonly.out"
 expect_without " #911（残留工作区：$WORK_REAL/wt-spec-911；close-self：" \
   'a deferred close is not named as a close-self exit' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
@@ -2653,6 +2670,8 @@ expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清
   'next wave names the sweep keep reason after a round' "$WORK/leftover-next-wave.out"
 expect_has " #913（残留工作区：$WORK_REAL/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
   'next wave names a failed sweep step and its rc' "$WORK/leftover-next-wave.out"
+expect_has " #914（残留工作区：$WORK_REAL/wt-spec-914；规格未关闭（部分落地残留）；sweep 保留理由：issue-open）" \
+  'next wave names an open Spec as a partial-landing leftover' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"
 
