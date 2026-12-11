@@ -107,6 +107,7 @@
 #                                                            section 2 (the upstream skill
 #                                                            has to be typed by the user)
 #   claude-glm / glm-5.4        implementation               docs/orca-smoke-2026-11-27.md 2.1
+#   claude-glm / glm-5.3-flash  implementation               owner 2026-12-11, risk accepted; smoke test pending (规格 #288)
 #   claude-flash / glm-5.4      design                      docs/orca-smoke-2026-11-27.md 2.2
 #   claude-deepseek / deepseek-flash
 #                                implementation               docs/orca-smoke-2026-11-29.md
@@ -254,6 +255,7 @@ diagnosis=claude/opus/high'
 CATALOG='claude/opus design review diagnosis
 claude-glm/glm-5.3 design review diagnosis implementation
 claude-glm/glm-5.4 design review diagnosis implementation
+claude-glm/glm-5.3-flash implementation
 claude-flash/glm-5.4 design
 claude-deepseek/deepseek-flash implementation
 codex-glm/glm-5.3 research implementation
