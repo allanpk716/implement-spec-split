@@ -46,7 +46,7 @@ const MAX_PARENT_VISITS = 1000;
 
 const DENY_REASON =
   '落地 push 必须先持有本仓库的 land 锁：先单独运行 `' +
-  `${SKILL_DIR}/scripts/lock.sh acquire land --scope repo` +
+  `${path.join(SKILL_DIR, 'scripts', 'lock.sh')} acquire land --scope repo` +
   '`（不要包 echo 或 `|| true`），确认退出码 0 后再 push；' +
   '退出码 2 表示别的 Run 正持锁，按 SKILL.md 继续等，不要绕过。';
 
@@ -238,6 +238,8 @@ function windowsProcessTable() {
     }
     table.set(Number(fields[0]), {
       parent: Number(fields[1]),
+      // Column 4 is WINPID: the native Windows pid paired with this MSYS pid row.
+      winpid: /^[0-9]+$/.test(fields[3] || '') ? Number(fields[3]) : null,
       command: fields.length > 7 ? fields.slice(7).join(' ') : '',
     });
   }
@@ -246,7 +248,19 @@ function windowsProcessTable() {
 
 function resolveOwnerPidWindows() {
   const table = windowsProcessTable();
-  let pid = process.pid;
+  // `process.pid` is the native Windows pid, but Git Bash's ps keys every row by
+  // the MSYS pid (column 1) and records the native pid in the WINPID column
+  // (column 4). Start the walk from the row whose WINPID is ours, then follow
+  // PPID (also MSYS pids) up the chain. Fall back to the numeric pid key for ps
+  // variants that already key by the native pid.
+  let pid = null;
+  for (const [key, entry] of table) {
+    if (entry.winpid === process.pid) {
+      pid = key;
+      break;
+    }
+  }
+  if (pid === null) pid = process.pid;
   for (let visited = 0; visited < MAX_PARENT_VISITS; visited += 1) {
     const entry = table.get(pid);
     if (entry === undefined) {
