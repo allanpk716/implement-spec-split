@@ -26,11 +26,13 @@
 #   6. no live worker is in it: the workers worker-list lists for its workspace
 #      are asked of worker-show one by one, and every one exited (none at all
 #      is fine). A live worker keeps it; so does anything Orca cannot vouch for
-#      -- a worker whose liveness is neither live nor exited, a worker-show
-#      that fails, a list Orca cannot answer or that cannot be read, a list cut
-#      short at SWEEP_PAGES, and a list scoped to the Run bound to the calling
-#      terminal (scope.source bound: it says nothing about the other Runs) --
-#      since "no live worker" is a claim about every worker. That last one has
+#      -- a worker whose liveness is neither live nor exited (the one exception
+#      is the settled external-terminal accounting row worker_verdict
+#      recognises by its terminal handle), a worker-show that fails, a list
+#      Orca cannot answer or that cannot be read, a list cut short at
+#      SWEEP_PAGES, and a list scoped to the Run bound to the calling terminal
+#      (scope.source bound: it says nothing about the other Runs) -- since
+#      "no live worker" is a claim about every worker. That last one has
 #      a second witness, though (GitHub #100): `orca worktree ps --json` is
 #      bound to no Run and lists every worktree Orca knows with its open
 #      agents. A candidate it lists with a live agent is kept: one working, or
@@ -57,8 +59,9 @@
 # ancestry rule as rule 7: a squash or rebase landing is not an ancestor and
 # keeps it), `git status --porcelain` succeeds and is empty, the claim is not
 # active, Orca vouches there is no live worker (the same witness as rule 6; an
-# Orca that cannot answer keeps it), and no terminal of it or of its Ticket
-# worktrees has a live agent (the shared predicate
+# Orca that cannot answer keeps it, except for a settled external-terminal
+# accounting row whose terminal handle the terminal list can classify), and no
+# terminal of it or of its Ticket worktrees has a live agent (the shared predicate
 # `connected && !orphaned && agentIdentity`, lib-state.js
 # isLiveAgentTerminal). A qualifying Spec is removed in order: each of its
 # Ticket worktrees (branch spec-<n>-t<m>, found in git's worktree list, not in
@@ -418,23 +421,49 @@ walk_workers() {
 
 # What the workers of one worktree are, each asked of worker-show (never of
 # the list): none | exited | live<TAB>dispatch | unverifiable<TAB>evidence.
-# The liveness is read through the one decoder (workerShow).
+# The receipt is read through the one decoder (workerShow), which lays out
+# liveness, state, stage, terminal and terminalState; Orca's liveness is still
+# the verdict, with one addition (票 #289): a worker Orca settled and then left
+# behind as an external terminal's accounting row -- liveness unverifiable,
+# stage settled, state succeeded or failed (the two states worker-release
+# itself calls settled), terminalState retained -- is judged by the terminal
+# handle the row still names. The handle is looked up in the whole terminal
+# index, not only in the worker's own worktree: a live agent terminal keeps
+# the worktree; an absent or idle handle means the terminal is gone and the
+# worker is exited. A terminal list Orca cannot answer, a row without a handle,
+# or any other unverifiable shape stays unverifiable.
 worker_verdict() { # worktree realpath
-  local want=$1 dispatches dispatch liveness evidence= verdict=exited
+  local want=$1 dispatches dispatch show liveness state stage terminal terminal_state
+  local terminal_kind evidence= verdict=exited
   dispatches=$(printf '%s\n' "$WORKERS" | awk -F'\t' -v w="$want" '$1 == w { print $2 }')
   [ -n "$dispatches" ] || { printf 'none'; return 0; }
   for dispatch in $dispatches; do
-    liveness=$(orca_orchestration_worker_show "$dispatch" 2>"$WORK/worker-show.err" | node -e '
+    show=$(orca_orchestration_worker_show "$dispatch" 2>"$WORK/worker-show.err" | node -e '
       const fs = require("fs"), path = require("path");
       const {workerShow} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
       let value;
       try { value = JSON.parse(fs.readFileSync(0, "utf8")); } catch { process.exit(1); }
-      process.stdout.write(workerShow(value).liveness);
-    ' "$SCRIPT_DIR_NATIVE") || liveness=
+      const row = workerShow(value);
+      process.stdout.write([row.liveness, row.state, row.stage, row.terminal, row.terminalState].join("\t"));
+    ' "$SCRIPT_DIR_NATIVE") || show=
+    IFS=$'\t' read -r liveness state stage terminal terminal_state <<< "$show"
     case "$liveness" in
       live) printf 'live\t%s' "$dispatch"; return 0 ;;
       exited) ;;
-      *) verdict=unverifiable; evidence="$evidence $dispatch liveness=${liveness:-unknown}" ;;
+      *)
+        if [ "$liveness" = unverifiable ] && [ "$stage" = settled ] &&
+           { [ "$state" = succeeded ] || [ "$state" = failed ]; } &&
+           [ "$terminal_state" = retained ] && [ -n "$terminal" ] &&
+           terminal_index_once; then
+          terminal_kind=$(awk -F'\t' -v h="$terminal" '$2 == h { print $3; exit }' "$WORK/terminals.tsv")
+          case "$terminal_kind" in
+            live) printf 'live\t%s' "$dispatch"; return 0 ;;
+            *) ;; # gone or idle: the worker is exited
+          esac
+        else
+          verdict=unverifiable; evidence="$evidence $dispatch liveness=${liveness:-unknown}"
+        fi
+        ;;
     esac
   done
   if [ "$verdict" = exited ]; then printf 'exited'; else printf 'unverifiable\t%s' "${evidence# }"; fi
@@ -646,7 +675,10 @@ ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-
 # Whether a terminal is a live agent's is lib-state.js's rule
 # (isLiveAgentTerminal, 取舍 1 B), the same one pipeline-status reads; every
 # other terminal is idle and may be closed. A list that fails or cannot be
-# parsed exits 1 / 2 so the caller keeps the Spec.
+# parsed exits 1 / 2 so the caller keeps the Spec. The index and its result
+# code are cached for the whole round (票 #289): worker_verdict may read it for
+# a settled retained external-terminal row, and the Landed cleanup terminal
+# check reuses the same answer instead of asking Orca once per dispatch.
 terminal_index() {
   local list rc
   list=$(orca_terminal_list 2>"$WORK/terminal.err"); rc=$?
@@ -668,6 +700,25 @@ terminal_index() {
     }
     fs.writeFileSync(process.argv[1], lines.join("\n") + (lines.length ? "\n" : ""));
   ' "$WORK/terminals.tsv"
+}
+
+# The one terminal read of a round, success or failure alike: the first caller
+# runs terminal_index and records its exit code in WORK/terminals.rc; every
+# later caller gets that code back, so a dispatch's verdict and the
+# removal-time terminal check see the same list and a failed read is not
+# retried until the next round. The file, not a shell variable, is the cache:
+# worker_verdict runs inside a command substitution, so a variable set there
+# would not survive to the caller that later needs the same answer.
+terminal_index_once() {
+  local rc
+  if [ -f "$WORK/terminals.rc" ]; then
+    rc=$(head -n 1 "$WORK/terminals.rc")
+    return "$rc"
+  fi
+  terminal_index
+  rc=$?
+  printf '%s\n' "$rc" > "$WORK/terminals.rc"
+  return "$rc"
 }
 
 # The handles of one worktree's terminals of one kind (live|idle), one per line.
@@ -940,14 +991,15 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
     fi
   done <<< "$tlist"
 
-  # The terminal list is read before anything is removed: a live agent's
+  # The terminal list is read before anything is removed, through the round's
+  # cached index (worker_verdict may already have read it): a live agent's
   # terminal (the shared isLiveAgentTerminal predicate -- connected, not
   # orphaned, carrying an agentIdentity) in the Spec worktree or in one of its
   # Ticket worktrees keeps the whole Spec, so an attended session is never
   # killed after its Run landed (规格 #281 US9/US10, 取舍 1 B). Every other
   # terminal is idle and is closed before the removal; an Orca that cannot
   # answer leaves everything untouched.
-  terminal_index; rc=$?
+  terminal_index_once; rc=$?
   if [ "$rc" -ne 0 ]; then
     LANDED_REASON=terminal-list-failed
     landed_log_kept "$root" "$spec" terminal-list-failed " rc=$rc stderr=$(err_line "$WORK/terminal.err")"

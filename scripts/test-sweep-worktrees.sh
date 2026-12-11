@@ -539,6 +539,31 @@ add_unverifiable_worker() { # worktree
   write_worker_show "$FIXTURE/worker-show-ctx_landed_unsure.json" ctx_landed_unsure unverifiable
 }
 
+# A settled external-terminal worker (票 #289): Orca keeps its accounting row
+# after worker-release + terminal close -- state 终态, stage settled,
+# liveness unverifiable, terminalState retained, and the handle it names. The
+# terminal argument is separate from the dispatch so a case can prove the
+# verdict looks the handle up in the whole terminal list, not only in the
+# worker's own worktree. The stage argument exists for the one case that must
+# stay unverifiable.
+add_settled_retained_worker() { # worktree [dispatch] [terminal] [stage]
+  local path=$1 dispatch=${2:-ctx_landed_retained} terminal=${3:-term_landed_retained} stage=${4:-settled}
+  node -e '
+    const fs = require("fs");
+    const [file, path, dispatch, terminal] = process.argv.slice(1);
+    const value = JSON.parse(fs.readFileSync(file, "utf8"));
+    value.result.workers.push({dispatchId: dispatch, taskId: "task_landed", state: "succeeded",
+      liveness: "unverifiable", terminal, terminalState: "retained", workspace: "repo-1::" + path});
+    fs.writeFileSync(file, JSON.stringify(value));
+  ' "$FIXTURE/workers.json" "$path" "$dispatch" "$terminal"
+  node -e '
+    const fs = require("fs");
+    const [file, dispatch, terminal, stage] = process.argv.slice(1);
+    fs.writeFileSync(file, JSON.stringify({ok: true, result: {dispatchId: dispatch, state: "succeeded",
+      stage, liveness: "unverifiable", terminal, terminalState: "retained"}}));
+  ' "$FIXTURE/worker-show-$dispatch.json" "$dispatch" "$terminal" "$stage"
+}
+
 # --- usage --------------------------------------------------------------------
 new_fixture
 run_sweep "$WORK/bogus.out" --bogus
@@ -1390,6 +1415,85 @@ expect_has 'unverifiable' "landed: the reason names unverifiable" "$OUT"
 expect_without 'agent-live' "landed: an unverifiable worker is not called a live agent" "$OUT"
 expect_has 'landed_cleanup=kept spec=27 reason=unverifiable' "landed: the log records unverifiable" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_without "worktree rm --worktree path:$WT_27 " "landed: an unverifiable worker removes nothing" "$ORCA_LOG"
+
+# A settled external-terminal worker whose handle is gone is an exited worker,
+# not an unverifiable one: the terminal list is the second witness, read once
+# for the worker verdict and reused by the terminal check that follows it.
+landed_fixture
+add_settled_retained_worker "$WT_27"
+run_sweep "$WORK/landed-retained-gone.out" --dry-run
+expect_exit 0 "landed: a settled retained worker whose terminal is gone exits 0"
+expect_line would-remove "$WT_27" "landed: a settled retained worker whose terminal is gone is removed"
+expect_line would-remove "$WT_27T1" "landed: its Ticket worktree goes with it"
+expect_has 'Landed cleanup' "landed: the removal is a Landed cleanup removal" "$OUT"
+expect_has 'terminal list' "landed: the settled retained worker is judged with the terminal list" "$QUERY_LOG"
+if [ "$(grep -Fc 'terminal list --json' "$QUERY_LOG")" -eq 1 ]; then
+  ok "landed: the terminal list is read once and reused"
+else
+  bad "landed: the terminal list is read once and reused" "$(grep -F 'terminal list' "$QUERY_LOG")"
+fi
+expect_without 'worktree rm' "landed: a settled retained worker whose terminal is gone removes nothing in dry-run" "$ORCA_LOG"
+expect_without 'terminal close' "landed: a settled retained worker whose terminal is gone closes nothing in dry-run" "$ORCA_LOG"
+
+# The handle is looked up in the whole terminal list, so a live agent terminal
+# in another worktree keeps the Spec even though the worker's own worktree has
+# no terminal row.
+landed_fixture
+add_settled_retained_worker "$WT_27"
+write_terminals "$FIXTURE/terminals.json" "term_landed_retained|$WT_22|claude"
+run_sweep "$WORK/landed-retained-live.out" --dry-run
+expect_exit 0 "landed: a settled retained worker whose terminal is live exits 0"
+expect_line keep "$WT_27" "landed: a settled retained worker whose terminal is live keeps the Spec"
+expect_has 'agent-live' "landed: a live settled retained terminal names the reason" "$OUT"
+expect_without 'terminal close' "landed: a live settled retained terminal closes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a live settled retained terminal removes nothing" "$ORCA_LOG"
+
+# A terminal list that cannot answer is no evidence: the worker stays
+# unverifiable, and the round never reaches the terminal-list-failed reason.
+landed_fixture
+add_settled_retained_worker "$WT_27"
+touch "$FIXTURE/orca-terminal-list-fail"
+run_sweep "$WORK/landed-retained-terminal-fail.out" --dry-run
+expect_exit 0 "landed: a settled retained worker with a failing terminal list exits 0"
+expect_line keep "$WT_27" "landed: a settled retained worker with a failing terminal list keeps the Spec"
+expect_has 'unverifiable' "landed: a failing terminal list is named unverifiable" "$OUT"
+expect_without 'agent-live' "landed: a failing terminal list is not called a live agent" "$OUT"
+expect_has 'terminal list' "landed: the settled retained worker still asks for the terminal list" "$QUERY_LOG"
+if [ "$(grep -Fc 'terminal list --json' "$QUERY_LOG")" -eq 1 ]; then
+  ok "landed: a failing terminal list is asked once and its failure is cached"
+else
+  bad "landed: a failing terminal list is asked once and its failure is cached" "$(grep -F 'terminal list' "$QUERY_LOG")"
+fi
+expect_without 'worktree rm' "landed: a failing terminal list removes nothing" "$ORCA_LOG"
+
+# Only settled rows take the terminal-list path: an unverifiable worker whose
+# stage is not settled is still exactly what Orca said, unverifiable.
+landed_fixture
+add_settled_retained_worker "$WT_27" ctx_landed_unsettled term_landed_unsettled process_stopped
+run_sweep "$WORK/landed-retained-unsettled.out" --dry-run
+expect_exit 0 "landed: an unsettled retained worker exits 0"
+expect_line keep "$WT_27" "landed: an unsettled retained worker keeps the Spec"
+expect_has 'unverifiable' "landed: an unsettled retained worker is named unverifiable" "$OUT"
+expect_without 'terminal list' "landed: an unsettled retained worker is not judged with the terminal list" "$QUERY_LOG"
+expect_without 'agent-live' "landed: an unsettled retained worker is not called a live agent" "$OUT"
+
+# The same recognition lets a Ticket worktree's settled external-terminal
+# worker go with the Spec: its handle is absent, so the Ticket verdict is
+# exited and the whole Spec is previewed for removal.
+landed_fixture
+add_settled_retained_worker "$WT_27T1" ctx_ticket_retained term_ticket_retained
+run_sweep "$WORK/landed-ticket-retained-gone.out" --dry-run
+expect_exit 0 "landed: a Ticket's settled retained worker whose terminal is gone exits 0"
+expect_line would-remove "$WT_27" "landed: a Ticket's settled retained worker lets the Spec go"
+expect_line would-remove "$WT_27T1" "landed: the Ticket worktree goes with the Spec"
+expect_has 'terminal list' "landed: a Ticket's settled retained worker is judged with the terminal list" "$QUERY_LOG"
+if [ "$(grep -Fc 'terminal list --json' "$QUERY_LOG")" -eq 1 ]; then
+  ok "landed: a Ticket's terminal list is read once and reused"
+else
+  bad "landed: a Ticket's terminal list is read once and reused" "$(grep -F 'terminal list' "$QUERY_LOG")"
+fi
+expect_without 'worktree rm' "landed: a Ticket's settled retained worker removes nothing in dry-run" "$ORCA_LOG"
+expect_without 'terminal close' "landed: a Ticket's settled retained worker closes nothing in dry-run" "$ORCA_LOG"
 
 # A host the ps page left out keeps the Spec with reason uncovered, and (as on
 # the general path) fails the round: the evidence could not be told.
