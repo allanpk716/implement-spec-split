@@ -52,8 +52,8 @@
 #   KEEPER_LOG           action log (default
 #                        ~/.local/state/implement-spec-split/actions.log)
 #   KEEPER_PAUSED        pause flag (default <state dir>/paused)
-#   KEEPER_LOCK, KEEPER_CLAIM, KEEPER_LAUNCH_WAVE, KEEPER_GH, KEEPER_SWEEP
-#                        overrides for the scripts and CLIs, used by the tests
+#   KEEPER_LOCK, KEEPER_CLAIM, KEEPER_LAUNCH_WAVE, KEEPER_FRONTIER, KEEPER_GH,
+#   KEEPER_SWEEP        overrides for the scripts and CLIs, used by the tests
 #   ISS_ORCA             the Orca executable (default `orca`), read by
 #                        scripts/lib-orca.sh; every Orca call goes through it
 #
@@ -77,6 +77,7 @@ GH=${KEEPER_GH:-gh}
 GIT=${KEEPER_GIT:-git}
 CLAIM=${KEEPER_CLAIM:-$SKILL_ROOT/scripts/claim.sh}
 LAUNCH_WAVE=${KEEPER_LAUNCH_WAVE:-$SKILL_ROOT/find-next/scripts/launch-wave.sh}
+FRONTIER=${KEEPER_FRONTIER:-$SKILL_ROOT/scripts/frontier.sh}
 LOCK=${KEEPER_LOCK:-$SKILL_ROOT/scripts/lock.sh}
 SWEEP=${KEEPER_SWEEP:-$SKILL_ROOT/scripts/sweep-worktrees.sh}
 
@@ -102,8 +103,8 @@ session transcripts and Orca; with --dry-run it writes nothing.
 
 Environment: KEEPER_STALL_MIN (45), KEEPER_MAX_RESUMES (3), KEEPER_WORKER_PAGES
 (10), KEEPER_NOTIFY_CMD, KEEPER_LOG, KEEPER_PAUSED, KEEPER_LOCK, KEEPER_CLAIM,
-KEEPER_LAUNCH_WAVE, KEEPER_GH, KEEPER_SWEEP, ISS_ORCA (the Orca executable, see
-lib-orca.sh).
+KEEPER_LAUNCH_WAVE, KEEPER_FRONTIER, KEEPER_GH, KEEPER_SWEEP, ISS_ORCA (the Orca
+executable, see lib-orca.sh).
 EOF
 }
 
@@ -799,6 +800,28 @@ can_resume() { # spec -> 0 while under the 24h limit, else 1 after notifying onc
   return 1
 }
 
+# Whether a partially landed Spec has a startable Ticket right now (规格 #281
+# US3, 审查 r3 取舍 1 A): ask frontier.sh for the Spec and read its frontier --
+# the `#<t>` lines before the first `# ` section heading. Any one of them means
+# launch-wave has something to start now; none means a resume would only burn a
+# round (and the 24h resume budget) starting nothing. Returns 0 startable, 1
+# none, 2 could not tell (frontier.sh failed: judge nothing, resume nothing this
+# round). FRONTIER_ERR names the failure for the log.
+frontier_has_startable() { # spec -> 0/1/2
+  local out rc
+  out=$(cd "$REPO_PATH" && "$FRONTIER" --repo "$REPO" --spec "$1" 2>"$WORK/frontier.err"); rc=$?
+  if [ "$rc" -ne 0 ]; then
+    FRONTIER_ERR=$(head -n 1 "$WORK/frontier.err" 2>/dev/null)
+    [ -n "$FRONTIER_ERR" ] || FRONTIER_ERR="退出码 $rc"
+    return 2
+  fi
+  printf '%s\n' "$out" | awk '
+    /^# / { exit }
+    /^#[0-9]+$/ { found = 1; exit }
+    END { exit found ? 0 : 1 }
+  '
+}
+
 do_resume() { # spec reason [partial-landing-leftover]
   local spec=$1 reason=$2 partial=${3:-0} out status=0 claim_state word
   if ! can_resume "$spec"; then
@@ -811,6 +834,26 @@ do_resume() { # spec reason [partial-landing-leftover]
       log_line "$REPO" "#$spec" WOULD_RESUME "$reason"
     fi
     return 0
+  fi
+  # A partial landing leftover is resumed only when the Spec actually has a
+  # startable Ticket right now (规格 #281 US3, 审查 r3 取舍 1 A): launch-wave
+  # would otherwise exit 0 having started nothing, burning a round and one of
+  # the 24h resume budget on a Spec whose tickets still wait. frontier.sh is the
+  # read-only way to know; a frontier that cannot answer keeps this round from
+  # resuming -- judging nothing on a guess.
+  if [ "$partial" = 1 ]; then
+    frontier_has_startable "$spec"
+    case $? in
+      0) ;;
+      1)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留：frontier 没有可启动的票，等后续票可启动再恢复"
+        return 0
+        ;;
+      *)
+        log_line "$REPO" "#$spec" WAIT "部分落地残留：frontier.sh 失败，本轮判不了有没有可启动票（${FRONTIER_ERR:-判不了}），不恢复"
+        return 0
+        ;;
+    esac
   fi
   out=$WORK/launch-$spec.out
   if [ "$FLASH" -eq 1 ]; then
