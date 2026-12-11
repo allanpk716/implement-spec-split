@@ -2432,6 +2432,8 @@ git -C "$REPO" worktree add --quiet "$WORK/wt-spec-907" -b spec-907
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-908" -b spec-908
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-909" -b spec-909
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-910" -b spec-910
+git -C "$REPO" worktree add --quiet "$WORK/wt-spec-911" -b spec-911
+git -C "$REPO" worktree add --quiet "$WORK/wt-spec-912" -b spec-912
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-1" -b spec-1
 
 write_leftover_log 900 20261201-1000 <<EOF
@@ -2512,6 +2514,27 @@ write_leftover_log 910 20261202-1500 <<EOF
 2026-12-02T15:00:05Z close method=terminal-close dispatch=disp_910 settled=0 reason=dispatch not settled
 EOF
 
+# #911's close deferred its own worktree to the keeper's Landed cleanup
+# (`exit=deferred_to_landed_cleanup`, 规格 #281 票 #283); no sweep record has
+# come after it, so the naming says the worktree waits for the keeper.
+write_leftover_log 911 20261202-1600 <<EOF
+2026-12-02T16:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-911 land_n=911
+2026-12-02T16:00:01Z mode=landing exit=deferred_to_landed_cleanup reason=left for Landed cleanup (the keeper sweep removes it from outside) path=$WORK/wt-spec-911 orca_wt= path_norm=$WORK/wt-spec-911 rc=0
+2026-12-02T16:00:02Z close method=terminal-close dispatch=none settled=na
+EOF
+
+# #912 deferred too, and a sweep round then kept it (`landed_cleanup=kept …
+# reason=worktree-dirty`, 规格 #281 票 #282). The keep reason is named, and the
+# sweep line does not move the exit anchor: the naming still reads the deferral,
+# not a `close-self:` exit.
+write_leftover_log 912 20261202-1700 <<EOF
+2026-12-02T17:00:00Z mode=landing land=removed land_path=$LAND_ROOT/land-912 land_n=912
+2026-12-02T17:00:01Z mode=landing exit=deferred_to_landed_cleanup reason=left for Landed cleanup (the keeper sweep removes it from outside) path=$WORK/wt-spec-912 orca_wt= path_norm=$WORK/wt-spec-912 rc=0
+2026-12-02T17:00:02Z close method=terminal-close dispatch=none settled=na
+2026-12-03T03:00:00Z landed_cleanup=check spec=912 step=issue_state
+2026-12-03T03:00:01Z landed_cleanup=kept spec=912 reason=worktree-dirty
+EOF
+
 # #1's Run root shares a prefix with another repository's: on one machine a repo
 # `git-repo` and its sibling `git-repo-1` both exist, and `git-repo`'s spec 1
 # used to match `git-repo-1-8-<ts>` (another repo, another spec). The Run root
@@ -2557,6 +2580,12 @@ expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/o
   'the last exit record wins over a trailing close-method reason line' "$WORK/leftover-readonly.out"
 expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
   'the Run root glob keeps a sibling repository out of this repository name' "$WORK/leftover-readonly.out"
+expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清理）" \
+  'the read-only switch names a deferred close as waiting for the keeper' "$WORK/leftover-readonly.out"
+expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
+  'the read-only switch names the sweep keep reason after a round' "$WORK/leftover-readonly.out"
+expect_without " #911（残留工作区：$WORK_REAL/wt-spec-911；close-self：" \
+  'a deferred close is not named as a close-self exit' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
 expect_without ' #904（残留工作区' 'a Run with no close-self log is not named' "$WORK/leftover-readonly.out"
 expect_without ' #906（残留工作区' 'a spec with nothing left behind is not named' "$WORK/leftover-readonly.out"
@@ -2605,6 +2634,10 @@ expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/o
   'next wave picks the last exit record over a trailing close-method reason line' "$WORK/leftover-next-wave.out"
 expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
   'next wave keeps a sibling repository out of this repository name' "$WORK/leftover-next-wave.out"
+expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清理）" \
+  'next wave names a deferred close as waiting for the keeper' "$WORK/leftover-next-wave.out"
+expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
+  'next wave names the sweep keep reason after a round' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"
 
