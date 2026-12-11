@@ -1352,6 +1352,29 @@ expect_without 'reason=agent-live' "landed: an uncovered host is not called a li
 expect_has 'landed_cleanup=kept spec=27 reason=uncovered' "landed: the log records uncovered" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_without "worktree rm --worktree path:$WT_27 " "landed: an uncovered host removes nothing" "$ORCA_LOG"
 
+# A Ticket worktree is judged by its own host, never the Spec worktree's
+# (发现 6): here the Spec sits on the covered host and the Ticket on one the ps
+# page left out, so the whole Spec is kept as ticket-uncovered instead of the
+# Ticket borrowing the Spec's covered host and letting its removal through.
+landed_fixture
+write_workers "$FIXTURE/workers.json" "$WT_21" "$WT_25" bound
+write_ps "$FIXTURE/ps.json" local "$REPO|"
+node -e '
+  const fs = require("fs");
+  const [file, ticket] = process.argv.slice(1);
+  const value = JSON.parse(fs.readFileSync(file, "utf8"));
+  value.result.worktrees.push({id: "repo-1::" + ticket, repoId: "repo-1", hostId: "runtime:ticket-host",
+    identity: {executionHostId: "runtime:ticket-host"}, path: ticket, branch: "refs/heads/spec-27-t1",
+    isMainWorktree: false, parentWorktreeId: "wt_main", childWorktreeIds: []});
+  fs.writeFileSync(file, JSON.stringify(value));
+' "$FIXTURE/orca-worktrees.json" "$WT_27T1"
+run_sweep "$WORK/landed-ticket-host.out"
+expect_exit 1 "landed: a Ticket worktree on an uncovered host fails the round"
+expect_line keep "$WT_27" "landed: a Ticket worktree on an uncovered host keeps the whole Spec"
+expect_has 'ticket-uncovered' "landed: the reason names the Ticket's uncovered host" "$OUT"
+expect_has 'ps 未覆盖 runtime:ticket-host' "landed: the log carries the Ticket's own host" "$RUNS/repo-27-20260101-0000/close-self.log"
+expect_without "worktree rm --worktree path:$WT_27T1 " "landed: the uncovered Ticket worktree is not removed" "$ORCA_LOG"
+
 # A parked Spec with an interrupted claim takes the general parked keep: the
 # exit is never asked, so no gh call and no close-self.log line (Spec 10).
 landed_fixture

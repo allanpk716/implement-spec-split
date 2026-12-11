@@ -665,7 +665,21 @@ real_path() { # path -> real path
 # uncovered and keeps it, never looser than the general rule.
 candidate_host() { # realpath -> host column of its candidate row, or empty
   [ -f "$WORK/candidates.tsv" ] || return 0
-  awk -F'\x1f' -v w="$1" '$1 == w { print $8; exit }' "$WORK/candidates.tsv"
+  # The rows are unit-separator separated (a tab would collapse an empty
+  # branch column); awk on macOS does not read \x1f as that byte, so the split
+  # is done the way the file was written.
+  CANDIDATE_WANT=$1 node -e '
+    const fs = require("fs");
+    let text = "";
+    try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
+    for (const line of text.split("\n")) {
+      const cols = line.split("\x1f");
+      if (cols[0] === process.env.CANDIDATE_WANT) {
+        process.stdout.write(cols[7] || "");
+        break;
+      }
+    }
+  ' "$WORK/candidates.tsv"
 }
 
 # The first line of an external tool's error file, made safe to append to the
