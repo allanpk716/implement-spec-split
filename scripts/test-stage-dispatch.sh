@@ -1894,7 +1894,10 @@ rmdir "$RUN_DIR/implement-52/report-from-worktree.md"
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_52"
 expect_exit 0 'a release tried again, with the copy possible, goes through'
-expect_json "$RUN_DIR/implement-52/report-from-worktree.md" 'the sidecar now points at the copy' "$SIDECAR_52" worker_done.report_path
+# The recorded copy is dispatch_dir (as the sidecar carries it) plus the file
+# name: the native form on Windows (run 48875689838, #270), like its case-51
+# sibling above.
+expect_json "$(platform_native_path "$RUN_DIR/implement-52/report-from-worktree.md")" 'the sidecar now points at the copy' "$SIDECAR_52" worker_done.report_path
 if [ "$(cat "$RUN_DIR/implement-52/report-from-worktree.md" 2>/dev/null)" = 'report to rescue' ]; then
   record PASS 'the retried release copied the report out'
 else
