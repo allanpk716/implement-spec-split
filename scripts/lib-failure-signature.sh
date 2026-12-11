@@ -8,8 +8,11 @@
 #
 # normalize_failure_line takes the repository root as its first argument (the
 # path replaced by `<REPO>`). TMPDIR is read from the environment; an unset
-# TMPDIR just skips that substitution. Sourcing this file defines one function
-# and runs nothing else, so it never touches the caller's variables.
+# TMPDIR just skips that substitution. Sourcing this file defines two
+# functions -- `sig_sed_literal` (make text safe inside a sed |...| pattern,
+# the escaping normalize_failure_line builds its substitutions with) and
+# `normalize_failure_line` (the normalizer described below) -- and runs
+# nothing else, so it never touches the caller's variables.
 sig_sed_literal() { # <text> -- make text safe inside a sed |...| pattern
   printf '%s' "$1" | sed -e 's/[\\&|]/\\&/g'
 }
