@@ -1143,6 +1143,7 @@ sweep_round() {
   [ "$DRY" -eq 1 ] && args+=(--dry-run)
   [ -n "$ONLY_REPO" ] && args+=(--repo "$ONLY_REPO")
   SWEEP_CLAIM="$CLAIM" SWEEP_LAUNCH_STATE_DIR="$LAUNCH_STATE_DIR" SWEEP_RUNS_DIR="$RUNS_ROOT" \
+    SWEEP_GH="$GH" \
     "$SWEEP" ${args[@]+"${args[@]}"} >"$out" 2>"$err" || status=$?
   # The sweep's lines are tab-separated; read folds runs of tabs, so the four
   # fields are re-joined with the unit separator first.
