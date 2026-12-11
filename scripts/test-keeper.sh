@@ -189,6 +189,12 @@ if [ -f "$FIXTURE_DIR/launch-fail" ]; then
   printf 'launch-wave: boom\n' >&2
   exit 1
 fi
+if [ -f "$FIXTURE_DIR/launch-skip" ]; then
+  # launch-wave exits 0 even when --only names a Spec it cannot start (no
+  # startable ticket yet): the claim stays as it was.
+  printf '#%s 已不可启动，跳过\n' "$(printf '%s' "$*" | sed -E 's#.*--only ([0-9]+).*#\1#')"
+  exit 0
+fi
 printf '#launched\n'
 # a real launch reserves the claim, so status becomes active
 launched_spec=$(printf '%s' "$*" | sed -E 's#.*--only ([0-9]+).*#\1#')
@@ -414,6 +420,12 @@ write_run() { # phase mtime-epoch
 write_parking() { # body [created_at]
   cat >"$FIXTURE/comments-19.json" <<JSON
 [{"id": 9001, "created_at": "${2:-$(epoch_iso 0)}", "html_url": "https://example.test/issues/19#comment-9001", "body": $(printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(s)))')}]
+JSON
+}
+
+write_landing() { # body [created_at]: the Spec's last report is a landing report
+  cat >"$FIXTURE/comments-19.json" <<JSON
+[{"id": 9002, "created_at": "${2:-$(epoch_iso 0)}", "html_url": "https://example.test/issues/19#comment-9002", "body": $(printf '%s' "$1" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(s)))')}]
 JSON
 }
 
@@ -836,6 +848,34 @@ expect_exit 0 "interrupted, no worktree: exits 0"
 expect_has $'\tRESUME\t会话已死（claim interrupted，找不到 spec-19 的 worktree），没有新的报告' "interrupted, no worktree: resumes, and says why" "$WORK/interrupted-no-worktree.out"
 expect_has "--only 19 --apply" "interrupted, no worktree: launch-wave is called" "$WORK/launch.log"
 expect_count "" 0 "interrupted, no worktree: asks Orca about nothing" "$ORCA_QUERIES"
+
+# A partial landing left only the branch and worktree, with no claim record and
+# a landing report last. Nothing is alive there; the resume is a retry that may
+# find no startable ticket yet. It is logged as a wait, never as a dead session
+# or an ERROR, and the next round tries again (规格 #281 US3, 取舍 2 B).
+new_fixture partial-landing
+PARTIAL_WT=$WORK/wt-partial/spec-19
+mkdir -p "$WORK/wt-partial"
+git -C "$REPO_PATH" worktree add --quiet "$PARTIAL_WT" -b spec-19 >/dev/null 2>&1
+printf '19\tinterrupted\tnone\n' >>"$FIXTURE/claims.txt"
+write_landing '## 落地报告
+
+规格 19 部分落地：剩余票等 #20。'
+touch "$FIXTURE/launch-skip"
+run_keeper "$WORK/partial-landing-1.out"
+expect_exit 0 "partial landing: exits 0"
+expect_without $'\tEXITED\t' "partial landing: is not called a dead session" "$WORK/partial-landing-1.out"
+expect_without $'\tERROR\t' "partial landing: is not an error" "$WORK/partial-landing-1.out"
+expect_has $'\tWAIT\t部分落地残留：launch-wave 没有可启动的票' "partial landing: logs the wait, naming the partial-landing leftover" "$WORK/partial-landing-1.out"
+expect_without $'\tRESUME\t' "partial landing: is not resumed" "$WORK/partial-landing-1.out"
+expect_has "--repo test/repo --only 19 --apply" "partial landing: launch-wave is still tried" "$WORK/launch.log"
+run_keeper "$WORK/partial-landing-2.out"
+expect_exit 0 "partial landing second round: exits 0"
+expect_without $'\tEXITED\t' "partial landing second round: still not a dead session" "$WORK/partial-landing-2.out"
+expect_without $'\tERROR\t' "partial landing second round: still no error" "$WORK/partial-landing-2.out"
+expect_has $'\tWAIT\t部分落地残留' "partial landing second round: waits again" "$WORK/partial-landing-2.out"
+git -C "$REPO_PATH" worktree remove --force "$PARTIAL_WT" >/dev/null 2>&1
+git -C "$REPO_PATH" branch -D spec-19 >/dev/null 2>&1
 
 # --dry-run reaches the same conclusions from the same queries and only prints
 # what it would do.
