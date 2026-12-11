@@ -1351,8 +1351,10 @@ EOF
   # cygpath -m (on win32 "C:\…" vs "C:/…"), and the worker's run-dir line and the
   # test's expected pwd are two cd/pwd spellings of one directory (a POSIX "/c/…" vs
   # a native "C:/…"). The comparison must hold when the spellings differ. The MINGW
-  # fixture is the one test-design-session.sh uses (fake uname + fake cygpath -m);
-  # it lives only ahead of PATH for these cases.
+  # fixture is a second copy of the same shape as the one in test-design-session.sh
+  # (fake uname + fake cygpath -m), kept separate rather than merged: the behaviors
+  # have diverged (this one only maps /c/* to C:/…, that one prefixes C: on every
+  # -m argument); it lives only ahead of PATH for these cases.
   MINGW_BIN="$ROOT/mingw-bin"; mkdir -p "$MINGW_BIN"
   cat > "$MINGW_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
