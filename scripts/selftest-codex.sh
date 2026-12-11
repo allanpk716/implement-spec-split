@@ -211,9 +211,9 @@ EOF
     [ -n "$at" ] && [ -n "$brief" ] && [ "$at" -lt "$brief" ] || return 1
     [ "$(platform_native_path "$actual")" = "$(platform_native_path "$expected")" ]
   }
-  # Skip the route directory by its name relative to the walk root, not by
-  # comparing the absolute path path.join produced with a separately converted
-  # one: on win32 those two spellings never match (票 #285).
+  # Historical note: 83ac537's red run passed the "./route" spelling as a skip
+  # argument to the then three-argument version of this function; the signature
+  # has since narrowed to <root> <want model> and that argument is gone (票 #285).
   codex_args_on_model() { # <root> <want model>
     node -e '
       const fs = require("fs"), path = require("path");
@@ -1385,19 +1385,16 @@ EOF
     not with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-wrong.md" "C:/foo/run"
 
   # The fixture lives under $ROOT/route so the aggregate walk below, which skips
-  # that directory, never counts it. Its own root is the nested model-shape dir.
-  # The third argument is the route path in a different-but-equivalent spelling
-  # (as win32's path.join "C:\…" differs from cygpath -m's "C:/…"): the old
-  # absolute-path skip compared strings and did not skip it; the comparison must
-  # not depend on that spelling.
+  # that directory, never counts it. Its own root is the nested model-shape dir,
+  # passed through codex_home_for_platform like every other path node reads.
   MODEL_SHAPE="$ROUTE_DIR/model-shape"
   mkdir -p "$MODEL_SHAPE/default" "$MODEL_SHAPE/route/claude/deepseek"
   printf '[ "-m", "%s" ]\n' "$MODEL" > "$MODEL_SHAPE/default/fake-codex-args.jsonl"
   printf '[ "-m", "not-the-model-under-test" ]\n' > "$MODEL_SHAPE/route/claude/deepseek/fake-codex-args.jsonl"
   check "model walk skips the route directory by relative name, not by spelling" \
-    codex_args_on_model "$MODEL_SHAPE" "$MODEL" "$MODEL_SHAPE/./route"
+    codex_args_on_model "$(codex_home_for_platform "$MODEL_SHAPE")" "$MODEL"
   check "model walk still catches a mismatch outside route" \
-    not codex_args_on_model "$MODEL_SHAPE" "not-the-model-under-test" "$MODEL_SHAPE/./route"
+    not codex_args_on_model "$(codex_home_for_platform "$MODEL_SHAPE")" "not-the-model-under-test"
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
   check "every existing V1 case ran codex on \$MODEL ($MODEL)" codex_args_on_model \
