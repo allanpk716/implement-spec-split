@@ -122,14 +122,15 @@ events=$4
 rc_file=$5
 max=$6
 lock=$7
+wait_seconds=$8
 export ISS_OWNER_PID=$$
 while [ ! -e "$gate" ]; do sleep 0.01; done
 
 slot=""
 if [ "$mode" = slot ]; then
-  slot=$("$lock" slot-acquire "$name" --max "$max" --wait 10 --owner-pid "$ISS_OWNER_PID")
+  slot=$("$lock" slot-acquire "$name" --max "$max" --wait "$wait_seconds" --owner-pid "$ISS_OWNER_PID")
 else
-  "$lock" acquire "$name" --scope global --wait 10 --owner-pid "$ISS_OWNER_PID"
+  "$lock" acquire "$name" --scope global --wait "$wait_seconds" --owner-pid "$ISS_OWNER_PID"
 fi
 rc=$?
 if [ "$rc" -ne 0 ]; then
@@ -214,6 +215,12 @@ check "dead owner is taken over" grep -q 'took over stale' <<< "$TAKEOVER_ERR"
 "$LOCK" release stale --scope global --force
 
 echo "takeover race stress"
+# 票 #285 racer 归因：Windows runner 上 acquire 的每次轮询都在进程启动上花数秒，
+# 八个 racer 排在同一把锁后面时，10 秒预算无法让所有 racer 轮到；失败 racer 打印
+# 的持有者是同一轮里仍然存活的进程，且没有锁目录残留。保留并发，把队列预算放宽到
+# 慢平台够用；外层看门狗覆盖等待预算加上启动与释放。
+RACE_ACQUIRE_WAIT=60
+RACE_RACER_TIMEOUT=$((RACE_ACQUIRE_WAIT + 30))
 for race_round in $(seq 1 5); do
   LOCK_NAME="race-lock-$race_round"
   ISS_OWNER_PID=$$ "$LOCK" acquire "$LOCK_NAME" --scope global >/dev/null
@@ -226,7 +233,7 @@ for race_round in $(seq 1 5); do
   RACE_PIDS=()
   for i in $(seq 1 8); do
     ISS_PS_LSTART_CMD="$TEST_ROOT/fake-ps" ISS_FAKE_LSTART_MODE=new ISS_FAKE_LSTART_OLD="$OLD_RACE_START" \
-      bash "$TEST_ROOT/takeover-race-helper.sh" lock "$LOCK_NAME" "$GATE" "$EVENTS" "$RC_PREFIX-$i" 1 "$LOCK" \
+      bash "$TEST_ROOT/takeover-race-helper.sh" lock "$LOCK_NAME" "$GATE" "$EVENTS" "$RC_PREFIX-$i" 1 "$LOCK" "$RACE_ACQUIRE_WAIT" \
       >"$TEST_ROOT/$LOCK_NAME-$i.log" 2>&1 &
     race_pid=$!
     RACE_PIDS+=("$race_pid")
@@ -234,7 +241,7 @@ for race_round in $(seq 1 5); do
   done
   touch "$GATE"
   for pid in "${RACE_PIDS[@]}"; do
-    wait_pid_exit "$pid" 15 || fail "lock race process $pid did not finish (round $race_round)"
+    wait_pid_exit "$pid" "$RACE_RACER_TIMEOUT" || fail "lock race process $pid did not finish (round $race_round)"
     wait "$pid" 2>/dev/null || true
   done
   LOCK_SUCCESS_COUNT=0
@@ -272,7 +279,7 @@ for race_round in $(seq 1 5); do
   RACE_PIDS=()
   for i in $(seq 1 8); do
     ISS_PS_LSTART_CMD="$TEST_ROOT/fake-ps" ISS_FAKE_LSTART_MODE=new ISS_FAKE_LSTART_OLD="$OLD_RACE_START" \
-      bash "$TEST_ROOT/takeover-race-helper.sh" slot "$SLOT_NAME" "$GATE" "$EVENTS" "$RC_PREFIX-$i" 2 "$LOCK" \
+      bash "$TEST_ROOT/takeover-race-helper.sh" slot "$SLOT_NAME" "$GATE" "$EVENTS" "$RC_PREFIX-$i" 2 "$LOCK" "$RACE_ACQUIRE_WAIT" \
       >"$TEST_ROOT/$SLOT_NAME-$i.log" 2>&1 &
     race_pid=$!
     RACE_PIDS+=("$race_pid")
@@ -280,7 +287,7 @@ for race_round in $(seq 1 5); do
   done
   touch "$GATE"
   for pid in "${RACE_PIDS[@]}"; do
-    wait_pid_exit "$pid" 15 || fail "slot race process $pid did not finish (round $race_round)"
+    wait_pid_exit "$pid" "$RACE_RACER_TIMEOUT" || fail "slot race process $pid did not finish (round $race_round)"
     wait "$pid" 2>/dev/null || true
   done
   SLOT_SUCCESS_COUNT=0
