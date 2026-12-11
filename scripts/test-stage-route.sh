@@ -47,74 +47,12 @@ record() {
   fi
 }
 
-# Cross-platform fault injection (ticket #270). POSIX enforces chmod's bits;
-# MSYS/Git-Bash on Windows enforces neither read bits nor directory write bits,
-# so there the fault is injected with an icacls deny ACE (Everyone = *S-1-1-0,
-# so no localized group name is needed). Both paths probe the result: a deny_*
-# helper returns 0 only when the fault is real (a read or a create actually
-# fails). On probe failure the attempt is undone and 1 is returned, so the
-# caller can skip the assertions (#212: the fixture cannot be constructed on
-# this platform, while the other platforms still inject the real fault) instead
-# of asserting against a fixture that applies no fault at all.
-deny_file_read() { # FILE
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(R)' >/dev/null 2>&1 || return 1
-    if cat "$1" >/dev/null 2>&1; then
-      grant_file_read "$1"
-      return 1
-    fi
-    return 0
-  fi
-  chmod 000 "$1" 2>/dev/null || return 1
-  if cat "$1" >/dev/null 2>&1; then
-    chmod 644 "$1" 2>/dev/null
-    return 1
-  fi
-  return 0
-}
-
-grant_file_read() { # FILE — undo deny_file_read
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
-    if ! cat "$1" >/dev/null 2>&1; then
-      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
-      cat "$1" >/dev/null 2>&1
-    fi
-  fi
-  chmod 644 "$1" 2>/dev/null
-}
-
-deny_dir_write() { # DIR
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(W)' >/dev/null 2>&1 || return 1
-    if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
-      rm -f "$1/.deny-probe.$$" 2>/dev/null
-      grant_dir_write "$1"
-      return 1
-    fi
-    return 0
-  fi
-  chmod 555 "$1" 2>/dev/null || return 1
-  if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
-    rm -f "$1/.deny-probe.$$" 2>/dev/null
-    chmod 755 "$1" 2>/dev/null
-    return 1
-  fi
-  return 0
-}
-
-grant_dir_write() { # DIR — undo deny_dir_write
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
-    if ( : > "$1/.grant-probe.$$" ) 2>/dev/null; then
-      rm -f "$1/.grant-probe.$$" 2>/dev/null
-    else
-      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
-      ( : > "$1/.grant-probe.$$" ) 2>/dev/null && rm -f "$1/.grant-probe.$$" 2>/dev/null
-    fi
-  fi
-  chmod 755 "$1" 2>/dev/null
-}
+# Cross-platform fault injection (ticket #270), shared with the other suites:
+# the deny_*/grant_* helpers (this suite uses the file forms too) live in
+# scripts/testing/deny-grant.sh, which documents the probe contract and the
+# #212 assertion-level SKIP it enables.
+# shellcheck source=testing/deny-grant.sh
+. "$HERE/testing/deny-grant.sh"
 
 expect_exit() {
   expected=$1

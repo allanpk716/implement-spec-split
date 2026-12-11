@@ -10,46 +10,11 @@ PASSED=0; FAILED=0
 ok() { PASSED=$((PASSED+1)); printf 'PASS %s\n' "$1"; }
 bad() { FAILED=$((FAILED+1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
-# Cross-platform fault injection (ticket #270): make a directory resist creating
-# files. POSIX enforces chmod's write bits on directories; MSYS/Git-Bash on
-# Windows does not, so there the fault is injected with an icacls deny ACE
-# (Everyone = *S-1-1-0, so no localized group name is needed). Both paths probe
-# the result: deny_dir_write returns 0 only when a create inside the directory
-# really fails. On probe failure the attempt is undone and 1 is returned, so the
-# caller can skip the assertion (#212: the fixture cannot be constructed here,
-# while the other platforms still inject the real fault) instead of asserting
-# against a fixture that applies no fault at all.
-deny_dir_write() { # DIR
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(W)' >/dev/null 2>&1 || return 1
-    if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
-      rm -f "$1/.deny-probe.$$" 2>/dev/null
-      grant_dir_write "$1"
-      return 1
-    fi
-    return 0
-  fi
-  chmod 555 "$1" 2>/dev/null || return 1
-  if ( : > "$1/.deny-probe.$$" ) 2>/dev/null; then
-    rm -f "$1/.deny-probe.$$" 2>/dev/null
-    chmod 755 "$1" 2>/dev/null
-    return 1
-  fi
-  return 0
-}
-
-grant_dir_write() { # DIR — undo deny_dir_write
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
-    if ( : > "$1/.grant-probe.$$" ) 2>/dev/null; then
-      rm -f "$1/.grant-probe.$$" 2>/dev/null
-    else
-      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
-      ( : > "$1/.grant-probe.$$" ) 2>/dev/null && rm -f "$1/.grant-probe.$$" 2>/dev/null
-    fi
-  fi
-  chmod 755 "$1" 2>/dev/null
-}
+# Cross-platform fault injection (ticket #270), shared with the other suites:
+# the deny_*/grant_* helpers live in scripts/testing/deny-grant.sh, which
+# documents the probe contract and the #212 assertion-level SKIP it enables.
+# shellcheck source=testing/deny-grant.sh
+. "$ROOT/scripts/testing/deny-grant.sh"
 # jget FILE EXPR -> prints JS expression value of parsed json "j"
 jget() { node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=eval(process.argv[2]);console.log(v)' "$1" "$2"; }
 check() { # name file expr expected
