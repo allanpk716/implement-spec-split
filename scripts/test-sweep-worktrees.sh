@@ -1177,6 +1177,37 @@ expect_dir "$WT_27T1" "landed: running from a Ticket worktree leaves the Ticket 
 expect_without "worktree rm --worktree path:$WT_27 " "landed: running from a Ticket worktree removes nothing" "$ORCA_LOG"
 expect_without "worktree rm --worktree path:$WT_27T1 " "landed: running from a Ticket worktree removes no Ticket worktree" "$ORCA_LOG"
 
+# The same guard when git's toplevel spelling is not node's realpath spelling
+# (Git Bash: `/c/...` against `C:\...`): a symlinked alias stands in for the
+# other spelling. The guard must normalize the worktree this sweep runs in and
+# still keep the whole Spec instead of removing the Ticket worktree it runs
+# from (审查 r4 Standards 1). SWEEP_GIT is the seam the script already reads.
+landed_fixture
+cat >"$WORK/fake-git-here" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = rev-parse ] && [ "${2:-}" = --show-toplevel ]; then
+  printf '%s\n' "$FAKE_TOPLEVEL"
+  exit 0
+fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$WORK/fake-git-here"
+ln -s "$WT_27T1" "$WORK/here-alias"
+REAL_GIT=$(command -v git)
+FAKE_TOPLEVEL=$WORK/here-alias
+SWEEP_GIT=$WORK/fake-git-here
+export REAL_GIT FAKE_TOPLEVEL SWEEP_GIT
+RUN_CWD=$WT_27T1
+run_sweep "$WORK/landed-here-alias.out"
+RUN_CWD=
+unset REAL_GIT FAKE_TOPLEVEL SWEEP_GIT
+expect_exit 0 "landed: a differently spelled toplevel exits 0"
+expect_line keep "$WT_27" "landed: a differently spelled toplevel keeps the whole Spec"
+expect_has 'ticket-worktree-here' "landed: a differently spelled toplevel is matched by realpath" "$OUT"
+expect_dir "$WT_27" "landed: a differently spelled toplevel leaves the Spec worktree"
+expect_dir "$WT_27T1" "landed: a differently spelled toplevel leaves the Ticket worktree"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a differently spelled toplevel removes nothing" "$ORCA_LOG"
+
 # With no live-agent terminal, the whole condition set holds: the Spec worktree
 # is removed, its Ticket worktree first, its idle terminals closed (a shell,
 # and a terminal whose agent already exited -- orphaned -- both), and the Run's
@@ -1491,6 +1522,7 @@ touch "$FIXTURE/orca-rm-fail-wt-spec-27-t1"
 run_sweep "$WORK/landed-ticket-rm-fail.out"
 expect_exit 1 "landed: a failing Ticket rm fails the round"
 expect_line failed "$WT_27" "landed: a failing Ticket rm is reported as failed"
+expect_has "Landed cleanup：票工作区 $WT_27T1 删除失败（rc=1）" "landed: the failed line carries the Ticket rm's rc" "$OUT"
 expect_has 'landed_cleanup=ticket_failed spec=27' "landed: the log records the Ticket rm failure" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_has "landed_cleanup=ticket_failed spec=27 path=$WT_27T1 rc=1" "landed: the Ticket rm failure records path and rc" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_dir "$WT_27" "landed: a failing Ticket rm keeps the Spec worktree"
@@ -1507,6 +1539,7 @@ touch "$FIXTURE/orca-terminal-close-fail"
 run_sweep "$WORK/landed-terminal-close-fail.out"
 expect_exit 1 "landed: a failing terminal close fails the round"
 expect_line failed "$WT_27" "landed: a failing terminal close is reported as failed"
+expect_has '关闭空闲终端 term_idle 失败（rc=1）' "landed: the failed line carries the terminal close's rc" "$OUT"
 expect_has 'landed_cleanup=terminal_failed spec=27 handle=term_idle rc=1' "landed: the log records the terminal close failure with rc" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_dir "$WT_27" "landed: a failing terminal close keeps the Spec worktree"
 expect_no_dir "$WT_27T1" "landed: the Ticket worktree went before the terminal close failed"
@@ -1520,6 +1553,7 @@ touch "$FIXTURE/orca-rm-fail-wt-spec-27"
 run_sweep "$WORK/landed-rm-fail.out"
 expect_exit 1 "landed: a failing Spec rm fails the round"
 expect_line failed "$WT_27" "landed: a failing Spec rm is reported as failed"
+expect_has 'Landed cleanup：orca worktree rm 失败（rc=1）' "landed: the failed line carries the Spec rm's rc" "$OUT"
 expect_has 'landed_cleanup=rm_failed spec=27 rc=1' "landed: the log records the Spec rm failure with rc" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_dir "$WT_27" "landed: a failing Spec rm keeps the worktree"
 expect_no_dir "$WT_27T1" "landed: the Ticket worktree was already removed"

@@ -230,6 +230,18 @@ trap 'rm -f "$WORK"/* 2>/dev/null; rmdir "$WORK" 2>/dev/null' EXIT
 
 # The worktree this command runs in, if any: never a candidate for removal.
 HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
+# The same path in the spelling node resolves (lib-fs.js realPath), which is what
+# the Ticket worktree table below is keyed on: git prints /c/... under Git Bash
+# while node's realpath gives C:\..., so the rule-3 guard has to compare like
+# with like or a sweep run by hand from inside a Ticket worktree would remove it
+# (审查 r4 Standards 1). Falls back to git's spelling when it cannot resolve.
+HERE_REAL=$(
+  [ -n "${HERE_WT:-}" ] &&
+    ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" HERE_WT="$HERE_WT" node -e '
+      process.stdout.write(require(process.env.ISS_LIB_FS).realPath(process.env.HERE_WT));
+    ' 2>/dev/null ||
+    printf '%s' "${HERE_WT:-}"
+)
 
 # --- node helpers ------------------------------------------------------------
 
@@ -843,7 +855,7 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
       landed_log_kept "$root" "$spec" ticket-worktree-main " path=$tpath"
       return 1
     fi
-    if [ -n "${HERE_WT:-}" ] && [ "$tpath" = "$HERE_WT" ]; then
+    if [ -n "${HERE_REAL:-}" ] && [ "$tpath" = "$HERE_REAL" ]; then
       LANDED_REASON=ticket-worktree-here
       landed_log_kept "$root" "$spec" ticket-worktree-here " path=$tpath"
       return 1
@@ -989,7 +1001,7 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
     else
       rc=$?
       landed_log "$root" "landed_cleanup=ticket_failed spec=$spec path=$tpath rc=$rc stderr=$(err_line "$WORK/ticket-rm.err")"
-      emit "$repo" failed "$wt" "Landed cleanup：票工作区 ${tpath} 删除失败：$(err_line "$WORK/ticket-rm.err")"
+      emit "$repo" failed "$wt" "Landed cleanup：票工作区 ${tpath} 删除失败（rc=${rc}）：$(err_line "$WORK/ticket-rm.err")"
       LANDED_RESULT=failed
       LANDED_FAILED=1
       return 0
@@ -1004,7 +1016,7 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
     else
       rc=$?
       landed_log "$root" "landed_cleanup=terminal_failed spec=$spec handle=$handle rc=$rc stderr=$(err_line "$WORK/terminal-close.err")"
-      emit "$repo" failed "$wt" "Landed cleanup：关闭空闲终端 ${handle} 失败：$(err_line "$WORK/terminal-close.err")"
+      emit "$repo" failed "$wt" "Landed cleanup：关闭空闲终端 ${handle} 失败（rc=${rc}）：$(err_line "$WORK/terminal-close.err")"
       LANDED_RESULT=failed
       LANDED_FAILED=1
       return 0
@@ -1020,7 +1032,7 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   else
     rc=$?
     landed_log "$root" "landed_cleanup=rm_failed spec=$spec rc=$rc stderr=$(err_line "$WORK/rm.err")"
-    emit "$repo" failed "$wt" "Landed cleanup：orca worktree rm 失败：$(err_line "$WORK/rm.err")"
+    emit "$repo" failed "$wt" "Landed cleanup：orca worktree rm 失败（rc=${rc}）：$(err_line "$WORK/rm.err")"
     LANDED_RESULT=failed
     LANDED_FAILED=1
   fi
