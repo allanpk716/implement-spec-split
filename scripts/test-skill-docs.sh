@@ -2485,6 +2485,25 @@ has '不可得行带 `category=transient|error`（产物缺失为 error、gh 调
 has '落地收尾只删本机制推上去、已并入 `origin/main` 的远端 `spec-<n>`' \
   'MAINTAINING 自测: the close-self entry covers the remote branch cleanup' "$ROOT/MAINTAINING.md"
 
+# --- Landed cleanup exit (规格 #281 票 #282) ----------------------------------
+# The sweep now has a Landed cleanup exit, the one place a Spec worktree is
+# removed from outside, and only when the issue is closed, the branch is
+# merged, the tree is clean, no agent runs and the claim is not active
+# (interrupted no longer blocks). Pinned on the sentences this ticket added,
+# with a `without` that it does not overreach into the remote branch.
+has '86. **2026-12-11：keeper sweep 新增 Landed cleanup 出口' \
+  'MAINTAINING 第 86 条: the Landed cleanup exit is recorded' "$ROOT/MAINTAINING.md"
+has '只由 keeper 每轮的 `scripts/sweep-worktrees.sh` 从外部删' \
+  'MAINTAINING 第 86 条: the sweep is the only remover' "$ROOT/MAINTAINING.md"
+has 'claim 读作 `interrupted` 也放行' \
+  'MAINTAINING 第 86 条: an interrupted claim no longer blocks a landed Spec' "$ROOT/MAINTAINING.md"
+has 'SWEEP_GH="$GH"' \
+  'MAINTAINING 第 86 条: keeper passes the gh seam through' "$ROOT/MAINTAINING.md"
+has '2026-12-11 注：自第 86 条起' \
+  'MAINTAINING 第 48 条: a dated note records the Landed cleanup exception' "$ROOT/MAINTAINING.md"
+without 'Landed cleanup 删除远端分支' \
+  'MAINTAINING 第 86 条: the exit does not touch the remote branch' "$ROOT/MAINTAINING.md"
+
 # --- r1: review findings on the platform CI loop (规格 #252) ------------------
 # The deferred status line's no-spec-number exception, the failure-feature
 # registration rule, the exact evidence-command invocation and smoke exception,
