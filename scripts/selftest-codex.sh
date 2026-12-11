@@ -1333,6 +1333,59 @@ EOF
     if (st.session_id !== id) process.exit(1);
   ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry.claude-args.jsonl")" "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry/status.json")"
 
+  # 票 #285 path-shape cases. Each comparison's two sides are spelled by different
+  # sources: the model walk joins names with path.join while the route path came from
+  # cygpath -m (on win32 "C:\…" vs "C:/…"), and the worker's run-dir line and the
+  # test's expected pwd are two cd/pwd spellings of one directory (a POSIX "/c/…" vs
+  # a native "C:/…"). The comparison must hold when the spellings differ. The MINGW
+  # fixture is the one test-design-session.sh uses (fake uname + fake cygpath -m);
+  # it lives only ahead of PATH for these cases.
+  MINGW_BIN="$ROOT/mingw-bin"; mkdir -p "$MINGW_BIN"
+  cat > "$MINGW_BIN/uname" <<'EOF'
+#!/usr/bin/env bash
+printf 'MINGW64_NT-10.0-19045\n'
+EOF
+  cat > "$MINGW_BIN/cygpath" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-m" ]; then
+  case "${2:-}" in
+    /c/*) printf 'C:%s\n' "${2#/c}" ;;
+    *) printf '%s\n' "${2:-}" ;;
+  esac
+else
+  printf '%s\n' "${2:-}"
+fi
+EOF
+  chmod +x "$MINGW_BIN/uname" "$MINGW_BIN/cygpath"
+  with_mingw_path() { PATH="$MINGW_BIN:$PATH" "$@"; }
+  not() { ! "$@"; }
+
+  RUN_DIR_SHAPE="$ROOT/run-dir-shape"; mkdir -p "$RUN_DIR_SHAPE"
+  printf '运行目录：/c/foo/run\n效率要求：只读。\nSay hello.\n' > "$RUN_DIR_SHAPE/prompt-ok.md"
+  check "run-dir check compares the worker's POSIX form with the native form" \
+    with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-ok.md" "C:/foo/run"
+  printf 'Say hello.\n运行目录：/c/foo/run\n' > "$RUN_DIR_SHAPE/prompt-late.md"
+  check "run-dir check still requires the line before the Brief" \
+    not with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-late.md" "C:/foo/run"
+  printf '运行目录：/c/foo/other\nSay hello.\n' > "$RUN_DIR_SHAPE/prompt-wrong.md"
+  check "run-dir check still rejects a different directory" \
+    not with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-wrong.md" "C:/foo/run"
+
+  # The fixture lives under $ROOT/route so the aggregate walk below, which skips
+  # that directory, never counts it. Its own root is the nested model-shape dir.
+  # The third argument is the route path in a different-but-equivalent spelling
+  # (as win32's path.join "C:\…" differs from cygpath -m's "C:/…"): the old
+  # absolute-path skip compared strings and did not skip it; the comparison must
+  # not depend on that spelling.
+  MODEL_SHAPE="$ROUTE_DIR/model-shape"
+  mkdir -p "$MODEL_SHAPE/default" "$MODEL_SHAPE/route/claude/deepseek"
+  printf '[ "-m", "%s" ]\n' "$MODEL" > "$MODEL_SHAPE/default/fake-codex-args.jsonl"
+  printf '[ "-m", "not-the-model-under-test" ]\n' > "$MODEL_SHAPE/route/claude/deepseek/fake-codex-args.jsonl"
+  check "model walk skips the route directory by relative name, not by spelling" \
+    codex_args_on_model "$MODEL_SHAPE" "$MODEL" "$MODEL_SHAPE/./route"
+  check "model walk still catches a mismatch outside route" \
+    not codex_args_on_model "$MODEL_SHAPE" "not-the-model-under-test" "$MODEL_SHAPE/./route"
+
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
   check "every existing V1 case ran codex on \$MODEL ($MODEL)" codex_args_on_model \
     "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")"
