@@ -193,6 +193,35 @@ EOF
   codex_home_for_platform() {
     if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
   }
+  prompt_states_run_dir() { # <prompt> <expected pwd>
+    node -e '
+      const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
+      const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
+      const brief = p.findIndex(l => l.includes("Say hello."));
+      process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
+    ' "$1" "$2"
+  }
+  codex_args_on_model() { # <root> <want model> <route dir>
+    node -e '
+      const fs = require("fs"), path = require("path");
+      const root = process.argv[1], want = process.argv[2], skip = process.argv[3];
+      const bad = [];
+      const walk = d => {
+        for (const e of fs.readdirSync(d, {withFileTypes: true})) {
+          const p = path.join(d, e.name);
+          if (e.isDirectory()) { if (p !== skip) walk(p); continue; }
+          if (e.name !== "fake-codex-args.jsonl") continue;
+          for (const line of fs.readFileSync(p, "utf8").split("\n").filter(Boolean)) {
+            const a = JSON.parse(line), i = a.indexOf("-m");
+            if (a[i + 1] !== want) bad.push(p + ": " + a[i + 1]);
+          }
+        }
+      };
+      walk(root);
+      if (bad.length) console.error(bad.join("\n"));
+      process.exit(bad.length ? 1 : 0);
+    ' "$1" "$2" "$3"
+  }
 
   run_case ok ok ok-run --idle-timeout 20
   check "ok exit code (got $CASE_EXIT)" test "$CASE_EXIT" -eq 0
@@ -266,12 +295,8 @@ EOF
     const at = p.indexOf(efficiency), brief = p.indexOf("Say hello.");
     process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
   ' "$ROOT/mcp-default-run/prompt-1.md"
-  check "implement prompt states run dir before Brief" node -e '
-    const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
-    const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
-    const brief = p.findIndex(l => l.includes("Say hello."));
-    process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
-  ' "$ROOT/mcp-default-run/prompt-1.md" "$(cd "$ROOT/mcp-default-run" && pwd)"
+  check "implement prompt states run dir before Brief" prompt_states_run_dir \
+    "$ROOT/mcp-default-run/prompt-1.md" "$(cd "$ROOT/mcp-default-run" && pwd)"
 
   free_port() {
     node -e 'const n=require("net"),s=n.createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'
@@ -434,12 +459,8 @@ EOF
     const at = [p.indexOf("本任务只读"), p.indexOf("效率要求："), p.indexOf("Say hello.")];
     process.exit(at.slice(1).every((value, i) => value >= 0 && value > at[i]) ? 0 : 1);
   ' "$ROOT/ro-clean-run/prompt-1.md"
-  check "read-only prompt states run dir before Brief" node -e '
-    const fs = require("fs"), p = fs.readFileSync(process.argv[1], "utf8").split("\n");
-    const at = p.findIndex(l => l === "运行目录：" + process.argv[2]);
-    const brief = p.findIndex(l => l.includes("Say hello."));
-    process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
-  ' "$ROOT/ro-clean-run/prompt-1.md" "$(cd "$ROOT/ro-clean-run" && pwd)"
+  check "read-only prompt states run dir before Brief" prompt_states_run_dir \
+    "$ROOT/ro-clean-run/prompt-1.md" "$(cd "$ROOT/ro-clean-run" && pwd)"
 
   new_readonly_repo ro-large-repo
   for i in $(seq 1 2000); do
@@ -1313,25 +1334,8 @@ EOF
   ' "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry.claude-args.jsonl")" "$(codex_home_for_platform "$CLAUDE_DIR/claude-retry/status.json")"
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
-  check "every existing V1 case ran codex on \$MODEL ($MODEL)" node -e '
-    const fs = require("fs"), path = require("path");
-    const root = process.argv[1], want = process.argv[2], skip = process.argv[3];
-    const bad = [];
-    const walk = d => {
-      for (const e of fs.readdirSync(d, {withFileTypes: true})) {
-        const p = path.join(d, e.name);
-        if (e.isDirectory()) { if (p !== skip) walk(p); continue; }
-        if (e.name !== "fake-codex-args.jsonl") continue;
-        for (const line of fs.readFileSync(p, "utf8").split("\n").filter(Boolean)) {
-          const a = JSON.parse(line), i = a.indexOf("-m");
-          if (a[i + 1] !== want) bad.push(p + ": " + a[i + 1]);
-        }
-      }
-    };
-    walk(root);
-    if (bad.length) console.error(bad.join("\n"));
-    process.exit(bad.length ? 1 : 0);
-  ' "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")"
+  check "every existing V1 case ran codex on \$MODEL ($MODEL)" codex_args_on_model \
+    "$(codex_home_for_platform "$ROOT")" "$MODEL" "$(codex_home_for_platform "$ROUTE_DIR")"
   # The levels below run the real codex: back on the real HOME, and without the
   # V1 fake still exported — a leaked CODEX_WORKER_CODEX would make V2/L1/V3 run
   # the fake codex and never reach their provider, and the leaked scratch worker
