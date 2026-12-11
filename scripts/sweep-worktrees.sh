@@ -59,8 +59,9 @@
 # active, and Orca vouches there is no live agent (the same witness as rule 6;
 # an Orca that cannot answer keeps it). A qualifying Spec is removed in order:
 # each of its Ticket worktrees (branch spec-<n>-t<m>, found in git's worktree
-# list, not in the candidate order; any one that is not clean or not merged
-# keeps the whole Spec) is removed first, then the Spec worktree's terminals
+# list, not in the candidate order; any one that is not clean, not merged or
+# has an agent the witness cannot rule out keeps the whole Spec) is removed
+# first, then the Spec worktree's terminals
 # that have no agent are closed, then the Spec worktree is removed with its
 # branch (`orca worktree rm --force --delete-branch`). A step that fails stops
 # that Spec and is logged; the next round retries. Every other case falls
@@ -698,8 +699,9 @@ emit() { # repo action path reason
 # a pure Spec branch whose claim reads interrupted, before the general "has a
 # claim -> keep" rule, and only when every check holds: the Spec issue is
 # closed, the branch is an ancestor of origin's default branch, the worktree is
-# clean, the claim is not active, and Orca reports no live agent. It then
-# removes the Ticket worktrees first (each clean and merged, else the whole
+# clean, the claim is not active, and Orca reports no live agent in the Spec
+# worktree or (取舍 2 A) in any of its Ticket worktrees. It then removes the
+# Ticket worktrees first (each clean, merged and agent-free, else the whole
 # Spec stays), closes the Spec worktree's no-agent terminals, and removes the
 # Spec worktree with its branch. A failed precondition returns 1 with
 # LANDED_REASON set and LANDED_JUDGEMENT=1 when the evidence could not be told
@@ -804,6 +806,26 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
     return 1
   fi
   landed_log "$root" "landed_cleanup=check spec=$spec step=agents verdict=none"
+
+  # No live agent in a Ticket worktree either: each passes the same witness the
+  # Spec worktree just did (取舍 2 A: the exit is never looser than the general
+  # rule). A verdict that is not none/exited keeps the whole Spec, named for
+  # what the witness said.
+  while IFS= read -r tpath; do
+    [ -n "$tpath" ] || continue
+    verdict=$(verdict_of "$witness" "$tpath" "$host")
+    case "$verdict" in
+      none|exited) ;;
+      live$'\t'*|ps-live$'\t'*) LANDED_REASON=ticket-agent-live ;;
+      uncovered$'\t'*) LANDED_REASON=ticket-uncovered; LANDED_JUDGEMENT=1 ;;
+      *) LANDED_REASON=ticket-unverifiable ;;
+    esac
+    if [ -n "$LANDED_REASON" ]; then
+      verdict_text=$(printf '%s' "$verdict" | tr '\t\n' '  ')
+      landed_log_kept "$root" "$spec" "$LANDED_REASON" " path=$tpath verdict=$verdict_text"
+      return 1
+    fi
+  done <<< "$tlist"
 
   why="Landed cleanup：规格 issue #${spec} 已关闭、票工作区先删、工作区干净且已并入默认分支、无活跃 agent"
   if [ "$DRY" -eq 1 ]; then

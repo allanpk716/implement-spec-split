@@ -1252,6 +1252,17 @@ expect_has 'agent-live' "landed: a live agent names the reason" "$OUT"
 expect_without "worktree rm --worktree path:$WT_27 " "landed: a live agent removes nothing" "$ORCA_LOG"
 expect_without 'terminal close' "landed: a live agent closes no terminal" "$ORCA_LOG"
 
+# A live agent in a Ticket worktree keeps the whole Spec too: each Ticket passes
+# the same witness before removal (取舍 2 A / Spec 7).
+landed_fixture
+add_live_worker "$WT_27T1"
+run_sweep "$WORK/landed-ticket-agent.out"
+expect_exit 0 "landed: a live agent in a Ticket worktree exits 0"
+expect_line keep "$WT_27" "landed: a live agent in a Ticket worktree keeps the whole Spec"
+expect_has 'ticket-agent-live' "landed: the Ticket agent reason is named" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27T1 " "landed: the live Ticket worktree is not removed" "$ORCA_LOG"
+expect_dir "$WT_27T1" "landed: the live Ticket worktree stays"
+
 # A worker Orca cannot vouch for keeps the Spec, and the reason is truthful
 # (unverifiable), never folded into agent-live (Spec 9 / 取舍 3 A).
 landed_fixture
