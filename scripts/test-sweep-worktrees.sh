@@ -33,6 +33,7 @@ ORCA_LOG=$WORK/orca.log
 QUERY_LOG=$WORK/orca-query.log
 CLAIM_LOG=$WORK/claim.log
 GUARD_LOG=$WORK/orca-guard.log
+GH_LOG=$WORK/gh.log
 PASSED=0
 FAILED=0
 RUN_EXIT=
@@ -89,6 +90,17 @@ expect_dir() {
 
 expect_no_dir() {
   if [ -d "$1" ]; then bad "$2" "unexpected directory [$1]"; else ok "$2"; fi
+}
+
+expect_before() { # first-text second-text name file: the first line of each, ordered
+  local a b
+  a=$(grep -nF -- "$1" "$4" 2>/dev/null | head -n1 | cut -d: -f1)
+  b=$(grep -nF -- "$2" "$4" 2>/dev/null | head -n1 | cut -d: -f1)
+  if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then
+    ok "$3"
+  else
+    bad "$3" "[$1]@${a:-none} not before [$2]@${b:-none}"
+  fi
 }
 
 mkdir -p "$BIN" "$ORCA_BIN" "$RUNS" "$LAUNCH" "$FIXTURE" "$REPO" 2>/dev/null || exit 1
@@ -171,6 +183,23 @@ case "${1:-} ${2:-}" in
     cat "$FIXTURE/orca-worktrees.json"
     exit 0
     ;;
+  "terminal list")
+    printf '%s\n' "$*" >> "$QUERY_LOG"
+    if [ -f "$FIXTURE/orca-terminal-list-fail" ]; then
+      printf '%s\n' 'orca offline' >&2
+      exit 1
+    fi
+    if [ -f "$FIXTURE/terminals.json" ]; then
+      cat "$FIXTURE/terminals.json"
+    else
+      printf '%s\n' '{"ok":true,"result":{"terminals":[]}}'
+    fi
+    exit 0
+    ;;
+  "terminal close")
+    printf '%s\n' "$*" >> "$ORCA_LOG"
+    exit 0
+    ;;
   "worktree ps")
     printf '%s\n' "$*" >> "$QUERY_LOG"
     if [ -f "$FIXTURE/orca-ps-fail" ]; then
@@ -245,7 +274,29 @@ printf '%s\n' "$*" >> "$ORCA_GUARD_LOG"
 printf 'test-sweep-worktrees: orca on PATH was called instead of ISS_ORCA\n' >&2
 exit 99
 EOF
-chmod +x "$BIN/claim.sh" "$BIN/orca" "$ORCA_BIN/orca"
+
+# The fake gh: the one read the Landed cleanup exit makes -- a Spec issue's
+# state, as `gh issue view <n> --repo <owner/name> --json state` answers it
+# ({"state":"CLOSED"}). A missing fixture, or gh-fail-<n>, makes the call fail
+# so the sweep has to keep the worktree. Every call is one line in GH_LOG.
+cat > "$BIN/gh" <<'EOF'
+#!/usr/bin/env bash
+set -u
+printf '%s\n' "$*" >> "${GH_LOG:-/dev/null}"
+if [ "${1:-}" = issue ] && [ "${2:-}" = view ]; then
+  n=${3:-}
+  [ -f "$FIXTURE/gh-fail-$n" ] && { printf 'fake gh: issue read failed\n' >&2; exit 1; }
+  if [ -f "$FIXTURE/issue-$n.state" ]; then
+    printf '{"state":"%s"}\n' "$(cat "$FIXTURE/issue-$n.state")"
+    exit 0
+  fi
+  printf 'fake gh: no issue-%s.state fixture\n' "$n" >&2
+  exit 1
+fi
+printf 'fake gh: unexpected arguments: %s\n' "$*" >&2
+exit 1
+EOF
+chmod +x "$BIN/claim.sh" "$BIN/orca" "$BIN/gh" "$ORCA_BIN/orca"
 
 # --- fixtures ----------------------------------------------------------------
 # worktrees: the Orca list of this repository: the orphan Ticket (its parent
@@ -325,6 +376,24 @@ write_ps() {
   ' "$@"
 }
 
+# `orca terminal list --json`: one terminal per argument, written as
+#   write_terminals <file> <handle>|<worktreePath>|<agentIdentity or empty>...
+# A terminal with no agentIdentity is a plain shell (the Landed cleanup exit
+# closes those); one with an agentIdentity carries an agent and is never closed.
+write_terminals() {
+  node -e '
+    const fs = require("fs");
+    const [file, ...rows] = process.argv.slice(1);
+    const terminals = rows.map((row) => {
+      const [handle, path, agent] = row.split("|");
+      const terminal = {handle, tabId: "tab-" + handle, leafId: "leaf-" + handle, worktreePath: path, title: handle};
+      if (agent) terminal.agentIdentity = agent;
+      return terminal;
+    });
+    fs.writeFileSync(file, JSON.stringify({ok: true, result: {terminals}}));
+  ' "$@"
+}
+
 # A worker-list scoped to the calling terminal's Run (scope.source bound): the
 # case GitHub #100 is about, where ps is the witness once it answers.
 bound_fixture() {
@@ -344,6 +413,7 @@ new_fixture() {
   : > "$ORCA_LOG"
   : > "$QUERY_LOG"
   : > "$CLAIM_LOG"
+  : > "$GH_LOG"
   rm -rf "$RUNS" "$LAUNCH"
   mkdir -p "$RUNS/repo-20-20260101-0000" "$LAUNCH"
   printf '{"phase":"parked","updated":"2026-11-28T00:00:00+0800"}\n' > "$RUNS/repo-20-20260101-0000/run.json"
@@ -362,12 +432,61 @@ run_sweep() { # OUT [arguments]: runs in $PWD, or in RUN_CWD when set
   (
     cd "${RUN_CWD:-$PWD}" || exit 1
     env HOME="$WORK/home" FIXTURE="$FIXTURE" FIXTURE_DIR="$FIXTURE" ORCA_LOG="$ORCA_LOG" QUERY_LOG="$QUERY_LOG" \
-        CLAIM_LOG="$CLAIM_LOG" ORCA_GUARD_LOG="$GUARD_LOG" REPO_PATH="$REPO" \
-        SWEEP_CLAIM="$BIN/claim.sh" SWEEP_LAUNCH_STATE_DIR="$LAUNCH" SWEEP_RUNS_DIR="$RUNS" \
+        CLAIM_LOG="$CLAIM_LOG" ORCA_GUARD_LOG="$GUARD_LOG" GH_LOG="$GH_LOG" REPO_PATH="$REPO" \
+        SWEEP_CLAIM="$BIN/claim.sh" SWEEP_LAUNCH_STATE_DIR="$LAUNCH" SWEEP_RUNS_DIR="$RUNS" SWEEP_GH="$BIN/gh" \
         ISS_ORCA="$ORCA_BIN/orca" PATH="$BIN:$PATH" \
         bash "$SCRIPT" "$@" > "$OUT" 2> "$OUT.err"
   )
   RUN_EXIT=$?
+}
+
+# --- the Landed cleanup exit (规格 #281 票 #282) --------------------------------
+# A Spec worktree left behind by a landing: its issue is closed, its branch is
+# an ancestor of origin/main, its tree is clean, no agent runs in it, and the
+# claim reads interrupted (the branch is still there, its pid is gone). Only
+# then does the sweep remove it, Ticket worktrees first. Every case below
+# overrides exactly one condition to prove that a single failure keeps the
+# whole Spec.
+
+# Put a worktree on its branch back at origin/main and clear untracked files;
+# recreate it (worktree and, if needed, branch) when a prior case removed it.
+landed_worktree() { # var branch
+  local dir=$WORK/wt-$2
+  if [ ! -d "$dir" ]; then
+    if git -C "$REPO" show-ref --verify --quiet "refs/heads/$2"; then
+      git -C "$REPO" worktree add --quiet "$dir" "$2"
+    else
+      git -C "$REPO" worktree add --quiet -b "$2" "$dir" origin/main
+    fi
+  else
+    git -C "$dir" reset --hard --quiet origin/main
+    git -C "$dir" clean -fdq
+  fi
+  printf -v "$1" '%s' "$(cd "$dir" && pwd -P)"
+}
+
+landed_fixture() {
+  new_fixture
+  landed_worktree WT_27 spec-27
+  landed_worktree WT_27T1 spec-27-t1
+  printf '27\tinterrupted\t{"spec":27}\n' >> "$FIXTURE/claims.txt"
+  printf 'CLOSED\n' > "$FIXTURE/issue-27.state"
+  mkdir -p "$RUNS/repo-27-20260101-0000"
+  printf '{"phase":"active"}\n' > "$RUNS/repo-27-20260101-0000/run.json"
+  write_terminals "$FIXTURE/terminals.json"
+}
+
+# A live worker in a worktree, asked of worker-show like the fixtures above.
+add_live_worker() { # worktree
+  node -e '
+    const fs = require("fs");
+    const [file, path] = process.argv.slice(1);
+    const value = JSON.parse(fs.readFileSync(file, "utf8"));
+    value.result.workers.push({dispatchId: "ctx_landed_live", taskId: "task_landed", state: "running",
+      liveness: "live", terminal: "term_landed", terminalState: "active", workspace: "repo-1::" + path});
+    fs.writeFileSync(file, JSON.stringify(value));
+  ' "$FIXTURE/workers.json" "$1"
+  write_worker_show "$FIXTURE/worker-show-ctx_landed_live.json" ctx_landed_live live
 }
 
 # --- usage --------------------------------------------------------------------
@@ -958,6 +1077,171 @@ if git -C "$OTHER" show-ref --verify --quiet refs/heads/spec-99; then
 else
   bad "another repository's spec branch still exists" "branch spec-99 is gone"
 fi
+
+# --- the Landed cleanup exit (规格 #281 票 #282) --------------------------------
+# The exit that lets an interrupted claim through, Ticket worktrees first, and
+# only while every one of the five conditions holds. It sits here, after the
+# cases it grew from, on the same harness (its own git worktrees, claim,
+# launch state, runs and fakes) -- no second fixture set.
+
+# The whole condition set holds: the Spec worktree is removed, its Ticket
+# worktree first, its idle shell terminals closed (a terminal with an agent is
+# never closed), and the Run's close-self.log carries every step.
+landed_fixture
+write_terminals "$FIXTURE/terminals.json" \
+  "term_idle|$WT_27|" \
+  "term_agent|$WT_27|claude" \
+  "term_ticket|$WT_27T1|" \
+  "term_other|$WT_22|"
+run_sweep "$WORK/landed-real.out"
+expect_exit 0 "landed: the whole condition set removes the Spec"
+expect_line removed "$WT_27" "landed: the Spec worktree is removed"
+expect_has '落地清理' "landed: the removal says it is a Landed cleanup" "$OUT"
+expect_no_dir "$WT_27" "landed: the Spec worktree directory is gone"
+expect_no_dir "$WT_27T1" "landed: the Ticket worktree directory is gone"
+if git -C "$REPO" show-ref --verify --quiet refs/heads/spec-27; then
+  bad "landed: the Spec branch is gone" "branch spec-27 still exists"
+else
+  ok "landed: the Spec branch is gone"
+fi
+if git -C "$REPO" show-ref --verify --quiet refs/heads/spec-27-t1; then
+  bad "landed: the Ticket branch is gone" "branch spec-27-t1 still exists"
+else
+  ok "landed: the Ticket branch is gone"
+fi
+expect_has "worktree rm --worktree path:$WT_27T1 --force --delete-branch" "landed: the Ticket worktree goes through orca first" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$WT_27 --force --delete-branch" "landed: the Spec worktree goes through orca" "$ORCA_LOG"
+expect_has 'terminal close --terminal term_idle --tab' "landed: the idle shell terminal is closed" "$ORCA_LOG"
+expect_without 'terminal close --terminal term_agent' "landed: a terminal with an agent is never closed" "$ORCA_LOG"
+expect_without 'terminal close --terminal term_ticket' "landed: a Ticket worktree's terminal is not closed" "$ORCA_LOG"
+expect_without 'terminal close --terminal term_other' "landed: another worktree's terminal is not closed" "$ORCA_LOG"
+expect_before "worktree rm --worktree path:$WT_27T1" 'terminal close --terminal term_idle' \
+  "landed: the Ticket worktree is removed before terminals are closed" "$ORCA_LOG"
+expect_before 'terminal close --terminal term_idle' "worktree rm --worktree path:$WT_27 " \
+  "landed: terminals are closed before the Spec worktree is removed" "$ORCA_LOG"
+if [ "$(grep -Fc -- "worktree rm --worktree path:$WT_27T1 --force --delete-branch" "$ORCA_LOG")" -eq 1 ]; then
+  ok "landed: the Ticket worktree is removed exactly once"
+else
+  bad "landed: the Ticket worktree is removed exactly once" "$(grep -F 'worktree rm' "$ORCA_LOG")"
+fi
+expect_has 'landed_cleanup=removed spec=27' "landed: close-self.log records the removal" "$RUNS/repo-27-20260101-0000/close-self.log"
+expect_has 'landed_cleanup=ticket_removed spec=27' "landed: close-self.log records the Ticket removal first" "$RUNS/repo-27-20260101-0000/close-self.log"
+expect_has 'landed_cleanup=terminal_closed spec=27 handle=term_idle' "landed: close-self.log records the terminal close" "$RUNS/repo-27-20260101-0000/close-self.log"
+expect_before 'landed_cleanup=ticket_removed spec=27' 'landed_cleanup=terminal_closed spec=27' \
+  "landed: the log keeps the removal order" "$RUNS/repo-27-20260101-0000/close-self.log"
+
+# --dry-run lists the would-be removal and its reason and touches nothing: no
+# worktree rm, no terminal list/close, no close-self.log line.
+landed_fixture
+write_terminals "$FIXTURE/terminals.json" "term_idle|$WT_27|"
+run_sweep "$WORK/landed-dry.out" --dry-run
+expect_exit 0 "landed --dry-run exits 0"
+expect_line would-remove "$WT_27" "landed --dry-run lists the Spec worktree"
+expect_has '落地清理' "landed --dry-run prints the Landed cleanup reason" "$OUT"
+expect_without 'worktree rm' "landed --dry-run removes nothing" "$ORCA_LOG"
+expect_without 'terminal close' "landed --dry-run closes no terminal" "$ORCA_LOG"
+expect_without 'terminal list' "landed --dry-run lists no terminal" "$QUERY_LOG"
+expect_without 'landed_cleanup=' "landed --dry-run writes no close-self.log line" "$RUNS/repo-27-20260101-0000/close-self.log"
+expect_dir "$WT_27" "landed --dry-run keeps the Spec worktree"
+expect_dir "$WT_27T1" "landed --dry-run keeps the Ticket worktree"
+
+# Every single condition, violated on its own, keeps the whole Spec.
+landed_fixture
+printf 'OPEN\n' > "$FIXTURE/issue-27.state"
+run_sweep "$WORK/landed-issue-open.out"
+expect_exit 0 "landed: an open Spec issue exits 0"
+expect_line keep "$WT_27" "landed: an open Spec issue keeps the worktree"
+expect_has 'issue-open' "landed: an open Spec issue names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: an open Spec issue removes nothing" "$ORCA_LOG"
+expect_has 'landed_cleanup=kept spec=27 reason=issue-open' "landed: close-self.log records why it was kept" "$RUNS/repo-27-20260101-0000/close-self.log"
+
+landed_fixture
+printf 'dirty\n' > "$WT_27/dirty.txt"
+run_sweep "$WORK/landed-dirty.out"
+expect_exit 0 "landed: a dirty Spec worktree exits 0"
+expect_line keep "$WT_27" "landed: a dirty Spec worktree is kept"
+expect_has 'worktree-dirty' "landed: a dirty Spec worktree names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a dirty Spec worktree removes nothing" "$ORCA_LOG"
+
+landed_fixture
+printf 'unlanded\n' > "$WT_27/unlanded.txt"
+git -C "$WT_27" add unlanded.txt
+git -C "$WT_27" commit --quiet -m 'unlanded work'
+run_sweep "$WORK/landed-unmerged.out"
+expect_exit 0 "landed: an unmerged Spec branch exits 0"
+expect_line keep "$WT_27" "landed: an unmerged Spec branch is kept"
+expect_has 'branch-unmerged' "landed: an unmerged Spec branch names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: an unmerged Spec branch removes nothing" "$ORCA_LOG"
+
+landed_fixture
+printf 'dirty ticket\n' > "$WT_27T1/dirty.txt"
+run_sweep "$WORK/landed-ticket-dirty.out"
+expect_exit 0 "landed: a dirty Ticket worktree exits 0"
+expect_line keep "$WT_27" "landed: a dirty Ticket worktree keeps the whole Spec"
+expect_has 'ticket-dirty' "landed: a dirty Ticket worktree names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a dirty Ticket worktree removes nothing" "$ORCA_LOG"
+expect_dir "$WT_27T1" "landed: the dirty Ticket worktree stays"
+
+landed_fixture
+add_live_worker "$WT_27"
+run_sweep "$WORK/landed-agent.out"
+expect_exit 0 "landed: a live agent exits 0"
+expect_line keep "$WT_27" "landed: a live agent keeps the Spec worktree"
+expect_has 'agent-live' "landed: a live agent names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a live agent removes nothing" "$ORCA_LOG"
+expect_without 'terminal close' "landed: a live agent closes no terminal" "$ORCA_LOG"
+
+landed_fixture
+printf '19\tactive\t{"spec":19}\n27\tactive\t{"spec":27}\n' > "$FIXTURE/claims.txt"
+run_sweep "$WORK/landed-active.out"
+expect_exit 0 "landed: an active claim exits 0"
+expect_line keep "$WT_27" "landed: an active claim keeps the Spec worktree"
+expect_has '有认领（claim.sh status #27：active）' "landed: an active claim is named as the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: an active claim removes nothing" "$ORCA_LOG"
+expect_without 'issue view 27' "landed: an active claim is never put to gh" "$GH_LOG"
+
+landed_fixture
+touch "$FIXTURE/gh-fail-27"
+run_sweep "$WORK/landed-gh-fail.out"
+expect_exit 0 "landed: a failing gh exits 0"
+expect_line keep "$WT_27" "landed: a failing gh keeps the Spec worktree"
+expect_has 'issue-state-unreadable' "landed: a failing gh names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a failing gh removes nothing" "$ORCA_LOG"
+
+landed_fixture
+touch "$FIXTURE/orca-worker-list-fail"
+run_sweep "$WORK/landed-orca-fail.out"
+expect_exit 1 "landed: a failing Orca exits 1"
+expect_line keep "$WT_27" "landed: a failing Orca keeps the Spec worktree"
+expect_has '无法确认' "landed: a failing Orca says it could not confirm" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a failing Orca removes nothing" "$ORCA_LOG"
+
+landed_fixture
+touch "$FIXTURE/orca-terminal-list-fail"
+run_sweep "$WORK/landed-terminal-fail.out"
+expect_exit 0 "landed: a failing terminal list exits 0"
+expect_line keep "$WT_27" "landed: a failing terminal list keeps the Spec worktree"
+expect_has 'terminal-list-failed' "landed: a failing terminal list names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a failing terminal list removes nothing" "$ORCA_LOG"
+expect_dir "$WT_27T1" "landed: a failing terminal list keeps the Ticket worktree too"
+
+# A squash landing: the content is on the default branch, but the Spec's commit
+# is not an ancestor of it, so nothing unlanded is removed. Last, because it
+# pushes the squashed commit to the test origin.
+landed_fixture
+printf 'squash content\n' > "$WT_27/squash.txt"
+git -C "$WT_27" add squash.txt
+git -C "$WT_27" commit --quiet -m 'Spec work'
+cp "$WT_27/squash.txt" "$REPO/squash.txt"
+git -C "$REPO" add squash.txt
+git -C "$REPO" commit --quiet -m 'squash landed'
+git -C "$REPO" push --quiet origin main
+git -C "$REPO" fetch --quiet origin
+run_sweep "$WORK/landed-squash.out"
+expect_exit 0 "landed: a squash landing exits 0"
+expect_line keep "$WT_27" "landed: a squash landing keeps the Spec worktree"
+expect_has 'branch-unmerged' "landed: a squash landing names the reason" "$OUT"
+expect_without "worktree rm --worktree path:$WT_27 " "landed: a squash landing removes nothing" "$ORCA_LOG"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'SWEEP_WORKTREES_COUNT=%d\n' "$PASSED"
