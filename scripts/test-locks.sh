@@ -42,6 +42,32 @@ expect_rc() {
   local description="$1" wanted="$2" got="$3"
   if [ "$wanted" = "$got" ]; then pass "$description"; else fail "$description (wanted $wanted, got $got)"; fi
 }
+# A race round passes only when all $wanted racers wrote rc=0 to "$rc_prefix-<n>". When
+# one does not, the racer's own log ($log_prefix-<n>.log) is the only place its reason
+# shows, and CI uploads the suite log, not $TEST_ROOT: on failure print each non-zero
+# racer's number, its rc and the tail of its log. A passing round prints nothing extra,
+# so the PASS path and its line count stay byte-identical.
+check_racer_acquire() {
+  local description="$1" wanted="$2" got="$3" log_prefix="$4" rc_prefix="$5" i rc_file rc log_file
+  if [ "$wanted" = "$got" ]; then pass "$description"; return; fi
+  fail "$description"
+  for i in $(seq 1 "$wanted"); do
+    rc_file="$rc_prefix-$i"
+    if [ ! -e "$rc_file" ]; then
+      printf '  racer %s: rc file missing (%s)\n' "$i" "$rc_file"
+      continue
+    fi
+    rc=$(cat "$rc_file")
+    [ "$rc" = 0 ] && continue
+    log_file="$log_prefix-$i.log"
+    printf '  racer %s: exit %s\n' "$i" "$rc"
+    if [ -e "$log_file" ]; then
+      tail -n 15 "$log_file" | sed 's/^/    /'
+    else
+      printf '    (no log at %s)\n' "$log_file"
+    fi
+  done
+}
 
 wait_file() {
   local file="$1" timeout="${2:-5}" i
@@ -266,7 +292,7 @@ for race_round in $(seq 1 5); do
   for rc_file in "$RC_PREFIX"-*; do
     [ "$(cat "$rc_file")" = 0 ] && LOCK_SUCCESS_COUNT=$((LOCK_SUCCESS_COUNT + 1))
   done
-  check "all lock racers acquire in round $race_round" test "$LOCK_SUCCESS_COUNT" = 8
+  check_racer_acquire "all lock racers acquire in round $race_round" 8 "$LOCK_SUCCESS_COUNT" "$TEST_ROOT/$LOCK_NAME" "$RC_PREFIX"
   check "lock racers are serialized in round $race_round" \
     env RACE_EVENTS="$EVENTS" node -e '
       const fs = require("fs");
@@ -312,7 +338,7 @@ for race_round in $(seq 1 5); do
   for rc_file in "$RC_PREFIX"-*; do
     [ "$(cat "$rc_file")" = 0 ] && SLOT_SUCCESS_COUNT=$((SLOT_SUCCESS_COUNT + 1))
   done
-  check "all slot racers acquire in round $race_round" test "$SLOT_SUCCESS_COUNT" = 8
+  check_racer_acquire "all slot racers acquire in round $race_round" 8 "$SLOT_SUCCESS_COUNT" "$TEST_ROOT/$SLOT_NAME" "$RC_PREFIX"
   check "slot racers respect max 2 in round $race_round" \
     env RACE_EVENTS="$EVENTS" node -e '
       const fs = require("fs");
