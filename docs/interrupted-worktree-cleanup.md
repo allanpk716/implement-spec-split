@@ -1,6 +1,6 @@
 # interrupted 工作区的一次性清理清单
 
-`claim.sh status <n>` 仍读 `interrupted` 的规格，它的工作区会一直挡在 `scripts/sweep-worktrees.sh` 的清扫前面：keep 行里的认领理由先于其他判定命中，keeper 每轮都跳过它们，只能由人按这份清单手工清一次。已合入的残留分支不产生 keep 行、不挡 sweep；但分支仍在时 `claim.sh status` 也仍读 `interrupted`。
+`claim.sh status <n>` 仍读 `interrupted` 的规格，它的工作区会一直挡在 `scripts/sweep-worktrees.sh` 的清扫前面：keep 行里的认领理由先于其他判定命中，keeper 每轮都跳过它们，只能由人按这份清单手工清一次。已合入的残留分支不产生 keep 行、不挡 sweep；但分支仍在时 `claim.sh status` 也仍读 `interrupted`。（2026-12-11 注，规格 #281 票 #282/#283：keeper sweep 新增 Landed cleanup 出口——纯规格分支 `spec-<n>` 在 claim 读作 `interrupted` 时，只要规格 issue 已关闭、分支已并入默认分支、工作区干净且无 agent，就先删票工作区、关空闲终端、再删规格工作区与本地分支，不再需要这份清单。本页保留给 issue 仍未关闭、Landed cleanup 不会放行的残留。）
 
 触发条件是 `claim=interrupted`：规格已经落地、claim 记录却没释放。本页只做一次现场清理，不改 `sweep-worktrees.sh` / `claim.sh`；它不进 find-next 推进模式的编号步骤。
 

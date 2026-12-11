@@ -2540,6 +2540,30 @@ has 'its own terminal and its Ticket worktrees, never its own Spec worktree, whi
 has 'that worktree goes by **Landed cleanup** (2026-12-11, ADR 0007)' \
   'GLOSSARY: the Unattended landing entry names Landed cleanup and ADR 0007' "$GLOSSARY"
 
+# --- r1: review fixes on the Landed cleanup exit (规格 #281) -------------------
+# The user documents no longer say close-self removes the Spec worktree; the
+# partial-landing contradiction (Spec 6 / 取舍 1 C) gets its dated note in
+# SKILL.md and GLOSSARY; MAINTAINING 86 says the keeper log keeps only the final
+# line and records the private-fake deviation of the sweep suite (取舍 5 A).
+has 'leaves the Spec worktree for the keeper' \
+  'README: close-self leaves the Spec worktree for the keeper sweep' "$ROOT/README.md"
+has '规格工作区留给 keeper 每轮 sweep 的 Landed cleanup' \
+  'docs/setup.md: the Spec worktree is left for Landed cleanup' "$SETUP"
+has "leaves the Spec worktree for the keeper sweep's Landed cleanup" \
+  'docs/setup.en.md: the Spec worktree is left for Landed cleanup' "$SETUP_EN"
+has 'keeper 的日志只留每个工作区的最终行' \
+  'MAINTAINING 第 86 条: the keeper log keeps only the final line' "$ROOT/MAINTAINING.md"
+has '共享假 orca 不支持 `worktree ps`' \
+  'MAINTAINING 第 86 条: the private-fake deviation of the sweep suite is recorded' "$ROOT/MAINTAINING.md"
+has '无人值守部分落地是上面这句的例外' \
+  'SKILL.md step 10: the partial-landing exception has its dated note' "$SKILL"
+has '无人值守部分落地例外' \
+  'GLOSSARY: the Partial landing entry carries the dated exception' "$GLOSSARY"
+has '不再需要这份清单' \
+  'docs/interrupted-worktree-cleanup.md: Landed cleanup supersedes the checklist for closed Specs' "$CLEANUP_DOC"
+has '2026-12-11 注，规格 #281 票 #283：close-self 不再删自己所在的规格工作区' \
+  'MAINTAINING 第 48 条: the dispatch note records close-self no longer removing its own worktree' "$ROOT/MAINTAINING.md"
+
 # --- r1: review findings on the platform CI loop (规格 #252) ------------------
 # The deferred status line's no-spec-number exception, the failure-feature
 # registration rule, the exact evidence-command invocation and smoke exception,
