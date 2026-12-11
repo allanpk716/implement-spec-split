@@ -10,6 +10,7 @@
 // - the first line of `claim.sh status` (票 #243; 规格 #240);
 // - `git worktree list --porcelain` into worktree identities, and the
 //   classification of a `spec-<n>` branch (票 #245; 规格 #241);
+// - whether a terminal Orca lists has a live agent in it (规格 #281 票 #282);
 // - a Spec Run root's name: recognizing it, sorting a repository and Spec's
 //   Run roots by name, and naming a new one (票 #246; 规格 #241).
 // Pure functions over the values the callers already read: no I/O, no gh, git
@@ -214,6 +215,19 @@ function worktreeForSpec(worktrees, specNumber) {
   return match ? match.path : null;
 }
 
+// Whether a terminal Orca lists has a live agent in it (规格 #281 票 #282;
+// 取舍 1 B): connected, not orphaned, and carrying an agentIdentity. Read in
+// one place so the sweep's Landed cleanup and pipeline-status's live-agent
+// check agree instead of each hand-writing the predicate. A terminal Orca
+// lists as orphaned (its worktree is gone) or disconnected names an agent that
+// is no longer there, even when the row still carries one; the sweep may close
+// such a terminal as idle. An agent that exited while its terminal stays
+// connected and still names it is read as live: Orca keeps no field that tells
+// the two apart here, and keeping a tab is the reversible side.
+function isLiveAgentTerminal(terminal) {
+  return !!(terminal && terminal.connected && !terminal.orphaned && terminal.agentIdentity);
+}
+
 // A Spec Run root's name, read in one place (票 #246; 规格 #241). The shape is
 // `<repo>-<spec>-<YYYYmmdd>-<HHMM>`: an eight-digit date, a dash, then the
 // time; anything else is not a Run root (null). The repository name may contain
@@ -278,6 +292,7 @@ module.exports = {
   branchIdentity,
   specBranchNumber,
   worktreeForSpec,
+  isLiveAgentTerminal,
   runRootIdentity,
   runRootNames,
   newestRunRoot,
