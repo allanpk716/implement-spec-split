@@ -739,7 +739,10 @@ command -v node >/dev/null || die "node not found on PATH"
 CODEX_BIN="${CODEX_WORKER_CODEX:-codex}"
 
 # A path handed to native node goes through the platform library, the one
-# place that knows the native spelling (ADR 0005, 票 #266).
+# place that knows the native spelling (ADR 0005, 票 #266). Pure forwarder to
+# platform_native_path -- do not add logic here. With every call site in this
+# file handing a path to node, inlining the library call would touch all of
+# them for no behaviour change, so the short name stays (票 #253 审查 4).
 winpath() { platform_native_path "$1"; }
 
 configured_mcp_servers() {
