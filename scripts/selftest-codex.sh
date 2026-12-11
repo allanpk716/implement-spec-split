@@ -203,10 +203,11 @@ EOF
   # "C:/…"). Normalize both through the platform boundary before comparing, so
   # neither side is assumed to be the one that needs converting (票 #285).
   prompt_states_run_dir() { # <prompt> <expected pwd>
-    local prompt="$1" expected="$2" actual at brief
-    actual=$(grep -m1 '^运行目录：' "$prompt") || return 1
+    local prompt="$1" expected="$2" actual at brief line
+    line=$(grep -n -m1 '^运行目录：' "$prompt") || return 1
+    at=${line%%:*}
+    actual=${line#*:}
     actual=${actual#运行目录：}
-    at=$(grep -n -m1 '^运行目录：' "$prompt" | cut -d: -f1)
     brief=$(grep -n -m1 -F 'Say hello.' "$prompt" | cut -d: -f1)
     [ -n "$at" ] && [ -n "$brief" ] && [ "$at" -lt "$brief" ] || return 1
     [ "$(platform_native_path "$actual")" = "$(platform_native_path "$expected")" ]
