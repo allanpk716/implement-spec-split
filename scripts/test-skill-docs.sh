@@ -2253,7 +2253,7 @@ has 'The close-self step checks whether it is gone and records the cleanup resul
 # naming lines it prints itself, and that only before the ALL_DONE summary does
 # it run the read-only --list-leftovers switch and relay that output; the pin is
 # on the sentence this ticket added, so deleting it turns the check red.
-has '残留点名：`--next-wave` 补开下一波时，它自己输出的点名行（landing 收尾遗留的 `spec-<n>` / `land-<n>` 工作区逐行输出为 ` #<n>（残留工作区：…；close-self：<exit>/<reason>）`；close-self 的最后一行为 `deferred_to_landed_cleanup`（规格工作区留给 Landed cleanup）时输出 ` #<n>（残留工作区：…；等待 keeper 清理）`，keeper 跑过一轮仍保留时带上 sweep 的保留理由）原样转述进给用户读的进度行；`ALL_DONE` 总结前才运行 `launch-wave.sh --repo <owner/name> --list-leftovers` 只读开关，把它的输出同样原样转述进总结。这些行都不改写、不省略。' \
+has '残留点名：`--next-wave` 补开下一波时，它自己输出的点名行（landing 收尾遗留的 `spec-<n>` / `land-<n>` 工作区逐行输出为 ` #<n>（残留工作区：…；close-self：<exit>/<reason>）`；close-self 的最后一行为 `deferred_to_landed_cleanup`（规格工作区留给 Landed cleanup）时输出 ` #<n>（残留工作区：…；等待 keeper 清理）`；keeper 跑过一轮、日志里有 sweep 决定行（`landed_cleanup=kept` / `*_failed`）时，不论 close-self 的最后一行为何，点名都再带上 `；sweep 保留理由：…` 或 `；sweep 删除失败：<step> rc=<n>`）原样转述进给用户读的进度行；`ALL_DONE` 总结前才运行 `launch-wave.sh --repo <owner/name> --list-leftovers` 只读开关，把它的输出同样原样转述进总结。这些行都不改写、不省略。' \
   'find-next: the two trigger points relay the landing leftover naming to the user' "$FIND_NEXT"
 
 # --- test-all.sh runs in parallel with a serial group (票 #194; 规格 #193) -----
@@ -2563,6 +2563,25 @@ has '不再需要这份清单' \
   'docs/interrupted-worktree-cleanup.md: Landed cleanup supersedes the checklist for closed Specs' "$CLEANUP_DOC"
 has '2026-12-11 注，规格 #281 票 #283：close-self 不再删自己所在的规格工作区' \
   'MAINTAINING 第 48 条: the dispatch note records close-self no longer removing its own worktree' "$ROOT/MAINTAINING.md"
+
+# --- r3: review fixes on the docs and the partial-landing keeper (规格 #281) ---
+# The docs catch up with the post-ticket behaviour: rule 87's "keeper.sh is not
+# changed" note, the 会话自关 wording that still says close-self removes its own
+# worktree, the keeper/sweep self-test lists, the sweep suite's fake-command
+# header, the parked-then-merged-manually exception, and the spec-keeper
+# partial-landing rule (frontier first).
+has 'f03fe98，把部分落地残留记成等待' \
+  'MAINTAINING 第 87 条: the "keeper.sh unchanged" note records the later keeper fix' "$ROOT/MAINTAINING.md"
+has '自第 87 条起，`--remove-worktree` 指向本终端自己的规格工作区时 close-self 不再自删' \
+  'MAINTAINING 会话自关: a dated note corrects the old self-removal wording' "$ROOT/MAINTAINING.md"
+has 'keeper 恢复前先问 `KEEPER_FRONTIER` 指的假 `frontier.sh`' \
+  'MAINTAINING 自测: the keeper entry covers the partial-landing frontier cases' "$ROOT/MAINTAINING.md"
+has '假 orca 另答 `terminal list` / `terminal close`' \
+  'MAINTAINING 自测: the sweep entry covers terminal list/close and the fake gh' "$ROOT/MAINTAINING.md"
+has '停车（`run.json` phase=parked）后被手工合并并关票的规格不在此列' \
+  'docs/interrupted-worktree-cleanup.md: the parked-then-manually-merged exception is noted' "$CLEANUP_DOC"
+has 'a partially landed Spec (its last report is a landing report and its claim is only the branch' \
+  'SKILL.md spec-keeper: the partial landing resumes only when frontier names a startable ticket' "$SKILL"
 
 # --- r1: review findings on the platform CI loop (规格 #252) ------------------
 # The deferred status line's no-spec-number exception, the failure-feature
