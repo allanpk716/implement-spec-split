@@ -1386,6 +1386,9 @@ EOF
   printf '运行目录：/c/foo/other\nSay hello.\n' > "$RUN_DIR_SHAPE/prompt-wrong.md"
   check "run-dir check still rejects a different directory" \
     not with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-wrong.md" "C:/foo/run"
+  printf '运行目录：C:/foo/run\n效率要求：只读。\nSay hello.\n' > "$RUN_DIR_SHAPE/prompt-ok-mirror.md"
+  check "run-dir check compares the worker's native form with the POSIX form" \
+    with_mingw_path prompt_states_run_dir "$RUN_DIR_SHAPE/prompt-ok-mirror.md" "/c/foo/run"
 
   # The fixture lives under $ROOT/route so the aggregate walk below, which skips
   # that directory, never counts it. Its own root is the nested model-shape dir,
