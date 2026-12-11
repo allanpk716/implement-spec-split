@@ -189,6 +189,31 @@ check "MSYS-like lock records proc start" bash -c "[[ \"\$1\" == proc:* ]]" _ "$
 env "${MSYS_ENV[@]}" "$LOCK" release msys-start --scope global >/dev/null
 expect_rc "MSYS-like lock release succeeds" 0 $?
 
+# A native caller (node) hands pid-start.sh a native Windows pid, which /proc
+# (keyed by MSYS pid) cannot resolve. On MSYS the fallback matches that pid in
+# the ps WINPID column (native) or PID column (MSYS) and uses the row's STIME.
+mkdir -p "$TEST_ROOT/msys-winpid-bin" "$TEST_ROOT/no-proc"
+cat > "$TEST_ROOT/msys-winpid-bin/uname" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-s" ]; then printf '%s\n' 'MINGW64_NT-10.0-19045'; exit 0; fi
+exec /bin/uname "$@"
+EOF
+cat > "$TEST_ROOT/msys-winpid-bin/ps" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -o|-A|--*) echo "ps: unknown option" >&2; exit 1 ;;
+esac
+printf '%s\n' '  PID  PPID  PGID  WINPID   TTY  UID    STIME COMMAND'
+printf '%s\n' '  100  1  0  4242  pty  100  12:34:56  node'
+EOF
+chmod +x "$TEST_ROOT/msys-winpid-bin/uname" "$TEST_ROOT/msys-winpid-bin/ps"
+WINPID_START=$(env PATH="$TEST_ROOT/msys-winpid-bin:$PATH" ISS_PROC_ROOT="$TEST_ROOT/no-proc" \
+  "$HERE/pid-start.sh" 4242)
+check "pid-start matches a native pid in the WINPID column" test "$WINPID_START" = "ps:4242:12:34:56"
+PID_START_BY_MSYS_PID=$(env PATH="$TEST_ROOT/msys-winpid-bin:$PATH" ISS_PROC_ROOT="$TEST_ROOT/no-proc" \
+  "$HERE/pid-start.sh" 100)
+check "pid-start matches an MSYS pid in the PID column" test "$PID_START_BY_MSYS_PID" = "ps:100:12:34:56"
+
 echo "process start fallback matches ps lstart"
 PID_START_OUTPUT=$("$HERE/pid-start.sh" "$$")
 PS_LSTART_OUTPUT=$(ps -o lstart= -p "$$" 2>/dev/null)
