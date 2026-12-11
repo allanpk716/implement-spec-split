@@ -539,6 +539,14 @@ landed_cleanup_reason() { # <sweep line>: the reason, else nothing
   printf '%s\n' "$1" | sed -n 's/.*landed_cleanup=kept .* reason=\([^ ]*\).*/\1/p'
 }
 
+# The step a sweep round failed to remove the worktree at, when its last record
+# is a failure: the step (ticket_failed / terminal_failed / rm_failed) and its
+# rc, else nothing. A failing step is a real problem of this round, not a wait
+# (规格 #281 票 #282, US3).
+landed_cleanup_failure() { # <sweep line>: "<step> rc=<n>", else nothing
+  printf '%s\n' "$1" | sed -E -n 's/.*landed_cleanup=(ticket_failed|terminal_failed|rm_failed) .* rc=([0-9][0-9]*).*/\1 rc=\2/p'
+}
+
 record_field() { # <field> <line>: a field's value, an exit key or a bare word
   printf '%s\n' "$2" | sed -n "s/.* $1=\([a-z_]*\).*/\1/p"
 }
@@ -550,7 +558,7 @@ record_reason() { # <line>: the reason, between ` reason=` and ` path=`
 list_leftovers() {
   local repo_name parent land_root specs spec wt_path land_path logdir logfile
   local line modeval exitval reasonval joined candidate
-  local keep_line keep_reason
+  local keep_line keep_reason keep_failure
   repo_name=$(basename -- "$MAIN_WORKTREE")
   parent=$(dirname -- "$MAIN_WORKTREE")
   land_root=$parent/$repo_name-wt
@@ -612,9 +620,13 @@ list_leftovers() {
       # instead of a close-self exit.
       keep_line=$(last_landed_cleanup_record "$logfile")
       keep_reason=$(landed_cleanup_reason "$keep_line")
+      keep_failure=$(landed_cleanup_failure "$keep_line")
       if [ -n "$keep_reason" ]; then
         printf ' #%s（残留工作区：%s；等待 keeper 清理；sweep 保留理由：%s）\n' \
           "$spec" "$joined" "$keep_reason"
+      elif [ -n "$keep_failure" ]; then
+        printf ' #%s（残留工作区：%s；等待 keeper 清理；sweep 删除失败：%s）\n' \
+          "$spec" "$joined" "$keep_failure"
       else
         printf ' #%s（残留工作区：%s；等待 keeper 清理）\n' \
           "$spec" "$joined"

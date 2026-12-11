@@ -2434,6 +2434,7 @@ git -C "$REPO" worktree add --quiet "$WORK/wt-spec-909" -b spec-909
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-910" -b spec-910
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-911" -b spec-911
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-912" -b spec-912
+git -C "$REPO" worktree add --quiet "$WORK/wt-spec-913" -b spec-913
 git -C "$REPO" worktree add --quiet "$WORK/wt-spec-1" -b spec-1
 
 write_leftover_log 900 20261201-1000 <<EOF
@@ -2535,6 +2536,16 @@ write_leftover_log 912 20261202-1700 <<EOF
 2026-12-03T03:00:01Z landed_cleanup=kept spec=912 reason=worktree-dirty
 EOF
 
+# #913 deferred too, and a sweep round then failed to remove a Ticket worktree
+# (`landed_cleanup=ticket_failed … rc=1`): the naming must show the failed step
+# and its rc, not dress a real failure up as a wait (规格 #281 票 #282, US3).
+write_leftover_log 913 20261202-1800 <<EOF
+2026-12-02T18:00:00Z mode=landing exit=deferred_to_landed_cleanup reason=left for Landed cleanup (the keeper sweep removes it from outside) path=$WORK/wt-spec-913 orca_wt= path_norm=$WORK/wt-spec-913 rc=0
+2026-12-02T18:00:02Z close method=terminal-close dispatch=none settled=na
+2026-12-03T04:00:00Z landed_cleanup=check spec=913 step=issue_state
+2026-12-03T04:00:01Z landed_cleanup=ticket_failed spec=913 path=$WORK/wt-spec-913-t1 rc=1 stderr=fake orca: worktree rm failed
+EOF
+
 # #1's Run root shares a prefix with another repository's: on one machine a repo
 # `git-repo` and its sibling `git-repo-1` both exist, and `git-repo`'s spec 1
 # used to match `git-repo-1-8-<ts>` (another repo, another spec). The Run root
@@ -2584,6 +2595,8 @@ expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清
   'the read-only switch names a deferred close as waiting for the keeper' "$WORK/leftover-readonly.out"
 expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
   'the read-only switch names the sweep keep reason after a round' "$WORK/leftover-readonly.out"
+expect_has " #913（残留工作区：$WORK_REAL/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
+  'the read-only switch names a failed sweep step and its rc' "$WORK/leftover-readonly.out"
 expect_without " #911（残留工作区：$WORK_REAL/wt-spec-911；close-self：" \
   'a deferred close is not named as a close-self exit' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
@@ -2638,6 +2651,8 @@ expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清
   'next wave names a deferred close as waiting for the keeper' "$WORK/leftover-next-wave.out"
 expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
   'next wave names the sweep keep reason after a round' "$WORK/leftover-next-wave.out"
+expect_has " #913（残留工作区：$WORK_REAL/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
+  'next wave names a failed sweep step and its rc' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"
 

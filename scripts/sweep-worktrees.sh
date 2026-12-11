@@ -66,11 +66,16 @@
 # that Spec and is logged; the next round retries. Every other case falls
 # through to rules 1-7 unchanged, so a Ticket branch, a parked Spec, an active
 # claim and a Spec that is not this pipeline's are untouched; the remote branch
-# is never deleted. --dry-run lists the would-be removal and writes nothing.
-# Each step is appended to the Spec Run's close-self.log when its Run root is
-# known (as landed_cleanup=... lines, carrying no `mode=` or ` exit=` anchor,
-# which are close-self's), and the candidate's final line still goes to stdout
-# like every other worktree's.
+# is never deleted. A parked Spec never reaches the exit: its issue is open, and
+# the general parked rule keeps it before gh is asked. --dry-run lists the
+# would-be removal of the Spec worktree and of each Ticket worktree that goes
+# with it, and writes nothing. Each step is appended to the Spec Run's
+# close-self.log when its Run root is known (timestamped landed_cleanup=...
+# lines, carrying no `mode=` or ` exit=` anchor, which are close-self's; an
+# external tool's stderr is stripped of them before it is appended), and a round
+# that keeps a Spec for the same reason again does not append the same `kept`
+# line twice; the candidate's final line still goes to stdout like every other
+# worktree's.
 #
 # The candidates are the worktrees git lists for the repository plus the ones
 # Orca lists for it (by repoId), joined on the real path. A Ticket worktree
@@ -144,8 +149,12 @@ Sweep the abandoned Spec and Ticket worktrees (branches spec-<n> and
 spec-<n>-t<m>) of the registered repositories (Launch state with auto_land):
 those with no live worker, no claim, a Spec that is not parked, a clean tree
 and a branch merged into origin's default branch are removed with their branch
-(orphans and left-over Orca registrations included). The main worktree and the
-worktree this runs in are never removed. --dry-run lists instead of removing.
+(orphans and left-over Orca registrations included). A Spec whose own claim is
+interrupted but whose Spec issue is closed and whose branch has landed is
+removed by Landed cleanup: its Ticket worktrees first, then its idle terminals,
+then the Spec worktree with its branch. The main worktree and the worktree this
+runs in are never removed. --dry-run lists instead of removing, the Ticket
+worktrees included.
 
   --dry-run  list what would be removed and why the rest is kept
   --repo     only this repository (owner/name)
@@ -577,14 +586,25 @@ gh_issue_state() { # repo, spec -> closed|open, exit 1 when gh cannot answer
 }
 
 # The Ticket worktrees git still registers under a Spec: the ones on a branch
-# exactly spec-<n>-t<m>, one path<TAB>branch-ref per line. This is the same
-# porcelain filter close-self.sh uses (ticket_worktrees_of), read from git
-# rather than from the candidate order so every Ticket of the Spec is seen.
+# exactly spec-<n>-t<m>, one path<TAB>branch-ref per line. Read from git's
+# worktree list rather than from the candidate order so every Ticket of the
+# Spec is seen; the worktree identity and the branch classification come from
+# lib-state.js (worktreeIdentities, branchIdentity), never from a regex here
+# (MAINTAINING 第 83 条: the module is the one place both live).
 ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-t<m>
   "$GIT" -C "$1" worktree list --porcelain > "$WORK/tickets.txt" 2>"$WORK/tickets.err" || return 1
-  awk -v pattern="^branch refs/heads/spec-$2-t[1-9][0-9]*\$" '
-    /^worktree / { path = substr($0, 10); next }
-    $0 ~ pattern { print path "\t" substr($0, 8) }
+  SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+    const fs = require("fs");
+    const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
+    const want = Number(process.env.SPEC_N);
+    let text = "";
+    try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
+    const out = [];
+    for (const worktree of worktreeIdentities(text)) {
+      const identity = branchIdentity(worktree.branch);
+      if (identity.kind === "ticket" && identity.spec === want) out.push(worktree.path + "\t" + worktree.branch);
+    }
+    process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));
   ' "$WORK/tickets.txt"
 }
 
@@ -613,14 +633,59 @@ idle_terminals_of() { # worktree realpath -> handles of its no-agent terminals
   '
 }
 
+# The first line of an external tool's error file, made safe to append to the
+# close-self log: its newlines and tabs become spaces, and the log's own anchors
+# (`mode=` and ` exit=`) are neutralised, so a tool's message can never read as
+# a close-self or land record and never moves the reader's last-mode anchor. Cut
+# short so one line stays one line.
+err_line() { # error file -> one safe line
+  head -n 1 "${1:-}" 2>/dev/null | tr '\n\r\t' '   ' |
+    sed -e 's/mode=/mode_/g' -e 's/ exit=/ exit_/g' | cut -c1-200
+}
+
 # Append one Landed cleanup step to the Spec Run's close-self.log, when the Run
-# root is known and this is not --dry-run. The lines carry no `mode=` or
-# ` exit=` anchor (close-self's own fixed records), so launch-wave and close-
-# self keep reading their log the same way.
+# root is known and this is not --dry-run. Each line carries a timestamp (the
+# sweep's own lines had none) and no `mode=` or ` exit=` anchor (close-self's
+# own fixed records), so launch-wave and close-self keep reading their log the
+# same way.
 landed_log() { # run root, line
   [ "$DRY" -eq 0 ] || return 0
   [ -n "${1:-}" ] || return 0
-  printf '%s\n' "$2" >> "$1/close-self.log"
+  printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" >> "$1/close-self.log"
+}
+
+# A `landed_cleanup=kept` line, appended unless the log's last kept line
+# already names the same Spec with the same reason: a round that keeps a Spec
+# again for the same reason adds nothing (a parked Spec never reaches here).
+landed_log_kept() { # run root, spec, reason, extra fields
+  local root=$1 spec=$2 reason=$3 extra=${4:-} last
+  [ "$DRY" -eq 0 ] || return 0
+  [ -n "${root:-}" ] || return 0
+  last=$(grep -- 'landed_cleanup=kept ' "$root/close-self.log" 2>/dev/null | tail -n 1)
+  case "$last" in
+    *"landed_cleanup=kept spec=$spec reason=$reason "*|*"landed_cleanup=kept spec=$spec reason=$reason") return 0 ;;
+  esac
+  landed_log "$root" "landed_cleanup=kept spec=$spec reason=$reason$extra"
+}
+
+# The witness's verdict for one worktree: worker_verdict when the worker list
+# speaks for every Run (witness=list), ps_verdict when ps had to speak for it
+# (witness=ps). One helper so the Landed cleanup exit and the general rules
+# judge by the same evidence, never by two hand-copied dispatch shapes.
+verdict_of() { # witness, worktree realpath, host
+  if [ "$1" = ps ]; then
+    ps_verdict "$2" "${3:-}"
+  else
+    worker_verdict "$2"
+  fi
+}
+
+# Whether this round's Landed cleanup took a Spec: its number is recorded as the
+# cleanup commits, and its Ticket worktrees' candidate rows (built before that
+# removal) are skipped rather than reported a second time.
+spec_landed() { # spec -> 0 when this round removed its Spec
+  [ -f "$WORK/landed.specs" ] || return 1
+  grep -Fxq -- "$1" "$WORK/landed.specs"
 }
 
 # --- one repository -----------------------------------------------------------
@@ -637,34 +702,46 @@ emit() { # repo action path reason
 # removes the Ticket worktrees first (each clean and merged, else the whole
 # Spec stays), closes the Spec worktree's no-agent terminals, and removes the
 # Spec worktree with its branch. A failed precondition returns 1 with
-# LANDED_REASON set, so the caller falls through to the general rules (which
-# keep it for the interrupted claim); a removal step that fails emits `failed`
-# and returns 0 (handled), so the worktree is never reported twice. --dry-run
-# only lists the would-be removal and writes nothing.
+# LANDED_REASON set and LANDED_JUDGEMENT=1 when the evidence could not be told
+# (an uncovered host), so the caller falls through to the general rules (which
+# keep it for the interrupted claim). A step that fails emits `failed` and
+# returns 0 (handled), so the worktree is never reported twice. --dry-run only
+# lists the would-be removal (the Ticket worktrees too) and writes nothing.
+#
+# The counts are handed back explicitly, never by bumping the caller's locals
+# from inside: LANDED_RESULT is would-remove|removed|failed (empty for a kept
+# precondition failure), and LANDED_WOULD / LANDED_REMOVED / LANDED_FAILED say
+# how many rows this exit emitted for the caller to count.
 landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   local repo=$1 main_path=$2 wt=$3 branch=$4 host=$5 spec=$6 name=$7 witness=$8
-  local root reason= out rc state tickets tlist= tpath tref verdict handles handle why
+  local root reason= out rc state tickets tlist= tpath tref verdict handles handle why verdict_text why_ticket
   LANDED_REASON=
+  LANDED_RESULT=
+  LANDED_WOULD=0
+  LANDED_REMOVED=0
+  LANDED_FAILED=0
+  LANDED_JUDGEMENT=0
   root=$(run_root_for "$name" "$spec")
 
   landed_log "$root" "landed_cleanup=check spec=$spec step=issue_state"
   if ! state=$(gh_issue_state "$repo" "$spec"); then
     reason=issue-state-unreadable
     LANDED_REASON=$reason
-    landed_log "$root" "landed_cleanup=kept spec=$spec reason=$reason rc=1 stderr=$(head -n 1 "$WORK/gh.err" 2>/dev/null)"
+    landed_log_kept "$root" "$spec" "$reason" " rc=1 stderr=$(err_line "$WORK/gh.err")"
     return 1
   fi
   if [ "$state" != closed ]; then
     LANDED_REASON=issue-open
-    landed_log "$root" "landed_cleanup=kept spec=$spec reason=issue-open state=$state"
+    landed_log_kept "$root" "$spec" issue-open " state=$state"
     return 1
   fi
+  landed_log "$root" "landed_cleanup=check spec=$spec step=issue_state state=closed rc=0"
 
   # Every Ticket worktree of the Spec must be clean and merged; any one that is
   # not keeps the whole Spec (nothing unlanded is ever removed).
   if ! tickets=$(ticket_worktrees_list "$wt" "$spec"); then
     LANDED_REASON=ticket-list-failed
-    landed_log "$root" "landed_cleanup=kept spec=$spec reason=ticket-list-failed rc=1 stderr=$(head -n 1 "$WORK/tickets.err" 2>/dev/null)"
+    landed_log_kept "$root" "$spec" ticket-list-failed " rc=1 stderr=$(err_line "$WORK/tickets.err")"
     return 1
   fi
   while IFS=$'\t' read -r tpath tref; do
@@ -672,19 +749,20 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
     out=$("$GIT" -C "$tpath" status --porcelain 2>"$WORK/ticket-clean.err"); rc=$?
     if [ "$rc" -ne 0 ]; then
       LANDED_REASON=ticket-status-failed
-      landed_log "$root" "landed_cleanup=kept spec=$spec reason=ticket-status-failed path=$tpath rc=$rc stderr=$(head -n 1 "$WORK/ticket-clean.err" 2>/dev/null)"
+      landed_log_kept "$root" "$spec" ticket-status-failed " path=$tpath rc=$rc stderr=$(err_line "$WORK/ticket-clean.err")"
       return 1
     fi
     if [ -n "$out" ]; then
       LANDED_REASON=ticket-dirty
-      landed_log "$root" "landed_cleanup=kept spec=$spec reason=ticket-dirty path=$tpath"
+      landed_log_kept "$root" "$spec" ticket-dirty " path=$tpath"
       return 1
     fi
     if ! branch_merged "$main_path" "$tref"; then
       LANDED_REASON=ticket-unmerged
-      landed_log "$root" "landed_cleanup=kept spec=$spec reason=ticket-unmerged path=$tpath"
+      landed_log_kept "$root" "$spec" ticket-unmerged " path=$tpath"
       return 1
     fi
+    landed_log "$root" "landed_cleanup=check spec=$spec step=ticket path=$tpath clean=1 merged=1"
     tlist="${tlist}${tpath}"$'\n'
   done <<< "$tickets"
 
@@ -693,41 +771,52 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   out=$("$GIT" -C "$wt" status --porcelain 2>"$WORK/spec-clean.err"); rc=$?
   if [ "$rc" -ne 0 ]; then
     LANDED_REASON=worktree-status-failed
-    landed_log "$root" "landed_cleanup=kept spec=$spec reason=worktree-status-failed rc=$rc stderr=$(head -n 1 "$WORK/spec-clean.err" 2>/dev/null)"
+    landed_log_kept "$root" "$spec" worktree-status-failed " rc=$rc stderr=$(err_line "$WORK/spec-clean.err")"
     return 1
   fi
   if [ -n "$out" ]; then
     LANDED_REASON=worktree-dirty
-    landed_log "$root" "landed_cleanup=kept spec=$spec reason=worktree-dirty"
+    landed_log_kept "$root" "$spec" worktree-dirty
     return 1
   fi
   if ! branch_merged "$main_path" "$branch"; then
     LANDED_REASON=branch-unmerged
-    landed_log "$root" "landed_cleanup=kept spec=$spec reason=branch-unmerged"
+    landed_log_kept "$root" "$spec" branch-unmerged
     return 1
   fi
+  landed_log "$root" "landed_cleanup=check spec=$spec step=worktree clean=1 rc=0"
+  landed_log "$root" "landed_cleanup=check spec=$spec step=branch merged=1"
 
   # No live agent, by the same witness the general rules use. A verdict that is
-  # not none/exited keeps the Spec (a live worker, an uncovered host, or an
-  # Orca that cannot vouch for it).
-  if [ "$witness" = ps ]; then
-    verdict=$(ps_verdict "$wt" "$host")
-  else
-    verdict=$(worker_verdict "$wt")
-  fi
+  # not none/exited keeps the Spec, and its reason says what the witness really
+  # said: a live worker (agent-live), an uncovered host (uncovered, also a
+  # judgement failure), or an Orca that cannot vouch for it (unverifiable).
+  verdict=$(verdict_of "$witness" "$wt" "$host")
   case "$verdict" in
     none|exited) ;;
-    *)
-      LANDED_REASON=agent-live
-      landed_log "$root" "landed_cleanup=kept spec=$spec reason=agent-live verdict=$verdict"
-      return 1
-      ;;
+    live$'\t'*|ps-live$'\t'*) LANDED_REASON=agent-live ;;
+    uncovered$'\t'*) LANDED_REASON=uncovered; LANDED_JUDGEMENT=1 ;;
+    *) LANDED_REASON=unverifiable ;;
   esac
+  if [ -n "$LANDED_REASON" ]; then
+    verdict_text=$(printf '%s' "$verdict" | tr '\t\n' '  ')
+    landed_log_kept "$root" "$spec" "$LANDED_REASON" " verdict=$verdict_text"
+    return 1
+  fi
+  landed_log "$root" "landed_cleanup=check spec=$spec step=agents verdict=none"
 
-  why="落地清理（Landed cleanup）：规格 issue #${spec} 已关闭、票工作区先删、工作区干净且已并入默认分支、无活跃 agent"
+  why="Landed cleanup：规格 issue #${spec} 已关闭、票工作区先删、工作区干净且已并入默认分支、无活跃 agent"
   if [ "$DRY" -eq 1 ]; then
     emit "$repo" would-remove "$wt" "$why"
-    would=$((would + 1))
+    why_ticket="Landed cleanup：随规格工作区 ${wt} 一并删除的票工作区"
+    while IFS= read -r tpath; do
+      [ -n "$tpath" ] || continue
+      emit "$repo" would-remove "$tpath" "$why_ticket"
+      LANDED_WOULD=$((LANDED_WOULD + 1))
+    done <<< "$tlist"
+    LANDED_WOULD=$((LANDED_WOULD + 1))
+    printf '%s\n' "$spec" >> "$WORK/landed.specs"
+    LANDED_RESULT=would-remove
     return 0
   fi
 
@@ -735,21 +824,24 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   # leaves the whole Spec -- Ticket worktrees included -- untouched.
   if ! handles=$(idle_terminals_of "$wt"); then
     LANDED_REASON=terminal-list-failed
-    landed_log "$root" "landed_cleanup=kept spec=$spec reason=terminal-list-failed rc=1 stderr=$(head -n 1 "$WORK/terminal.err" 2>/dev/null)"
+    landed_log_kept "$root" "$spec" terminal-list-failed " rc=1 stderr=$(err_line "$WORK/terminal.err")"
     return 1
   fi
+  # From here the Spec's Ticket worktrees start going; record the Spec so their
+  # candidate rows (built before this removal) are skipped, whatever their order.
+  printf '%s\n' "$spec" >> "$WORK/landed.specs"
 
   # 1. Ticket worktrees first.
   while IFS= read -r tpath; do
     [ -n "$tpath" ] || continue
     if orca_worktree_rm "$tpath" >"$WORK/ticket-rm.out" 2>"$WORK/ticket-rm.err"; then
-      printf '%s\n' "$tpath" >> "$WORK/landed.done"
-      landed_log "$root" "landed_cleanup=ticket_removed spec=$spec path=$tpath"
+      landed_log "$root" "landed_cleanup=ticket_removed spec=$spec path=$tpath rc=0"
     else
       rc=$?
-      landed_log "$root" "landed_cleanup=ticket_failed spec=$spec path=$tpath rc=$rc stderr=$(head -n 1 "$WORK/ticket-rm.err" 2>/dev/null)"
-      emit "$repo" failed "$wt" "落地清理：票工作区 ${tpath} 删除失败：$(head -n 1 "$WORK/ticket-rm.err" 2>/dev/null)"
-      failed=$((failed + 1))
+      landed_log "$root" "landed_cleanup=ticket_failed spec=$spec path=$tpath rc=$rc stderr=$(err_line "$WORK/ticket-rm.err")"
+      emit "$repo" failed "$wt" "Landed cleanup：票工作区 ${tpath} 删除失败：$(err_line "$WORK/ticket-rm.err")"
+      LANDED_RESULT=failed
+      LANDED_FAILED=1
       return 0
     fi
   done <<< "$tlist"
@@ -758,35 +850,177 @@ landed_cleanup() { # repo main-path spec-worktree branch host spec name witness
   while IFS= read -r handle; do
     [ -n "$handle" ] || continue
     if orca_terminal_close "$handle" >"$WORK/terminal-close.out" 2>"$WORK/terminal-close.err"; then
-      landed_log "$root" "landed_cleanup=terminal_closed spec=$spec handle=$handle"
+      landed_log "$root" "landed_cleanup=terminal_closed spec=$spec handle=$handle rc=0"
     else
       rc=$?
-      landed_log "$root" "landed_cleanup=terminal_failed spec=$spec handle=$handle rc=$rc stderr=$(head -n 1 "$WORK/terminal-close.err" 2>/dev/null)"
-      emit "$repo" failed "$wt" "落地清理：关闭空闲终端 ${handle} 失败：$(head -n 1 "$WORK/terminal-close.err" 2>/dev/null)"
-      failed=$((failed + 1))
+      landed_log "$root" "landed_cleanup=terminal_failed spec=$spec handle=$handle rc=$rc stderr=$(err_line "$WORK/terminal-close.err")"
+      emit "$repo" failed "$wt" "Landed cleanup：关闭空闲终端 ${handle} 失败：$(err_line "$WORK/terminal-close.err")"
+      LANDED_RESULT=failed
+      LANDED_FAILED=1
       return 0
     fi
   done <<< "$handles"
 
   # 3. The Spec worktree itself, with its branch.
   if orca_worktree_rm "$wt" >"$WORK/rm.out" 2>"$WORK/rm.err"; then
-    landed_log "$root" "landed_cleanup=removed spec=$spec"
+    landed_log "$root" "landed_cleanup=removed spec=$spec rc=0"
     emit "$repo" removed "$wt" "$why"
-    removed=$((removed + 1))
+    LANDED_RESULT=removed
+    LANDED_REMOVED=1
   else
     rc=$?
-    landed_log "$root" "landed_cleanup=rm_failed spec=$spec rc=$rc stderr=$(head -n 1 "$WORK/rm.err" 2>/dev/null)"
-    emit "$repo" failed "$wt" "落地清理：orca worktree rm 失败：$(head -n 1 "$WORK/rm.err" 2>/dev/null)"
+    landed_log "$root" "landed_cleanup=rm_failed spec=$spec rc=$rc stderr=$(err_line "$WORK/rm.err")"
+    emit "$repo" failed "$wt" "Landed cleanup：orca worktree rm 失败：$(err_line "$WORK/rm.err")"
+    LANDED_RESULT=failed
+    LANDED_FAILED=1
+  fi
+  return 0
+}
+
+# Judge one candidate row. It reads the round globals sweep_repo sets (repo,
+# path, orca_id, name, witness, unsure) and updates the round tallies (removed,
+# would, keep, skip, failed, judgement), which are not locals of sweep_repo for
+# that reason: the two passes below share them, and the counts are the round's,
+# never a hidden stream into another function.
+judge_candidate() { # path branch isMain orphan exists inOrca here host spec kind
+  local cpath=$1 cbranch=$2 cisMain=$3 corphan=$4 cexists=$5 corca=$6 chere=$7 chost=$8 cspec=$9 ckind=${10}
+  local spec=$cspec claim claim_line word verdict base reason keep_reason
+  if [ "$cisMain" = 1 ]; then
+    emit "$repo" keep "$cpath" '主工作区，绝不删'
+    keep=$((keep + 1))
+    return 0
+  fi
+  # A Spec branch spec-<n> or a Ticket branch spec-<n>-t<m>: both are the
+  # Spec <n>'s. The identity is classified once, in the state model, for git
+  # porcelain lines and Orca workspace rows alike.
+  if [ -z "$cspec" ]; then
+    emit "$repo" skip "$cpath" "不是规格分支 spec-<n> 或票分支 spec-<n>-t<m>，不属于本流水线，不处理"
+    skip=$((skip + 1))
+    return 0
+  fi
+  # A Ticket row whose Spec this round took through Landed cleanup is skipped:
+  # its worktree (and branch) went with the Spec, and the row was built before
+  # that removal. Its number is recorded as the cleanup commits, so this holds
+  # whatever order git listed the rows in (the Spec rows run first).
+  if [ "$ckind" = ticket ] && spec_landed "$cspec"; then
+    return 0
+  fi
+  if [ "$chere" = 1 ]; then
+    emit "$repo" keep "$cpath" '清扫命令所在的工作区，不删'
+    keep=$((keep + 1))
+    return 0
+  fi
+  if [ "$witness" = none ]; then
+    emit "$repo" keep "$cpath" "$unsure"
+    keep=$((keep + 1))
+    return 0
+  fi
+  claim=$(cd "$path" && "$CLAIM" status "$spec" 2>"$WORK/claim.err" </dev/null) || claim=
+  claim_line=$(printf '%s\n' "$claim" | sed -n '1p')
+  word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+    const {claimStatus} = require(process.env.ISS_LIB_STATE);
+    process.stdout.write(claimStatus(require("fs").readFileSync(0, "utf8")).state);
+  ' 2>/dev/null)
+  case "${word:-}" in
+    free) ;;
+    active)
+      emit "$repo" keep "$cpath" "有认领（claim.sh status #${spec}：active），不删"
+      keep=$((keep + 1))
+      return 0
+      ;;
+    interrupted)
+      # An interrupted claim no longer blocks a pure Spec worktree that has
+      # landed (规格 #281 票 #282). A parked Spec keeps as any other (its issue
+      # is open: the exit is never asked, no gh call and no close-self.log line).
+      if parked "$name" "$spec"; then
+        emit "$repo" keep "$cpath" "停车规格（run.json phase=parked），工作区留给 Recovery，不删"
+        keep=$((keep + 1))
+        return 0
+      fi
+      if [ "$ckind" = spec ] && [ "$cexists" = 1 ]; then
+        landed_cleanup "$repo" "$path" "$cpath" "$cbranch" "$chost" "$spec" "$name" "$witness"
+        case $? in
+          0)
+            would=$((would + LANDED_WOULD))
+            removed=$((removed + LANDED_REMOVED))
+            failed=$((failed + LANDED_FAILED))
+            [ "${LANDED_JUDGEMENT:-0}" -eq 0 ] || judgement=1
+            ;;
+          *)
+            emit "$repo" keep "$cpath" "Landed cleanup 未放行（${LANDED_REASON:-见 close-self.log}）；有认领（claim.sh status #${spec}：interrupted），不删"
+            keep=$((keep + 1))
+            [ "${LANDED_JUDGEMENT:-0}" -eq 0 ] || judgement=1
+            ;;
+        esac
+        return 0
+      fi
+      emit "$repo" keep "$cpath" "有认领（claim.sh status #${spec}：interrupted），不删"
+      keep=$((keep + 1))
+      return 0
+      ;;
+    *)
+      emit "$repo" keep "$cpath" "认领状态读不到（claim.sh status #${spec} 退出非 0 或无输出：$(head -n 1 "$WORK/claim.err" 2>/dev/null)），不删"
+      keep=$((keep + 1))
+      judgement=1
+      return 0
+      ;;
+  esac
+  if parked "$name" "$spec"; then
+    emit "$repo" keep "$cpath" "停车规格（run.json phase=parked），工作区留给 Recovery，不删"
+    keep=$((keep + 1))
+    return 0
+  fi
+  verdict=$(verdict_of "$witness" "$cpath" "$chost")
+  # A verdict that keeps the worktree carries its reason whole; an empty
+  # keep_reason lets the candidate on to the remaining conditions.
+  keep_reason=
+  case "$verdict" in
+    none|exited) ;;
+    live$'\t'*) keep_reason="有活跃 worker（dispatch ${verdict#live$'\t'}），不删" ;;
+    ps-live$'\t'*) keep_reason="有活跃 worker（orca worktree ps）：${verdict#ps-live$'\t'}，不删" ;;
+    uncovered$'\t'*) keep_reason=${verdict#uncovered$'\t'}; judgement=1 ;;
+    *) keep_reason="无法确认 worker 状态（${verdict#unverifiable$'\t'}），不删" ;;
+  esac
+  if [ -n "$keep_reason" ]; then
+    emit "$repo" keep "$cpath" "$keep_reason"
+    keep=$((keep + 1))
+    return 0
+  fi
+  if [ "$cexists" = 1 ] && ! worktree_clean "$cpath"; then
+    emit "$repo" keep "$cpath" '有未提交或未跟踪的更改，不删'
+    keep=$((keep + 1))
+    return 0
+  fi
+  if ! base=$(origin_main_ref "$path") || ! branch_merged "$path" "$cbranch"; then
+    emit "$repo" keep "$cpath" "分支 ${cbranch#refs/heads/} 未并入 ${base:-origin 的默认分支}，不删"
+    keep=$((keep + 1))
+    return 0
+  fi
+  reason="遗弃工作区：无 worker、无认领、未停车、干净且已并入 $base"
+  [ "$corphan" = 1 ] && reason="${reason}；Orca 列表里 parentWorktreeId 为空的孤儿"
+  [ "$cexists" = 0 ] && reason="${reason}；目录已不存在（Orca 登记残留）"
+  if [ "$DRY" -eq 1 ]; then
+    emit "$repo" would-remove "$cpath" "$reason"
+    would=$((would + 1))
+    return 0
+  fi
+  if orca_worktree_rm "$cpath" > "$WORK/rm.out" 2> "$WORK/rm.err"; then
+    emit "$repo" removed "$cpath" "$reason"
+    removed=$((removed + 1))
+  else
+    emit "$repo" failed "$cpath" "orca worktree rm 失败：$(head -n 1 "$WORK/rm.err" 2>/dev/null)"
     failed=$((failed + 1))
   fi
   return 0
 }
 
 sweep_repo() { # repo path orca repo id
-  local repo=$1 path=$2 orca_id=$3 name=${1#*/}
-  local removed=0 would=0 keep=0 skip=0 failed=0 judgement=0
-  local cpath cbranch cisMain corphan cexists corca chere chost spec ckind
-  local claim claim_line word verdict base reason witness why ps_note unsure keep_reason
+  # The round the row judge reads and updates; set here, shared with
+  # judge_candidate by design (see its comment).
+  repo=$1 path=$2 orca_id=$3 name=${1#*/}
+  removed=0 would=0 keep=0 skip=0 failed=0 judgement=0
+  local cpath cbranch cisMain corphan cexists corca chere chost cspec ckind
+  local claim claim_line word verdict base witness why ps_note unsure keep_reason
   "$GIT" -C "$path" worktree list --porcelain > "$WORK/worktrees.txt" 2>/dev/null || : > "$WORK/worktrees.txt"
   orca_worktree_list > "$WORK/orca-worktrees.json" 2>/dev/null || : > "$WORK/orca-worktrees.json"
   local walk=0
@@ -819,128 +1053,20 @@ sweep_repo() { # repo path orca repo id
     fi
   fi
   [ "$witness" != none ] || judgement=1
-  # Ticket worktrees a Landed cleanup removed with their Spec: their candidate
-  # row was built before the removal, so it is skipped rather than reported a
-  # second time (the spec stays one removal).
-  : > "$WORK/landed.done"
+  # A round's candidates, built before any removal this round makes. Pure Spec
+  # rows are judged first: a qualifying Landed cleanup records the Spec number
+  # (WORK/landed.specs) before its Ticket rows are reached, so those rows are
+  # skipped rather than reported again, whatever order git listed them in.
+  candidates "$orca_id" > "$WORK/candidates.tsv"
+  : > "$WORK/landed.specs"
   while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost cspec ckind; do
-    [ -n "$cpath" ] || continue
-    if grep -Fxq -- "$cpath" "$WORK/landed.done"; then
-      continue
-    fi
-    if [ "$cisMain" = 1 ]; then
-      emit "$repo" keep "$cpath" '主工作区，绝不删'
-      keep=$((keep + 1))
-      continue
-    fi
-    # A Spec branch spec-<n> or a Ticket branch spec-<n>-t<m>: both are the
-    # Spec <n>'s. The identity is classified once, in the state model, for git
-    # porcelain lines and Orca workspace rows alike.
-    if [ -n "$cspec" ]; then
-      spec=$cspec
-    else
-      emit "$repo" skip "$cpath" "不是规格分支 spec-<n> 或票分支 spec-<n>-t<m>，不属于本流水线，不处理"
-      skip=$((skip + 1))
-      continue
-    fi
-    if [ "$chere" = 1 ]; then
-      emit "$repo" keep "$cpath" '清扫命令所在的工作区，不删'
-      keep=$((keep + 1))
-      continue
-    fi
-    if [ "$witness" = none ]; then
-      emit "$repo" keep "$cpath" "$unsure"
-      keep=$((keep + 1))
-      continue
-    fi
-    claim=$(cd "$path" && "$CLAIM" status "$spec" 2>"$WORK/claim.err" </dev/null) || claim=
-    claim_line=$(printf '%s\n' "$claim" | sed -n '1p')
-    word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
-      const {claimStatus} = require(process.env.ISS_LIB_STATE);
-      process.stdout.write(claimStatus(require("fs").readFileSync(0, "utf8")).state);
-    ' 2>/dev/null)
-    case "${word:-}" in
-      free) ;;
-      active)
-        emit "$repo" keep "$cpath" "有认领（claim.sh status #${spec}：active），不删"
-        keep=$((keep + 1))
-        continue
-        ;;
-      interrupted)
-        # An interrupted claim no longer blocks a pure Spec worktree that has
-        # landed (规格 #281 票 #282). The Landed cleanup exit runs before the
-        # general keep; when it does not qualify, the worktree is kept for the
-        # claim as before, and the reason says why the exit declined.
-        if [ "$ckind" = spec ] && [ "$cexists" = 1 ]; then
-          landed_cleanup "$repo" "$path" "$cpath" "$cbranch" "$chost" "$spec" "$name" "$witness"
-          case $? in
-            0) continue ;;
-            *) emit "$repo" keep "$cpath" "落地产出清理未放行（${LANDED_REASON:-见 close-self.log}）；有认领（claim.sh status #${spec}：interrupted），不删" ;;
-          esac
-        else
-          emit "$repo" keep "$cpath" "有认领（claim.sh status #${spec}：interrupted），不删"
-        fi
-        keep=$((keep + 1))
-        continue
-        ;;
-      *)
-        emit "$repo" keep "$cpath" "认领状态读不到（claim.sh status #$spec 退出非 0 或无输出：$(head -n 1 "$WORK/claim.err" 2>/dev/null)），不删"
-        keep=$((keep + 1))
-        judgement=1
-        continue
-        ;;
-    esac
-    if parked "$name" "$spec"; then
-      emit "$repo" keep "$cpath" "停车规格（run.json phase=parked），工作区留给 Recovery，不删"
-      keep=$((keep + 1))
-      continue
-    fi
-    if [ "$witness" = ps ]; then
-      verdict=$(ps_verdict "$cpath" "$chost")
-    else
-      verdict=$(worker_verdict "$cpath")
-    fi
-    # A verdict that keeps the worktree carries its reason whole; an empty
-    # keep_reason lets the candidate on to the remaining conditions.
-    keep_reason=
-    case "$verdict" in
-      none|exited) ;;
-      live$'\t'*) keep_reason="有活跃 worker（dispatch ${verdict#live$'\t'}），不删" ;;
-      ps-live$'\t'*) keep_reason="有活跃 worker（orca worktree ps）：${verdict#ps-live$'\t'}，不删" ;;
-      uncovered$'\t'*) keep_reason=${verdict#uncovered$'\t'}; judgement=1 ;;
-      *) keep_reason="无法确认 worker 状态（${verdict#unverifiable$'\t'}），不删" ;;
-    esac
-    if [ -n "$keep_reason" ]; then
-      emit "$repo" keep "$cpath" "$keep_reason"
-      keep=$((keep + 1))
-      continue
-    fi
-    if [ "$cexists" = 1 ] && ! worktree_clean "$cpath"; then
-      emit "$repo" keep "$cpath" '有未提交或未跟踪的更改，不删'
-      keep=$((keep + 1))
-      continue
-    fi
-    if ! base=$(origin_main_ref "$path") || ! branch_merged "$path" "$cbranch"; then
-      emit "$repo" keep "$cpath" "分支 ${cbranch#refs/heads/} 未并入 ${base:-origin 的默认分支}，不删"
-      keep=$((keep + 1))
-      continue
-    fi
-    reason="遗弃工作区：无 worker、无认领、未停车、干净且已并入 $base"
-    [ "$corphan" = 1 ] && reason="${reason}；Orca 列表里 parentWorktreeId 为空的孤儿"
-    [ "$cexists" = 0 ] && reason="${reason}；目录已不存在（Orca 登记残留）"
-    if [ "$DRY" -eq 1 ]; then
-      emit "$repo" would-remove "$cpath" "$reason"
-      would=$((would + 1))
-      continue
-    fi
-    if orca_worktree_rm "$cpath" > "$WORK/rm.out" 2> "$WORK/rm.err"; then
-      emit "$repo" removed "$cpath" "$reason"
-      removed=$((removed + 1))
-    else
-      emit "$repo" failed "$cpath" "orca worktree rm 失败：$(head -n 1 "$WORK/rm.err" 2>/dev/null)"
-      failed=$((failed + 1))
-    fi
-  done < <(candidates "$orca_id")
+    [ "$ckind" = spec ] || continue
+    judge_candidate "$cpath" "$cbranch" "$cisMain" "$corphan" "$cexists" "$corca" "$chere" "$chost" "$cspec" "$ckind"
+  done < "$WORK/candidates.tsv"
+  while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost cspec ckind; do
+    [ "$ckind" != spec ] || continue
+    judge_candidate "$cpath" "$cbranch" "$cisMain" "$corphan" "$cexists" "$corca" "$chere" "$chost" "$cspec" "$ckind"
+  done < "$WORK/candidates.tsv"
   printf '%s\tsummary\t-\tremoved=%d would-remove=%d keep=%d skip=%d failed=%d\n' \
     "$repo" "$removed" "$would" "$keep" "$skip" "$failed"
   [ "$failed" -eq 0 ] && [ "$judgement" -eq 0 ]
