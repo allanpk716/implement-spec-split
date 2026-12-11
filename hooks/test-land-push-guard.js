@@ -16,6 +16,7 @@ const TEST_ROOT = fs.mkdtempSync(
 let repoCounter = 0;
 let passed = 0;
 let failed = 0;
+let skipped = 0;
 
 function git(args, cwd) {
   const result = childProcess.spawnSync('git', args, {
@@ -238,6 +239,28 @@ function testCase(name, run) {
     console.log(`FAIL ${name}`);
     console.log(error && error.stack ? error.stack : error);
   }
+}
+
+// The MSYS ps cases inject a `ps` fixture as a shebang script and rely on node
+// spawning it. On Windows node's spawnSync goes through CreateProcess, which
+// cannot run a PE-less script, so the fixture table never reaches the hook and
+// the case cannot assert the MSYS ps parsing it exists for. That is the #212
+// second class: the necessary fixture cannot be built on the platform while
+// POSIX (macOS/Linux) still asserts the case. Each skipped case prints one
+// `SKIP <name>: <reason>` line so scripts/test-all.sh records the exemption.
+const MSYS_PS_SKIP_REASON =
+  'necessary fixture cannot be built on Windows: node spawnSync cannot ' +
+  'execute a PE-less shebang ps script via CreateProcess, so the MSYS ps ' +
+  'table never reaches the hook; POSIX (macOS/Linux) still asserts this case ' +
+  '(票 #212 class two)';
+
+function msysPsTestCase(name, run) {
+  if (process.platform === 'win32') {
+    skipped += 1;
+    console.log(`SKIP ${name}: ${MSYS_PS_SKIP_REASON}`);
+    return;
+  }
+  testCase(name, run);
 }
 
 function pidStart(pid) {
@@ -661,7 +684,7 @@ testCase('pushing a matching refspec denies', () => {
 
 // ---- Windows (Git Bash) process tree (票 #108) ----
 
-testCase('MSYS ps: a lock owned by the resolved claude ancestor allows', () => {
+msysPsTestCase('MSYS ps: a lock owned by the resolved claude ancestor allows', () => {
   withRepo(({ work, root }) => {
     const bin = platformBin('msys-ps-allow', {
       unameValue: 'MINGW64_NT-10.0-19045',
@@ -679,7 +702,7 @@ testCase('MSYS ps: a lock owned by the resolved claude ancestor allows', () => {
   });
 });
 
-testCase('MSYS ps: a lock owned by an ancestor above claude denies', () => {
+msysPsTestCase('MSYS ps: a lock owned by an ancestor above claude denies', () => {
   withRepo(({ work, root }) => {
     const bin = platformBin('msys-ps-deny', {
       unameValue: 'MINGW64_NT-10.0-19045',
@@ -702,7 +725,7 @@ testCase('MSYS ps: a lock owned by an ancestor above claude denies', () => {
   });
 });
 
-testCase('MSYS ps: no lock at all denies', () => {
+msysPsTestCase('MSYS ps: no lock at all denies', () => {
   withRepo(({ work, root }) => {
     const bin = platformBin('msys-ps-nolock', {
       unameValue: 'MSYS_NT-10.0-19045',
@@ -719,7 +742,7 @@ testCase('MSYS ps: no lock at all denies', () => {
   });
 });
 
-testCase('MSYS ps: a push that is not to the default branch still allows', () => {
+msysPsTestCase('MSYS ps: a push that is not to the default branch still allows', () => {
   withRepo(({ work, root }) => {
     const bin = platformBin('msys-ps-branch', {
       unameValue: 'MINGW64_NT-10.0-19045',
@@ -763,7 +786,7 @@ testCase('an unreadable process tree denies on Windows and elsewhere alike', () 
   });
 });
 
-testCase('MSYS ps: an empty ps output is a failure, not an allow', () => {
+msysPsTestCase('MSYS ps: an empty ps output is a failure, not an allow', () => {
   withRepo(({ work, root }) => {
     const bin = platformBin('tree-empty-windows', {
       unameValue: 'MINGW64_NT-10.0-19045',
@@ -795,7 +818,7 @@ testCase('ps without -o denies on a POSIX platform too', () => {
   });
 });
 
-console.log(`Summary: ${passed} passed, ${failed} failed`);
+console.log(`Summary: ${passed} passed, ${failed} failed, ${skipped} skipped`);
 console.log(
   `TEST_ROOT=${TEST_ROOT} (left in place: the Brief forbids recursive cleanup)`
 );
