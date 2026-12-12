@@ -346,10 +346,16 @@ write_orca_worktrees() {
       entry(spec22, "refs/heads/spec-22", {})];
     if (staleEntry) worktrees.push(entry(stale, "refs/heads/spec-26", {parentWorktreeId: null}));
     fs.writeFileSync(file, JSON.stringify({ok: true, result: {worktrees, hostScope: {hostIds: ["local"], omittedHostIds: []}}}));
-  ' "$FIXTURE/orca-worktrees.json" "$REPO" "$WT_22T3" "$WT_22" "$STALE" "${1:-1}"
+  ' "$FIXTURE/orca-worktrees.json" "$(platform_native_path "$REPO")" \
+    "$(platform_native_path "$WT_22T3")" "$(platform_native_path "$WT_22")" \
+    "$(platform_native_path "$STALE")" "${1:-1}"
 }
 
 write_workers() {
+  # Workspace paths go to node in the native spelling the real orca.exe prints
+  # (票 #291): node's fs (lib-fs realPath) reads them there, while an MSYS
+  # spelling would resolve against the current drive and never join with git's
+  # own native rows.
   node -e '
     const fs = require("fs");
     const [file, live, unsure, scope] = process.argv.slice(1);
@@ -358,7 +364,7 @@ write_workers() {
        terminalState: "active", workspace: "repo-1::" + live},
       {dispatchId: "ctx_unsure", taskId: "task_unsure", state: "ready", liveness: "unverifiable", terminal: "term_unsure",
        terminalState: "retained", workspace: "repo-1::" + unsure}]}}));
-  ' "$@"
+  ' "$1" "$(platform_native_path "$2")" "$(platform_native_path "$3")" "${4:-}"
 }
 
 write_worker_show() { # dispatch liveness
@@ -412,6 +418,18 @@ write_ps() {
 # shared isLiveAgentTerminal predicate. A live agent's terminal keeps the Spec;
 # every other terminal is idle and is closed.
 write_terminals() {
+  # worktreePath (the second |-separated field) goes to node in the native
+  # spelling the real orca.exe prints (票 #291); terminal_index realPaths it
+  # and hands the row back to the shell in the MSYS spelling.
+  local native_rows=() row head tail
+  for row in "$@"; do
+    head=${row%%|*}
+    tail=${row#*|}
+    case "$tail" in
+      *\|*) native_rows+=("$head|$(platform_native_path "${tail%%|*}")|${tail#*|}") ;;
+      *) native_rows+=("$head|$(platform_native_path "$tail")") ;;
+    esac
+  done
   node -e '
     const fs = require("fs");
     const [file, ...rows] = process.argv.slice(1);
@@ -424,7 +442,7 @@ write_terminals() {
       return terminal;
     });
     fs.writeFileSync(file, JSON.stringify({ok: true, result: {terminals}}));
-  ' "$@"
+  ' "$1" "${native_rows[@]+"${native_rows[@]}"}"
 }
 
 # A worker-list scoped to the calling terminal's Run (scope.source bound): the
@@ -451,7 +469,9 @@ new_fixture() {
   mkdir -p "$RUNS/repo-20-20260101-0000" "$LAUNCH"
   printf '{"phase":"parked","updated":"2026-11-28T00:00:00+0800"}\n' > "$RUNS/repo-20-20260101-0000/run.json"
   printf '%s\n' '{"workers": 4, "specs": 2, "apart": [], "auto_land": true, "updated": "2026-11-28T00:00:00Z"}' > "$LAUNCH/test__repo.json"
-  printf '%s\n' '{"ok": true, "result": {"repos": [{"id": "repo-1", "path": "'"$REPO"'", "gitRemoteIdentity": {"canonicalKey": "github.com/test/repo"}}]}}' > "$FIXTURE/orca-repos.json"
+  # The registered path carries the native spelling the real orca.exe prints
+  # (票 #291); the sweep's existence judgment reads both spellings either way.
+  printf '%s\n' '{"ok": true, "result": {"repos": [{"id": "repo-1", "path": "'"$(platform_native_path "$REPO")"'", "gitRemoteIdentity": {"canonicalKey": "github.com/test/repo"}}]}}' > "$FIXTURE/orca-repos.json"
   write_orca_worktrees
   write_workers "$FIXTURE/workers.json" "$WT_21" "$WT_25"
   write_worker_show "$FIXTURE/worker-show-ctx_live.json" ctx_live live
