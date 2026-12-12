@@ -699,7 +699,7 @@ run_design_session() {
 
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-run_design_session "$RUN_STDOUT" feature 'Add export button' --timeout 1
+run_design_session "$RUN_STDOUT" feature 'Add export button' --timeout 5
 expect_exit 0 'feature design session succeeds'
 if same_report_path "$(cat "$RUN_STDOUT")" "$(cat "$REPORT_LOG")"; then
   record PASS 'successful run prints the handoff path'
@@ -811,7 +811,9 @@ expect_file_has '--run' 'handoff wait targets the created Run' "$CHECK_LOG"
 expect_file_has 'run_test_design' 'handoff wait names the created Run id' "$CHECK_LOG"
 expect_file_has '--wait' 'handoff wait uses Orca wait' "$CHECK_LOG"
 expect_file_has '--timeout-ms' 'handoff wait has a timeout' "$CHECK_LOG"
-expect_file_has '1000' 'timeout is converted to milliseconds' "$CHECK_LOG"
+# --timeout 5 (the raised bound leaves the slowest startup clear of the
+# deadline, 票 #297) reaches the check as milliseconds.
+expect_file_has '5000' 'timeout is converted to milliseconds' "$CHECK_LOG"
 expect_file_without '--peek' 'the coordinator takes rather than peeks' "$CHECK_LOG"
 expect_file_has 'design-session: 本次讨论路由：讨论（design）：claude / opus / high' \
   'the design route is reported on stderr' "$RUN_STDERR"
@@ -862,7 +864,7 @@ printf 'Previous attach topic' > "$WORK/expected-attach-topic.md"
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
 CASE_REPORT_PATH=$ATTACH_RUN/handoff.md
-run_design_session "$WORK/attach.out" --attach "$ATTACH_RUN" --timeout 1
+run_design_session "$WORK/attach.out" --attach "$ATTACH_RUN" --timeout 5
 expect_exit 0 'attach succeeds when check receives the handoff'
 if same_report_path "$(cat "$WORK/attach.out")" "$ATTACH_RUN/handoff.md"; then
   record PASS 'attach prints the received handoff path'
@@ -914,7 +916,7 @@ printf '%s\n' \
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
 CASE_REPORT_PATH=$ATTACH_LEGACY_RUN/handoff.md
-run_design_session "$WORK/attach-legacy.out" --attach "$ATTACH_LEGACY_RUN" --timeout 1
+run_design_session "$WORK/attach-legacy.out" --attach "$ATTACH_LEGACY_RUN" --timeout 5
 expect_exit 0 'attaching to a session started before routes succeeds'
 expect_call_arg 'term_legacy' 'attach finds the terminal handle in an agent launch receipt'
 expect_orca_called 'terminal close' 'attach closes a pre-routes session too'
@@ -965,7 +967,7 @@ TOPIC
 : > "$ORCA_LOG"
 : > "$PROMPT_LOG"
 run_design_session "$WORK/topic-file.out" feature --topic-file "$TOPIC_FILE" \
-  --timeout 1
+  --timeout 5
 expect_exit 0 'topic file design session succeeds'
 expect_file_has 'Topic with "quotes", `backticks`, and $(pwd)' \
   'topic file preserves shell characters' "$PROMPT_LOG"
@@ -982,9 +984,9 @@ RECENT_DISPLAY="${RECENT_DATE:0:4}-${RECENT_DATE:4:2}-${RECENT_DATE:6:2}"
 PENDING_DIR=$WORK/runs/implement-spec-split-$RECENT_DATE-0901-feature
 mkdir -p "$PENDING_DIR"
 printf '%s\n' 'Old feature topic' > "$PENDING_DIR/topic.md"
-run_design_session "$WORK/pending-reminder.out" feature 'Fresh feature' --timeout 1
+run_design_session "$WORK/pending-reminder.out" feature 'Fresh feature' --timeout 5
 expect_exit 0 'pending session reminder still launches successfully'
-if [ "$(cat "$WORK/pending-reminder.out")" = "$(cat "$REPORT_LOG")" ]; then
+if same_report_path "$(cat "$WORK/pending-reminder.out")" "$(cat "$REPORT_LOG")"; then
   record PASS 'pending session reminder run still prints the handoff path'
 else
   record FAIL 'pending session reminder run still prints the handoff path' \
@@ -1007,7 +1009,7 @@ printf '%s\n' 'Ancient topic' > "$OLD_DIR/topic.md"
 OTHER_REPO_DIR=$WORK/runs/spec-999-$RECENT_DATE-0903-map
 mkdir -p "$OTHER_REPO_DIR"
 printf '%s\n' 'Other repo topic' > "$OTHER_REPO_DIR/topic.md"
-run_design_session "$WORK/no-reminder.out" feature 'Clean feature' --timeout 1
+run_design_session "$WORK/no-reminder.out" feature 'Clean feature' --timeout 5
 expect_exit 0 'quiet launch succeeds'
 if grep -Fq '提醒：' "$RUN_STDERR"; then
   record FAIL 'old, handed-over and other-repo sessions do not remind' \
@@ -1071,7 +1073,7 @@ expect_file_has '--timeout needs a value' \
 : > "$ORCA_LOG"
 : > "$PROMPT_LOG"
 : > "$CHECK_LOG"
-run_design_session "$WORK/map.out" map 'Refactor authentication module' --timeout 1
+run_design_session "$WORK/map.out" map 'Refactor authentication module' --timeout 5
 expect_exit 0 'map design session succeeds'
 # wayfinder carries disable-model-invocation and has no stand-in the Skill tool
 # accepts, so the prompt leads with a Read of its installed SKILL.md.
@@ -1126,9 +1128,9 @@ EARLY_HANDOFF_FILE=$WORK/early-handoff.md
 printf '%s\n' '提前交接：先到这' '地图状态：地图 #12 的前沿还剩 3 张决策票。' \
   '下一步：继续 /grill-map 12。' > "$EARLY_HANDOFF_FILE"
 CASE_HANDOFF_SOURCE=$EARLY_HANDOFF_FILE
-run_design_session "$WORK/map-early.out" map 'Early map' --timeout 1
+run_design_session "$WORK/map-early.out" map 'Early map' --timeout 5
 expect_exit 0 'early map handoff succeeds'
-if [ "$(cat "$WORK/map-early.out")" = "$(cat "$REPORT_LOG")" ]; then
+if same_report_path "$(cat "$WORK/map-early.out")" "$(cat "$REPORT_LOG")"; then
   record PASS 'early map handoff still prints the handoff path'
 else
   record FAIL 'early map handoff still prints the handoff path' \
@@ -1144,7 +1146,7 @@ DECORATED_HANDOFF_FILE=$WORK/decorated-handoff.md
 printf '%s\n' '### 提前交接:先到这。' '地图状态：刚画完 Destination。' \
   '下一步：继续讨论 Map frontier。' > "$DECORATED_HANDOFF_FILE"
 CASE_HANDOFF_SOURCE=$DECORATED_HANDOFF_FILE
-run_design_session "$WORK/map-decorated.out" map 'Decorated early map' --timeout 1
+run_design_session "$WORK/map-decorated.out" map 'Decorated early map' --timeout 5
 expect_exit 0 'decorated early map handoff succeeds'
 expect_file_has 'design-session: 提前交接：' \
   'a decorated marker line still counts as an early handoff' "$RUN_STDERR"
@@ -1155,7 +1157,7 @@ unset CASE_HANDOFF_SOURCE
 SECOND_LINE_FILE=$WORK/second-line-handoff.md
 printf '%s\n' '规格：#15' '提前交接：先到这' > "$SECOND_LINE_FILE"
 CASE_HANDOFF_SOURCE=$SECOND_LINE_FILE
-run_design_session "$WORK/map-second-line.out" map 'Second line map' --timeout 1
+run_design_session "$WORK/map-second-line.out" map 'Second line map' --timeout 5
 expect_exit 0 'a handoff with the marker on its second line succeeds'
 if grep -Fq '提前交接' "$RUN_STDERR"; then
   record FAIL 'the marker counts only on the first line' \
@@ -1180,7 +1182,7 @@ expect_check_answers 0 'attaching to an early handoff consumes no message'
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
 CASE_CHECK=noise_then_handoff
-run_design_session "$WORK/unrelated-message.out" feature 'Noisy feature' --timeout 2
+run_design_session "$WORK/unrelated-message.out" feature 'Noisy feature' --timeout 5
 expect_exit 8 'mail that is no worker_done exits 8'
 expect_file_has '{"id":"noise","payload":{"body":"not a handoff"}}' \
   'each taken message is printed on stdout as one line of JSON' "$WORK/unrelated-message.out"
@@ -1201,7 +1203,7 @@ unset CASE_CHECK
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
 CASE_CHECK=malformed
-run_design_session "$WORK/malformed-payload.out" feature 'Bad payload' --timeout 2
+run_design_session "$WORK/malformed-payload.out" feature 'Bad payload' --timeout 5
 expect_exit 8 'a message whose string payload will not parse exits 8'
 MALFORMED_ID=$(sed -n 's/.*"id": "\([^"]*\)".*/\1/p' "$RECEIPTS/check-design-malformed-payload.json" | head -1)
 expect_file_has "{\"id\":\"$MALFORMED_ID\",\"payload\":\"not json\"}" \
@@ -1213,7 +1215,7 @@ unset CASE_CHECK
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
 CASE_CHECK=handoff_with_noise
-run_design_session "$WORK/handoff-with-noise.out" feature 'Noisy handoff' --timeout 2
+run_design_session "$WORK/handoff-with-noise.out" feature 'Noisy handoff' --timeout 5
 expect_exit 8 'a batch with the handoff and other mail still exits 8'
 expect_file_has '{"id":"noise","payload":{"body":"not a handoff"}}' \
   'only the mail that is no worker_done is printed' "$WORK/handoff-with-noise.out"
@@ -1238,7 +1240,7 @@ expect_check_answers 1 'a batch with the handoff and other mail does not start a
 unset CASE_CHECK
 : > "$ORCA_LOG"
 : > "$CHECK_LOG"
-run_design_session "$WORK/handoff-with-noise-attach.out" --attach "$HANDOFF_WITH_NOISE_RUN_DIR" --timeout 1
+run_design_session "$WORK/handoff-with-noise-attach.out" --attach "$HANDOFF_WITH_NOISE_RUN_DIR" --timeout 5
 expect_exit 0 'attaching after exit 8 accepts the handoff already on disk'
 if [ "$(cat "$WORK/handoff-with-noise-attach.out")" = "$HANDOFF_WITH_NOISE_RUN_DIR/handoff.md" ]; then
   record PASS 'that attach prints the handoff path'
@@ -1248,7 +1250,7 @@ fi
 expect_check_answers 0 'that attach consumes no message'
 
 CASE_CHECK=wrong_report_then_timeout
-run_design_session "$WORK/wrong-report-timeout.out" feature 'Wrong report' --timeout 2
+run_design_session "$WORK/wrong-report-timeout.out" feature 'Wrong report' --timeout 5
 expect_exit 5 'wrong reportPath waits until timeout'
 if grep -Fq '超时' "$RUN_STDERR"; then
   record PASS 'wrong reportPath timeout is reported as timeout'
@@ -1278,7 +1280,7 @@ unset CASE_CHECK
 CASE_CHECK_SLEEP=2
 CASE_CREATE_DELAY=0.3
 : > "$ORCA_LOG"
-run_design_session "$WORK/session-exit.out" feature 'Closed session' --timeout 5
+run_design_session "$WORK/session-exit.out" feature 'Closed session' --timeout 10
 expect_exit 7 'session exit returns exit code seven'
 expect_file_has '启动命令已退出，退出码 0' 'the launcher exit code is reported' "$RUN_STDERR"
 if grep -Fq 'Design session 已结束' "$RUN_STDERR"; then
@@ -1299,7 +1301,7 @@ unset CASE_CHECK_SLEEP CASE_CREATE_DELAY
 # both stay a second clear of each other in the same order every run (票 #297).
 CASE_WAIT_EXIT=1
 CASE_CHECK_SLEEP=4
-run_design_session "$WORK/terminal-exit.out" feature 'Exited terminal' --timeout 5
+run_design_session "$WORK/terminal-exit.out" feature 'Exited terminal' --timeout 10
 expect_exit 7 'a session whose terminal exits without a handoff returns exit code seven'
 if grep -Fq 'Design session 已结束' "$RUN_STDERR"; then
   record PASS 'terminal exit message is reported'
@@ -1314,7 +1316,7 @@ fi
 unset CASE_CHECK_SLEEP
 
 # The handoff wins when the session closes right after sending it.
-run_design_session "$WORK/closed-after-handoff.out" feature 'Closed after report' --timeout 5
+run_design_session "$WORK/closed-after-handoff.out" feature 'Closed after report' --timeout 10
 expect_exit 0 'handoff wins when the session closes immediately after sending'
 if same_report_path "$(cat "$WORK/closed-after-handoff.out")" "$(cat "$REPORT_LOG")"; then
   record PASS 'closed-after-handoff run still prints the report path'
@@ -1328,13 +1330,13 @@ unset CASE_WAIT_EXIT
 # anything for an exit while the launcher is still running.
 CASE_CHECK_SLEEP=0.5
 : > "$ORCA_LOG"
-run_design_session "$WORK/terminal.out" feature 'Terminal session' --timeout 5
+run_design_session "$WORK/terminal.out" feature 'Terminal session' --timeout 10
 expect_exit 0 'design session succeeds while the launcher keeps running'
 expect_orca_called 'terminal close' 'handoff closes the Design session terminal'
 expect_file_has 'term_orchestrator' 'handoff switches back to the Orchestrator terminal' "$ORCA_LOG"
 : > "$ORCA_LOG"
 ISS_DESIGN_KEEP_SESSION=1
-run_design_session "$WORK/terminal-keep.out" feature 'Keep session' --timeout 5
+run_design_session "$WORK/terminal-keep.out" feature 'Keep session' --timeout 10
 expect_exit 0 'design session with keep succeeds'
 if orca_called 'terminal close'; then
   record FAIL 'ISS_DESIGN_KEEP_SESSION=1 leaves the Design session open' "log=$(cat "$ORCA_LOG")"
@@ -1430,7 +1432,7 @@ unset CASE_CHECK
 set_design_route claude-glm/glm-5.4/high
 : > "$ORCA_LOG"
 : > "$PROMPT_LOG"
-run_design_session "$WORK/switch-on.out" map 'Switched map' --timeout 5
+run_design_session "$WORK/switch-on.out" map 'Switched map' --timeout 10
 expect_exit 0 'a claude-glm design route opens a Design session'
 expect_launch_script 'claude-glm --dangerously-skip-permissions --model glm-5.4\[1m\] --effort high; echo $? > ' \
   'launch.sh runs the switched launcher with --dangerously-skip-permissions, its model, quoted for bash, and effort'
@@ -1450,7 +1452,7 @@ else
 fi
 expect_file_has 'term_orchestrator' 'a switched handoff switches back to the Orchestrator' "$ORCA_LOG"
 SWITCHED_RUN_DIR=$(dirname "$(call_value_after --spec-file)")
-if [ "$(cat "$WORK/switch-on.out")" = "$SWITCHED_RUN_DIR/handoff.md" ]; then
+if same_report_path "$(cat "$WORK/switch-on.out")" "$SWITCHED_RUN_DIR/handoff.md"; then
   record PASS 'a switched route prints the handoff path'
 else
   record FAIL 'a switched route prints the handoff path' "stdout=$(cat "$WORK/switch-on.out")"
@@ -1459,7 +1461,7 @@ fi
 # Any effort travels the same way.
 set_design_route claude-flash/glm-5.4/medium
 : > "$ORCA_LOG"
-run_design_session "$WORK/switch-flash.out" feature 'Flash session' --timeout 3
+run_design_session "$WORK/switch-flash.out" feature 'Flash session' --timeout 5
 expect_exit 0 'a claude-flash design route opens a Design session'
 expect_launch_script 'claude-flash --dangerously-skip-permissions --model glm-5.4\[1m\] --effort medium; echo $? > ' \
   'the switched launcher, model and effort are all in launch.sh'
@@ -1471,7 +1473,7 @@ expect_file_has '自己做候选页面和自检脚本' \
 # Back on the default, so is the typed command, the flag kept.
 set_design_route claude/opus/high
 : > "$ORCA_LOG"
-run_design_session "$WORK/switch-back.out" feature 'Back on opus' --timeout 3
+run_design_session "$WORK/switch-back.out" feature 'Back on opus' --timeout 5
 expect_exit 0 'the default design route opens a Design session again'
 expect_launch_script 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
   'switching back restores claude with --dangerously-skip-permissions, --model opus and --effort high'
@@ -1482,7 +1484,7 @@ expect_file_has '交给 codex-worker.sh 出页面并自检' \
 # session on its own route.
 "$ROOT/scripts/stage-route.sh" use review=claude-glm/glm-5.4/high >/dev/null 2>&1
 : > "$ORCA_LOG"
-run_design_session "$WORK/switch-review-only.out" feature 'Review only' --timeout 3
+run_design_session "$WORK/switch-review-only.out" feature 'Review only' --timeout 5
 expect_exit 0 'a switched review alone launches a Design session'
 expect_launch_script 'claude --dangerously-skip-permissions --model opus --effort high; echo $? > ' \
   'a switched review alone leaves the design route alone'
@@ -1500,7 +1502,7 @@ set_design_route claude/opus/high
 # create delay; the default is raised precisely so the timer cannot outrun a
 # slow check chain elsewhere (票 #297).
 CASE_CREATE_DELAY=0.5
-run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 3
+run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 8
 expect_exit 0 'a MINGW design session opens'
 CALL_VALUE=$(call_value_after --worktree)
 case "$CALL_VALUE" in
