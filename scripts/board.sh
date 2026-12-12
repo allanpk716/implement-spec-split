@@ -768,7 +768,12 @@ function refreshGraph(job) {
         if (!entry.isDirectory()) continue;
         const workerDir = path.join(runRecord.dir, entry.name);
         if (!fs.existsSync(path.join(workerDir, "pid")) && !fs.existsSync(path.join(workerDir, "status.json"))) continue;
-        const progress = spawnSync(progressScript, [workerDir, "1"], {encoding: "utf8"});
+        // win32: a .sh is not a Win32 executable, so spawnSync(progress.sh)
+        // fails there and every worker state read as unknown (票 #296); re-enter
+        // through bash the way refreshGraph above re-enters pipeline-status.sh.
+        const progress = process.platform === "win32"
+          ? spawnSync("bash", [progressScript, workerDir, "1"], {encoding: "utf8"})
+          : spawnSync(progressScript, [workerDir, "1"], {encoding: "utf8"});
         const stateLine = String(progress.stdout || "").split(/\r?\n/, 1)[0];
         const stateMatch = stateLine.match(/^state:\s*(.*)$/);
         const progressState = stateMatch ? stateMatch[1].trim() : "unknown";

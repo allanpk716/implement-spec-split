@@ -22,6 +22,11 @@ SKILL_LINKS=$(git -C "$ROOT" ls-files | grep -E '(^|/)SKILL\.md$' | while IFS= r
   printf '%s %s\n' "$n" "$d"
 done)
 WORK=$(mktemp -d)
+# Physical form (pwd -P, 票 #291): doctor's hints carry the physical spelling
+# its platform helpers derive (`pwd -P` via platform_physicalize), so the
+# fixtures and the expected strings are built from the same form. On Git Bash
+# that is /c/... even for a directory made under the /tmp mount.
+WORK=$(cd "$WORK" && pwd -P)
 CASE_INDEX=0
 FAILED=0
 PASSED=0
@@ -395,9 +400,15 @@ expect_exit() {
   fi
 }
 
+# The needle TEXT is handed to node through the environment, and MSYS rewrites
+# environment values that begin with `/` into a Windows form before a native
+# program reads them -- a needle like /tmp/... or /c/... would arrive spelled
+# as a path under the Git installation root and never match the JSON (票 #291).
+# MSYS2_ENV_CONV_EXCL excludes exactly the needle variables; OUT_FILE stays on
+# the conversion path, where the rewrite is what makes it readable at all.
 expect_has() {
   local level=$1 text=$2 name=$3
-  OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] $text"
+  MSYS2_ENV_CONV_EXCL='TEXT:LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] $text"
 const out = JSON.parse(require('fs').readFileSync(process.env.OUT_FILE, 'utf8'));
 process.exit(out.checks.some(c => c.level === process.env.LEVEL && c.message.includes(process.env.TEXT)) ? 0 : 1);
 NODE
@@ -405,7 +416,7 @@ NODE
 
 expect_hint() {
   local level=$1 text=$2 name=$3
-  OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] hint $text"
+  MSYS2_ENV_CONV_EXCL='TEXT:LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] hint $text"
 const out = JSON.parse(require('fs').readFileSync(process.env.OUT_FILE, 'utf8'));
 process.exit(out.checks.some(c => c.level === process.env.LEVEL && (c.hint || '').includes(process.env.TEXT)) ? 0 : 1);
 NODE
@@ -421,7 +432,8 @@ NODE
 
 expect_without() {
   local level=$1 text=$2 name=$3
-  OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "unexpected [$level] $text"
+  # Same needle protection as expect_has/expect_hint above (票 #291).
+  MSYS2_ENV_CONV_EXCL='TEXT:LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "unexpected [$level] $text"
 const out = JSON.parse(require('fs').readFileSync(process.env.OUT_FILE, 'utf8'));
 process.exit(out.checks.some(c => c.level === process.env.LEVEL && c.message.includes(process.env.TEXT)) ? 1 : 0);
 NODE

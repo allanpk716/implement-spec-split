@@ -274,9 +274,22 @@ list_repos() { # prints repo<US>auto_land
 }
 
 # The Orca repo registry maps owner/name to the local checkout; prints
-# path<TAB>Orca repo id, or nothing.
+# path<TAB>Orca repo id, or nothing. Every registry entry matching the repo is
+# printed and the existence judgment happens here in the shell (票 #291): the
+# registered path arrives either in the native spelling a native orca.exe
+# prints (C:/...) or in the MSYS spelling this shell spells (/c/...), and
+# node's fs resolves an MSYS path against the current drive, where it never
+# exists -- every repo then read as 找不到本地 checkout. The shell's [ -d ] reads
+# both spellings; the first existing one wins, the old first-existing-entry
+# order preserved.
 repo_path() { # repo -> path<TAB>repo id
-  REPO_WANT=$1 node -e '
+  local found= candidate= id=
+  while IFS=$'\t' read -r candidate id; do
+    if [ -n "$candidate" ] && [ -d "$candidate" ]; then
+      found=$candidate$'\t'$id
+      break
+    fi
+  done < <(REPO_WANT=$1 node -e '
     const fs = require("fs");
     const want = process.env.REPO_WANT.toLowerCase();
     let value = null;
@@ -287,12 +300,10 @@ repo_path() { # repo -> path<TAB>repo id
         .toLowerCase().replace(/^github\.com\//, "");
       if (key !== want) continue;
       const candidate = String(repo.path || "");
-      if (candidate && fs.existsSync(candidate)) {
-        process.stdout.write(candidate + "\t" + String(repo.id || ""));
-        process.exit(0);
-      }
+      if (candidate) process.stdout.write(candidate + "\t" + String(repo.id || "") + "\n");
     }
-  ' "$WORK/orca-repos.json"
+  ' "$WORK/orca-repos.json")
+  printf '%s' "$found"
 }
 
 origin_slug() { # path -> owner/name of origin, or nothing
@@ -410,7 +421,12 @@ walk_workers() {
       case "$line" in
         cursor$'\t'*) next=${line#cursor$'\t'} ;;
         scope$'\t'*) SCOPE=${line#scope$'\t'} ;;
-        *) WORKERS="${WORKERS}${line}"$'\n' ;;
+        *)
+          # A worker row's first column is node's realPath (native spelling);
+          # the shell compares it with candidate rows in the MSYS spelling, so
+          # the boundary converts (票 #291).
+          w=${line%%$'\t'*}
+          WORKERS="${WORKERS}$(platform_msys_path "$w")"$'\t'"${line#*$'\t'}"$'\n' ;;
       esac
     done <<< "$rows"
     [ -n "$next" ] || return 0
@@ -700,6 +716,15 @@ terminal_index() {
     }
     fs.writeFileSync(process.argv[1], lines.join("\n") + (lines.length ? "\n" : ""));
   ' "$WORK/terminals.tsv"
+  # The rows are node realPaths (native spelling); the shell reads them with
+  # candidate rows in the MSYS spelling, so the boundary converts (票 #291).
+  if [ -s "$WORK/terminals.tsv" ]; then
+    : > "$WORK/terminals.msys.tsv"
+    while IFS=$'\t' read -r tw th tk; do
+      printf '%s\t%s\t%s\n' "$(platform_msys_path "$tw")" "$th" "$tk" >> "$WORK/terminals.msys.tsv"
+    done < "$WORK/terminals.tsv"
+    mv "$WORK/terminals.msys.tsv" "$WORK/terminals.tsv"
+  fi
 }
 
 # The one terminal read of a round, success or failure alike: the first caller
@@ -1275,7 +1300,14 @@ sweep_repo() { # repo path orca repo id
   # rows are judged first: a qualifying Landed cleanup records the Spec number
   # (WORK/landed.specs) before its Ticket rows are reached, so those rows are
   # skipped rather than reported again, whatever order git listed them in.
-  candidates "$orca_id" > "$WORK/candidates.tsv"
+  # The rows come out of node in the native spelling its fs (lib-fs realPath)
+  # uses; every consumer from here on is this shell, whose spelling is the MSYS
+  # one, so the boundary converts once here (ADR 0005, 票 #291). Off Windows the
+  # conversion is the path unchanged.
+  : > "$WORK/candidates.tsv"
+  while IFS=$'\x1f' read -r cpath rest; do
+    printf '%s\x1f%s\n' "$(platform_msys_path "$cpath")" "$rest" >> "$WORK/candidates.tsv"
+  done < <(candidates "$orca_id")
   : > "$WORK/landed.specs"
   while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost cspec ckind; do
     [ "$ckind" = spec ] || continue
