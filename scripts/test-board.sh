@@ -15,6 +15,10 @@ SCRIPT=$ROOT/scripts/board.sh
 # shellcheck source=lib-platform.sh
 source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/board-test.XXXXXX") || exit 125
+# Physical form (pwd -P): every spelling the fixtures hand to node, board's own
+# fs reads, and the assertions compare comes from this one form (票 #291). On
+# Git Bash that is /c/... even for a directory made under the /tmp mount.
+WORK=$(cd "$WORK" && pwd -P)
 HOME_DIR=$WORK/home
 STATE=$WORK/state
 BOARD=$WORK/board
@@ -481,8 +485,11 @@ check "interrupted claim mapped" "$BOARD/repos/owner__alpha.json" 'j.specs.find(
 check "claim counts calculated" "$BOARD/repos/owner__alpha.json" 'j.claims.active+","+j.claims.reserved+","+j.claims.interrupted' '2,1,1'
 check "run attached to claimed open spec" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).run.phase' implement
 check "parked run attached without claim" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===104).run.phase' parked
-check "latest run selected" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).run.dir.endsWith("/state/runs/alpha-101-'$(stamp 300)'")' true
-check "latest run name wins without run.json" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===107).run.dir.endsWith("/state/runs/alpha-107-'$(stamp 400)'") && j.specs.find(s=>s.number===107).run.phase===null' true
+# run.dir is board's own path.join over the native state dir, so its separator
+# is the platform's (backslash on Windows); the assertion compares the directory
+# name, not the spelling (票 #291).
+check "latest run selected" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).run.dir.replace(/\\/g, "/").endsWith("/state/runs/alpha-101-'$(stamp 300)'")' true
+check "latest run name wins without run.json" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===107).run.dir.replace(/\\/g, "/").endsWith("/state/runs/alpha-107-'$(stamp 400)'") && j.specs.find(s=>s.number===107).run.phase===null' true
 check "worker dead state" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).workers.find(w=>w.name==="impl-401").state' dead
 check "worker running state" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).workers.find(w=>w.name==="impl-402").state' running
 check "worker finished ok" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).workers.find(w=>w.name==="merge-1").state' finished
@@ -574,17 +581,24 @@ run_board "$WORK/repo-dir.out" alpha
 expect_exit 0 "directory selector succeeds"
 expect_has 'owner/alpha' "directory selector resolves alpha" "$WORK/repo-dir.out"
 
+# The selector run happens in a subshell, so its RUN_EXIT has to be carried out
+# through a file (the epipe case below does the same); reading the parent's
+# stale value would make this assertion true for the wrong reason (票 #291).
 (
   cd "$WORK" || exit 125
   run_board "$WORK/repo-relative.out" repos/alpha
+  printf '%s\n' "$RUN_EXIT" > "$WORK/repo-relative.rc"
 )
+RUN_EXIT=$(cat "$WORK/repo-relative.rc")
 expect_exit 0 "relative path selector succeeds"
 expect_has 'owner/alpha' "relative path resolves alpha" "$WORK/repo-relative.out"
 
 (
   cd "$WORK/alpha-wt/spec-999" || exit 125
   run_board "$WORK/repo-cwd.out"
+  printf '%s\n' "$RUN_EXIT" > "$WORK/repo-cwd.rc"
 )
+RUN_EXIT=$(cat "$WORK/repo-cwd.rc")
 expect_exit 0 "inside worktree defaults to repository"
 expect_has 'owner/alpha' "worktree default resolves repository" "$WORK/repo-cwd.out"
 
