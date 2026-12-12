@@ -1967,10 +1967,18 @@ elif deny_dir_write "$CASE_CLAUDE"; then
   grant_dir_write "$CASE_CLAUDE"
   expect_no_backups "nothing was made beside it"
 else
-  record SKIP 'a settings directory that cannot hold a backup exits 1' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
-  record SKIP 'the row says no backup could be made' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
-  record SKIP 'settings.json is left alone without a backup' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
-  record SKIP 'nothing was made beside it' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  # record() counts every non-PASS as FAIL (scripts/test-install.sh's own
+  # record() has no SKIP branch), so the SKIPs go out as assertion-level SKIP
+  # lines (#212, the skip_case shape test-close-self.sh uses) instead of
+  # counting as failures.
+  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
+    'a settings directory that cannot hold a backup exits 1'
+  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
+    'the row says no backup could be made'
+  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
+    'settings.json is left alone without a backup'
+  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
+    'nothing was made beside it'
 fi
 
 # 32. Items the script cannot act on (fixture) each get a FAIL row saying why
