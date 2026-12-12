@@ -2617,7 +2617,10 @@ expect_json glm-5.3 'the claude research sidecar names the routed model' "$RESEA
 expect_json high 'the claude research sidecar names the routed effort' "$RESEARCH_CLAUDE" route.effort
 expect_json claude 'the claude research sidecar records the harness the worker ran' "$RESEARCH_CLAUDE" harness
 expect_json "$(platform_native_path "$ROOT/scripts/codex-worker.sh")" 'the claude research sidecar names the real worker' "$RESEARCH_CLAUDE" script
-expect_json "$RESEARCH_CLAUDE_RUN/result.md" 'the claude research sidecar records the worker result file' "$RESEARCH_CLAUDE" report_path
+# The result file is the worker's own record (status.json's result_file, built
+# from RUN_DIR in the native form a node argv carries: run 48895905840, #270),
+# so expect that same form; on macOS and Linux it is the POSIX path.
+expect_json "$(platform_native_path "$RESEARCH_CLAUDE_RUN/result.md")" 'the claude research sidecar records the worker result file' "$RESEARCH_CLAUDE" report_path
 expect_json claude 'the worker status.json records the claude harness' "$RESEARCH_CLAUDE_RUN/status.json" harness
 expect_json claude-glm 'the worker status.json records the routed profile' "$RESEARCH_CLAUDE_RUN/status.json" profile
 expect_json glm-5.3 'the worker status.json records the routed model' "$RESEARCH_CLAUDE_RUN/status.json" model
