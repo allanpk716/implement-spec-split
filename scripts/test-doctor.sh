@@ -406,9 +406,13 @@ expect_exit() {
 # as a path under the Git installation root and never match the JSON (票 #291).
 # MSYS2_ENV_CONV_EXCL excludes exactly the needle variables; OUT_FILE stays on
 # the conversion path, where the rewrite is what makes it readable at all.
+# The exclusion list is semicolon-separated (msys2 environ.cc splits it on
+# ';'); the r0 colon spelling named one never-matching token, so the needles
+# kept arriving rewritten and every hint assertion stayed red on Windows
+# (票 #302 平台 CI fix r1).
 expect_has() {
   local level=$1 text=$2 name=$3
-  MSYS2_ENV_CONV_EXCL='TEXT:LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] $text"
+  MSYS2_ENV_CONV_EXCL='TEXT;LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] $text"
 const out = JSON.parse(require('fs').readFileSync(process.env.OUT_FILE, 'utf8'));
 process.exit(out.checks.some(c => c.level === process.env.LEVEL && c.message.includes(process.env.TEXT)) ? 0 : 1);
 NODE
@@ -416,7 +420,7 @@ NODE
 
 expect_hint() {
   local level=$1 text=$2 name=$3
-  MSYS2_ENV_CONV_EXCL='TEXT:LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] hint $text"
+  MSYS2_ENV_CONV_EXCL='TEXT;LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "missing [$level] hint $text"
 const out = JSON.parse(require('fs').readFileSync(process.env.OUT_FILE, 'utf8'));
 process.exit(out.checks.some(c => c.level === process.env.LEVEL && (c.hint || '').includes(process.env.TEXT)) ? 0 : 1);
 NODE
@@ -433,7 +437,7 @@ NODE
 expect_without() {
   local level=$1 text=$2 name=$3
   # Same needle protection as expect_has/expect_hint above (票 #291).
-  MSYS2_ENV_CONV_EXCL='TEXT:LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "unexpected [$level] $text"
+  MSYS2_ENV_CONV_EXCL='TEXT;LEVEL' OUT_FILE=$CASE_DIR/doctor.out LEVEL=$level TEXT=$text node - <<'NODE' && record PASS "$name" || record FAIL "$name" "unexpected [$level] $text"
 const out = JSON.parse(require('fs').readFileSync(process.env.OUT_FILE, 'utf8'));
 process.exit(out.checks.some(c => c.level === process.env.LEVEL && c.message.includes(process.env.TEXT)) ? 1 : 0);
 NODE
