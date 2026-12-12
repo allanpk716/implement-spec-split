@@ -59,7 +59,18 @@ ok() { PASSED=$((PASSED + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAILED=$((FAILED + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 jget() {
-  BOARD_JSON_FILE=$(platform_native_path "$1") BOARD_JSON_EXPR=$2 node -e '
+  # MSYS2_ENV_CONV_EXCL=BOARD_JSON_EXPR: when MSYS bash spawns a native node it
+  # runs every environment value through its argument heuristic (msys2
+  # environ.cc build_env), and the expression carries embedded rooted paths
+  # (`endsWith("/state/runs/alpha-101-…")`) that the heuristic rewrites to
+  # paths under the Git installation root -- the needle can then never match
+  # the JSON and `latest run selected` / `latest run name wins without
+  # run.json` stay false on Windows whatever the JSON carries (票 #291, and
+  # the same mechanism test-doctor.sh guards its needles against; 票 #302 平台
+  # CI fix r1). BOARD_JSON_FILE stays on the conversion path on purpose: a
+  # POSIX value is rewritten into the native spelling node can open.
+  MSYS2_ENV_CONV_EXCL='BOARD_JSON_EXPR' \
+    BOARD_JSON_FILE=$(platform_native_path "$1") BOARD_JSON_EXPR=$2 node -e '
     const fs = require("fs");
     const j = JSON.parse(fs.readFileSync(process.env.BOARD_JSON_FILE, "utf8"));
     const value = eval(process.env.BOARD_JSON_EXPR);
@@ -350,14 +361,42 @@ NODE
 }
 
 DEAD_PID=""
-start_worker_pid() {
-  sleep 30 >/dev/null 2>&1 &
-  printf '%s' $!
+WORKER_JOB_PIDS=""
+start_worker_pid() { # tag: background a node that reports its own pid
+  # progress.sh judges the recorded pid with node's process.kill, and on
+  # Windows that sees only real Windows pids: bash's $! for a background job
+  # is an MSYS pid no Windows node can find, so the old `sleep 30 &` fixture
+  # read as dead there and every worker carried state=dead (票 #296, 票 #302
+  # 平台 CI fix r1). The fixture therefore launches node and lets it write its
+  # own pid; the MSYS job pid is kept in a file so the cleanup can kill it on
+  # both platforms.
+  node -e '
+    const fs = require("fs");
+    fs.writeFileSync(process.argv[1], String(process.pid));
+    setInterval(() => {}, 1000);
+    setTimeout(() => process.exit(0), 120000).unref();
+  ' "$WORK/worker-pid.$1" >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$WORK/worker-job.$1"
+  WORKER_JOB_PIDS="$WORKER_JOB_PIDS $WORK/worker-job.$1"
+  i=0
+  while [ "$i" -lt 50 ] && [ ! -s "$WORK/worker-pid.$1" ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  cat "$WORK/worker-pid.$1" 2>/dev/null || printf '0'
 }
-DEAD_PID=$(start_worker_pid)
-kill "$DEAD_PID" 2>/dev/null || true
-wait "$DEAD_PID" 2>/dev/null || true
-LIVE_PID=$(start_worker_pid)
+kill_worker_jobs() {
+  for job in $WORKER_JOB_PIDS; do
+    [ -f "$job" ] || continue
+    pid=$(cat "$job")
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+}
+DEAD_PID=$(start_worker_pid dead)
+kill "$(cat "$WORK/worker-job.dead" 2>/dev/null)" 2>/dev/null || true
+wait "$(cat "$WORK/worker-job.dead" 2>/dev/null)" 2>/dev/null || true
+LIVE_PID=$(start_worker_pid live)
 worker "$RUN101" impl-401 "$DEAD_PID" '' 0
 worker "$RUN101" impl-402 "$LIVE_PID" '' 0
 worker "$RUN101" impl-403 "$LIVE_PID" '' 2
@@ -879,8 +918,7 @@ else
   ok "no run calls the orca on PATH instead of ISS_ORCA"
 fi
 
-kill "$LIVE_PID" 2>/dev/null || true
-wait "$LIVE_PID" 2>/dev/null || true
+kill_worker_jobs
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'BOARD_COUNT=%d\n' "$PASSED"
