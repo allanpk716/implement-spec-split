@@ -290,7 +290,10 @@ git -C "$REPO" commit --quiet -m 'initial commit'
 git -C "$REPO" worktree add --quiet -b spec-26 "$SPEC_WT" main || exit 1
 mkdir -p "$RUN_DIR" "$BIN" "$ORCA_BIN" "$WIN_BIN" || exit 1
 # Git Bash reports MINGW; the fake cygpath -m turns an absolute POSIX path into
-# the C:/ form a native program reads.
+# the C:/ form a native program reads, and is idempotent like the real one: an
+# already-native path (git worktree list on Windows prints C:/...) goes out
+# unchanged (run 48895905840, #270: doubling the prefix broke the repo path:
+# assertion).
 cat > "$WIN_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = "-s" ]; then printf 'MINGW64_NT-10.0-19045\n'; exit 0; fi
@@ -298,7 +301,13 @@ printf 'MINGW64_NT-10.0-19045\n'
 EOF
 cat > "$WIN_BIN/cygpath" <<'EOF'
 #!/usr/bin/env bash
-if [ "${1:-}" = "-m" ]; then printf 'C:%s\n' "${2:-}"; exit 0; fi
+if [ "${1:-}" = "-m" ]; then
+  case "${2:-}" in
+    [A-Za-z]:/*) printf '%s\n' "${2:-}" ;;
+    *) printf 'C:%s\n' "${2:-}" ;;
+  esac
+  exit 0
+fi
 printf '%s\n' "${2:-}"
 EOF
 chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
@@ -2773,10 +2782,19 @@ expect_file_has 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\]
 expect_file_has "$RUN_DIR/implement-57/exit-code" \
   'the launch script records the exit code at the MSYS path the dispatch reads' \
   "$RUN_DIR/implement-57/launch.sh"
-if [ "$(value_after --repo 1)" = "path:C:$REPO" ]; then
+# On Windows the repo path reaches the module already in the native form git
+# prints (git worktree list says C:/...), and the conversion leaves an
+# already-native path alone; off Windows the case simulates that conversion
+# with the fake cygpath's C: prefix on the POSIX path (run 48895905840, #270).
+if platform_is_windows; then
+  REPO_ARG=path:$(platform_native_path "$REPO")
+else
+  REPO_ARG=path:C:$REPO
+fi
+if [ "$(value_after --repo 1)" = "$REPO_ARG" ]; then
   record PASS 'the repository path: argument is converted to the C:/ form'
 else
-  record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1)]"
+  record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1)], expected [$REPO_ARG]"
 fi
 expect_file_has "path:C:$SPEC_WT" 'the parent worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
 expect_file_has "path:C:$CASE_CREATE_ROOT/spec-26-t57" \
