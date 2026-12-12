@@ -120,7 +120,12 @@ run_board() {
   shift
   : > "$output"
   : > "$output.err"
+  # ISS_LAUNCH_STATE_DIR is named explicitly: prune's launch-state default is
+  # os.homedir(), which on Windows reads USERPROFILE and ignores HOME, so the
+  # default would point outside this sandbox (票 #296). board.sh hands the value
+  # to node in native form (Rule 3, lib-platform.sh).
   env HOME="$HOME_DIR" ISS_STATE_DIR="$STATE" BOARD_DIR="$BOARD" \
+    ISS_LAUNCH_STATE_DIR="$HOME_DIR/.cache/implement-spec-split/launch" \
     BOARD_NOW="$NOW_ISO" BOARD_PIPELINE_STATUS="$BIN/fake-pipeline" \
     BOARD_CONCURRENCY=2 ISS_ORCA="$ORCA_BIN/orca" \
     FAKE_ORCA_FIXTURE_DIR="${BOARD_ORCA_SCENARIO:-$ORCA_FIXTURES}" \
