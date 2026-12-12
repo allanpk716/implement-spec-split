@@ -611,12 +611,13 @@ git -C "$ORDER_REPO" commit --quiet -m 'initial commit'
 git -C "$ORDER_REPO" branch spec-370
 git -C "$ORDER_REPO" branch spec-380
 ORDER_RESUME_WORKTREE=$ORDER_REPO/spec-380-worktree
-# The worktree is created and asserted in the native spelling (票 #291): git
-# stores and prints whatever absolute form it is handed, and the JSON check
-# below compares it against this path inside node -- so the fixture hands git
-# the form platform_native_path names (cygpath-resolved under Git Bash, where
-# an MSYS /tmp/... spelling would be interpreted against whatever root the
-# receiving program picks) and the same form goes into the check's environment.
+# The worktree is registered in the native spelling (票 #291): git stores and
+# prints whatever absolute form it is handed, so the fixture hands git the
+# form platform_native_path names (cygpath-resolved under Git Bash, where an
+# MSYS /tmp/... spelling would be interpreted against whatever root the
+# receiving program picks). The check below reads git's own porcelain instead
+# of re-deriving the path through an environment variable (票 #302 平台 CI
+# fix r1).
 ORDER_RESUME_WORKTREE_NATIVE=$(platform_native_path "$ORDER_RESUME_WORKTREE")
 export ORDER_RESUME_WORKTREE_NATIVE
 git -C "$ORDER_REPO" worktree add --quiet "$ORDER_RESUME_WORKTREE_NATIVE" spec-380
@@ -1469,18 +1470,49 @@ expect_equal "$WORK/order-json-text.out" "$WORK/order-json-text.expected" \
 
 run_order "$WORK/order-json.out" --parallel 5 --workers 4 --json
 expect_exit 0 "order JSON mode succeeds"
-ORDER_RESUME_WORKTREE="$ORDER_RESUME_WORKTREE_NATIVE" node - \
-  "$WORK/order-json.out" > "$WORK/order-json-check.txt" <<'NODE'
+# The resume worktree is checked against git's own answer (票 #302 平台 CI fix
+# r1). The plan carries whatever spelling git's worktree metadata prints, and
+# a fixture path handed to this node process through an environment variable
+# is rewritten by MSYS's environment conversion (every value a native child
+# gets runs through the argument heuristic), so the two sides of the old env
+# comparison could not be made to agree on Windows by spelling alone. git's
+# porcelain is the one source both the product (checkoutWorktree) and this
+# check read; the assertion pins the plan picking that worktree and the
+# worktree resolving on disk. The check runs inside the order repository so
+# `git` answers for its worktrees.
+(
+  cd "$ORDER_REPO" || exit 125
+  node - "$WORK/order-json.out" > "$WORK/order-json-check.txt" <<'NODE'
 const fs = require('fs');
+const cp = require('child_process');
 const plan = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-const expectedWorktree = fs.realpathSync(process.env.ORDER_RESUME_WORKTREE);
+const porcelain = cp.execFileSync('git', ['worktree', 'list', '--porcelain'], {
+  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+});
+let registeredWorktree = null;
+for (const block of porcelain.split(/\n\n+/)) {
+  const lines = block.split('\n');
+  const worktree = lines.find((line) => line.startsWith('worktree '));
+  const branch = lines.find((line) => line.startsWith('branch '));
+  if (worktree && branch && branch.slice('branch '.length) === 'refs/heads/spec-380') {
+    registeredWorktree = worktree.slice('worktree '.length);
+  }
+}
+const norm = (value) => String(value).replace(/\\/g, '/');
 const assertions = [
   [plan.parallel_specs === 5, 'parallel_specs'],
   [plan.workers === 4, 'workers'],
   [plan.per_spec_parallel === 1, 'per_spec_parallel'],
   [plan.resume.length === 1 && plan.resume[0].spec === 380, 'resume spec'],
-  // Windows realpath uses backslashes, git metadata uses forward slashes.
-  [(() => { try { return fs.realpathSync(String(plan.resume[0].worktree)).replace(/\\/g, '/') === expectedWorktree.replace(/\\/g, '/'); } catch (_) { return false; } })(), 'resume worktree from git metadata'],
+  // The plan's worktree is the spec-380 worktree git lists, and it resolves.
+  // Windows realpath spells with backslashes; both sides are normalized.
+  [(() => {
+    if (!registeredWorktree) return false;
+    try {
+      return norm(fs.realpathSync(norm(plan.resume[0].worktree))) ===
+        norm(fs.realpathSync(registeredWorktree));
+    } catch (_) { return false; }
+  })(), 'resume worktree from git metadata'],
   [plan.resume[0].command.endsWith('--parallel 1'), 'resume command'],
   [plan.active.length === 1 && plan.active[0].spec === 370 && plan.active[0].branch === 'spec-370', 'active spec'],
   [plan.wave1.map((item) => item.spec).join(',') === '300,420,330', 'wave order'],
@@ -1501,6 +1533,7 @@ const assertions = [
 const failed = assertions.filter(([ok]) => !ok);
 if (failed.length > 0) throw new Error(failed.map(([, name]) => name).join(','));
 NODE
+)
 RUN_EXIT=$?
 expect_exit 0 "order JSON matches text plan and worktree metadata"
 
