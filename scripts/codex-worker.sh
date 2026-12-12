@@ -168,6 +168,8 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$HERE/lib-platform.sh"
 STAGE_ROUTE="${CODEX_WORKER_STAGE_ROUTE:-$HERE/stage-route.sh}"
 
 # The default model is defined only in the Stage route table (stage-route.sh); a fresh
@@ -736,7 +738,12 @@ write_watch() {
 command -v node >/dev/null || die "node not found on PATH"
 CODEX_BIN="${CODEX_WORKER_CODEX:-codex}"
 
-winpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+# A path handed to native node goes through the platform library, the one
+# place that knows the native spelling (ADR 0005, 票 #266). Pure forwarder to
+# platform_native_path -- do not add logic here. With every call site in this
+# file handing a path to node, inlining the library call would touch all of
+# them for no behaviour change, so the short name stays (票 #253 审查 4).
+winpath() { platform_native_path "$1"; }
 
 configured_mcp_servers() {
   CODEX_CONFIG="$(winpath "$WORKER_HOME/config.toml")" node -e '

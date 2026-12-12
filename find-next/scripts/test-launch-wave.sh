@@ -1376,7 +1376,7 @@ expect_calls "$(printf '%s\n' \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
   "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
   'a single-Spec apply makes exactly these Orca calls with these arguments'
 
 rm -f "$LAUNCH_STATE_FILE"
@@ -1454,7 +1454,7 @@ expect_calls "$(printf '%s\n' \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
   "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
   'flash apply makes exactly these Orca calls with these arguments'
 if node -e '
   const fs = require("fs");
@@ -1483,7 +1483,7 @@ expect_calls "$(printf '%s\n' \
   "$(call_line status --json)" \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$WT222" --agent openclaude --spec-file "<dispatch>/spec-222.md" --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$WT222")" --agent openclaude --spec-file "<dispatch>/spec-222.md" --json --timeout-ms 900000)")" \
   'flash resume makes exactly these Orca calls with these arguments'
 
 # A resumed Spec whose worktree Orca does not list is dispatched into it the
@@ -2155,11 +2155,11 @@ expect_calls "$(printf '%s\n' \
   "$(call_line worktree list --json)" \
   "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json)" \
   "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)" \
   "$(call_line terminal read --terminal term_237 --screen --json)" \
   "$(call_line terminal show --terminal term_237 --json)" \
   "$(call_line orchestration worker-stop --dispatch ctx_237 --json)" \
-  "$(call_line orchestration worker-start --run run_wave --worktree "path:$CREATED_237" --agent openclaude --task task_237 --retry-of ctx_237 --json --timeout-ms 900000)")" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --task task_237 --retry-of ctx_237 --json --timeout-ms 900000)")" \
   'a retry makes exactly these Orca calls with these arguments'
 expect_without 'release' 'a retry keeps the reservation' "$CLAIM_LOG"
 orca_screen_clear
@@ -2411,6 +2411,11 @@ LAND_ROOT=$WORK/git-repo-wt
 # `git worktree list` reports real paths (/private/var on macOS); the spec
 # worktree names a leftover, so expect the canonical path there.
 WORK_REAL=$(cd "$WORK" && pwd -P)
+# The naming lines below carry a leftover path that crossed Orca's native
+# boundary, so they are compared in the native form (C:/... on Windows,
+# unchanged elsewhere) rather than this shell's spelling (票 #112, #266).
+WORK_REAL_NATIVE=$(platform_native_path "$WORK_REAL")
+LAND_ROOT_NATIVE=$(platform_native_path "$LAND_ROOT")
 mkdir -p "$LEFTOVER_RUNS" "$LEFTOVER_LAUNCH_STATE" "$LAND_ROOT/land-905" "$LAND_ROOT/land-908"
 
 write_leftover_log() { # <n> <stamp>; the close-self.log lines on stdin
@@ -2596,33 +2601,33 @@ export LAUNCH_WORKER_STATE_DIR_OVERRIDE LAUNCH_STATE_DIR_OVERRIDE \
 run_launch "$WORK/leftover-readonly.out" --list-leftovers
 LOCK_AFTER=0; [ -d "$LOCK_DIR" ] && LOCK_AFTER=1
 expect_exit 0 "the read-only switch exits zero without worker configuration"
-expect_has " #900（残留工作区：$WORK_REAL/wt-spec-900；close-self：dirty/" \
+expect_has " #900（残留工作区：$WORK_REAL_NATIVE/wt-spec-900；close-self：dirty/" \
   'the read-only switch names a leftover spec worktree with its exit' "$WORK/leftover-readonly.out"
-expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
+expect_has " #905（残留工作区：$LAND_ROOT_NATIVE/land-905；close-self：rm/" \
   'the read-only switch names a leftover land worktree' "$WORK/leftover-readonly.out"
-expect_has " #903（残留工作区：$WORK_REAL/wt-spec-903；close-self：not_merged/" \
+expect_has " #903（残留工作区：$WORK_REAL_NATIVE/wt-spec-903；close-self：not_merged/" \
   'a park-then-land spec is named by its last landing record' "$WORK/leftover-readonly.out"
-expect_has " #907（残留工作区：$WORK_REAL/wt-spec-907；close-self：dirty/" \
+expect_has " #907（残留工作区：$WORK_REAL_NATIVE/wt-spec-907；close-self：dirty/" \
   'the newest Run root decides, not an older parked one' "$WORK/leftover-readonly.out"
-expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
+expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT_NATIVE/land-908；close-self：dirty/" \
   'a spec that left both a spec and a land worktree names both' "$WORK/leftover-readonly.out"
-expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
+expect_has " #909（残留工作区：$WORK_REAL_NATIVE/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
   'the reason-bearing rc line wins over later stdout/stderr lines, and the sweep keep reason follows' "$WORK/leftover-readonly.out"
-expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished；sweep 删除失败：rm_failed rc=1）" \
+expect_has " #910（残留工作区：$WORK_REAL_NATIVE/wt-spec-910；close-self：rm/orca worktree rm finished；sweep 删除失败：rm_failed rc=1）" \
   'the last exit record wins over a trailing line, and the sweep failure follows' "$WORK/leftover-readonly.out"
-expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
+expect_has " #1（残留工作区：$WORK_REAL_NATIVE/wt-spec-1；close-self：dirty/" \
   'the Run root glob keeps a sibling repository out of this repository name' "$WORK/leftover-readonly.out"
-expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清理）" \
+expect_has " #911（残留工作区：$WORK_REAL_NATIVE/wt-spec-911；等待 keeper 清理）" \
   'the read-only switch names a deferred close as waiting for the keeper' "$WORK/leftover-readonly.out"
-expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
+expect_has " #912（残留工作区：$WORK_REAL_NATIVE/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
   'the read-only switch names the sweep keep reason after a round' "$WORK/leftover-readonly.out"
-expect_has " #913（残留工作区：$WORK_REAL/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
+expect_has " #913（残留工作区：$WORK_REAL_NATIVE/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
   'the read-only switch names a failed sweep step and its rc' "$WORK/leftover-readonly.out"
-expect_has " #914（残留工作区：$WORK_REAL/wt-spec-914；规格未关闭（部分落地残留）；sweep 保留理由：issue-open）" \
+expect_has " #914（残留工作区：$WORK_REAL_NATIVE/wt-spec-914；规格未关闭（部分落地残留）；sweep 保留理由：issue-open）" \
   'the read-only switch names an open Spec as a partial-landing leftover' "$WORK/leftover-readonly.out"
-expect_without " #914（残留工作区：$WORK_REAL/wt-spec-914；等待 keeper 清理" \
+expect_without " #914（残留工作区：$WORK_REAL_NATIVE/wt-spec-914；等待 keeper 清理" \
   'an open Spec is no longer called waiting for the keeper' "$WORK/leftover-readonly.out"
-expect_without " #911（残留工作区：$WORK_REAL/wt-spec-911；close-self：" \
+expect_without " #911（残留工作区：$WORK_REAL_NATIVE/wt-spec-911；close-self：" \
   'a deferred close is not named as a close-self exit' "$WORK/leftover-readonly.out"
 expect_without ' #902（残留工作区' 'a parked Run is not named' "$WORK/leftover-readonly.out"
 expect_without ' #904（残留工作区' 'a Run with no close-self log is not named' "$WORK/leftover-readonly.out"
@@ -2660,25 +2665,25 @@ unset LAUNCH_OMIT_WORKERS
 run_launch "$WORK/leftover-next-wave.out" --next-wave
 expect_exit 0 "next wave with nothing to launch still exits zero"
 expect_has '无可启动' 'next wave with nothing to launch says so' "$WORK/leftover-next-wave.out"
-expect_has " #900（残留工作区：$WORK_REAL/wt-spec-900；close-self：dirty/" \
+expect_has " #900（残留工作区：$WORK_REAL_NATIVE/wt-spec-900；close-self：dirty/" \
   'next wave names a leftover spec worktree' "$WORK/leftover-next-wave.out"
-expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
+expect_has " #905（残留工作区：$LAND_ROOT_NATIVE/land-905；close-self：rm/" \
   'next wave names a leftover land worktree' "$WORK/leftover-next-wave.out"
-expect_has " #908（残留工作区：$WORK_REAL/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
+expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT_NATIVE/land-908；close-self：dirty/" \
   'next wave names both worktrees a spec left behind' "$WORK/leftover-next-wave.out"
-expect_has " #909（残留工作区：$WORK_REAL/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
+expect_has " #909（残留工作区：$WORK_REAL_NATIVE/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
   'next wave picks the reason-bearing rc line and the sweep keep reason' "$WORK/leftover-next-wave.out"
-expect_has " #910（残留工作区：$WORK_REAL/wt-spec-910；close-self：rm/orca worktree rm finished；sweep 删除失败：rm_failed rc=1）" \
+expect_has " #910（残留工作区：$WORK_REAL_NATIVE/wt-spec-910；close-self：rm/orca worktree rm finished；sweep 删除失败：rm_failed rc=1）" \
   'next wave picks the last exit record and the sweep failure' "$WORK/leftover-next-wave.out"
-expect_has " #1（残留工作区：$WORK_REAL/wt-spec-1；close-self：dirty/" \
+expect_has " #1（残留工作区：$WORK_REAL_NATIVE/wt-spec-1；close-self：dirty/" \
   'next wave keeps a sibling repository out of this repository name' "$WORK/leftover-next-wave.out"
-expect_has " #911（残留工作区：$WORK_REAL/wt-spec-911；等待 keeper 清理）" \
+expect_has " #911（残留工作区：$WORK_REAL_NATIVE/wt-spec-911；等待 keeper 清理）" \
   'next wave names a deferred close as waiting for the keeper' "$WORK/leftover-next-wave.out"
-expect_has " #912（残留工作区：$WORK_REAL/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
+expect_has " #912（残留工作区：$WORK_REAL_NATIVE/wt-spec-912；等待 keeper 清理；sweep 保留理由：worktree-dirty）" \
   'next wave names the sweep keep reason after a round' "$WORK/leftover-next-wave.out"
-expect_has " #913（残留工作区：$WORK_REAL/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
+expect_has " #913（残留工作区：$WORK_REAL_NATIVE/wt-spec-913；等待 keeper 清理；sweep 删除失败：ticket_failed rc=1）" \
   'next wave names a failed sweep step and its rc' "$WORK/leftover-next-wave.out"
-expect_has " #914（残留工作区：$WORK_REAL/wt-spec-914；规格未关闭（部分落地残留）；sweep 保留理由：issue-open）" \
+expect_has " #914（残留工作区：$WORK_REAL_NATIVE/wt-spec-914；规格未关闭（部分落地残留）；sweep 保留理由：issue-open）" \
   'next wave names an open Spec as a partial-landing leftover' "$WORK/leftover-next-wave.out"
 expect_without ' #902（残留工作区' 'next wave does not name a parked Run' "$WORK/leftover-next-wave.out"
 expect_without ' #904（残留工作区' 'next wave does not name a Run with no log' "$WORK/leftover-next-wave.out"

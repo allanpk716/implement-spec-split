@@ -46,7 +46,7 @@ const MAX_PARENT_VISITS = 1000;
 
 const DENY_REASON =
   '落地 push 必须先持有本仓库的 land 锁：先单独运行 `' +
-  `${SKILL_DIR}/scripts/lock.sh acquire land --scope repo` +
+  `${path.join(SKILL_DIR, 'scripts', 'lock.sh')} acquire land --scope repo` +
   '`（不要包 echo 或 `|| true`），确认退出码 0 后再 push；' +
   '退出码 2 表示别的 Run 正持锁，按 SKILL.md 继续等，不要绕过。';
 
@@ -175,6 +175,15 @@ function gitCommonDir(dir) {
   return path.isAbsolute(value) ? value : path.resolve(dir, value);
 }
 
+// The form a native bash reads for a path this hook built: on Windows the
+// drive-letter form with forward slashes (the C:/... spelling the platform
+// library's platform_native_path gives through cygpath -m), unchanged
+// elsewhere. The path rules here and in scripts/lib-platform.sh are one rule;
+// change one side and the other must follow (票 #105, #266).
+function nativePathForBash(value) {
+  return platformIsWindows() ? value.replace(/\\/g, '/') : value;
+}
+
 function pidStartFor(pid) {
   const custom = process.env.ISS_PS_LSTART_CMD;
   try {
@@ -182,7 +191,9 @@ function pidStartFor(pid) {
       const output = run(custom, [String(pid)]);
       return output === null ? '' : output.trim();
     }
-    const script = path.join(SKILL_DIR, 'scripts', 'pid-start.sh');
+    const script = nativePathForBash(
+      path.join(SKILL_DIR, 'scripts', 'pid-start.sh')
+    );
     const output = run('bash', [script, String(pid)]);
     return output === null ? '' : output.trim();
   } catch (_error) {
@@ -227,6 +238,8 @@ function windowsProcessTable() {
     }
     table.set(Number(fields[0]), {
       parent: Number(fields[1]),
+      // Column 4 is WINPID: the native Windows pid paired with this MSYS pid row.
+      winpid: /^[0-9]+$/.test(fields[3] || '') ? Number(fields[3]) : null,
       command: fields.length > 7 ? fields.slice(7).join(' ') : '',
     });
   }
@@ -235,7 +248,19 @@ function windowsProcessTable() {
 
 function resolveOwnerPidWindows() {
   const table = windowsProcessTable();
-  let pid = process.pid;
+  // `process.pid` is the native Windows pid, but Git Bash's ps keys every row by
+  // the MSYS pid (column 1) and records the native pid in the WINPID column
+  // (column 4). Start the walk from the row whose WINPID is ours, then follow
+  // PPID (also MSYS pids) up the chain. Fall back to the numeric pid key for ps
+  // variants that already key by the native pid.
+  let pid = null;
+  for (const [key, entry] of table) {
+    if (entry.winpid === process.pid) {
+      pid = key;
+      break;
+    }
+  }
+  if (pid === null) pid = process.pid;
   for (let visited = 0; visited < MAX_PARENT_VISITS; visited += 1) {
     const entry = table.get(pid);
     if (entry === undefined) {

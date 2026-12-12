@@ -191,6 +191,11 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 # subjects, 票 #264 审查 Standards 3).
 # shellcheck source=lib-git.sh
 . "$HERE/lib-git.sh"
+# shellcheck source=lib-platform.sh
+. "$HERE/lib-platform.sh"
+# The state model is required by this script's node code, a non-MSYS program:
+# it reads the directory in native form (Rule 3, lib-platform.sh).
+HERE_NATIVE=$(platform_native_path "$HERE")
 
 usage() {
   cat <<EOF
@@ -264,7 +269,7 @@ gate_fail() {
 # care).
 spec_number_from_branch() { # branch -> spec number, or nothing
   local out rc
-  out=$(printf '%s' "$1" | ISS_LIB_STATE="$HERE/lib-state.js" node -e '
+  out=$(printf '%s' "$1" | ISS_LIB_STATE="$HERE_NATIVE/lib-state.js" node -e '
     const {branchIdentity} = require(process.env.ISS_LIB_STATE);
     let ref = "";
     try { ref = require("fs").readFileSync(0, "utf8"); } catch (_) {}
@@ -410,19 +415,44 @@ fi
 # that is there but empty exits 0 and prints nothing. One reader answers both
 # questions, so a report never carries item 6 for one and not for the other.
 report_acceptance() { # report_file
-  awk '
-    found { if ($0 ~ /^[0-9]+\. / || $0 ~ /^#/) exit 0; print; next }
-    $0 ~ /^6\. / && index($0, "待主人做的验收") {
-      found = 1
-      line = substr($0, index($0, "待主人做的验收") + length("待主人做的验收"))
-      sub(/^\*\*/, "", line)
-      sub(/^[:：]/, "", line)
-      sub(/^[ \t]+/, "", line)
-      if (line != "") print line
-      next
+  # Read the item in node, not awk. The native gawk of Git Bash for Windows
+  # mangles the multibyte label 「待主人做的验收」 inside a regex: `sub(/^待…/)`
+  # left part of the label on the value (and byte/char offset math cut it a
+  # character off before that), so a `无` item read as pending acceptance and
+  # the Ticket was never closed (票 #266). Node reads the file as UTF-8 and the
+  # label is stripped on the ASCII `**` markers only, so no multibyte position
+  # math is involved. merge-ticket already requires node on both the merge and
+  # --close-only paths (spec_number_from_branch, --sidecar), and the file is
+  # passed in native form because a non-MSYS node cannot open a `/…` MSYS path.
+  node -e '
+    const fs = require("fs");
+    const text = fs.readFileSync(process.argv[1], "utf8");
+    let found = false;
+    const out = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (found) {
+        if (/^[0-9]+\. /.test(line) || /^#/.test(line)) break;
+        out.push(line);
+        continue;
+      }
+      if (/^6\. /.test(line) && line.indexOf("待主人做的验收") >= 0) {
+        found = true;
+        let value = line.replace(/^6\. /, "");
+        value = value.replace(/^[ \t]*\*\*/, "");
+        const close = value.indexOf("**");
+        if (close >= 0) {
+          value = value.slice(close + 2);
+        } else {
+          value = value.replace(/^待主人做的验收/, "");
+        }
+        value = value.replace(/^[ \t]*[:：]?[ \t]*/, "");
+        if (value !== "") out.push(value);
+        continue;
+      }
     }
-    END { if (!found) exit 1 }
-  ' "$1"
+    if (!found) process.exit(1);
+    if (out.length) process.stdout.write(out.join("\n"));
+  ' "$(platform_native_path "$1")"
 }
 
 # --- closing a Ticket (shared by the merge path and --close-only) ---------------

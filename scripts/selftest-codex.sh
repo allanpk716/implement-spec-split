@@ -27,8 +27,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 # The platform library answers how a path at a native boundary is spelled; the V1
-# run-dir checks compare a path the worker recorded with one the test computed, so
-# both sides ask the same helper (ADR 0005, 票 #285).
+# checks compare paths the worker recorded (a codex home, a prompt's run-dir line)
+# against ones the test computed, so both sides of each comparison ask the same
+# helper (ADR 0005, 票 #266 与 #285).
 # shellcheck source=lib-platform.sh
 . "$HERE/lib-platform.sh"
 WORKER="$HERE/codex-worker.sh"
@@ -195,8 +196,40 @@ EOF
     FAKE_CODEX_SCENARIO="$scenario" "$WORKER" --cwd "$ROOT/v1" --brief "$BRIEF" --run-dir "$run" --model "$MODEL" --retries 0 --time-limit 120 --idle-timeout 20 "$@" >/dev/null
     CASE_EXIT=$?
   }
-  codex_home_for_platform() {
-    if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+  codex_home_for_platform() { # <path>: the form the worker recorded it in
+    platform_native_path "$1"
+  }
+  # A prompt's run-dir line must be 运行目录：<pwd> and precede the Brief. On a failure
+  # the aggregate FAIL line says nothing about why, so print the prompt's actual line
+  # value and the check's expected value as JSON (visible escapes such as "\" and "\r")
+  # and as hex: a Windows forward-vs-back-slash or CRLF mismatch shows byte for byte
+  # (票 #266 path family, ADR 0005). A passing check prints nothing extra.
+  run_dir_diag() {
+    node -e '
+      const fs = require("fs");
+      const prompt = process.argv[1], expected = process.argv[2];
+      const lines = fs.readFileSync(prompt, "utf8").split("\n");
+      const line = lines.find(l => l.startsWith("运行目录：")) ?? "";
+      const actual = line.slice("运行目录：".length);
+      const hex = s => Buffer.from(s, "utf8").toString("hex");
+      console.log("      run-dir line (JSON): " + JSON.stringify(line));
+      console.log("      run-dir actual value (JSON): " + JSON.stringify(actual));
+      console.log("      run-dir actual value (hex): " + hex(actual));
+      console.log("      run-dir expected pwd (JSON): " + JSON.stringify(expected));
+      console.log("      run-dir expected pwd (hex): " + hex(expected));
+    ' "$1" "$2"
+  }
+  check_prompt_run_dir() {
+    local description="$1" prompt="$2" expected="$3"
+    # The comparison itself is prompt_states_run_dir's: both spellings normalized
+    # through the platform boundary (票 #285). Only a failure prints the diagnostic
+    # (票 #269): raw line value and expected pwd as JSON and hex, byte for byte.
+    if prompt_states_run_dir "$prompt" "$expected"; then
+      pass "$description"
+    else
+      fail "$description"
+      run_dir_diag "$prompt" "$expected"
+    fi
   }
   # The prompt line and the expected pwd are two spellings of one directory (the
   # worker's cd/pwd and the test's; on win32 a POSIX "/c/…" against a native
@@ -309,7 +342,7 @@ EOF
     const at = p.indexOf(efficiency), brief = p.indexOf("Say hello.");
     process.exit(at >= 0 && brief >= 0 && at < brief ? 0 : 1);
   ' "$ROOT/mcp-default-run/prompt-1.md"
-  check "implement prompt states run dir before Brief" prompt_states_run_dir \
+  check_prompt_run_dir "implement prompt states run dir before Brief" \
     "$ROOT/mcp-default-run/prompt-1.md" "$(cd "$ROOT/mcp-default-run" && pwd)"
 
   free_port() {
@@ -473,7 +506,7 @@ EOF
     const at = [p.indexOf("本任务只读"), p.indexOf("效率要求："), p.indexOf("Say hello.")];
     process.exit(at.slice(1).every((value, i) => value >= 0 && value > at[i]) ? 0 : 1);
   ' "$ROOT/ro-clean-run/prompt-1.md"
-  check "read-only prompt states run dir before Brief" prompt_states_run_dir \
+  check_prompt_run_dir "read-only prompt states run dir before Brief" \
     "$ROOT/ro-clean-run/prompt-1.md" "$(cd "$ROOT/ro-clean-run" && pwd)"
 
   new_readonly_repo ro-large-repo
@@ -1403,8 +1436,19 @@ EOF
     not codex_args_on_model "$(codex_home_for_platform "$MODEL_SHAPE")" "not-the-model-under-test"
 
   # Rule 3: every other V1 case ran codex on $MODEL, whatever the machine's table says.
-  check "every existing V1 case ran codex on \$MODEL ($MODEL)" codex_args_on_model \
-    "$(codex_home_for_platform "$ROOT")" "$MODEL"
+  # On a mismatch print the offending case paths and their model values (the walk in
+  # codex_args_on_model already computes them; they used to go to a discarded stderr,
+  # and its route skip is by relative name, so route fixtures never enter the list).
+  # A clean run prints nothing but the PASS line, so the PASS path is unchanged.
+  V1_MODEL_MISMATCH=$(codex_args_on_model "$(codex_home_for_platform "$ROOT")" "$MODEL" 2>&1)
+  V1_MODEL_CHECK_RC=$?
+  if [ "$V1_MODEL_CHECK_RC" -eq 0 ]; then
+    pass "every existing V1 case ran codex on \$MODEL ($MODEL)"
+  else
+    fail "every existing V1 case ran codex on \$MODEL ($MODEL)"
+    printf '      cases not on %s (path: model):\n' "$MODEL"
+    printf '%s\n' "$V1_MODEL_MISMATCH" | sed 's/^/        /'
+  fi
   # The levels below run the real codex: back on the real HOME, and without the
   # V1 fake still exported — a leaked CODEX_WORKER_CODEX would make V2/L1/V3 run
   # the fake codex and never reach their provider, and the leaked scratch worker

@@ -7,8 +7,14 @@
 # bounded poll (queued / in_progress / completed / cancelled), downloads the
 # Windows result index and failing-suite logs, re-reads (or reuses) a main
 # baseline, diffs it against the current index, and comments the full evidence
-# on the Ticket. It changes no code, pushes nothing but the integration branch,
-# closes no Ticket and makes no release decision. Its verdict line carries
+# on the Ticket. Both sides of the signature diff are re-normalized under the
+# current rules before comparing, so a baseline frozen under an older rule set
+# cannot read as a new failure. Each registered
+# `平台 CI 失败特征：` line is re-normalized, only for the feature-hit
+# comparison — it never enters the new-signature diff — so an old-rule
+# literal still hits instead of reading as green (票 #253 拍板 A). It changes
+# no code, pushes nothing but the integration branch, closes no Ticket and
+# makes no release decision. Its verdict line carries
 # `evidence_comments=<k>` (the Ticket's evidence-comment count) so the session
 # reads the fix-round count as k − 1; a resumed Run that lands on the same run
 # does not post its comment again, so the count never inflates (票 #264).
@@ -60,6 +66,12 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=lib-git.sh
 source "$HERE/lib-git.sh"
+# The same normalize_failure_line test-all.sh writes with, so the frozen baseline
+# signatures can be re-normalized under the current rules before the diff
+# (票 #253 拍板 A). It takes the repository root as its first argument;
+# renormalize_sigs passes REPO.
+# shellcheck source=lib-failure-signature.sh
+source "$HERE/lib-failure-signature.sh"
 
 PROG=platform-ci-evidence.sh
 EVIDENCE_ARTIFACT='test-evidence-windows-latest'
@@ -220,6 +232,26 @@ extract_index() { # <results> <sigs-out> <skips-out> <suites-out> <logs-out>
   done <<EOF
 $raw
 EOF
+}
+
+# Re-normalize a signature file with the current normalize_failure_line before
+# the diff (票 #253 拍板 A). A baseline run froze its signatures under whatever
+# rules ran then; without this, a rule change (an added `ls -l` date or timestamp
+# directory-name rule) makes the same assertion's two sides disagree forever and
+# read as a new failure. normalize_failure_line is idempotent, so applying it to
+# the current side too is harmless and makes the comparison independent of which
+# revision generated each index. Empty lines are dropped; the caller sorts and
+# dedups.
+renormalize_sigs() { # <sigs-file>
+  local f=$1 line tmp=$1.renorm
+  [ -f "$f" ] || return 0
+  : > "$tmp"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    normalize_failure_line "$REPO" "$line"
+    printf '\n'
+  done < "$f" > "$tmp"
+  mv "$tmp" "$f"
 }
 
 # --- arguments ---------------------------------------------------------------
@@ -559,12 +591,31 @@ BASE_SUITES=$ART_ROOT/baseline.suites
 BASE_LOGS=$ART_ROOT/baseline.logs
 extract_index "$BASE_RESULTS" "$BASE_SIGS" "$BASE_SKIPS" "$BASE_SUITES" "$BASE_LOGS"
 
+# Bring both sides under the current normalization rules before the diff, so a
+# baseline frozen with an older rule set cannot disagree with the current run on
+# an assertion that never changed (票 #253 拍板 A). This is not a re-baseline:
+# the frozen baseline run and its id stay -- select_baseline reuses the run id
+# the --ticket's own evidence comment recorded (a first round has none, so it
+# queries main) -- and only the comparison text is re-normalized, on both sides.
+# The known-failure set therefore stays at the baseline the ticket recorded --
+# older than main, which has moved on -- a known limitation kept on purpose.
+renormalize_sigs "$BASE_SIGS"
+renormalize_sigs "$CUR_SIGS"
+
 # --- red judgement -----------------------------------------------------------
+# A registered feature is copied verbatim from the baseline run's
+# failure_signatures (SKILL.md), so a line registered under an older rule set can
+# carry a raw `ls -l` date or timestamp directory name. Compare each one under
+# the same current rules the current signatures were re-normalized with, or a
+# still-failing assertion with a timestamp would never hit. The evidence comment
+# and red_reason still report the ticket's original text, never the normalized
+# form (票 #253 拍板 A / 审查 S1).
 FEATURE_HITS=
 if [ -n "$FEATURES" ]; then
   while IFS= read -r feat; do
     [ -n "$feat" ] || continue
-    if grep -Fxq -- "$feat" "$CUR_SIGS"; then
+    feat_norm=$(normalize_failure_line "$REPO" "$feat")
+    if grep -Fxq -- "$feat_norm" "$CUR_SIGS"; then
       [ -n "$FEATURE_HITS" ] && FEATURE_HITS="$FEATURE_HITS
 $feat" || FEATURE_HITS=$feat
       add_red "登记失败特征仍命中：$feat"

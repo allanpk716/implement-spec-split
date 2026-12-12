@@ -467,7 +467,34 @@ def build(tracker_dir: str | Path) -> dict:
     }
 
 
+def _ensure_utf8_stdout() -> None:
+    """Force UTF-8 output on stdout and stderr regardless of the console codec (票 #268).
+
+    Windows consoles and pipes default to a legacy codec such as cp1252,
+    which cannot encode non-ASCII ticket titles and crashed ``print`` with
+    ``UnicodeEncodeError``.  stdout carries the JSON payload; stderr carries
+    diagnostics such as the tracker path in the usage error, which crashes
+    the same way on a non-ASCII path (票 #253 审查 4), so both streams are
+    pinned with the same judgment.  stderr is additionally
+    ``errors="replace"`` so a diagnostic can never crash the run on
+    characters the console cannot represent.  Reconfigure only when the
+    stream is not already UTF-8, so macOS/Linux defaults (and any explicit
+    UTF-8 setup) stay untouched; the payloads themselves are not changed.
+    """
+    for stream, errors in ((sys.stdout, None), (sys.stderr, "replace")):
+        encoding = (getattr(stream, "encoding", None) or "").lower()
+        if encoding.replace("-", "").replace("_", "") == "utf8":
+            continue
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            if errors is not None:
+                reconfigure(encoding="utf-8", errors=errors)
+            else:
+                reconfigure(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _ensure_utf8_stdout()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tracker", required=True, help="tracker directory to scan")
     args = parser.parse_args(argv)

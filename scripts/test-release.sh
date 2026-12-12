@@ -19,6 +19,32 @@ source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/release-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd)
 BIN=$WORK/bin
+
+# probe_dir_link <target> <link> / probe_unlink_dir <link>: the platform's own
+# directory-link primitive, called directly and never through release.sh's
+# platform_link_dir. Scenario 22's capability probe: if this works, the platform
+# can make a link and a product-side failure is the product's; if it does not,
+# the scenario legitimately SKIPs with a reason (票 #212、#267). The `//J` escape
+# is the raw cmd spelling Git Bash passes through unmangled, as in
+# lib-platform.sh.
+probe_dir_link() { # <target> <link>
+  local target=$1 link=$2
+  if platform_is_windows; then
+    command -v cmd >/dev/null 2>&1 || return 1
+    cmd //c mklink //J "$(platform_win_path "$link")" "$(platform_win_path "$target")" >/dev/null 2>&1
+  else
+    ln -s "$target" "$link" >/dev/null 2>&1
+  fi
+}
+
+probe_unlink_dir() { # <link>
+  local link=$1
+  if platform_is_windows; then
+    cmd //c rmdir "$(platform_win_path "$link")" >/dev/null 2>&1
+  else
+    rm -f "$link" 2>/dev/null
+  fi
+}
 PASSED=0
 FAILED=0
 RUN_EXIT=
@@ -1554,9 +1580,11 @@ reset_ci_env
   # with no .release-tests — the real-path comparison must still recognize it.
   # --print-tests lists every self-test and exits 0; --dry-run releases and never
   # names the missing-list reason (a literal comparison would send it into the
-  # managed branch and block). The link is platform_link_dir's (a junction on
-  # Windows); when it cannot be made here this one scenario SKIPs with the
-  # reason, and nothing else does (票 #112).
+  # managed branch and block). The capability probe runs first, with the
+  # platform's own primitive; only when it cannot make a link does this one
+  # scenario SKIP with the reason, and nothing else does (票 #112). A probe that
+  # works but a platform_link_dir that does not is a product FAIL, not a SKIP
+  # (票 #212、#267).
   make_skill_repo r
   post_commits "$CLONE" 'post one'
   GH_DATA=$GH_A
@@ -1565,7 +1593,18 @@ reset_ci_env
   ci_reset "$WORK/ci-r"
   ci_jobs "$WORK/ci-r" 1 "$U|completed|success" "$M|completed|success" "$W|completed|success"
   SKILL_LINK=$WORK/skill-link-r
-  if platform_link_dir "$CLONE" "$SKILL_LINK" 2>/dev/null; then
+  s22_link=0
+  if probe_dir_link "$CLONE" "$SKILL_LINK"; then
+    probe_unlink_dir "$SKILL_LINK"
+    if platform_link_dir "$CLONE" "$SKILL_LINK" 2>/dev/null; then
+      s22_link=1
+    else
+      record FAIL 'scenario 22 can make the directory link the platform probe just made' 'platform_link_dir failed after the platform probe succeeded'
+    fi
+  else
+    printf 'SKIP scenario 22 (this platform cannot make a directory link here)\n'
+  fi
+  if [ "$s22_link" -eq 1 ]; then
     run_release_as "$SKILL_LINK/scripts/release.sh" "$WORK/s22p.out" "$WORK/s22p.err" --print-tests "$CLONE"
     expect_exit 0 '--print-tests through a symlinked path exits zero'
     expect_count "$TEST_COUNT" '--print-tests through a symlinked path lists every self-test' "$WORK/s22p.out"
@@ -1573,8 +1612,6 @@ reset_ci_env
     expect_exit 0 'a symlinked dry-run of the skill repository is not blocked'
     expect_has '👉 会发布 v0.4.1' 'a symlinked dry-run names the version it would release' "$WORK/s22.out"
     expect_not_has '没有 .release-tests' 'a symlinked run is not sent to the managed branch' "$WORK/s22.out"
-  else
-    printf 'SKIP scenario 22 (platform_link_dir could not make a directory link here)\n'
   fi
 
 # Scenario 24 (S1, 票 #112): the release gate is never empty. A test-all.sh whose

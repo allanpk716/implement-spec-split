@@ -11,6 +11,7 @@ DOCTOR=$ROOT/scripts/doctor.sh
 # shellcheck source=lib-platform.sh
 . "$ROOT/scripts/lib-platform.sh"
 NODE_BIN=$(command -v node)
+GIT_BIN=$(command -v git)
 # The skills this checkout has, read the way test-install.sh reads them: every
 # git-tracked SKILL.md, named by its frontmatter name. doctor runs install.sh
 # --check (规格 #58 票 #65), which expects a link for each under ~/.claude/skills,
@@ -49,6 +50,12 @@ new_case() {
   CASE_DOCTOR=$DOCTOR
   mkdir -p "$CASE_CLAUDE/state" "$CASE_CLAUDE/plugins" "$CASE_CODEX" "$CASE_BIN"
   mkdir -p "$CASE_SAFE_BIN"
+  # install.sh --check reads `git ls-files`, and the restricted PATHs below
+  # (a PATH without codex, without the machine's launchers) must still reach
+  # git: link just git in instead of adding its directory, which may also hold
+  # codex on a developer machine (票 #267). On Windows git lives outside
+  # /usr/bin, so the POSIX layout cannot be assumed.
+  ln -sf "$GIT_BIN" "$CASE_SAFE_BIN/git"
   cat > "$CASE_BIN/codex" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then

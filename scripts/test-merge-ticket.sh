@@ -17,6 +17,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/merge-ticket.sh
+# The gate names the worktree path it read from `git worktree list` (the
+# native form a non-MSYS program carries), so expect that same form (Rule 3,
+# lib-platform.sh); off Windows that is the physical POSIX path.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/merge-ticket-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 BIN=$WORK/bin
@@ -311,7 +316,7 @@ printf '%s\n' 'untracked' > "$TICKET8/untracked.txt"
 run_merge "$WORK/dirty-untracked.out" --worktree "$INTEGRATION" --integration spec-101 \
   --ticket spec-101-t8 --test 'fake-test'
 expect_exit 2 "an untracked file in the ticket worktree exits 2"
-expect_has "ticket worktree $TICKET8 has uncommitted or untracked changes" \
+expect_has "ticket worktree $(platform_native_path "$TICKET8") has uncommitted or untracked changes" \
   "an untracked file in the ticket worktree names the worktree" "$WORK/dirty-untracked.out.err"
 expect_test_not_run "an untracked file in the ticket worktree runs no tests"
 expect_head "$HEAD_AFTER_CLEAN" "an untracked file in the ticket worktree changes nothing"

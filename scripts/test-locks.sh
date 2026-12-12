@@ -42,6 +42,32 @@ expect_rc() {
   local description="$1" wanted="$2" got="$3"
   if [ "$wanted" = "$got" ]; then pass "$description"; else fail "$description (wanted $wanted, got $got)"; fi
 }
+# A race round passes only when all $wanted racers wrote rc=0 to "$rc_prefix-<n>". When
+# one does not, the racer's own log ($log_prefix-<n>.log) is the only place its reason
+# shows, and CI uploads the suite log, not $TEST_ROOT: on failure print each non-zero
+# racer's number, its rc and the tail of its log. A passing round prints nothing extra,
+# so the PASS path and its line count stay byte-identical.
+check_racer_acquire() {
+  local description="$1" wanted="$2" got="$3" log_prefix="$4" rc_prefix="$5" i rc_file rc log_file
+  if [ "$wanted" = "$got" ]; then pass "$description"; return; fi
+  fail "$description"
+  for i in $(seq 1 "$wanted"); do
+    rc_file="$rc_prefix-$i"
+    if [ ! -e "$rc_file" ]; then
+      printf '  racer %s: rc file missing (%s)\n' "$i" "$rc_file"
+      continue
+    fi
+    rc=$(cat "$rc_file")
+    [ "$rc" = 0 ] && continue
+    log_file="$log_prefix-$i.log"
+    printf '  racer %s: exit %s\n' "$i" "$rc"
+    if [ -e "$log_file" ]; then
+      tail -n 15 "$log_file" | sed 's/^/    /'
+    else
+      printf '    (no log at %s)\n' "$log_file"
+    fi
+  done
+}
 
 wait_file() {
   local file="$1" timeout="${2:-5}" i
@@ -190,6 +216,31 @@ check "MSYS-like lock records proc start" bash -c "[[ \"\$1\" == proc:* ]]" _ "$
 env "${MSYS_ENV[@]}" "$LOCK" release msys-start --scope global >/dev/null
 expect_rc "MSYS-like lock release succeeds" 0 $?
 
+# A native caller (node) hands pid-start.sh a native Windows pid, which /proc
+# (keyed by MSYS pid) cannot resolve. On MSYS the fallback matches that pid in
+# the ps WINPID column (native) or PID column (MSYS) and uses the row's STIME.
+mkdir -p "$TEST_ROOT/msys-winpid-bin" "$TEST_ROOT/no-proc"
+cat > "$TEST_ROOT/msys-winpid-bin/uname" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-s" ]; then printf '%s\n' 'MINGW64_NT-10.0-19045'; exit 0; fi
+exec /bin/uname "$@"
+EOF
+cat > "$TEST_ROOT/msys-winpid-bin/ps" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  -o|-A|--*) echo "ps: unknown option" >&2; exit 1 ;;
+esac
+printf '%s\n' '  PID  PPID  PGID  WINPID   TTY  UID    STIME COMMAND'
+printf '%s\n' '  100  1  0  4242  pty  100  12:34:56  node'
+EOF
+chmod +x "$TEST_ROOT/msys-winpid-bin/uname" "$TEST_ROOT/msys-winpid-bin/ps"
+WINPID_START=$(env PATH="$TEST_ROOT/msys-winpid-bin:$PATH" ISS_PROC_ROOT="$TEST_ROOT/no-proc" \
+  "$HERE/pid-start.sh" 4242)
+check "pid-start matches a native pid in the WINPID column" test "$WINPID_START" = "ps:4242:12:34:56"
+PID_START_BY_MSYS_PID=$(env PATH="$TEST_ROOT/msys-winpid-bin:$PATH" ISS_PROC_ROOT="$TEST_ROOT/no-proc" \
+  "$HERE/pid-start.sh" 100)
+check "pid-start matches an MSYS pid in the PID column" test "$PID_START_BY_MSYS_PID" = "ps:100:12:34:56"
+
 echo "process start fallback matches ps lstart"
 PID_START_OUTPUT=$("$HERE/pid-start.sh" "$$")
 PS_LSTART_OUTPUT=$(ps -o lstart= -p "$$" 2>/dev/null)
@@ -248,7 +299,7 @@ for race_round in $(seq 1 5); do
   for rc_file in "$RC_PREFIX"-*; do
     [ "$(cat "$rc_file")" = 0 ] && LOCK_SUCCESS_COUNT=$((LOCK_SUCCESS_COUNT + 1))
   done
-  check "all lock racers acquire in round $race_round" test "$LOCK_SUCCESS_COUNT" = 8
+  check_racer_acquire "all lock racers acquire in round $race_round" 8 "$LOCK_SUCCESS_COUNT" "$TEST_ROOT/$LOCK_NAME" "$RC_PREFIX"
   check "lock racers are serialized in round $race_round" \
     env RACE_EVENTS="$EVENTS" node -e '
       const fs = require("fs");
@@ -294,7 +345,7 @@ for race_round in $(seq 1 5); do
   for rc_file in "$RC_PREFIX"-*; do
     [ "$(cat "$rc_file")" = 0 ] && SLOT_SUCCESS_COUNT=$((SLOT_SUCCESS_COUNT + 1))
   done
-  check "all slot racers acquire in round $race_round" test "$SLOT_SUCCESS_COUNT" = 8
+  check_racer_acquire "all slot racers acquire in round $race_round" 8 "$SLOT_SUCCESS_COUNT" "$TEST_ROOT/$SLOT_NAME" "$RC_PREFIX"
   check "slot racers respect max 2 in round $race_round" \
     env RACE_EVENTS="$EVENTS" node -e '
       const fs = require("fs");

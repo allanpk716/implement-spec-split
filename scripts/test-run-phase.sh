@@ -9,6 +9,12 @@ trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 PASSED=0; FAILED=0
 ok() { PASSED=$((PASSED+1)); printf 'PASS %s\n' "$1"; }
 bad() { FAILED=$((FAILED+1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
+
+# Cross-platform fault injection (ticket #270), shared with the other suites:
+# the deny_*/grant_* helpers live in scripts/testing/deny-grant.sh, which
+# documents the probe contract and the #212 assertion-level SKIP it enables.
+# shellcheck source=testing/deny-grant.sh
+. "$ROOT/scripts/testing/deny-grant.sh"
 # jget FILE EXPR -> prints JS expression value of parsed json "j"
 jget() { node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=eval(process.argv[2]);console.log(v)' "$1" "$2"; }
 check() { # name file expr expected
@@ -64,10 +70,14 @@ out=$("$RP" 2>&1); rc=$?
 # write failures: warn, exit 0
 out=$("$RP" done --run-dir "$WORK/missing-dir" 2>&1); rc=$?
 [ $rc -eq 0 ] && echo "$out" | grep -qi warn && ok "missing dir warns, exit 0" || bad "missing dir" "rc=$rc $out"
-mkdir -p "$WORK/ro"; chmod 555 "$WORK/ro"
-out=$("$RP" done --run-dir "$WORK/ro" 2>&1); rc=$?
-[ $rc -eq 0 ] && echo "$out" | grep -qi warn && ok "unwritable dir warns, exit 0" || bad "unwritable dir" "rc=$rc $out"
-chmod 755 "$WORK/ro"
+mkdir -p "$WORK/ro"
+if deny_dir_write "$WORK/ro"; then
+  out=$("$RP" done --run-dir "$WORK/ro" 2>&1); rc=$?
+  [ $rc -eq 0 ] && echo "$out" | grep -qi warn && ok "unwritable dir warns, exit 0" || bad "unwritable dir" "rc=$rc $out"
+  grant_dir_write "$WORK/ro"
+else
+  printf 'SKIP unwritable dir warns, exit 0: this platform cannot inject the unwritable fault into a directory; the fault and its assertions run where the injection is real\n'
+fi
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'RUN_PHASE_COUNT=%d\n' "$PASSED"

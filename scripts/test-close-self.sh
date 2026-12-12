@@ -9,6 +9,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/close-self.sh
+# A `path:` selector handed to Orca is the native form a non-MSYS program reads
+# (Rule 3, lib-platform.sh), so expect that same form; on macOS it is the
+# physical POSIX path the test builds.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/close-self-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 # The physical path, without the // that a TMPDIR ending in a slash leaves:
@@ -803,8 +808,8 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a Spec with one merged, settled Ticket exits 0"
 expect_has 'orchestration worker-release --dispatch ctx_t7 --json' "the Ticket's worker is released" "$CALLS_VIEW"
 expect_has 'terminal close --terminal term_ctx_t7 --tab' "the Ticket's terminal is closed" "$CALLS_VIEW"
-expect_has "worktree rm --worktree path:$WT_TA --force --delete-branch" "the Ticket worktree is removed with its branch" "$CALLS_VIEW"
-expect_without "worktree rm --worktree path:$WT_A --force" \
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_TA") --force --delete-branch" "the Ticket worktree is removed with its branch" "$CALLS_VIEW"
+expect_without "worktree rm --worktree path:$(platform_native_path "$WT_A") --force" \
   "the Spec worktree is never removed through orca" "$CALLS_VIEW"
 expect_no_dir "$WT_TA" "the Ticket worktree is gone"
 if git -C "$MAIN" show-ref --verify --quiet refs/heads/spec-105-t7; then
@@ -835,9 +840,9 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-b.json
 run_close "$WORK/tickets-dry.out" --run-dir "$WORK/run-b" --remove-worktree "$WT_B" --dry-run
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "Tickets first in --dry-run exits 0"
-expect_has "dry-run: stage-dispatch.sh release --sidecar $WORK/run-b/dispatch-implement-8.json" \
+expect_has "dry-run: stage-dispatch.sh release --sidecar $(platform_win_path "$WORK/run-b/dispatch-implement-8.json")" \
   "--dry-run prints the Ticket release" "$WORK/tickets-dry.out"
-expect_has "path:$WT_TB --force --delete-branch" "--dry-run names the Ticket worktree and its branch" "$WORK/tickets-dry.out"
+expect_has "path:$(platform_native_path "$WT_TB") --force --delete-branch" "--dry-run names the Ticket worktree and its branch" "$WORK/tickets-dry.out"
 expect_has "dry-run: leave worktree $WT_B for Landed cleanup" \
   "--dry-run prints the Spec worktree deferral after it" "$WORK/tickets-dry.out"
 expect_without 'worktree rm --worktree' "--dry-run removes no Ticket worktree" "$CALLS_VIEW"
@@ -930,9 +935,9 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-g.json
 run_close "$WORK/ticket-no-base.out" --run-dir "$WORK/run-h" --remove-worktree "$WT_G"
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a sidecar without base_branch exits 0"
-expect_has "worktree rm --worktree path:$WT_TG --force --delete-branch" "a Ticket without base_branch is released, the base taken from its branch" "$CALLS_VIEW"
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_TG") --force --delete-branch" "a Ticket without base_branch is released, the base taken from its branch" "$CALLS_VIEW"
 expect_no_dir "$WT_TG" "the Ticket worktree without base_branch is gone"
-expect_without "worktree rm --worktree path:$WT_G --force" \
+expect_without "worktree rm --worktree path:$(platform_native_path "$WT_G") --force" \
   "the Spec worktree is never removed" "$CALLS_VIEW"
 expect_dir "$WT_G" "the Spec worktree is left for Landed cleanup"
 
@@ -958,7 +963,7 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-h.json
 run_close "$WORK/ticket-no-branch.out" --run-dir "$WORK/run-i" --remove-worktree "$WT_H"
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "a sidecar without a branch exits 0"
-expect_without "worktree rm --worktree path:$WT_TH" "a Ticket without a branch is not released unchecked" "$CALLS_VIEW"
+expect_without "worktree rm --worktree path:$(platform_native_path "$WT_TH")" "a Ticket without a branch is not released unchecked" "$CALLS_VIEW"
 expect_has 'not merged into spec-112' "the reason names the base it could not check against" "$WORK/ticket-no-branch.out.err"
 expect_dir "$WT_TH" "the Ticket worktree without a branch stays"
 expect_dir "$WT_H" "the Spec worktree stays with it"
@@ -976,8 +981,8 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-e.json
 run_close "$WORK/parking.out" --run-dir "$WORK/run-e"
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "after parking exits 0"
-expect_has "worktree rm --worktree path:$WT_TE --force --delete-branch" "a merged Ticket is released after parking too" "$CALLS_VIEW"
-expect_without "worktree rm --worktree path:$WT_E --force" "the Spec worktree is not removed after parking" "$CALLS_VIEW"
+expect_has "worktree rm --worktree path:$(platform_native_path "$WT_TE") --force --delete-branch" "a merged Ticket is released after parking too" "$CALLS_VIEW"
+expect_without "worktree rm --worktree path:$(platform_native_path "$WT_E") --force" "the Spec worktree is not removed after parking" "$CALLS_VIEW"
 expect_has 'terminal close --terminal term_self --tab' "after parking the session closes its own tab" "$CALLS_VIEW"
 expect_dir "$WT_E" "the Spec worktree stays after parking"
 
@@ -996,9 +1001,9 @@ new_ticket_worktree 101 99 WT_T99
 rm -f "$CALLS_VIEW"
 run_close "$WORK/ticket-unknown.out" --run-dir "$WORK/run-g" --remove-worktree "$WT_CLEAN" --dry-run
 expect_exit 0 "a Spec with an unrecorded Ticket worktree exits 0"
-expect_without "dry-run: orca worktree rm --worktree path:$WT_CLEAN" \
+expect_without "dry-run: orca worktree rm --worktree path:$(platform_native_path "$WT_CLEAN")" \
   "the Spec worktree is not even printed for removal while a Ticket worktree is left" "$WORK/ticket-unknown.out"
-expect_has "$WT_T99" "the left Ticket worktree is named" "$WORK/ticket-unknown.out.err"
+expect_has "$(platform_native_path "$WT_T99")" "the left Ticket worktree is named" "$WORK/ticket-unknown.out.err"
 expect_has 'not merged, or a worker not done' "the Spec worktree is said to be kept for it" "$WORK/ticket-unknown.out.err"
 git -C "$MAIN" worktree remove --force "$WT_T99"
 git -C "$MAIN" branch -D spec-101-t99 >/dev/null 2>&1
@@ -1314,10 +1319,10 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-land-left.json
 run_close "$WORK/log-land-left.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND"
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "land: a landing close with land-130 left exits 0"
-expect_has "mode=landing land=leftover land_path=$LAND_PARENT/land-130 land_n=130" \
+expect_has "mode=landing land=leftover land_path=$(platform_native_path "$LAND_PARENT/land-130") land_n=130" \
   "land: a leftover land-<n> is recorded with its path" "$RUN_LAND/close-self.log"
 expect_dir "$LAND_PARENT/land-130" "land: the leftover land-<n> worktree is left untouched"
-expect_without "worktree rm --worktree path:$LAND_PARENT/land-130" \
+expect_without "worktree rm --worktree path:$(platform_native_path "$LAND_PARENT/land-130")" \
   "land: the leftover land-<n> worktree is never removed" "$CALLS_VIEW"
 expect_dir "$WT_LOG_LAND" "land: the Spec worktree itself is left for Landed cleanup"
 
@@ -1330,7 +1335,7 @@ SCENARIO_TERMINAL_LIST=$WORK/orca-land-gone.json
 run_close "$WORK/log-land-gone.out" --run-dir "$RUN_LAND" --remove-worktree "$WT_LOG_LAND_GONE"
 SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
 expect_exit 0 "land: a landing close after 9.3 removed land-131 exits 0"
-expect_has "land=removed land_path=$LAND_PARENT/land-131 land_n=131" \
+expect_has "land=removed land_path=$(platform_native_path "$LAND_PARENT/land-131") land_n=131" \
   "land: a land-<n> already gone is recorded as removed" "$RUN_LAND/close-self.log"
 
 # <n> cannot be had: the --remove-worktree path is a detached worktree, so no

@@ -336,9 +336,17 @@ now_epoch() {
 }
 
 decode_json_string() {
-  JSON_STRING=$1 node -e '
-    const value = JSON.parse(process.env.JSON_STRING || "null");
-    process.stdout.write(typeof value === "string" ? value : "");
+  # Read the JSON through stdin: an environment value that looks like a path
+  # list is rewritten by MSYS (a command holding `/implement-spec-split` is the
+  # case in point), while a pipe is left alone.
+  printf '%s' "$1" | node -e '
+    let text = "";
+    process.stdin.on("data", (chunk) => { text += chunk; });
+    process.stdin.on("end", () => {
+      let value = null;
+      try { value = JSON.parse(text || "null"); } catch (_) {}
+      process.stdout.write(typeof value === "string" ? value : "");
+    });
   '
 }
 
@@ -719,11 +727,17 @@ read_plan() {
   local args=("$@")
   PLAN_JSON=$("$PIPELINE_STATUS" "${args[@]}" 2> "$run_err") ||
     die "pipeline-status failed: $(first_line "$run_err")"
+  # The plan travels to node through a temp file, not the environment: MSYS
+  # rewrites path-like values in an environment variable, turning the command
+  # `/implement-spec-split <n>` into `C:/Program Files/Git/implement-spec-split`.
+  PLAN_FILE=$(mktemp "${TMPDIR:-/tmp}/launch-wave-plan.XXXXXX") ||
+    die "could not create a temporary plan file"
+  printf '%s' "$PLAN_JSON" > "$PLAN_FILE"
 }
 
 plan_entries() {
-  PLAN_JSON=$PLAN_JSON node <<'NODE'
-const plan = JSON.parse(process.env.PLAN_JSON);
+  node - "$PLAN_FILE" <<'NODE'
+const plan = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 const rows = [
   ...(plan.resume || []).map((item) => ({kind: 'resume', ...item})),
   ...(plan.wave1 || []).map((item) => ({kind: 'wave', ...item})),
@@ -738,8 +752,8 @@ NODE
 }
 
 plan_cycles() {
-  PLAN_JSON=$PLAN_JSON node <<'NODE'
-const plan = JSON.parse(process.env.PLAN_JSON);
+  node - "$PLAN_FILE" <<'NODE'
+const plan = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 for (const spec of Array.isArray(plan.cycles) ? plan.cycles : []) {
   process.stdout.write(`${spec}\n`);
 }
@@ -758,8 +772,8 @@ next_wave_entries() {
 }
 
 next_wave_resume_hints() {
-  PLAN_JSON=$PLAN_JSON node <<'NODE'
-const plan = JSON.parse(process.env.PLAN_JSON);
+  node - "$PLAN_FILE" <<'NODE'
+const plan = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 for (const item of Array.isArray(plan.resume) ? plan.resume : []) {
   process.stdout.write(` #${item.spec}（中断，先恢复；--next-wave 不自动恢复）\n`);
 }
@@ -852,6 +866,7 @@ cleanup() {
   fi
   rm -f "$run_out" "$run_err"
   [ -n "${ORCA_LIST_FILE:-}" ] && rm -f "$ORCA_LIST_FILE"
+  [ -n "${PLAN_FILE:-}" ] && rm -f "$PLAN_FILE"
   [ -n "${DISPATCH_DIR:-}" ] && rm -rf "$DISPATCH_DIR"
   exit "$status"
 }

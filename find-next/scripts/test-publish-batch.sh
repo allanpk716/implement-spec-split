@@ -5,6 +5,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SCRIPT=$ROOT/find-next/scripts/publish-batch.sh
+# The fake gh (and the state helpers) run under node, a non-MSYS program, so
+# they are handed the state path in native form (Rule 3, lib-platform.sh); off
+# Windows that is the path unchanged.
+# shellcheck source=../../scripts/lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/publish-batch-test.XXXXXX")
 BIN=$WORK/bin
 STATE=$WORK/state.json
@@ -91,7 +96,7 @@ expect_order() {
 mutate_manifest() {
   file=$1
   script=$2
-  FILE="$file" node -e '
+  FILE="$(platform_native_path "$file")" node -e '
     const fs = require("fs");
     const file = process.env.FILE;
     const value = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -292,7 +297,7 @@ run_publish() {
   shift
   (
     cd "$WORK" || exit 125
-    env PUBLISH_TEST_STATE="$STATE" PUBLISH_GH_LOG="$LOG" \
+    env PUBLISH_TEST_STATE="$(platform_native_path "$STATE")" PUBLISH_GH_LOG="$(platform_native_path "$LOG")" \
       PUBLISH_PIPELINE_LOG="$PIPELINE_LOG" \
       ISS_PIPELINE_STATUS="${PUBLISH_TEST_PIPELINE:-$FAKE_PIPELINE}" \
       PATH="$BIN:$PATH" \
@@ -306,7 +311,7 @@ run_publish_auto_repo() {
   shift
   (
     cd "$WORK" || exit 125
-    env PUBLISH_TEST_STATE="$STATE" PUBLISH_GH_LOG="$LOG" \
+    env PUBLISH_TEST_STATE="$(platform_native_path "$STATE")" PUBLISH_GH_LOG="$(platform_native_path "$LOG")" \
       PUBLISH_PIPELINE_LOG="$PIPELINE_LOG" \
       ISS_PIPELINE_STATUS="${PUBLISH_TEST_PIPELINE:-$FAKE_PIPELINE}" \
       PATH="$BIN:$PATH" \
@@ -590,7 +595,7 @@ expect_order 'title=New mixed spec' 'title=New spec ticket' \
   'new spec precedes its ticket' "$LOG"
 expect_order 'title=New spec ticket' 'title=Existing spec ticket' \
   'blocker ticket precedes existing-spec ticket' "$LOG"
-MIXED_ISSUES=$(STATE="$STATE" node -e '
+MIXED_ISSUES=$(STATE="$(platform_native_path "$STATE")" node -e '
   const state = JSON.parse(require("fs").readFileSync(process.env.STATE, "utf8"));
   const byTitle = (title) => Object.values(state.issues).find((issue) => issue.title === title);
   const spec = byTitle("New mixed spec");
@@ -605,7 +610,7 @@ expect_has "\"endpoint\":\"repos/test/repo/issues/224/sub_issues\",\"args\":[\"a
   'existing-spec ticket attaches to existing spec' "$LOG"
 expect_has "\"endpoint\":\"repos/test/repo/issues/${MIXED_SECOND}/dependencies/blocked_by\",\"args\":[\"api\",\"-X\",\"POST\",\"repos/test/repo/issues/${MIXED_SECOND}/dependencies/blocked_by\",\"-F\",\"issue_id=10000${MIXED_FIRST}\"]" \
   'existing-spec ticket uses new blocker' "$LOG"
-STATE="$STATE" MIXED_SECOND="$MIXED_SECOND" node -e '
+STATE="$(platform_native_path "$STATE")" MIXED_SECOND="$MIXED_SECOND" node -e '
   const fs = require("fs");
   const state = JSON.parse(fs.readFileSync(process.env.STATE, "utf8"));
   const issue = state.issues[Number(process.env.MIXED_SECOND)];
@@ -632,7 +637,7 @@ expect_has 'PIPELINE-ORDER output' 'successful rerun still outputs pipeline orde
   "$WORK/mixed-existing-rerun.out"
 
 make_map_case "$WORK/map-spec" 22
-MAP_SPEC_NUMBER=$(STATE="$STATE" node -e '
+MAP_SPEC_NUMBER=$(STATE="$(platform_native_path "$STATE")" node -e '
   const state = JSON.parse(require("fs").readFileSync(process.env.STATE, "utf8"));
   process.stdout.write(String(state.nextNumber));
 ')
@@ -660,7 +665,7 @@ expect_has "已新建执行票 S1/T1 #${MAP_TICKET_NUMBER}「Map spec ticket」"
 expect_has '核对：子票与阻塞关系都对上了' 'map-spec publication is verified' \
   "$WORK/map-spec-apply.out"
 expect_has "地图：#22" 'map-spec body points back to its map' "$WORK/map-spec/S1/spec.md"
-STATE="$STATE" MAP_SPEC_NUMBER="$MAP_SPEC_NUMBER" node -e '
+STATE="$(platform_native_path "$STATE")" MAP_SPEC_NUMBER="$MAP_SPEC_NUMBER" node -e '
   const fs = require("fs");
   const state = JSON.parse(fs.readFileSync(process.env.STATE, "utf8"));
   fs.writeFileSync(process.argv[1], state.issues[Number(process.env.MAP_SPEC_NUMBER)].body);
@@ -716,7 +721,7 @@ run_publish "$WORK/existing-spec-foreign-child-dry.out" \
   "$WORK/existing-spec-foreign-child/S1/manifest.json" \
   "$WORK/existing-spec-foreign-child/S2/manifest.json"
 expect_exit 0 'foreign-child dry run succeeds before race'
-STATE="$STATE" node -e '
+STATE="$(platform_native_path "$STATE")" node -e '
   const fs = require("fs");
   const file = process.env.STATE;
   const state = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -734,14 +739,14 @@ expect_without '"write":true' 'foreign child rejection sends no write' "$LOG"
 
 make_case "$WORK/retry"
 : > "$LOG"
-STATE="$STATE" node -e '
+STATE="$(platform_native_path "$STATE")" node -e '
   const fs = require("fs");
   const file = process.env.STATE;
   const state = JSON.parse(fs.readFileSync(file, "utf8"));
   state.writeCount = 0;
   fs.writeFileSync(file, JSON.stringify(state));
 '
-RETRY_FIRST_SPEC=$(STATE="$STATE" node -e '
+RETRY_FIRST_SPEC=$(STATE="$(platform_native_path "$STATE")" node -e '
   const state = JSON.parse(require("fs").readFileSync(process.env.STATE, "utf8"));
   process.stdout.write(String(state.nextNumber));
 ')
@@ -866,7 +871,7 @@ expect_without 'invalid reference' \
   "$WORK/non-placeholder-braces-dry.out.err"
 expect_without '"write":true' 'non-placeholder dry run sends no write' "$LOG"
 
-literal_spec=$(STATE="$STATE" node -e '
+literal_spec=$(STATE="$(platform_native_path "$STATE")" node -e '
   const fs = require("fs");
   const state = JSON.parse(fs.readFileSync(process.env.STATE, "utf8"));
   process.stdout.write(String(state.nextNumber));
@@ -917,7 +922,7 @@ expect_without '"patchPending": true' \
   "$WORK/only-non-placeholder-braces/S1/published.json"
 
 make_case "$WORK/verify-missing-sub"
-VERIFY_SPEC=$(STATE="$STATE" node -e '
+VERIFY_SPEC=$(STATE="$(platform_native_path "$STATE")" node -e '
   const state = JSON.parse(require("fs").readFileSync(process.env.STATE, "utf8"));
   process.stdout.write(String(state.nextNumber));
 ')

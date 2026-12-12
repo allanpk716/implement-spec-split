@@ -9,6 +9,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/board.sh
+# The board's node code reads and writes its state with its own fs, a non-MSYS
+# program, so the test hands it those paths in native form (Rule 3,
+# lib-platform.sh); off Windows that is the path unchanged.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/board-test.XXXXXX") || exit 125
 HOME_DIR=$WORK/home
 STATE=$WORK/state
@@ -50,7 +55,7 @@ ok() { PASSED=$((PASSED + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAILED=$((FAILED + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 jget() {
-  BOARD_JSON_FILE=$1 BOARD_JSON_EXPR=$2 node -e '
+  BOARD_JSON_FILE=$(platform_native_path "$1") BOARD_JSON_EXPR=$2 node -e '
     const fs = require("fs");
     const j = JSON.parse(fs.readFileSync(process.env.BOARD_JSON_FILE, "utf8"));
     const value = eval(process.env.BOARD_JSON_EXPR);
@@ -598,7 +603,7 @@ mkdir -p "$RB/repos" "$RB/r/gone/stale"
 printf 'old\n' > "$RB/r/gone/stale/index.html"
 RB_NOW=2026-11-19T02:20:00.000Z
 RB_SNAP=2026-11-19T02:17:58.527Z
-RB_BOARD=$RB RB_SNAP=$RB_SNAP node -e '
+RB_BOARD=$(platform_native_path "$RB") RB_SNAP=$RB_SNAP node -e '
   const fs = require("fs"), dir = process.env.RB_BOARD, at = process.env.RB_SNAP;
   const c = (mt, mc, st, sl, tt, tc) => ({
     maps: {total: mt, closed: mc, shelved: 0, empty: 0, exploring: 1, fog_pending: 0, unconverted: 0},

@@ -6,6 +6,10 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=$HERE/run-state.sh
+# The pending scan prints each run directory in the native form it reads it in
+# (a non-MSYS node); compare against that same form (Rule 3, lib-platform.sh).
+# shellcheck source=../../scripts/lib-platform.sh
+source "$HERE/../../scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/run-state-test.XXXXXX")
 RUNS=$WORK/runs
 REPO_DIR=$WORK/my-repo
@@ -65,12 +69,12 @@ mkdir -p "$RUN_A"
 ISS_OWNER_PID=$LIVE_PID "$SCRIPT" init "$RUN_A" --repo me/my-repo --repo-path "$REPO_DIR"
 if [ $? -eq 0 ]; then record PASS "init succeeds"; else record FAIL "init succeeds"; fi
 expect_json "init writes the state fields" "$RUN_A/run-state.json" \
-  "data.version === 1 && data.repo === 'me/my-repo' && data.repo_path === '$REPO_REAL' && data.owner_pid === $LIVE_PID && data.owner_pid_start !== '' && data.step === '1' && data.finished_at === null"
+  "data.version === 1 && data.repo === 'me/my-repo' && data.repo_path === '$(platform_native_path "$REPO_REAL")' && data.owner_pid === $LIVE_PID && data.owner_pid_start !== '' && data.step === '1' && data.finished_at === null"
 "$SCRIPT" step "$RUN_A" 5
 expect_json "step records the step" "$RUN_A/run-state.json" "data.step === '5'"
 
 pending > "$WORK/live.out"
-expect_without "$RUN_A" "run with a live owner is not pending" "$WORK/live.out"
+expect_without "$(platform_native_path "$RUN_A")" "run with a live owner is not pending" "$WORK/live.out"
 
 "$SCRIPT" finish "$RUN_A" --aborted "测试终止"
 expect_json "finish records finished_at and reason" "$RUN_A/run-state.json" \
@@ -152,16 +156,16 @@ pending > "$WORK/pending.out"
 pending --json > "$WORK/pending.json"
 cat "$WORK/pending.out"
 
-expect_has "$RUN_B" "new-style run with a dead owner is pending" "$WORK/pending.out"
-expect_without "$RUN_A" "aborted run is not pending" "$WORK/pending.out"
-expect_without "$RUN_C" "finished run is not pending" "$WORK/pending.out"
-expect_without "$RUN_OTHER" "another repository's run is not pending" "$WORK/pending.out"
-expect_has "$LEGACY" "legacy run matched by repository path is pending" "$WORK/pending.out"
+expect_has "$(platform_native_path "$RUN_B")" "new-style run with a dead owner is pending" "$WORK/pending.out"
+expect_without "$(platform_native_path "$RUN_A")" "aborted run is not pending" "$WORK/pending.out"
+expect_without "$(platform_native_path "$RUN_C")" "finished run is not pending" "$WORK/pending.out"
+expect_without "$(platform_native_path "$RUN_OTHER")" "another repository's run is not pending" "$WORK/pending.out"
+expect_has "$(platform_native_path "$LEGACY")" "legacy run matched by repository path is pending" "$WORK/pending.out"
 expect_has "旧版运行（无状态文件）" "legacy run is labelled" "$WORK/pending.out"
-expect_without "$LEGACY_OLD" "legacy run older than 7 days is not pending" "$WORK/pending.out"
-expect_without "$LEGACY_OTHER" "another repository's legacy run is not pending" "$WORK/pending.out"
-expect_without "$LEGACY_DONE" "legacy run with only fully published specs is not pending" "$WORK/pending.out"
-expect_without "$WORKER_RUN" "worker run directory is not an advance run" "$WORK/pending.out"
+expect_without "$(platform_native_path "$LEGACY_OLD")" "legacy run older than 7 days is not pending" "$WORK/pending.out"
+expect_without "$(platform_native_path "$LEGACY_OTHER")" "another repository's legacy run is not pending" "$WORK/pending.out"
+expect_without "$(platform_native_path "$LEGACY_DONE")" "legacy run with only fully published specs is not pending" "$WORK/pending.out"
+expect_without "$(platform_native_path "$WORKER_RUN")" "worker run directory is not an advance run" "$WORK/pending.out"
 
 expect_has "loose #373：result.md" "ticket output with result is reported" "$WORK/pending.out"
 expect_has "尝试 loose-373、loose-373-retry" "retry directory merges into the same ticket" "$WORK/pending.out"

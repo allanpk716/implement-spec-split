@@ -41,6 +41,11 @@ CLAIM_SH=$HERE/claim.sh
 STAGE_DISPATCH=$HERE/stage-dispatch.sh
 # shellcheck source=lib-git.sh
 source "$HERE/lib-git.sh"
+# shellcheck source=lib-platform.sh
+source "$HERE/lib-platform.sh"
+# The state model is required by this script's node code, a non-MSYS program:
+# it reads the directory in native form (Rule 3, lib-platform.sh).
+HERE_NATIVE=$(platform_native_path "$HERE")
 
 usage() {
   cat <<'USAGE'
@@ -458,7 +463,7 @@ else
 fi
 GRAPH_TSV=
 if [ "$GRAPH_FAILED" = false ]; then
-  if ! GRAPH_TSV=$(printf '%s\n' "$GRAPH_JSON" | ISS_LIB_STATE="$HERE/lib-state.js" node -e "$GRAPH_NODE" 2>/dev/null); then
+  if ! GRAPH_TSV=$(printf '%s\n' "$GRAPH_JSON" | ISS_LIB_STATE="$HERE_NATIVE/lib-state.js" node -e "$GRAPH_NODE" 2>/dev/null); then
     GRAPH_TSV=
     GRAPH_FAILED=true
   fi
@@ -563,7 +568,7 @@ spec_claim_state() {
     cd "$REPO_ROOT" && bash "$CLAIM_SH" status "$n"
   ) 2>/dev/null | sed -n '1p') || return 0
   [ -n "$line" ] || return 0
-  CLAIM_LINE=$line ISS_LIB_STATE="$HERE/lib-state.js" node -e '
+  CLAIM_LINE=$line ISS_LIB_STATE="$HERE_NATIVE/lib-state.js" node -e '
     process.stdout.write(require(process.env.ISS_LIB_STATE).claimStatus(process.env.CLAIM_LINE).state);
   ' 2>/dev/null
 }

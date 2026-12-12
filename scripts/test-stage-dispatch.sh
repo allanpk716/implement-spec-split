@@ -25,6 +25,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/stage-dispatch.sh
+# A `path:` selector handed to Orca is the native form a non-MSYS program reads
+# (Rule 3, lib-platform.sh), so expect that same form; on macOS it is the
+# physical POSIX path the test builds.
+# shellcheck source=lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 # The original receipt files a case can reference unchanged, so a receipt the
 # suite uses as-is is not copied a second time.
 RECEIPTS=$ROOT/scripts/testing/orca-fixtures
@@ -79,11 +84,19 @@ record() {
   if [ "$status" = PASS ]; then
     printf 'PASS %s\n' "$name"
     PASSED=$((PASSED + 1))
+  elif [ "$status" = SKIP ]; then
+    printf 'SKIP %s: %s\n' "$name" "$detail"
   else
     printf 'FAIL %s%s\n' "$name" "${detail:+: $detail}"
     FAILED=$((FAILED + 1))
   fi
 }
+
+# Cross-platform fault injection (ticket #270), shared with the other suites:
+# the deny_*/grant_* helpers live in scripts/testing/deny-grant.sh, which
+# documents the probe contract and the #212 assertion-level SKIP it enables.
+# shellcheck source=testing/deny-grant.sh
+. "$ROOT/scripts/testing/deny-grant.sh"
 
 expect_exit() {
   expected=$1
@@ -206,11 +219,28 @@ expect_launch_script() { # text name
   fi
 }
 
-# The generated launch.sh records the exit code where the dispatch reads it.
+# The generated launch.sh records the exit code beside itself, in the dispatch
+# directory the module reads it from. On Windows the terminal command names
+# launch.sh in the native spelling while the script records the shell's, so
+# compare the two directories physicalised (or, if a spelling cannot be
+# entered, their last segment) instead of matching the spelling literally.
 expect_launch_exit_code() { # name
-  local script
+  local script recorded script_dir recorded_dir
   script=$(launch_script)
-  if [ -n "$script" ] && grep -Fq -- "$(dirname "$script")/exit-code" "$script"; then
+  recorded=$(sed -n 's/^.*echo \$? > //p' "$script" 2>/dev/null | tail -n 1)
+  if [ -z "$script" ] || [ -z "$recorded" ] || [ "${recorded##*/}" != exit-code ]; then
+    record FAIL "$1" "launch script [${script:-none}]"
+    return
+  fi
+  script_dir=$(cd "${script%/*}" 2>/dev/null && pwd -P) || script_dir=
+  recorded_dir=$(cd "${recorded%/*}" 2>/dev/null && pwd -P) || recorded_dir=
+  if [ -z "$script_dir" ] || [ -z "$recorded_dir" ]; then
+    script_dir=${script%/*}
+    script_dir=${script_dir##*/}
+    recorded_dir=${recorded%/*}
+    recorded_dir=${recorded_dir##*/}
+  fi
+  if [ "$script_dir" = "$recorded_dir" ]; then
     record PASS "$1"
   else
     record FAIL "$1" "launch script [${script:-none}]"
@@ -260,7 +290,10 @@ git -C "$REPO" commit --quiet -m 'initial commit'
 git -C "$REPO" worktree add --quiet -b spec-26 "$SPEC_WT" main || exit 1
 mkdir -p "$RUN_DIR" "$BIN" "$ORCA_BIN" "$WIN_BIN" || exit 1
 # Git Bash reports MINGW; the fake cygpath -m turns an absolute POSIX path into
-# the C:/ form a native program reads.
+# the C:/ form a native program reads, and is idempotent like the real one: an
+# already-native path (git worktree list on Windows prints C:/...) goes out
+# unchanged (run 48895905840, #270: doubling the prefix broke the repo path:
+# assertion).
 cat > "$WIN_BIN/uname" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = "-s" ]; then printf 'MINGW64_NT-10.0-19045\n'; exit 0; fi
@@ -268,7 +301,13 @@ printf 'MINGW64_NT-10.0-19045\n'
 EOF
 cat > "$WIN_BIN/cygpath" <<'EOF'
 #!/usr/bin/env bash
-if [ "${1:-}" = "-m" ]; then printf 'C:%s\n' "${2:-}"; exit 0; fi
+if [ "${1:-}" = "-m" ]; then
+  case "${2:-}" in
+    [A-Za-z]:/*) printf '%s\n' "${2:-}" ;;
+    *) printf 'C:%s\n' "${2:-}" ;;
+  esac
+  exit 0
+fi
 printf '%s\n' "${2:-}"
 EOF
 chmod +x "$WIN_BIN/uname" "$WIN_BIN/cygpath"
@@ -836,21 +875,42 @@ expect_stdout "$RUN_DIR/dispatch-implement-41.json" 'the retry takes the name th
 # node, and a run directory or a dispatch directory that cannot be created,
 # are no misuse of the command line: like a missing launcher, they exit 6 and
 # nothing starts (spec #26, review round 3). node is the one prerequisite the
-# module checks before any subcommand: a PATH of this test's own, holding
-# bash and dirname alone, is what makes it missing.
+# module checks before any subcommand, and the commands it needs to reach that
+# check are bash (env's argv) and dirname (the self-location at the top). On
+# macOS and Linux a PATH of this test's own holding symlinks to those two is
+# what makes node missing; on Windows a directory of copied msys binaries
+# cannot even be executed (run 48895905840, #270: the copy fails to load its
+# DLLs, exit 127 before the check), so there the PATH is the real /usr/bin,
+# which runs them and holds no node. The probes below must hold either way --
+# node invisible, bash and dirname found -- or the fixture cannot be built on
+# this platform and the assertions are skipped (#212: the fault is real on the
+# other platforms).
 
 fresh_case
-NO_NODE_BIN=$WORK/no-node-bin
-mkdir -p "$NO_NODE_BIN"
-ln -s "$(command -v bash)" "$NO_NODE_BIN/bash"
-ln -s "$(command -v dirname)" "$NO_NODE_BIN/dirname"
-env PATH="$NO_NODE_BIN" HOME="$WORK/home" bash "$SCRIPT" dispatch --stage implementation \
-  --brief "$WORK/brief-41.md" --run run_spec26 --run-dir "$RUN_DIR" \
-  --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 > "$RUN_STDOUT" 2> "$RUN_STDERR" </dev/null
-RUN_EXIT=$?
-expect_exit 6 'a missing node exits 6'
-expect_file_has 'node is required' 'the missing prerequisite is named' "$RUN_STDERR"
-expect_file_without 'Usage:' 'a missing node is not a usage error' "$RUN_STDERR"
+if platform_is_windows; then
+  NO_NODE_BIN=$(dirname -- "$(command -v dirname)")
+else
+  NO_NODE_BIN=$WORK/no-node-bin
+  mkdir -p "$NO_NODE_BIN"
+  ln -s "$(command -v bash)" "$NO_NODE_BIN/bash"
+  ln -s "$(command -v dirname)" "$NO_NODE_BIN/dirname"
+fi
+if [ -n "$NO_NODE_BIN" ] \
+   && env PATH="$NO_NODE_BIN" bash -c 'command -v dirname >/dev/null 2>&1' \
+   && ! env PATH="$NO_NODE_BIN" bash -c 'command -v node >/dev/null 2>&1'
+then
+  env PATH="$NO_NODE_BIN" HOME="$WORK/home" bash "$SCRIPT" dispatch --stage implementation \
+    --brief "$WORK/brief-41.md" --run run_spec26 --run-dir "$RUN_DIR" \
+    --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 > "$RUN_STDOUT" 2> "$RUN_STDERR" </dev/null
+  RUN_EXIT=$?
+  expect_exit 6 'a missing node exits 6'
+  expect_file_has 'node is required' 'the missing prerequisite is named' "$RUN_STDERR"
+  expect_file_without 'Usage:' 'a missing node is not a usage error' "$RUN_STDERR"
+else
+  record SKIP 'a missing node exits 6' 'this platform cannot build a PATH that hides node and still runs the module (the restricted-PATH probe failed); the fault is real on the other platforms'
+  record SKIP 'the missing prerequisite is named' 'this platform cannot build a PATH that hides node and still runs the module (the restricted-PATH probe failed); the fault is real on the other platforms'
+  record SKIP 'a missing node is not a usage error' 'this platform cannot build a PATH that hides node and still runs the module (the restricted-PATH probe failed); the fault is real on the other platforms'
+fi
 printf 'not a directory\n' > "$WORK/not-a-dir"
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$WORK/not-a-dir/runs" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
@@ -886,7 +946,7 @@ else
   record FAIL 'Orca is called once each, in order: worktree create, terminal create, worker-start' "sequence=[$SEQUENCE]"
 fi
 expect_log_arg '--parent-worktree' 'the child worktree hangs under the Spec worktree'
-expect_file_has "path:$SPEC_WT" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
+expect_file_has "path:$(platform_native_path "$SPEC_WT")" 'the parent is the Spec worktree, by path' "$ORCA_LOG"
 expect_file_has '--name' 'the child worktree gets the Ticket name' "$ORCA_LOG"
 expect_file_has 'spec-26-t41' 'the worktree, the branch and the title all name spec-<n>-t<m>' "$ORCA_LOG"
 expect_log_arg '--branch' 'the child gets its own branch'
@@ -894,7 +954,7 @@ expect_file_has '--base-branch' 'the child is based on the Integration branch' "
 expect_file_has 'spec-26' 'the base branch is spec-<n>' "$ORCA_LOG"
 expect_file_has '--issue' 'the child worktree is filed under the ticket' "$ORCA_LOG"
 expect_log_arg 41 'the issue is the ticket number'
-if [ "$(value_after --repo 1)" = "path:$REPO" ]; then
+if [ "$(value_after --repo 1)" = "path:$(platform_native_path "$REPO")" ]; then
   record PASS 'the repository is the main checkout the Spec worktree belongs to'
 else
   record FAIL 'the repository is the main checkout the Spec worktree belongs to' "repo=[$(value_after --repo 1)]"
@@ -902,7 +962,7 @@ fi
 expect_file_without '--agent' 'no agent is started by worktree create' "$ORCA_LOG"
 expect_file_without '--prompt' 'no prompt is passed to worktree create' "$ORCA_LOG"
 expect_file_without '--no-parent' 'the child is not created parentless' "$ORCA_LOG"
-if [ "$(value_after --worktree 1)" = "path:$TICKET_WT" ]; then
+if [ "$(value_after --worktree 1)" = "path:$(platform_native_path "$TICKET_WT")" ]; then
   record PASS 'the terminal opens in the child worktree Orca created'
 else
   record FAIL 'the terminal opens in the child worktree Orca created' "worktree=[$(value_after --worktree 1)]"
@@ -947,14 +1007,14 @@ expect_json claude-glm 'sidecar names the route profile' "$SIDECAR" route.profil
 expect_json glm-5.3 'sidecar names the route model' "$SIDECAR" route.model
 expect_json high 'sidecar names the route effort' "$SIDECAR" route.effort
 expect_json claude-glm 'sidecar names the launcher' "$SIDECAR" launcher
-expect_json "$SPEC_WT" 'sidecar names the parent worktree' "$SIDECAR" parent_worktree
+expect_json "$(platform_native_path "$SPEC_WT")" 'sidecar names the parent worktree' "$SIDECAR" parent_worktree
 expect_json spec-26 'sidecar names the base branch' "$SIDECAR" base_branch
 expect_json spec-26-t41 'sidecar names the branch' "$SIDECAR" branch
-expect_json "$TICKET_WT" 'sidecar names the worktree path' "$SIDECAR" worktree
+expect_json "$(platform_native_path "$TICKET_WT")" 'sidecar names the worktree path' "$SIDECAR" worktree
 expect_json term_impl 'sidecar names the terminal handle' "$SIDECAR" terminal
 expect_json ctx_impl 'sidecar names the dispatch id' "$SIDECAR" dispatch_id
 expect_json task_impl 'sidecar names the task id' "$SIDECAR" task_id
-expect_json "$RUN_DIR/implement-41/report.md" 'sidecar names the report path it told the worker' "$SIDECAR" report_path
+expect_json "$(platform_native_path "$RUN_DIR/implement-41/report.md")" 'sidecar names the report path it told the worker' "$SIDECAR" report_path
 expect_json false 'sidecar says the start was not a lean one' "$SIDECAR" bare
 expect_file_has 'was not found' 'the sidecar bare_note says why: the rules file is missing' "$SIDECAR"
 expect_json 1 'sidecar names the attempt' "$SIDECAR" attempt
@@ -1176,14 +1236,14 @@ if [ "$SEQUENCE" = 'create worker-start ' ]; then
 else
   record FAIL 'a fix dispatch creates no worktree: only the terminal and the adoption' "sequence=[$SEQUENCE]"
 fi
-if [ "$(value_after --worktree 1)" = "path:$SPEC_WT" ]; then
+if [ "$(value_after --worktree 1)" = "path:$(platform_native_path "$SPEC_WT")" ]; then
   record PASS 'the fix terminal opens in the Spec worktree'
 else
   record FAIL 'the fix terminal opens in the Spec worktree' "worktree=[$(value_after --worktree 1)]"
 fi
 expect_file_has 'spec-26 fix' 'the fix terminal title is spec-<n> fix' "$ORCA_LOG"
 expect_json fix 'the fix sidecar names the role' "$RUN_DIR/dispatch-fix.json" role
-expect_json "$SPEC_WT" 'the fix sidecar names the Spec worktree' "$RUN_DIR/dispatch-fix.json" worktree
+expect_json "$(platform_native_path "$SPEC_WT")" 'the fix sidecar names the Spec worktree' "$RUN_DIR/dispatch-fix.json" worktree
 expect_json false 'the fix sidecar says no worktree was created' "$RUN_DIR/dispatch-fix.json" worktree_created
 expect_json spec-26 'the fix sidecar names the Integration branch' "$RUN_DIR/dispatch-fix.json" branch
 expect_json implementation 'the fix sidecar names the implementation stage' "$RUN_DIR/dispatch-fix.json" stage
@@ -1195,7 +1255,7 @@ run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
 expect_exit 0 'a merge dispatch exits 0'
 expect_file_has 'spec-26 merge t41' 'the merge terminal title is spec-<n> merge t<m>' "$ORCA_LOG"
-expect_json "$SPEC_WT" 'the merge sidecar names the Spec worktree' "$RUN_DIR/dispatch-merge-41.json" worktree
+expect_json "$(platform_native_path "$SPEC_WT")" 'the merge sidecar names the Spec worktree' "$RUN_DIR/dispatch-merge-41.json" worktree
 run_module dispatch --stage implementation --role merge --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26
 expect_exit 64 'a merge dispatch without --ticket exits 64'
@@ -1343,7 +1403,7 @@ run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$RUN_DIR" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 \
   --repo "$WORK/another-checkout"
 expect_exit 0 'a dispatch with --repo exits 0'
-if [ "$(value_after --repo 1)" = "path:$WORK/another-checkout" ]; then
+if [ "$(value_after --repo 1)" = "path:$(platform_native_path "$WORK/another-checkout")" ]; then
   record PASS '--repo is passed to Orca as the repository'
 else
   record FAIL '--repo is passed to Orca as the repository' "repo=[$(value_after --repo 1)]"
@@ -1635,8 +1695,8 @@ write_check "$WORK/check-48.json" ctx_48a report.md
 CASE_CHECK_JSON=$WORK/check-48.json
 run_module wait --sidecar "$SIDECAR_48" --timeout 1
 expect_exit 0 'a worker_done with a relative report path exits 0'
-expect_stdout "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the relative path is resolved against the worktree'
-expect_json "$WORK/wt/case-$CASE_N/spec-26-t48/report.md" 'the sidecar records the resolved path' "$SIDECAR_48" worker_done.report_path
+expect_stdout "$(platform_win_path "$WORK/wt/case-$CASE_N/spec-26-t48/report.md")" 'the relative path is resolved against the worktree'
+expect_json "$(platform_win_path "$WORK/wt/case-$CASE_N/spec-26-t48/report.md")" 'the sidecar records the resolved path' "$SIDECAR_48" worker_done.report_path
 
 # The other mouth of stage-dispatch's worker_done contract (票 #247): no type,
 # but a dispatchId and an outcome. It is recorded exactly as a typed
@@ -1766,13 +1826,13 @@ expect_count 'ctx_50' 2 'both address the sidecar dispatch id' "$ORCA_LOG"
 expect_file_has '--terminal' 'the terminal this module opened is closed explicitly' "$ORCA_LOG"
 expect_file_has 'term_impl' 'a receipt that names no terminal: the sidecar handle is the one closed' "$ORCA_LOG"
 expect_file_has '--tab' 'the whole tab goes' "$ORCA_LOG"
-if [ "$(value_after --worktree 1)" = "path:$WORK/wt/case-$CASE_N/spec-26-t50" ]; then
+if [ "$(value_after --worktree 1)" = "path:$(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t50")" ]; then
   record PASS 'the child worktree is removed'
 else
   record FAIL 'the child worktree is removed' "worktree=[$(value_after --worktree 1)]"
 fi
 expect_file_has '--delete-branch' 'the child worktree branch is deleted with it' "$ORCA_LOG"
-expect_stdout "released ctx_50 ($WORK/wt/case-$CASE_N/spec-26-t50 removed)" 'release names the dispatch and the worktree it removed'
+expect_stdout "released ctx_50 ($(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t50") removed)" 'release names the dispatch and the worktree it removed'
 if [ -n "$(json_field "$SIDECAR_50" released_at)" ]; then
   record PASS 'the sidecar records the release time'
 else
@@ -1792,7 +1852,7 @@ printf '%s\n' 'report written inside the worktree' > "$TICKET_WT_51/report.md"
 write_check "$WORK/check-51.json" ctx_51 report.md
 CASE_CHECK_JSON=$WORK/check-51.json
 run_module wait --sidecar "$SIDECAR_51" --timeout 1
-expect_json "$TICKET_WT_51/report.md" 'wait recorded the report where the worker put it: inside the worktree' \
+expect_json "$(platform_win_path "$TICKET_WT_51/report.md")" 'wait recorded the report where the worker put it: inside the worktree' \
   "$SIDECAR_51" worker_done.report_path
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_51"
@@ -1803,7 +1863,7 @@ if [ "$SEQUENCE" = 'worker-show read worker-release close rm ' ]; then
 else
   record FAIL 'the copy is no Orca call: still worker-show, worker-release, terminal close, worktree rm' "sequence=[$SEQUENCE]"
 fi
-expect_json "$RUN_DIR/implement-51/report-from-worktree.md" 'the sidecar points at the copy in the dispatch dir' \
+expect_json "$(platform_native_path "$RUN_DIR/implement-51/report-from-worktree.md")" 'the sidecar points at the copy in the dispatch dir' \
   "$SIDECAR_51" worker_done.report_path
 if [ "$(cat "$RUN_DIR/implement-51/report-from-worktree.md" 2>/dev/null)" = 'report written inside the worktree' ]; then
   record PASS 'the report is in the dispatch dir, out of the worktree release removes'
@@ -1811,10 +1871,10 @@ else
   record FAIL 'the report is in the dispatch dir, out of the worktree release removes' \
     "copy=[$(cat "$RUN_DIR/implement-51/report-from-worktree.md" 2>/dev/null)]"
 fi
-expect_json "$RUN_DIR/implement-51/report.md" 'the report path the worker was told stays as told' "$SIDECAR_51" report_path
-expect_stdout "released ctx_51 ($TICKET_WT_51 removed)" 'the worktree is removed all the same'
+expect_json "$(platform_native_path "$RUN_DIR/implement-51/report.md")" 'the report path the worker was told stays as told' "$SIDECAR_51" report_path
+expect_stdout "released ctx_51 ($(platform_native_path "$TICKET_WT_51") removed)" 'the worktree is removed all the same'
 run_module wait --sidecar "$SIDECAR_51" --timeout 1
-expect_stdout "$RUN_DIR/implement-51/report-from-worktree.md" 'a later wait prints the copy, outside the worktree'
+expect_stdout "$(platform_native_path "$RUN_DIR/implement-51/report-from-worktree.md")" 'a later wait prints the copy, outside the worktree'
 
 # The copy stands between the report and the worktree rm: when it cannot be
 # made, release refuses before releasing anything (exit 6), the sidecar keeps
@@ -1829,33 +1889,45 @@ write_check "$WORK/check-52.json" ctx_52 report.md
 CASE_CHECK_JSON=$WORK/check-52.json
 run_module wait --sidecar "$SIDECAR_52" --timeout 1
 mkdir "$RUN_DIR/implement-52/report-from-worktree.md"
-chmod 500 "$RUN_DIR/implement-52/report-from-worktree.md"
-: > "$ORCA_LOG"
-run_module release --sidecar "$SIDECAR_52"
-COPY_EXIT=$RUN_EXIT
-chmod 700 "$RUN_DIR/implement-52/report-from-worktree.md"
-RUN_EXIT=$COPY_EXIT
-expect_exit 6 'a report inside the worktree that cannot be copied out exits 6'
-expect_file_has 'could not be copied' 'the failure says the report could not be copied' "$RUN_STDERR"
-expect_file_has 'nothing was released' 'the refusal says nothing was released' "$RUN_STDERR"
-SEQUENCE=$(orca_sequence)
-if [ "$SEQUENCE" = 'worker-show ' ]; then
-  record PASS 'only worker-show was asked: nothing released, closed or removed'
+if deny_dir_write "$RUN_DIR/implement-52/report-from-worktree.md"; then
+  : > "$ORCA_LOG"
+  run_module release --sidecar "$SIDECAR_52"
+  COPY_EXIT=$RUN_EXIT
+  grant_dir_write "$RUN_DIR/implement-52/report-from-worktree.md"
+  RUN_EXIT=$COPY_EXIT
+  expect_exit 6 'a report inside the worktree that cannot be copied out exits 6'
+  expect_file_has 'could not be copied' 'the failure says the report could not be copied' "$RUN_STDERR"
+  expect_file_has 'nothing was released' 'the refusal says nothing was released' "$RUN_STDERR"
+  SEQUENCE=$(orca_sequence)
+  if [ "$SEQUENCE" = 'worker-show ' ]; then
+    record PASS 'only worker-show was asked: nothing released, closed or removed'
+  else
+    record FAIL 'only worker-show was asked: nothing released, closed or removed' "sequence=[$SEQUENCE]"
+  fi
+  expect_json "$TICKET_WT_52/report.md" 'the sidecar still names the report in the worktree' "$SIDECAR_52" worker_done.report_path
+  expect_json '' 'the sidecar records no release' "$SIDECAR_52" released_at
+  if [ -e "$RUN_DIR/implement-52/report-from-worktree.md/report.md" ]; then
+    record FAIL 'nothing half-copied is left behind' 'a copy landed despite the refusal'
+  else
+    record PASS 'nothing half-copied is left behind'
+  fi
 else
-  record FAIL 'only worker-show was asked: nothing released, closed or removed' "sequence=[$SEQUENCE]"
-fi
-expect_json "$TICKET_WT_52/report.md" 'the sidecar still names the report in the worktree' "$SIDECAR_52" worker_done.report_path
-expect_json '' 'the sidecar records no release' "$SIDECAR_52" released_at
-if [ -e "$RUN_DIR/implement-52/report-from-worktree.md/report.md" ]; then
-  record FAIL 'nothing half-copied is left behind' 'a copy landed despite the refusal'
-else
-  record PASS 'nothing half-copied is left behind'
+  record SKIP 'a report inside the worktree that cannot be copied out exits 6' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the failure says the report could not be copied' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the refusal says nothing was released' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'only worker-show was asked: nothing released, closed or removed' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the sidecar still names the report in the worktree' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the sidecar records no release' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'nothing half-copied is left behind' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
 fi
 rmdir "$RUN_DIR/implement-52/report-from-worktree.md"
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_52"
 expect_exit 0 'a release tried again, with the copy possible, goes through'
-expect_json "$RUN_DIR/implement-52/report-from-worktree.md" 'the sidecar now points at the copy' "$SIDECAR_52" worker_done.report_path
+# The recorded copy is dispatch_dir (as the sidecar carries it) plus the file
+# name: the native form on Windows (run 48875689838, #270), like its case-51
+# sibling above.
+expect_json "$(platform_native_path "$RUN_DIR/implement-52/report-from-worktree.md")" 'the sidecar now points at the copy' "$SIDECAR_52" worker_done.report_path
 if [ "$(cat "$RUN_DIR/implement-52/report-from-worktree.md" 2>/dev/null)" = 'report to rescue' ]; then
   record PASS 'the retried release copied the report out'
 else
@@ -1955,7 +2027,7 @@ else
   record FAIL 'a fix role is released and closed, and the Spec worktree is left alone' "sequence=[$SEQUENCE]"
 fi
 expect_stdout 'released ctx_48 (worktree kept)' 'release says the worktree was kept'
-if grep -Fq "path:$SPEC_WT" "$ORCA_LOG"; then
+if grep -Fq "path:$(platform_native_path "$SPEC_WT")" "$ORCA_LOG"; then
   record FAIL 'the Spec worktree is never removed'
 else
   record PASS 'the Spec worktree is never removed'
@@ -1971,12 +2043,12 @@ printf '%s\n' 'fix report inside the Spec worktree' > "$SPEC_WT/.reports/fix-53.
 write_check "$WORK/check-53.json" ctx_53 .reports/fix-53.md
 CASE_CHECK_JSON=$WORK/check-53.json
 run_module wait --sidecar "$RUN_DIR/dispatch-fix-53.json" --timeout 1
-expect_json "$SPEC_WT/.reports/fix-53.md" 'wait resolved the relative path against the Spec worktree' \
+expect_json "$(platform_win_path "$SPEC_WT/.reports/fix-53.md")" 'wait resolved the relative path against the Spec worktree' \
   "$RUN_DIR/dispatch-fix-53.json" worker_done.report_path
 : > "$ORCA_LOG"
 run_module release --sidecar "$RUN_DIR/dispatch-fix-53.json"
 expect_exit 0 'release of a fix role whose report is in the Spec worktree exits 0'
-expect_json "$SPEC_WT/.reports/fix-53.md" 'the sidecar still names the report in the Spec worktree, which is not removed' \
+expect_json "$(platform_win_path "$SPEC_WT/.reports/fix-53.md")" 'the sidecar still names the report in the Spec worktree, which is not removed' \
   "$RUN_DIR/dispatch-fix-53.json" worker_done.report_path
 if [ -e "$RUN_DIR/fix-53/report-from-worktree.md" ]; then
   record FAIL 'a report in a worktree that stays is not copied' "$RUN_DIR/fix-53/report-from-worktree.md"
@@ -2226,7 +2298,7 @@ else
 fi
 expect_json glm-5.3 'release records the provider model' "$SIDECAR_51" actual_model.model
 expect_json provider 'release records that it came from the provider' "$SIDECAR_51" actual_model.source
-expect_stdout "released ctx_51 ($WORK/wt/case-$CASE_N/spec-26-t51 removed)" 'the release itself is unchanged'
+expect_stdout "released ctx_51 ($(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t51") removed)" 'the release itself is unchanged'
 
 # Neither names a model: release records why and releases all the same.
 CASE_DISPATCH_ID=ctx_52
@@ -2236,7 +2308,7 @@ CASE_SHOW_FULL_JSON=
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_52"
 expect_exit 0 'release of a worker whose model cannot be read exits 0'
-expect_stdout "released ctx_52 ($WORK/wt/case-$CASE_N/spec-26-t52 removed)" 'a worker nobody could read the model of is released all the same'
+expect_stdout "released ctx_52 ($(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t52") removed)" 'a worker nobody could read the model of is released all the same'
 expect_file_has '没读到终端状态行' 'the sidecar keeps the reason no model was read' "$SIDECAR_52"
 : > "$ORCA_LOG"
 run_module verify --run-dir "$RUN_DIR"
@@ -2258,7 +2330,7 @@ CASE_READ_JSON=$WORK/screen-opus.json
 : > "$ORCA_LOG"
 run_module release --sidecar "$SIDECAR_53"
 expect_exit 0 'release of a worker that ran the wrong model exits 0'
-expect_stdout "released ctx_53 ($WORK/wt/case-$CASE_N/spec-26-t53 removed)" 'the mismatching worker is released'
+expect_stdout "released ctx_53 ($(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t53") removed)" 'the mismatching worker is released'
 expect_json opus 'the mismatching model is recorded at release' "$SIDECAR_53" actual_model.model
 run_module verify --run-dir "$RUN_DIR"
 expect_exit 0 'verify exits 0 with a released mismatch in the Run'
@@ -2416,7 +2488,7 @@ else
 fi
 expect_count 'term_impl' 0 'the sidecar handle, which may have drifted to another terminal, is never addressed' "$ORCA_LOG"
 expect_json 'glm-5.3[1m]' 'the reading was taken off the receipt terminal screen' "$SIDECAR_63" actual_model.model
-expect_stdout "released ctx_63 ($WORK/wt/case-$CASE_N/spec-26-t63 removed)" 'the release itself is as ever'
+expect_stdout "released ctx_63 ($(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t63") removed)" 'the release itself is as ever'
 
 # release: a terminal Orca has already released is not closed (its handle may
 # be another terminal's by now), and the release goes on to the end.
@@ -2442,7 +2514,7 @@ else
   record FAIL 'zero terminal close calls, and no read, for a released terminal' "close=$CLOSE_CALLS read=$READ_CALLS"
 fi
 expect_count '--terminal' 0 'no terminal is addressed at all' "$ORCA_LOG"
-expect_stdout "released ctx_64 ($WORK/wt/case-$CASE_N/spec-26-t64 removed)" 'the worktree is removed all the same'
+expect_stdout "released ctx_64 ($(platform_native_path "$WORK/wt/case-$CASE_N/spec-26-t64") removed)" 'the worktree is removed all the same'
 expect_file_has '已由 Orca 释放：未读屏' 'the sidecar keeps why no model was read' "$SIDECAR_64"
 if [ -n "$(json_field "$SIDECAR_64" released_at)" ]; then
   record PASS 'the sidecar records the release'
@@ -2481,9 +2553,9 @@ expect_json research 'the research sidecar names the stage' "$RESEARCH" stage
 expect_json codex-glm 'the research sidecar names the research route profile' "$RESEARCH" route.profile
 expect_json glm-5.3 'the research sidecar names the research route model' "$RESEARCH" route.model
 expect_json high 'the research sidecar names the research route effort' "$RESEARCH" route.effort
-expect_json "$BIN/fake-codex-worker" 'the research sidecar names the executor' "$RESEARCH" script
+expect_json "$(platform_native_path "$BIN/fake-codex-worker")" 'the research sidecar names the executor' "$RESEARCH" script
 expect_json 0 'the research sidecar records the exit code' "$RESEARCH" exit_code
-expect_json "$RUN_DIR/research-41/result.md" 'the research sidecar records the report path' "$RESEARCH" report_path
+expect_json "$(platform_native_path "$RUN_DIR/research-41/result.md")" 'the research sidecar records the report path' "$RESEARCH" report_path
 # The fake worker's status.json has no harness key, so stage-dispatch must not invent one
 # (the module records the harness only when the worker's status.json carries it).
 expect_file_without '"harness"' 'a sidecar omits harness when the worker did not record one' "$RESEARCH"
@@ -2553,8 +2625,11 @@ expect_json claude-glm 'the claude research sidecar names the routed profile' "$
 expect_json glm-5.3 'the claude research sidecar names the routed model' "$RESEARCH_CLAUDE" route.model
 expect_json high 'the claude research sidecar names the routed effort' "$RESEARCH_CLAUDE" route.effort
 expect_json claude 'the claude research sidecar records the harness the worker ran' "$RESEARCH_CLAUDE" harness
-expect_json "$ROOT/scripts/codex-worker.sh" 'the claude research sidecar names the real worker' "$RESEARCH_CLAUDE" script
-expect_json "$RESEARCH_CLAUDE_RUN/result.md" 'the claude research sidecar records the worker result file' "$RESEARCH_CLAUDE" report_path
+expect_json "$(platform_native_path "$ROOT/scripts/codex-worker.sh")" 'the claude research sidecar names the real worker' "$RESEARCH_CLAUDE" script
+# The result file is the worker's own record (status.json's result_file, built
+# from RUN_DIR in the native form a node argv carries: run 48895905840, #270),
+# so expect that same form; on macOS and Linux it is the POSIX path.
+expect_json "$(platform_native_path "$RESEARCH_CLAUDE_RUN/result.md")" 'the claude research sidecar records the worker result file' "$RESEARCH_CLAUDE" report_path
 expect_json claude 'the worker status.json records the claude harness' "$RESEARCH_CLAUDE_RUN/status.json" harness
 expect_json claude-glm 'the worker status.json records the routed profile' "$RESEARCH_CLAUDE_RUN/status.json" profile
 expect_json glm-5.3 'the worker status.json records the routed model' "$RESEARCH_CLAUDE_RUN/status.json" model
@@ -2584,8 +2659,8 @@ expect_json headless 'the review sidecar names the headless form' "$REVIEW" form
 expect_json review 'the review sidecar names the stage' "$REVIEW" stage
 expect_json claude 'the review sidecar names the review route profile' "$REVIEW" route.profile
 expect_json opus 'the review sidecar names the review route model' "$REVIEW" route.model
-expect_json "$BIN/fake-opus-review" 'the review sidecar names the executor' "$REVIEW" script
-expect_json "$RUN_DIR/review-41/findings.md" 'the review sidecar records the findings path' "$REVIEW" report_path
+expect_json "$(platform_native_path "$BIN/fake-opus-review")" 'the review sidecar names the executor' "$REVIEW" script
+expect_json "$(platform_native_path "$RUN_DIR/review-41/findings.md")" 'the review sidecar records the findings path' "$REVIEW" report_path
 
 # A draft review takes a file; --out names the findings file; the exit code
 # passes through.
@@ -2707,10 +2782,19 @@ expect_file_has 'claude-glm --dangerously-skip-permissions --model glm-5.3\[1m\]
 expect_file_has "$RUN_DIR/implement-57/exit-code" \
   'the launch script records the exit code at the MSYS path the dispatch reads' \
   "$RUN_DIR/implement-57/launch.sh"
-if [ "$(value_after --repo 1)" = "path:C:$REPO" ]; then
+# On Windows the repo path reaches the module already in the native form git
+# prints (git worktree list says C:/...), and the conversion leaves an
+# already-native path alone; off Windows the case simulates that conversion
+# with the fake cygpath's C: prefix on the POSIX path (run 48895905840, #270).
+if platform_is_windows; then
+  REPO_ARG=path:$(platform_native_path "$REPO")
+else
+  REPO_ARG=path:C:$REPO
+fi
+if [ "$(value_after --repo 1)" = "$REPO_ARG" ]; then
   record PASS 'the repository path: argument is converted to the C:/ form'
 else
-  record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1)]"
+  record FAIL 'the repository path: argument is converted to the C:/ form' "repo=[$(value_after --repo 1)], expected [$REPO_ARG]"
 fi
 expect_file_has "path:C:$SPEC_WT" 'the parent worktree path: argument is converted to the C:/ form' "$ORCA_LOG"
 expect_file_has "path:C:$CASE_CREATE_ROOT/spec-26-t57" \

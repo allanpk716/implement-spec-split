@@ -311,7 +311,16 @@ testCase('done without close-self blocks with the self-close reason', () => {
       assert.match(reason, /--run-dir <Spec Run root>/);
       assert.match(reason, /--remove-worktree <集成 worktree>/);
       assert.match(reason, /SKILL\.md 第 10 步/);
-      assert.ok(reason.includes(path.join(skillDir, 'scripts', 'close-self.sh')));
+      // The reason embeds the script path with the forward slashes of the
+      // hook's template literal, while path.join spells the platform's own
+      // separators (run 48875689838 on Windows, #270): both sides are compared
+      // in one separator shape, so the assertion holds on every platform.
+      const forwardSlashes = (value) => value.split(path.sep).join('/');
+      assert.ok(
+        forwardSlashes(reason).includes(
+          forwardSlashes(path.join(skillDir, 'scripts', 'close-self.sh'))
+        )
+      );
     }
   );
 });
@@ -913,11 +922,14 @@ testCase('unwritable loop counter fails open on stop_hook_active', () => {
       );
       const blocker = path.join(fixture.root, 'not-a-directory');
       fs.writeFileSync(blocker, 'x');
+      // os.tmpdir() (hooks/unattended-stop-guard.js counterFilePath) reads
+      // TEMP/TMP on Windows and only TMPDIR there on POSIX: point all three at
+      // the blocker so the counter directory cannot be created on any platform.
       const allowed = runHook(
         stopPayload(fixture.transcriptPath, fixture.cwd, {
           stop_hook_active: true,
         }),
-        { ...fixture.env, TMPDIR: blocker }
+        { ...fixture.env, TMPDIR: blocker, TEMP: blocker, TMP: blocker }
       );
       assertAllow(allowed, { silent: false });
       assert.match(allowed.stderr, /cannot persist the loop counter/);

@@ -168,6 +168,10 @@ LOG_DEFAULT=${HOME}/.local/state/implement-spec-split/actions.log
 STATE=${STATE_OPTION:-${KEEPER_STATE:-$STATE_DEFAULT}}
 LOG_FILE=${KEEPER_LOG:-$LOG_DEFAULT}
 PAUSED_FILE=${KEEPER_PAUSED:-$(dirname -- "$STATE")/paused}
+# A path handed to node travels through the platform library (Rule 3,
+# lib-platform.sh): under Git Bash an environment value is NOT translated for
+# the native program, so a raw `/…` path would be read from the wrong drive.
+STATE_NATIVE=$(platform_native_path "$STATE")
 
 STALL_MIN=${KEEPER_STALL_MIN:-45}
 MAX_RESUMES=${KEEPER_MAX_RESUMES:-3}
@@ -228,7 +232,7 @@ iso_time() { # epoch seconds -> ISO 8601 with the local offset
 # --- node helpers ------------------------------------------------------------
 
 state_op() { # count|add|seen|notify key [value...]
-  KEEPER_STATE_FILE=$STATE KEEPER_DRY=$DRY node -e '
+  KEEPER_STATE_FILE=$STATE_NATIVE KEEPER_DRY=$DRY node -e '
     const fs = require("fs"), path = require("path");
     const file = process.env.KEEPER_STATE_FILE;
     const dry = process.env.KEEPER_DRY === "1";
@@ -274,8 +278,8 @@ state_op() { # count|add|seen|notify key [value...]
 }
 
 list_repos() { # prints repo<US>auto_land<US>flash
-  LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
-  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  LAUNCH_STATE_DIR=$(platform_native_path "$LAUNCH_STATE_DIR") ONLY_REPO=${ONLY_REPO:-} \
+  ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
     const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
@@ -315,7 +319,7 @@ repo_path() { # repo -> path, or nothing
       const candidate = String(repo.path || "");
       if (candidate && fs.existsSync(candidate)) { process.stdout.write(candidate); process.exit(0); }
     }
-  ' "$ORCA_REPOS_FILE"
+  ' "$(platform_native_path "$ORCA_REPOS_FILE")"
 }
 
 origin_slug() { # path -> owner/name of origin, or nothing
@@ -339,18 +343,18 @@ spec_list() { # open Spec issues: number<US>title
     }
     rows.sort((a, b) => a[0] - b[0]);
     process.stdout.write(rows.map((row) => row.join("\x1f")).join("\n") + (rows.length ? "\n" : ""));
-  ' "$WORK/issues.json"
+  ' "$(platform_native_path "$WORK/issues.json")"
 }
 
 worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
-  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, worktreeForSpec} = require(process.env.ISS_LIB_STATE);
     let text = "";
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
     const worktree = worktreeForSpec(worktreeIdentities(text), Number(process.argv[2]));
     if (worktree) process.stdout.write(worktree);
-  ' "$WORK/worktrees.txt" "$1"
+  ' "$(platform_native_path "$WORK/worktrees.txt")" "$1"
 }
 
 # What the Spec's claim is right now, read once through the state model (票
@@ -363,7 +367,7 @@ worktree_for() { # spec number -> worktree path of branch spec-<n>, or nothing
 claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved<US>recorded
   local spec=$1 line
   line=$("$CLAIM" status "$spec" </dev/null 2>"$WORK/claim.err" | sed -n '1p')
-  CLAIM_LINE=$line CLAIM_NOW=$(date +%s) ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  CLAIM_LINE=$line CLAIM_NOW=$(date +%s) ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const {claimStatus, handoffReservationLive} = require(process.env.ISS_LIB_STATE);
     const claim = claimStatus(process.env.CLAIM_LINE || "");
     const record = claim.record || {};
@@ -378,7 +382,7 @@ claim_snapshot() { # spec -> state<US>word<US>worktree<US>reserved<US>recorded
 }
 
 run_state() { # repo name, spec -> phase<US>updated<US>run mtime<US>worker mtime
-  RUNS_ROOT=$RUNS_ROOT CODEX_RUNS=$CODEX_RUNS ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  RUNS_ROOT=$(platform_native_path "$RUNS_ROOT") CODEX_RUNS=$(platform_native_path "$CODEX_RUNS") ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
     const {runRootNames} = require(process.env.ISS_LIB_STATE);
     const runs = process.env.RUNS_ROOT, codex = process.env.CODEX_RUNS;
@@ -608,7 +612,7 @@ report_info() { # spec number -> kind<US>id<US>url<US>category<US>recover_at<US>
 
     const recoverText = recover === "" ? "" : (Number.isFinite(recover) ? String(Math.floor(recover / 1000)) : "");
     process.stdout.write([last.kind, last.id, last.url, category, recoverText, source, last.created_at].join("\x1f"));
-  ' "$comments"
+  ' "$(platform_native_path "$comments")"
 }
 
 # --- Orca liveness ------------------------------------------------------------
@@ -621,7 +625,7 @@ report_info() { # spec number -> kind<US>id<US>url<US>category<US>recover_at<US>
 # worker-show, never from the list. The worktree is compared by real path: Orca
 # writes the canonical one, git may not.
 workers_in_page() { # worktree
-  WORKTREE_WANT=$1 node -e '
+  WORKTREE_WANT=$(platform_native_path "$1") node -e '
     const fs = require("fs"), path = require("path");
     const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
     let value;
@@ -963,7 +967,7 @@ EOF
   fi
   local encoded transcript now activity age
   encoded=$(printf '%s' "$worktree" | sed 's#[^A-Za-z0-9]#-#g')
-  transcript=$(newest_jsonl "$PROJECTS/$encoded")
+  transcript=$(newest_jsonl "$(platform_native_path "$PROJECTS/$encoded")")
   if [ "$transcript" = 0 ]; then
     log_line "$REPO" "#$spec" SKIP "找不到会话 transcript：$PROJECTS/$encoded"
     return 0

@@ -5,6 +5,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SCRIPT=$ROOT/find-next/scripts/make-batch-briefs.sh
+# The module builds the paths it prints and writes with node's path.resolve and
+# path.join, the OS-native separator (backslash on Windows); compare against
+# that same form, platform_win_path off Windows is the path unchanged.
+# shellcheck source=../../scripts/lib-platform.sh
+source "$ROOT/scripts/lib-platform.sh"
 TMP_BASE=${TMPDIR:-/tmp}
 WORK=$(mktemp -d "${TMP_BASE%/}/make-batch-briefs-test.XXXXXX")
 WORK=${WORK%/}
@@ -256,11 +261,11 @@ printf '%s\n' 'S2-only supplementary material.' > "$NOTE"
 run_brief "$WORK/success.out" --example 205 --note "S2=$NOTE" \
   "$SUCCESS" S1=62,63 S2=74
 expect_exit 0 "two groups generate successfully"
-expect_has "$SUCCESS/S1/brief.md" "S1 brief path is printed" "$WORK/success.out"
-expect_has "$SUCCESS/S2/brief.md" "S2 brief path is printed" "$WORK/success.out"
-expect_has "--brief $SUCCESS/S1/brief.md --run-dir $SUCCESS/S1" \
+expect_has "$(platform_win_path "$SUCCESS/S1/brief.md")" "S1 brief path is printed" "$WORK/success.out"
+expect_has "$(platform_win_path "$SUCCESS/S2/brief.md")" "S2 brief path is printed" "$WORK/success.out"
+expect_has "--brief $(platform_win_path "$SUCCESS/S1/brief.md") --run-dir $(platform_win_path "$SUCCESS/S1")" \
   "S1 worker command is printed" "$WORK/success.out"
-expect_has "--brief $SUCCESS/S2/brief.md --run-dir $SUCCESS/S2" \
+expect_has "--brief $(platform_win_path "$SUCCESS/S2/brief.md") --run-dir $(platform_win_path "$SUCCESS/S2")" \
   "S2 worker command is printed" "$WORK/success.out"
 
 expect_pattern_without '@@[A-Z_]+@@' 'S1 has no variable left' "$SUCCESS/S1/brief.md"
@@ -271,16 +276,16 @@ expect_has '地图 #22「Map twenty-two」下的实现票 #62「Ticket alpha」�
   'S1 map and tickets are substituted' "$SUCCESS/S1/brief.md"
 expect_has '地图 #23「Map twenty-three」下的实现票 #74「Ticket gamma」' \
   'S2 map and tickets are substituted' "$SUCCESS/S2/brief.md"
-expect_has "$SUCCESS/S1/spec.md" 'S1 group directory is absolute' "$SUCCESS/S1/brief.md"
+expect_has "$(platform_win_path "$SUCCESS/S1")/spec.md" 'S1 group directory is absolute' "$SUCCESS/S1/brief.md"
 expect_has '- S1 · 地图 #22 · 覆盖 #62「Ticket alpha」、#63「Ticket beta」' \
   'S1 appears in every groups list' "$SUCCESS/S2/brief.md"
 expect_has '- S2 · 地图 #23 · 覆盖 #74「Ticket gamma」' \
   'S2 appears in every groups list' "$SUCCESS/S1/brief.md"
 expect_has '本组是 S1。' 'S1 key is substituted' "$SUCCESS/S1/brief.md"
 expect_has '#{{S1}}' 'original template placeholder remains' "$SUCCESS/S1/brief.md"
-expect_has 'skills-root/1.10.0/skills/engineering/to-spec/SKILL.md' \
+expect_has "$(platform_win_path "$SKILLS/1.10.0/skills/engineering/to-spec/SKILL.md")" \
   'latest to-spec wins numeric version sort' "$SUCCESS/S1/brief.md"
-expect_has 'skills-root/1.10.0/skills/engineering/to-tickets/SKILL.md' \
+expect_has "$(platform_win_path "$SKILLS/1.10.0/skills/engineering/to-tickets/SKILL.md")" \
   'latest to-tickets wins numeric version sort' "$SUCCESS/S1/brief.md"
 expect_has '## 本组补充' 'S2 note heading is inserted' "$SUCCESS/S2/brief.md"
 expect_has 'S2-only supplementary material.' 'S2 note content is inserted' "$SUCCESS/S2/brief.md"
@@ -326,7 +331,7 @@ expect_ops_rules "$EXISTING_SPEC/S2/brief.md" 'existing-spec'
 MAP_SPEC=$WORK/map-spec
 run_brief "$WORK/map-spec.out" "$MAP_SPEC" S1=map:22
 expect_exit 0 'map group generates without an example'
-expect_has "$MAP_SPEC/S1/brief.md" 'map brief path is printed' "$WORK/map-spec.out"
+expect_has "$(platform_win_path "$MAP_SPEC/S1/brief.md")" 'map brief path is printed' "$WORK/map-spec.out"
 expect_first_line '# 任务：为地图 #22 起草一份规格和它的执行票（只写草稿，不发布）' \
   'map-spec template opening is used' "$MAP_SPEC/S1/brief.md"
 expect_has '地图 #22「Map twenty-two」的子票全部是已关闭的决策票' \
@@ -512,7 +517,7 @@ run_brief "$WORK/existing-force.out" --example 205 --force "$EXISTING" S1=62 S2=
 expect_exit 0 'an existing brief is replaced with --force'
 expect_first_line '# 任务：为地图实现票 #62 起草一份规格和它的执行票（只写草稿，不发布）' \
   'the placeholder brief is overwritten with --force' "$EXISTING/S1/brief.md"
-expect_has "$EXISTING/S2/brief.md" 'the later group is written too with --force' \
+expect_has "$(platform_win_path "$EXISTING/S2/brief.md")" 'the later group is written too with --force' \
   "$WORK/existing-force.out"
 
 FORCE_RERUN=$WORK/force-rerun

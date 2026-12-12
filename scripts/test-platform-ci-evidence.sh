@@ -508,6 +508,57 @@ expect_exit 1 'a failure new to the baseline exits 1'
 expect_status red 'the new-failure red says so'
 expect_has 'bash scripts/new.sh:FAIL regression' 'the red names the new failure' "$WORK/j3.out"
 
+# 拍板 A（规格 #253）：基线 run 冻结的签名带着旧的 `ls -l` 日期和时间戳目录名，当前
+# run 同一断言带着不同的日期/目录名。两侧都按当前 normalize 规则重采后就不再判为
+# 基线外新增，票面保持绿。
+make_fixture rednormalize
+new_pce rednormalize
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：bash scripts/known.sh:FAIL old'
+write_exact_run "$GREEN_RUN" completed "$GREEN_URL" "$SHA" "$BRANCH"
+view_generic completed success "$SHA"
+write_jobs failure
+begin_artifact "$GREEN_RUN"
+add_suite "$GREEN_RUN" 1 FAIL 'bash scripts/flaky.sh' 'bash scripts/flaky.sh:FAIL saw Dec 9 04:51'
+add_suite "$GREEN_RUN" 2 FAIL 'bash scripts/scratch.sh' 'bash scripts/scratch.sh:FAIL under install-20261209-045239/x'
+write_baseline_line "$BASE_RUN" "$BASE_SHA" main completed failure "$BASE_URL"
+write_baseline_view "$BASE_RUN" "$BASE_SHA" failure
+begin_artifact "$BASE_RUN"
+add_suite "$BASE_RUN" 1 FAIL 'bash scripts/flaky.sh' 'bash scripts/flaky.sh:FAIL saw Dec  8 20:58'
+add_suite "$BASE_RUN" 2 FAIL 'bash scripts/scratch.sh' 'bash scripts/scratch.sh:FAIL under install-20261208-235959/x'
+run_ev "$WORK/j3b.out" "$WORK/j3b.err" --branch spec-252 --ticket 262
+expect_exit 0 'a baseline frozen with an older date/dirname rule is not new after re-normalization'
+expect_status green 'the re-normalized baseline keeps the ticket green'
+expect_has '基线外新增失败断言：无' 'the comment lists no new failure after re-normalization' "$PCE/comment-262.md"
+expect_without '基线外新增失败：' 'no new-failure red reason survives re-normalization' "$WORK/j3b.out"
+
+# 审查 S1（规格 #253 拍板 A）：票面的登记行按 SKILL.md 从基线 `failure_signatures`
+# 原样抄，若它抄的是旧规则字面（带原始 `Dec  8 20:58`），当前 run 同一条断言已是新
+# 形态（`<TS>`），字面比对永不命中——从假红变假绿。比对前把登记行也按当前规则重归
+# 一，二者才对得上：命中该登记特征、退出 1、列出「登记失败特征仍命中」；评论与
+# red_reason 仍报票面原文（不报归一后的形态）。
+make_fixture redfeatnorm
+new_pce redfeatnorm
+write_spec_enabled
+write_ticket_body '平台 CI 失败特征：bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 Dec  8 20:58 <TMP>/f'
+write_exact_run "$GREEN_RUN" completed "$GREEN_URL" "$SHA" "$BRANCH"
+view_generic completed success "$SHA"
+write_jobs failure
+begin_artifact "$GREEN_RUN"
+add_suite "$GREEN_RUN" 1 FAIL 'bash scripts/lsdate.sh' 'bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 <TS> <TMP>/f'
+write_baseline_line "$BASE_RUN" "$BASE_SHA" main completed failure "$BASE_URL"
+write_baseline_view "$BASE_RUN" "$BASE_SHA" failure
+begin_artifact "$BASE_RUN"
+add_suite "$BASE_RUN" 1 FAIL 'bash scripts/lsdate.sh' 'bash scripts/lsdate.sh:FAIL ls -l: -rw-r--r-- 1 runneradmin 197121 378 Dec  8 20:58 <TMP>/f'
+run_ev "$WORK/j3c.out" "$WORK/j3c.err" --branch spec-252 --ticket 262
+expect_exit 1 'a registered feature with an old date literal still hits after re-normalization'
+expect_status red 'the re-normalized registered feature makes the ticket red'
+expect_has '登记失败特征仍命中' 'the red names the still-hit registered feature' "$WORK/j3c.out"
+expect_has 'Dec  8 20:58' 'the red reports the ticket line verbatim, not the normalized form' "$WORK/j3c.out"
+expect_without '<TS>' 'the red does not leak the re-normalized ticket line' "$WORK/j3c.out"
+expect_has 'Dec  8 20:58' 'the evidence comment reports the ticket line verbatim' "$PCE/comment-262.md"
+expect_without '基线外新增失败：' 'the re-normalized registered feature is not also a new failure' "$WORK/j3c.out"
+
 # Red by a failing Ubuntu job.
 make_fixture redlinux
 new_pce redlinux

@@ -51,6 +51,11 @@ GRAPH_LIB_DIR=${BASH_SOURCE[0]%/*}
 [ "$GRAPH_LIB_DIR" != "${BASH_SOURCE[0]}" ] || GRAPH_LIB_DIR=.
 GRAPH_LIB_ABS=$(cd "$GRAPH_LIB_DIR" && pwd)
 GRAPH_PIPELINE_STATUS=$GRAPH_LIB_ABS/pipeline-status.sh
+# The platform library is the one place a path handed to native node is
+# translated (Rule 3): MSYS does not translate environment values, so a raw
+# `/…` would be read from the wrong drive.
+# shellcheck source=lib-platform.sh
+. "$GRAPH_LIB_ABS/lib-platform.sh"
 
 graph_usage_error() { # message: exits 64
   printf '%s: %s\n' "$GRAPH_NAME" "$1" >&2
@@ -185,12 +190,24 @@ function parsePage(text, number) {
 
 // The open blockers of one issue, ascending, from the endpoint both scripts
 // read. Fails closed when gh does.
+//
+// On Windows a `gh` on PATH may be a `.sh` (the tests' fake gh is), and a shell
+// script is not a Win32 executable: `execFileSync('gh', …)` cannot start it
+// (ENOENT). Re-enter through bash, which runs the script, the same way
+// scripts/board.sh routes its gh calls on win32 (票 #266). A real gh.exe is a
+// Win32 executable and either form runs it; this keeps the test's bash gh runnable.
+function ghApi(args) {
+  return process.platform === 'win32'
+    ? cp.execFileSync('bash', ['-c', 'gh "$@"', '_', ...args],
+        {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+    : cp.execFileSync('gh', args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+}
 function openBlockersOf(number) {
   let text;
   try {
-    text = cp.execFileSync('gh', [
+    text = ghApi([
       'api', '--paginate', `repos/${repo}/issues/${number}/dependencies/blocked_by`,
-    ], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
+    ]);
   } catch (error) {
     const detail = error && error.stderr ? `: ${String(error.stderr).trim()}` : '';
     fail(`gh api failed for issue #${number} dependencies/blocked_by${detail}`);
@@ -231,5 +248,5 @@ function isPending(ticket) {
 }
 NODE
     cat
-  } | ISS_LIB_STATE="$GRAPH_LIB_ABS/lib-state.js" node - "$GRAPH_NAME" "$GRAPH_FILE" "$GRAPH_REPO" "$GRAPH_SPEC"
+  } | ISS_LIB_STATE="$(platform_native_path "$GRAPH_LIB_ABS/lib-state.js")" node - "$GRAPH_NAME" "$(platform_native_path "$GRAPH_FILE")" "$GRAPH_REPO" "$GRAPH_SPEC"
 }

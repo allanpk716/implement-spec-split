@@ -10,7 +10,12 @@ set -u
 
 die() { echo "setup-worker-home: $*" >&2; exit 64; }
 
-winpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+# The platform library answers how a path at a native boundary is spelled; both
+# native-boundary calls below ask it instead of testing cygpath here (ADR 0005,
+# 票 #266).
+SETUP_DIR=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib-platform.sh
+. "$SETUP_DIR/lib-platform.sh"
 
 FROM="${HOME:-}/.codex"
 TO="${CODEX_WORKER_HOME:-${HOME:-}/.codex-worker}"
@@ -41,7 +46,7 @@ TMP_CONFIG="$TO/.config.toml.$$"
 SOURCE_CONFIG="$FROM/config.toml"
 TARGET_CONFIG="$TO/config.toml"
 DROPPED=""
-if ! DROPPED=$(FROM_HOME="$(winpath "$FROM")" TO_HOME="$(winpath "$TO")" USER_HOME="$(winpath "${HOME:-}")" node -e '
+if ! DROPPED=$(FROM_HOME="$(platform_native_path "$FROM")" TO_HOME="$(platform_native_path "$TO")" USER_HOME="$(platform_native_path "${HOME:-}")" node -e '
   const fs = require("fs");
   const path = require("path");
   const source = process.argv[1], output = process.argv[2];
@@ -146,7 +151,7 @@ if ! DROPPED=$(FROM_HOME="$(winpath "$FROM")" TO_HOME="$(winpath "$TO")" USER_HO
   try { fs.writeFileSync(output, out.join("")); }
   catch (err) { console.error("cannot write generated config.toml: " + err.message); process.exit(1); }
   if (dropped.length) console.log(dropped.join("\n"));
-' "$(winpath "$SOURCE_CONFIG")" "$(winpath "$TMP_CONFIG")"); then
+' "$(platform_native_path "$SOURCE_CONFIG")" "$(platform_native_path "$TMP_CONFIG")"); then
   rm -f "$TMP_CONFIG"
   die "could not generate worker config.toml"
 fi

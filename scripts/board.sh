@@ -63,6 +63,16 @@ esac
 
 command -v node >/dev/null 2>&1 || die "node is required but was not found on PATH"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=lib-platform.sh
+source "$HERE/lib-platform.sh"
+# The node code below reads these directories with its own fs, a non-MSYS
+# program, so a caller's POSIX value is handed over in native form (Rule 3,
+# lib-platform.sh). Unset stays unset so the node default applies.
+if [ -n "${ISS_STATE_DIR:-}" ]; then ISS_STATE_DIR=$(platform_native_path "$ISS_STATE_DIR"); fi
+if [ -n "${BOARD_DIR:-}" ]; then BOARD_DIR=$(platform_native_path "$BOARD_DIR"); fi
+if [ -n "${BOARD_PIPELINE_STATUS:-}" ]; then BOARD_PIPELINE_STATUS=$(platform_native_path "$BOARD_PIPELINE_STATUS"); fi
+if [ -n "${ISS_LAUNCH_STATE_DIR:-}" ]; then ISS_LAUNCH_STATE_DIR=$(platform_native_path "$ISS_LAUNCH_STATE_DIR"); fi
+export ISS_STATE_DIR BOARD_DIR BOARD_PIPELINE_STATUS ISS_LAUNCH_STATE_DIR
 
 exec node - "$HERE" "$@" <<'NODE'
 const fs = require("fs");
@@ -520,7 +530,12 @@ function runPrune() {
     const key = `${repo}#${spec}`;
     if (ghCache.has(key)) return ghCache.get(key);
     let info = null;
-    const r = spawnSync("gh", ["issue", "view", String(spec), "--repo", repo, "--json", "state,closedAt"], {encoding: "utf8"});
+    // win32: a fake gh may be a .sh (the tests' is); run it through bash, which
+    // also runs the real gh.exe.
+    const ghView = process.platform === "win32"
+      ? ["bash", ["-c", 'gh "$@"', "_", "issue", "view", String(spec), "--repo", repo, "--json", "state,closedAt"]]
+      : ["gh", ["issue", "view", String(spec), "--repo", repo, "--json", "state,closedAt"]];
+    const r = spawnSync(ghView[0], ghView[1], {encoding: "utf8"});
     if (r.status === 0) {
       let v = null;
       try { v = JSON.parse(r.stdout || "null"); } catch {}
@@ -686,7 +701,13 @@ const refreshJobs = repositories.repos
 
 function refreshGraph(job) {
   return new Promise((resolve) => {
-    execFile(pipelineScript, ["--graph", "--repo", job.repo.repo], {
+    // win32: a .sh is not a Win32 executable; re-enter through bash the way
+    // publish-batch.sh re-enters its own script.
+    const command = process.platform === "win32" ? "bash" : pipelineScript;
+    const pipelineArgs = process.platform === "win32"
+      ? [pipelineScript, "--graph", "--repo", job.repo.repo]
+      : ["--graph", "--repo", job.repo.repo];
+    execFile(command, pipelineArgs, {
       cwd: job.repo.path,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,

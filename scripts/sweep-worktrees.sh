@@ -240,7 +240,7 @@ HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
 # (审查 r4 Standards 1). Falls back to git's spelling when it cannot resolve.
 HERE_REAL=$(
   [ -n "${HERE_WT:-}" ] &&
-    ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" HERE_WT="$HERE_WT" node -e '
+    ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" HERE_WT="$(platform_native_path "$HERE_WT")" node -e '
       process.stdout.write(require(process.env.ISS_LIB_FS).realPath(process.env.HERE_WT));
     ' 2>/dev/null ||
     printf '%s' "${HERE_WT:-}"
@@ -252,7 +252,7 @@ HERE_REAL=$(
 # unattended; only those are swept.
 list_repos() { # prints repo<US>auto_land
   LAUNCH_STATE_DIR=$LAUNCH_STATE_DIR ONLY_REPO=${ONLY_REPO:-} \
-  ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
     const stateModel = require(process.env.ISS_LIB_STATE);
     const dir = process.env.LAUNCH_STATE_DIR;
@@ -316,7 +316,7 @@ origin_slug() { # path -> owner/name of origin, or nothing
 # is this repository's -- so a left-over registration git does not know is out
 # of reach.
 candidates() { # repo id
-  REPO_ID=${1:-} HERE_WT=${HERE_WT:-} ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
+  REPO_ID=${1:-} HERE_WT="${HERE_WT:+$(platform_native_path "$HERE_WT")}" ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
     const {realPath} = require(process.env.ISS_LIB_FS);
@@ -384,7 +384,7 @@ walk_workers() {
   while :; do
     page=$((page + 1))
     list=$(orca_orchestration_worker_list ${cursor:+--cursor "$cursor"} 2>"$WORK/worker-list.err") || return 1
-    rows=$(printf '%s' "$list" | ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
+    rows=$(printf '%s' "$list" | ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
       const fs = require("fs"), path = require("path");
       const {workerListPage} = require(path.join(process.argv[1], "lib-orca-receipt.js"));
       const {realPath} = require(process.env.ISS_LIB_FS);
@@ -495,7 +495,7 @@ ps_index() {
     printf 'orca worktree ps 失败：%s' "$(head -n 1 "$WORK/ps.err" 2>/dev/null)"
     return 1
   }
-  ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
+  ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
     const fs = require("fs");
     const {realPath} = require(process.env.ISS_LIB_FS);
     const source = process.argv[1], rows = process.argv[2];
@@ -564,7 +564,7 @@ ps_verdict() { # worktree realpath, its host
 # is the newest is lib-state.js's rule (票 #246); reading a file under it stays
 # with the caller. parked() and the Landed cleanup log both need the root.
 run_root_for() { # repo name, spec -> path of the newest Run root, or nothing
-  RUNS_ROOT=$RUNS_ROOT ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  RUNS_ROOT="${RUNS_ROOT:+$(platform_native_path "$RUNS_ROOT")}" ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const fs = require("fs"), path = require("path");
     const {newestRunRoot} = require(process.env.ISS_LIB_STATE);
     let names = [];
@@ -652,7 +652,7 @@ ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-
   local rc
   "$GIT" -C "$1" worktree list --porcelain > "$WORK/tickets.txt" 2>"$WORK/tickets.err"; rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
+  SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
     const {realPath} = require(process.env.ISS_LIB_FS);
@@ -683,7 +683,7 @@ terminal_index() {
   local list rc
   list=$(orca_terminal_list 2>"$WORK/terminal.err"); rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  printf '%s' "$list" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR/lib-fs.js" node -e '
+  printf '%s' "$list" | ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
     const fs = require("fs");
     const {isLiveAgentTerminal} = require(process.env.ISS_LIB_STATE);
     const {realPath} = require(process.env.ISS_LIB_FS);
@@ -1131,7 +1131,7 @@ judge_candidate() { # path branch isMain orphan exists inOrca here host spec kin
   fi
   claim=$(cd "$path" && "$CLAIM" status "$spec" 2>"$WORK/claim.err" </dev/null) || claim=
   claim_line=$(printf '%s\n' "$claim" | sed -n '1p')
-  word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR/lib-state.js" node -e '
+  word=$(printf '%s' "$claim_line" | ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" node -e '
     const {claimStatus} = require(process.env.ISS_LIB_STATE);
     process.stdout.write(claimStatus(require("fs").readFileSync(0, "utf8")).state);
   ' 2>/dev/null)

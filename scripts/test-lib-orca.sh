@@ -118,8 +118,19 @@ mkdir -p "$BIN" "$OTHER" || exit 1
 REAL_UNAME=$(command -v uname)
 cat > "$BIN/uname" <<EOF
 #!/usr/bin/env bash
-if [ "\${1:-}" = "-s" ] && [ -n "\${ISS_TEST_UNAME_S:-}" ]; then
-  printf '%s\n' "\$ISS_TEST_UNAME_S"
+# A case that names a platform (ISS_TEST_UNAME_S) simulates Windows; every
+# other case stays on the non-Windows spelling even when this test runs on a
+# Git Bash host, so its exact POSIX expectations hold on every platform. The
+# Windows-named cases above are the ones that assert the C:/ form.
+if [ "\${1:-}" = "-s" ]; then
+  if [ -n "\${ISS_TEST_UNAME_S:-}" ]; then
+    printf '%s\n' "\$ISS_TEST_UNAME_S"
+    exit 0
+  fi
+  case "$("$REAL_UNAME" -s)" in
+    MINGW*|MSYS*) printf 'Linux\n' ;;
+    *) "$REAL_UNAME" -s ;;
+  esac
   exit 0
 fi
 exec "$REAL_UNAME" "\$@"
@@ -448,17 +459,19 @@ expect_same '' "$(cat "$WORK/pane-orca-down.out")" "by_pane: prints nothing when
 # only the handle every Orca terminal inherits; `terminal show --terminal` is
 # how that handle becomes a worktree path. Same receipt as by_pane, same codes.
 
-write_show() { # file handle worktreePath
+write_show() { # file handle -> a receipt whose worktreePath is /w/repo
+  # The path is written inside the script, not passed as an argument: a bare
+  # `/w/repo` argument is a drive path (`W:/repo`) to an MSYS native node.
   node -e '
     const fs = require("fs");
-    const [file, handle, worktreePath] = process.argv.slice(1);
+    const [file, handle] = process.argv.slice(1);
     fs.writeFileSync(file, JSON.stringify({ok: true, result: {terminal: {
-      handle, tabId: "tab-1", leafId: "leaf-1", worktreePath, title: "/repo 7"}}}));
+      handle, tabId: "tab-1", leafId: "leaf-1", worktreePath: "/w/repo", title: "/repo 7"}}}));
   ' "$@"
 }
 
 reset_logs
-write_show "$WORK/show-self.json" term_self '/w/repo'
+write_show "$WORK/show-self.json" term_self
 call "$WORK/by-handle.out" ORCA_SHOW="$WORK/show-self.json" orca_terminal_by_handle term_self
 expect_exit 0 "by_handle: exits 0"
 expect_same "$(printf 'terminal\nARG show\nARG --terminal\nARG term_self\nARG --json')" "$(cat "$ORCA_LOG")" \
