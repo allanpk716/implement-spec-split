@@ -787,7 +787,13 @@ candidate_host() { # realpath -> host column of its candidate row, or empty
   # The rows are unit-separator separated (a tab would collapse an empty
   # branch column); awk on macOS does not read \x1f as that byte, so the split
   # is done the way the file was written.
-  CANDIDATE_WANT=$1 node -e '
+  # MSYS2_ENV_CONV_EXCL: the want path is the MSYS spelling the rows are keyed
+  # on, and MSYS rewrites path-looking env values handed to a native node (the
+  # test-doctor needles, 票 #302 平台 CI fix r1) -- rewritten, it matched no
+  # row, so a ps witness read every Ticket worktree's host as unknown and the
+  # Landed cleanup's kept line said 本机 instead of naming the Ticket's own
+  # host (票 #302 平台 CI fix r2). Off MSYS the variable is inert.
+  MSYS2_ENV_CONV_EXCL='CANDIDATE_WANT' CANDIDATE_WANT=$1 node -e '
     const fs = require("fs");
     let text = "";
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
