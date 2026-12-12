@@ -17,6 +17,10 @@ INSTALL=$ROOT/install.sh
 # the one place that decides (票 #112).
 # shellcheck source=lib-platform.sh
 . "$ROOT/scripts/lib-platform.sh"
+# The cross-platform fault injection the #293 fixtures need (deny_dir_write for
+# the backup case), shared with the lock/route/dispatch suites (票 #270).
+# shellcheck source=testing/deny-grant.sh
+. "$ROOT/scripts/testing/deny-grant.sh"
 MAINTAINING=$ROOT/MAINTAINING.md
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/install-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd -P)
@@ -1110,7 +1114,7 @@ else
 fi
 run_install "$REPO" --check --json
 expect_json "--check reports the wrong links and the missing root link" 'JSON.stringify(out.checks.map(c => c.status + ":" + c.name)) === JSON.stringify(["missing:implement-spec-split","wrong:find-next","wrong:grill-router"]) && out.summary.drift === 3 && out.summary.changed === 0 && out.mode === "check"'
-expect_json "a wrong link's row says where it points and where it should" 'out.checks[1].message.includes(process.env.CASE_DIR + "/other-clone/find-next") && out.checks[1].message.includes(process.env.REPO + "/find-next")'
+expect_json "a wrong link's row says where it points and where it should" 'out.checks[1].message.includes(p(process.env.CASE_DIR) + "/other-clone/find-next") && out.checks[1].message.includes(p(process.env.REPO) + "/find-next")'
 run_install "$REPO"
 expect_exit 0 "install re-points a wrong link and exits 0"
 expect_link "$CASE_SKILLS/find-next" "$REPO/find-next" "wrong link is re-pointed into the checkout"
@@ -1520,7 +1524,7 @@ EXTRA_ENV="FAKE_STATE_DIR=$CASE_DIR FAKE_CMD_FAIL=1"
 make_repo "$CASE_DIR/repo" find-next
 run_install "$REPO" --json
 expect_exit 1 "Windows: a failed mklink exits 1"
-expect_json "Windows: a failed mklink is one WARN manual step per skill, with both paths" 'out.checks.length === 2 && out.checks.every(c => c.level === "WARN" && c.status === "manual" && c.changed === false && c.hint.includes("mklink /J") && c.hint.includes(c.link) && c.hint.includes(c.target)) && out.summary.changed === 0'
+expect_json "Windows: a failed mklink is one WARN manual step per skill, with both paths" 'out.checks.length === 2 && out.checks.every(c => c.level === "WARN" && c.status === "manual" && c.changed === false && c.hint.includes("mklink /J") && ps(c.hint).includes(c.link) && ps(c.hint).includes(c.target)) && out.summary.changed === 0'
 expect_no_junction "$CASE_SKILLS/find-next" "Windows: a failed mklink leaves no junction"
 run_install "$REPO"
 expect_out_count 2 'mklink /J' "Windows: the human output prints the manual step only when it failed"
@@ -1854,7 +1858,7 @@ expect_same_file "$CASE_SETTINGS" "$CASE_DIR/settings.before" "--check leaves se
 expect_no_backups "--check makes no backup"
 run_install "$REPO" --check --json
 expect_json "--check --json reports both items" 'JSON.stringify(out.checks.filter(c => c.group === "config").map(c => c.level + ":" + c.status + ":" + c.name)) === JSON.stringify(["FAIL:unmet:delegate-guard-matcher","WARN:loosen:delegate-guard-no-notebookedit"]) && out.unexecutedLoosenings.length === 1 && out.summary.changed === 0 && out.mode === "check"'
-expect_json "the unmet tighten row's hint is to run the install" 'out.checks.find(c => c.status === "unmet").hint.includes(process.env.REPO + "/install.sh")'
+expect_json "the unmet tighten row's hint is to run the install" 'out.checks.find(c => c.status === "unmet").hint.includes(p(process.env.REPO) + "/install.sh")'
 run_install "$REPO"
 expect_exit 1 "the install fixes the tighten item and still exits 1 for the loosen item"
 expect_settings "the tighten item is fixed" 'return now.hooks.PreToolUse[0].matcher === "Edit|Write|NotebookEdit|Bash"'
@@ -1942,22 +1946,31 @@ expect_out_has "配置文件：$CASE_DIR/cfg/settings.json" "CLAUDE_CONFIG_DIR i
 expect_settings_at "$CASE_DIR/cfg/settings.json" "the settings file under CLAUDE_CONFIG_DIR is fixed" 'return now.hooks.PreToolUse[0].matcher === "Edit|Write|NotebookEdit|Bash"'
 
 # 31. No backup, no change: when the backup directory cannot be made (the
-# directory is read-only), settings.json is left alone and the row is FAIL.
-# Root writes anywhere, so the case is skipped there.
+# directory resists creating files), settings.json is left alone and the row is
+# FAIL. The injection is scripts/testing/deny-grant.sh's deny_dir_write, so it
+# is real on every platform: POSIX chmod enforces it, Windows gets an icacls
+# deny ACE (chmod alone does not stop mkdir there, 票 #293); the probe inside
+# denies nothing when the platform ignores the injection, and the case then
+# SKIPs assertion-level with a reason (#212), like stage-route/stage-dispatch.
+# Root writes anywhere, so the case is skipped there too.
 new_case
 make_repo "$CASE_DIR/repo" find-next
 write_settings 'Edit|Write|NotebookEdit'
 cp "$CASE_SETTINGS" "$CASE_DIR/settings.before"
 if [ "$(id -u)" -eq 0 ]; then
   record PASS "a settings directory that cannot hold a backup exits 1" "(skipped: root writes anywhere)"
-else
-  chmod a-w "$CASE_CLAUDE"
+elif deny_dir_write "$CASE_CLAUDE"; then
   run_install "$REPO"
   expect_exit 1 "a settings directory that cannot hold a backup exits 1"
   expect_out_has '[FAIL] delegate-guard hook 的 PreToolUse matcher "Edit|Write|NotebookEdit" 缺 Bash，备份失败，未改' "the row says no backup could be made"
   expect_same_file "$CASE_SETTINGS" "$CASE_DIR/settings.before" "settings.json is left alone without a backup"
-  chmod u+w "$CASE_CLAUDE"
+  grant_dir_write "$CASE_CLAUDE"
   expect_no_backups "nothing was made beside it"
+else
+  record SKIP 'a settings directory that cannot hold a backup exits 1' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'the row says no backup could be made' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'settings.json is left alone without a backup' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
+  record SKIP 'nothing was made beside it' 'this platform cannot make a directory resist writing (chmod and ACL injection both fail their probe); the fault is real on the other platforms'
 fi
 
 # 32. Items the script cannot act on (fixture) each get a FAIL row saying why
@@ -2024,7 +2037,16 @@ if [ -e "$CASE_LAUNCHER_DATA/deepseek/settings.json" ]; then
 else
   record PASS "launcher segment: claude-deepseek injects no settings"
 fi
-if grep -Fq "$REPO/hooks/ask-sanitize.js" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
+# The hook path inside the installed settings carries the spelling render_settings
+# was handed: on Windows the environment value reaches node in a native form, so
+# the check accepts the POSIX spelling this file holds alongside the two native
+# ones (票 #267's three spellings; 票 #292).
+HOOK_PATH_POSIX="$REPO/hooks/ask-sanitize.js"
+HOOK_PATH_NATIVE="$(platform_native_path "$REPO")/hooks/ask-sanitize.js"
+HOOK_PATH_WIN="$(platform_win_path "$REPO")/hooks/ask-sanitize.js"
+if grep -Fq "$HOOK_PATH_POSIX" "$CASE_LAUNCHER_DATA/flash/settings.json" \
+  || grep -Fq "$HOOK_PATH_NATIVE" "$CASE_LAUNCHER_DATA/flash/settings.json" \
+  || grep -Fq "$HOOK_PATH_WIN" "$CASE_LAUNCHER_DATA/flash/settings.json"; then
   record PASS "launcher segment: the installed flash settings name this checkout's hook"
 else
   record FAIL "launcher segment: the installed flash settings name this checkout's hook" "$(head -c 300 "$CASE_LAUNCHER_DATA/flash/settings.json")"
@@ -2504,7 +2526,7 @@ KEEPER_LABEL=io.github.implement-spec-split.keeper
 KEEPER_PLIST=$CASE_HOME/Library/LaunchAgents/$KEEPER_LABEL.plist
 run_install "$LINKED" --allow-worktree --json
 expect_exit 0 "--allow-worktree: a linked-worktree install exits 0"
-expect_json "--allow-worktree: the checkout the script runs from is reported as the linked worktree" 'out.mainCheckout === process.env.CASE_DIR + "/linked" && out.checks.filter(c => c.group === "skills").every(c => c.target.startsWith(process.env.CASE_DIR + "/linked"))'
+expect_json "--allow-worktree: the checkout the script runs from is reported as the linked worktree" 'p(out.mainCheckout) === p(process.env.CASE_DIR + "/linked") && out.checks.filter(c => c.group === "skills").every(c => p(c.target).startsWith(p(process.env.CASE_DIR + "/linked")))'
 expect_link "$CASE_SKILLS/find-next" "$LINKED/find-next" "--allow-worktree: the find-next link points into the linked worktree"
 expect_link "$CASE_SKILLS/implement-spec-split" "$LINKED" "--allow-worktree: the root link points into the linked worktree"
 # The keeper still refuses the flag from the linked worktree; a full snapshot of

@@ -224,11 +224,18 @@ if grep -rEn '/Users/|~/ops|opus-codex-split|/opt/homebrew' "$ROOT/launchers/" >
 else
   record PASS "the repository's launchers carry no machine path"
 fi
+# The hook path inside the installed settings carries whatever spelling the
+# environment handed render_settings: on Windows a path-valued env var reaches
+# node natively, so both sides of the comparison are normalized the way
+# expect_json's ps() does it (票 #267; 票 #292). The parse stays part of the
+# check: the installed file must still be valid JSON.
 if SETTINGS_FILE="$CASE_DATA/flash/settings.json" HOOKS_DIR="$ROOT/hooks" node -e '
   const fs = require("fs");
+  const ps = s => String(s).replace(/\\/g, "/")
+    .replace(/(^|[^A-Za-z0-9_])([A-Za-z]):\//g, (m, pre, d) => pre + "/" + d.toLowerCase() + "/");
   const root = JSON.parse(fs.readFileSync(process.env.SETTINGS_FILE, "utf8"));
   const command = root.hooks.PreToolUse[0].hooks[0].command;
-  process.exit(command.includes(process.env.HOOKS_DIR + "/ask-sanitize.js") ? 0 : 1);
+  process.exit(ps(command).includes(ps(process.env.HOOKS_DIR + "/ask-sanitize.js")) ? 0 : 1);
 ' 2>/dev/null; then
   record PASS "the installed flash settings name this checkout's ask-sanitize.js"
 else

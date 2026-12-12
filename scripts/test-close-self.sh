@@ -117,6 +117,47 @@ expect_before() { # text1 text2 name file: the first line with text1 comes befor
   fi
 }
 
+skip_case() { # name: one assertion-level SKIP with a reason at the line start (#212)
+  printf 'SKIP %s (this platform cannot make a directory impossible to enter: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' "$1"
+}
+
+# deny_dir_enter <dir> / grant_dir_enter <dir>: make a directory impossible to
+# cd into, the fault the bad_path_arg case needs (close-self's norm_path fails
+# there). The shared scripts/testing/deny-grant.sh covers file-read and
+# dir-write but not entering, so this suite carries its own pair with the same
+# contract (票 #293): POSIX gets chmod 000, Windows an icacls deny ACE
+# (Everyone, spelled *S-1-1-0 so no localized group name is needed), and the
+# probe is exactly the behaviour norm_path must show -- the path still reads as
+# a directory while cd into it fails. On probe failure the attempt is undone
+# and 1 is returned, so the caller SKIPs the assertions instead of asserting
+# against a fixture that applies no fault.
+deny_dir_enter() { # DIR
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(RX)' >/dev/null 2>&1 || return 1
+    if [ -d "$1" ] && ! ( cd "$1" 2>/dev/null ); then
+      return 0
+    fi
+    grant_dir_enter "$1"
+    return 1
+  fi
+  chmod 000 "$1" 2>/dev/null || return 1
+  if [ -d "$1" ] && ! ( cd "$1" 2>/dev/null ); then
+    return 0
+  fi
+  chmod u+rwx "$1" 2>/dev/null
+  return 1
+}
+
+grant_dir_enter() { # DIR — undo deny_dir_enter
+  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
+    if ! ( cd "$1" 2>/dev/null ); then
+      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
+    fi
+  fi
+  chmod u+rwx "$1" 2>/dev/null
+}
+
 write_orca_fixture() { # file worktreePath [tabId] [leafId]
   node -e '
     const fs = require("fs");
@@ -1190,14 +1231,21 @@ case "$last_exit" in
   *) bad "logging: the land line is not mistaken for the last exit" "$last_exit" ;;
 esac
 
-# bad_path_arg: a --remove-worktree path that cannot be resolved.
+# bad_path_arg: a --remove-worktree path that cannot be resolved. The
+# unenterable directory is deny_dir_enter's fixture: real on POSIX (chmod) and
+# Windows (icacls deny) alike, probe-checked; where the platform ignores the
+# injection the case SKIPs assertion-level instead (#212, 票 #293).
 mkdir -p "$WORK/noread-dir"
-chmod 000 "$WORK/noread-dir"
 rm -f "$RUN_LOG/close-self.log"
-run_close "$WORK/log-badpath.out" --run-dir "$RUN_LOG" --remove-worktree "$WORK/noread-dir"
-chmod u+rwx "$WORK/noread-dir"
-expect_exit 1 "logging: an unresolvable --remove-worktree path exits 1"
-expect_has 'mode=landing exit=bad_path_arg' "logging: an unresolvable path is recorded as bad_path_arg" "$RUN_LOG/close-self.log"
+if deny_dir_enter "$WORK/noread-dir"; then
+  run_close "$WORK/log-badpath.out" --run-dir "$RUN_LOG" --remove-worktree "$WORK/noread-dir"
+  grant_dir_enter "$WORK/noread-dir"
+  expect_exit 1 "logging: an unresolvable --remove-worktree path exits 1"
+  expect_has 'mode=landing exit=bad_path_arg' "logging: an unresolvable path is recorded as bad_path_arg" "$RUN_LOG/close-self.log"
+else
+  skip_case 'logging: an unresolvable --remove-worktree path exits 1'
+  skip_case 'logging: an unresolvable path is recorded as bad_path_arg'
+fi
 
 # The deferred branch: a clean, merged landing close never calls orca worktree
 # rm (Orca refuses to remove the worktree its terminal runs in); it records the
