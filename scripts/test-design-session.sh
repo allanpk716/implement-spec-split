@@ -709,9 +709,9 @@ fi
 SEQUENCE=$(sync_orca_sequence)
 WAITS=$(terminal_wait_count)
 if [ "$SEQUENCE" = 'run-create create worker-start check switch close ' ] && [ "$WAITS" -eq 1 ]; then
-  record PASS 'Orca is called once each, in order: run-create, create, worker-start, wait, check, switch, close'
+  record PASS 'Orca is called once each, in order: run-create, create, worker-start, check, switch, close; wait runs exactly once, its position not pinned'
 else
-  record FAIL 'Orca is called once each, in order: run-create, create, worker-start, wait, check, switch, close' \
+  record FAIL 'Orca is called once each, in order: run-create, create, worker-start, check, switch, close; wait runs exactly once, its position not pinned' \
     "sequence=[$SEQUENCE] waits=$WAITS"
 fi
 expect_call_arg '--objective' 'Run creation has an objective'
