@@ -611,7 +611,15 @@ git -C "$ORDER_REPO" commit --quiet -m 'initial commit'
 git -C "$ORDER_REPO" branch spec-370
 git -C "$ORDER_REPO" branch spec-380
 ORDER_RESUME_WORKTREE=$ORDER_REPO/spec-380-worktree
-git -C "$ORDER_REPO" worktree add --quiet "$ORDER_RESUME_WORKTREE" spec-380
+# The worktree is created and asserted in the native spelling (票 #291): git
+# stores and prints whatever absolute form it is handed, and the JSON check
+# below compares it against this path inside node -- so the fixture hands git
+# the form platform_native_path names (cygpath-resolved under Git Bash, where
+# an MSYS /tmp/... spelling would be interpreted against whatever root the
+# receiving program picks) and the same form goes into the check's environment.
+ORDER_RESUME_WORKTREE_NATIVE=$(platform_native_path "$ORDER_RESUME_WORKTREE")
+export ORDER_RESUME_WORKTREE_NATIVE
+git -C "$ORDER_REPO" worktree add --quiet "$ORDER_RESUME_WORKTREE_NATIVE" spec-380
 mkdir -p "$ORDER_REPO/.git/implement-spec-split/claims"
 printf '%s\n' '{"spec":370,"branch":"spec-370","worktree":"/tmp/order-370","pid":777,"pid_start":"fake alive","claimed_at":"2026-11-12T09:00:00+08:00"}' \
   > "$ORDER_REPO/.git/implement-spec-split/claims/spec-370.json"
@@ -1461,7 +1469,7 @@ expect_equal "$WORK/order-json-text.out" "$WORK/order-json-text.expected" \
 
 run_order "$WORK/order-json.out" --parallel 5 --workers 4 --json
 expect_exit 0 "order JSON mode succeeds"
-ORDER_RESUME_WORKTREE="$ORDER_RESUME_WORKTREE" node - \
+ORDER_RESUME_WORKTREE="$ORDER_RESUME_WORKTREE_NATIVE" node - \
   "$WORK/order-json.out" > "$WORK/order-json-check.txt" <<'NODE'
 const fs = require('fs');
 const plan = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
