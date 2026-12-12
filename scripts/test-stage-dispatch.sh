@@ -866,21 +866,42 @@ expect_stdout "$RUN_DIR/dispatch-implement-41.json" 'the retry takes the name th
 # node, and a run directory or a dispatch directory that cannot be created,
 # are no misuse of the command line: like a missing launcher, they exit 6 and
 # nothing starts (spec #26, review round 3). node is the one prerequisite the
-# module checks before any subcommand: a PATH of this test's own, holding
-# bash and dirname alone, is what makes it missing.
+# module checks before any subcommand, and the commands it needs to reach that
+# check are bash (env's argv) and dirname (the self-location at the top). On
+# macOS and Linux a PATH of this test's own holding symlinks to those two is
+# what makes node missing; on Windows a directory of copied msys binaries
+# cannot even be executed (run 48895905840, #270: the copy fails to load its
+# DLLs, exit 127 before the check), so there the PATH is the real /usr/bin,
+# which runs them and holds no node. The probes below must hold either way --
+# node invisible, bash and dirname found -- or the fixture cannot be built on
+# this platform and the assertions are skipped (#212: the fault is real on the
+# other platforms).
 
 fresh_case
-NO_NODE_BIN=$WORK/no-node-bin
-mkdir -p "$NO_NODE_BIN"
-ln -s "$(command -v bash)" "$NO_NODE_BIN/bash"
-ln -s "$(command -v dirname)" "$NO_NODE_BIN/dirname"
-env PATH="$NO_NODE_BIN" HOME="$WORK/home" bash "$SCRIPT" dispatch --stage implementation \
-  --brief "$WORK/brief-41.md" --run run_spec26 --run-dir "$RUN_DIR" \
-  --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 > "$RUN_STDOUT" 2> "$RUN_STDERR" </dev/null
-RUN_EXIT=$?
-expect_exit 6 'a missing node exits 6'
-expect_file_has 'node is required' 'the missing prerequisite is named' "$RUN_STDERR"
-expect_file_without 'Usage:' 'a missing node is not a usage error' "$RUN_STDERR"
+if platform_is_windows; then
+  NO_NODE_BIN=$(dirname -- "$(command -v dirname)")
+else
+  NO_NODE_BIN=$WORK/no-node-bin
+  mkdir -p "$NO_NODE_BIN"
+  ln -s "$(command -v bash)" "$NO_NODE_BIN/bash"
+  ln -s "$(command -v dirname)" "$NO_NODE_BIN/dirname"
+fi
+if [ -n "$NO_NODE_BIN" ] \
+   && env PATH="$NO_NODE_BIN" bash -c 'command -v dirname >/dev/null 2>&1' \
+   && ! env PATH="$NO_NODE_BIN" bash -c 'command -v node >/dev/null 2>&1'
+then
+  env PATH="$NO_NODE_BIN" HOME="$WORK/home" bash "$SCRIPT" dispatch --stage implementation \
+    --brief "$WORK/brief-41.md" --run run_spec26 --run-dir "$RUN_DIR" \
+    --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41 > "$RUN_STDOUT" 2> "$RUN_STDERR" </dev/null
+  RUN_EXIT=$?
+  expect_exit 6 'a missing node exits 6'
+  expect_file_has 'node is required' 'the missing prerequisite is named' "$RUN_STDERR"
+  expect_file_without 'Usage:' 'a missing node is not a usage error' "$RUN_STDERR"
+else
+  record SKIP 'a missing node exits 6' 'this platform cannot build a PATH that hides node and still runs the module (the restricted-PATH probe failed); the fault is real on the other platforms'
+  record SKIP 'the missing prerequisite is named' 'this platform cannot build a PATH that hides node and still runs the module (the restricted-PATH probe failed); the fault is real on the other platforms'
+  record SKIP 'a missing node is not a usage error' 'this platform cannot build a PATH that hides node and still runs the module (the restricted-PATH probe failed); the fault is real on the other platforms'
+fi
 printf 'not a directory\n' > "$WORK/not-a-dir"
 run_module dispatch --stage implementation --brief "$WORK/brief-41.md" \
   --run run_spec26 --run-dir "$WORK/not-a-dir/runs" --parent-worktree "$SPEC_WT" --base-branch spec-26 --ticket 41
