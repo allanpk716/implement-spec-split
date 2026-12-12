@@ -231,10 +231,23 @@ json_escape() { # <text> -- escape for a JSON string body
   # JSON: a SKIP line taken verbatim from a suite log may carry a tab or a CR
   # (a CRLF log), and JSON forbids raw control bytes inside a string. Tab and CR
   # become \t and \r; the other C0 controls (and DEL) are dropped.
-  local tab=$'\t' cr=$'\r'
-  printf '%s' "$1" \
-    | tr -d '\000-\010\013\014\016-\037\177' \
-    | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/${tab}/\\\\t/g" -e "s/${cr}/\\\\r/g"
+  # The substitutions are bash parameter expansion, not tr/sed: on Windows/MSYS
+  # the CR byte survives the sed substitution whole (a SKIP row's trailing CR
+  # landed raw inside the JSON string, which strict parsers reject, 票 #299),
+  # while parameter expansion is byte-exact on every platform. Backslash is
+  # escaped first so the \t and \r it then writes are not doubled.
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\r'/\\r}
+  # What remains are the C0 controls tab and CR already turned into escapes, a
+  # stray LF, and DEL: dropped, as the tr range did. C locale so the class is
+  # the ASCII control range on every platform; bytes >= 0x80 (multi-byte text)
+  # are not controls and stay.
+  local LC_ALL=C
+  s=${s//[[:cntrl:]]/}
+  printf '%s' "$s"
 }
 json_string() { # <text> -- a quoted JSON string (values are single lines)
   printf '"%s"' "$(json_escape "$1")"
