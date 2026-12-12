@@ -237,7 +237,10 @@ HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
 # the Ticket worktree table below is keyed on: git prints /c/... under Git Bash
 # while node's realpath gives C:\..., so the rule-3 guard has to compare like
 # with like or a sweep run by hand from inside a Ticket worktree would remove it
-# (审查 r4 Standards 1). Falls back to git's spelling when it cannot resolve.
+# (审查 r4 Standards 1). The realpath comes back in node's native spelling and
+# every table it is compared against is the shell's MSYS one, so the boundary
+# converts once more (票 #302 平台 CI fix r1). Falls back to git's spelling when
+# it cannot resolve.
 HERE_REAL=$(
   [ -n "${HERE_WT:-}" ] &&
     ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" HERE_WT="$(platform_native_path "$HERE_WT")" node -e '
@@ -245,6 +248,7 @@ HERE_REAL=$(
     ' 2>/dev/null ||
     printf '%s' "${HERE_WT:-}"
 )
+HERE_REAL=$(platform_msys_path "${HERE_REAL:-}")
 
 # --- node helpers ------------------------------------------------------------
 
@@ -507,6 +511,7 @@ worker_verdict() { # worktree realpath
 # nothing), 4 when it names no host scope (a candidate on a host the page left
 # out cannot be told from one it covered).
 ps_index() {
+  local rc
   orca_worktree_ps > "$WORK/ps.json" 2>"$WORK/ps.err" || {
     printf 'orca worktree ps 失败：%s' "$(head -n 1 "$WORK/ps.err" 2>/dev/null)"
     return 1
@@ -550,6 +555,19 @@ ps_index() {
     fs.writeFileSync(rows, lines.join("\n") + (lines.length ? "\n" : ""));
     process.stdout.write(scope.hostIds.map(String).join(","));
   ' "$WORK/ps.json" "$WORK/ps.tsv"
+  rc=$?
+  # The rows are node realPaths (native spelling); the shell reads them with
+  # candidate rows and Ticket rows in the MSYS spelling, so the boundary
+  # converts (票 #302 平台 CI fix r1). The node's own exit code (1 Orca failed,
+  # 2 unparseable, 3 truncated, 4 no hostScope) is the verdict, so it is kept.
+  if [ "$rc" -eq 0 ] && [ -s "$WORK/ps.tsv" ]; then
+    : > "$WORK/ps.msys.tsv"
+    while IFS=$'\t' read -r ppath paga; do
+      printf '%s\t%s\n' "$(platform_msys_path "$ppath")" "$paga" >> "$WORK/ps.msys.tsv"
+    done < "$WORK/ps.tsv"
+    mv "$WORK/ps.msys.tsv" "$WORK/ps.tsv"
+  fi
+  return "$rc"
 }
 
 # What the ps index says of one worktree: none | ps-live<TAB>agents |
@@ -665,10 +683,10 @@ gh_issue_state() { # repo, spec -> closed|open, gh's exit status when it cannot 
 # 1) -- and isMain marks the repository's main worktree, so rule 3 (never the
 # main worktree) can hold for a Ticket worktree too (审查 r3 Standards 2).
 ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-t<m><TAB>isMain
-  local rc
+  local rc rows tpath tref tmain
   "$GIT" -C "$1" worktree list --porcelain > "$WORK/tickets.txt" 2>"$WORK/tickets.err"; rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
+  rows=$(SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
     const {realPath} = require(process.env.ISS_LIB_FS);
@@ -683,7 +701,15 @@ ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-
       }
     }
     process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));
-  ' "$WORK/tickets.txt"
+  ' "$WORK/tickets.txt") || return $?
+  # The rows are node realPaths (native spelling); every consumer from here on
+  # is this shell -- the verdict tables, candidates.tsv, the orca selector, the
+  # emitted lines and the close-self log -- in the MSYS spelling, so the
+  # boundary converts (票 #302 平台 CI fix r1).
+  while IFS=$'\t' read -r tpath tref tmain; do
+    [ -n "$tpath" ] || continue
+    printf '%s\t%s\t%s\n' "$(platform_msys_path "$tpath")" "$tref" "$tmain"
+  done <<< "$rows"
 }
 
 # `orca terminal list --json`, indexed once before anything is removed:
