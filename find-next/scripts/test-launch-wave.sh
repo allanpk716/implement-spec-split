@@ -1281,12 +1281,18 @@ expect_has '4' 'max-workers receives worker total' "$MAX_LOG"
 # claim answers /c/...). Every recorded claim cwd is therefore compared with
 # the main worktree by file identity, not by spelling (票 #297).
 claim_cwds=$(awk '/^claim$/{ getline; print; }' "$CLAIM_LOG" 2>/dev/null)
-if [ -n "$claim_cwds" ] && while IFS= read -r recorded_cwd; do
-    [ -d "$recorded_cwd" ] && [ "$recorded_cwd" -ef "$REPO" ] || exit 1
-  done <<CLAIM_CWDS
+# The loop runs in this shell (the heredoc only redirects stdin, it does not
+# isolate a subshell), so a mismatch sets a flag instead of exiting: a failed
+# comparison must be recorded FAIL and the suite must go on to its summary
+# (MAINTAINING 自测：每断言 record PASS/FAIL，套件跑完打印汇总).
+claim_cwd_ok=1
+[ -n "$claim_cwds" ] || claim_cwd_ok=0
+while IFS= read -r recorded_cwd; do
+  [ -d "$recorded_cwd" ] && [ "$recorded_cwd" -ef "$REPO" ] || { claim_cwd_ok=0; break; }
+done <<CLAIM_CWDS
 $claim_cwds
 CLAIM_CWDS
-then
+if [ "$claim_cwd_ok" -eq 1 ]; then
   record PASS 'claim commands run in the main worktree'
 else
   record FAIL 'claim commands run in the main worktree' "log=$(cat "$CLAIM_LOG" 2>/dev/null)"
