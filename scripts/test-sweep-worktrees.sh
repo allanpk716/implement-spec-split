@@ -70,6 +70,14 @@ expect_without() { # text name file
   fi
 }
 
+# The `path:` selector value the sweep hands orca: orca_path (lib-orca.sh, ADR
+# 0005) converts it into the spelling a native orca.exe reads, so the fake
+# orca's log carries that spelling and every rm assertion must ask for it (票
+# #302 平台 CI fix r1). Off Windows this is the path unchanged.
+rm_selector() { # worktree path
+  printf '%s' "$(platform_native_path "$1")"
+}
+
 expect_line() { # action path name: one output line with that action for that path
   if awk -F'\t' -v a="$1" -v p="$2" '$2 == a && $3 == p { found = 1 } END { exit found ? 0 : 1 }' "$OUT" 2>/dev/null; then
     ok "$3"
@@ -627,9 +635,9 @@ expect_exit 0 "a real run exits 0"
 expect_line removed "$WT_22" "the abandoned Spec worktree is removed"
 expect_line removed "$WT_22T3" "the orphan Ticket worktree is removed"
 expect_line removed "$STALE" "the registration whose directory is gone is removed"
-expect_has "worktree rm --worktree path:$WT_22 --force --delete-branch" "removal goes through orca with the branch" "$ORCA_LOG"
-expect_has "worktree rm --worktree path:$WT_22T3 --force --delete-branch" "the Ticket worktree too" "$ORCA_LOG"
-expect_has "worktree rm --worktree path:$STALE --force --delete-branch" "the stale registration too" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(rm_selector "$WT_22") --force --delete-branch" "removal goes through orca with the branch" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(rm_selector "$WT_22T3") --force --delete-branch" "the Ticket worktree too" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(rm_selector "$STALE") --force --delete-branch" "the stale registration too" "$ORCA_LOG"
 if [ "$(grep -Fc 'worktree rm' "$ORCA_LOG")" -eq 3 ]; then
   ok "nothing else is removed"
 else
@@ -850,7 +858,7 @@ run_sweep "$WORK/bound-ps-exited-live-real.out"
 expect_exit 0 "a real run with an exited agent on a live terminal exits 0"
 expect_line keep "$WT_22" "the real run keeps the worktree of the exited agent"
 expect_dir "$WT_22" "the worktree with the human's shell is still there"
-expect_without "worktree rm --worktree path:$WT_22 " "the real run never asks Orca to remove it" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_22") " "the real run never asks Orca to remove it" "$ORCA_LOG"
 expect_line removed "$WT_22T3" "the orphan Ticket worktree around it is removed as usual"
 
 # a real run on the ps path removes what the dry-run listed, nothing else
@@ -861,7 +869,7 @@ expect_exit 0 "a real run on the ps path exits 0"
 expect_line removed "$WT_22" "the ps path removes the abandoned Spec worktree"
 expect_line removed "$WT_22T3" "the ps path removes the orphan Ticket worktree"
 expect_line removed "$STALE" "the ps path removes the stale registration"
-expect_has "worktree rm --worktree path:$WT_22 --force --delete-branch" "the ps path removes through orca with the branch" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(rm_selector "$WT_22") --force --delete-branch" "the ps path removes through orca with the branch" "$ORCA_LOG"
 if [ "$(grep -Fc 'worktree rm' "$ORCA_LOG")" -eq 4 ]; then
   ok "the ps path removes nothing else"
 else
@@ -1102,7 +1110,7 @@ RUN_CWD=
 expect_exit 0 "run from inside a worktree exits 0"
 expect_line keep "$WT_22" "the worktree the sweep runs in is kept"
 expect_has '清扫命令所在' "and says so" "$OUT"
-expect_without "worktree rm --worktree path:$WT_22 " "run from inside a worktree removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_22") " "run from inside a worktree removes nothing" "$ORCA_LOG"
 
 # --- an empty branch column keeps its place ------------------------------------
 # A detached worktree has no branch line in git's porcelain, so its branch
@@ -1164,8 +1172,8 @@ expect_line removed "$WT_22T3" "without the Orca id an Orca entry git lists stil
 expect_without "$STALE" "without the Orca id a registration only Orca knows is out of reach" "$OUT"
 expect_without "$OTHER" "another repository's main worktree is not a candidate" "$OUT"
 expect_without "$OTHER_WT" "another repository's spec worktree is not a candidate" "$OUT"
-expect_without "worktree rm --worktree path:$OTHER " "another repository's main worktree is not removed" "$ORCA_LOG"
-expect_without "worktree rm --worktree path:$OTHER_WT " "another repository's spec worktree is not removed" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$OTHER") " "another repository's main worktree is not removed" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$OTHER_WT") " "another repository's spec worktree is not removed" "$ORCA_LOG"
 expect_dir "$OTHER_WT" "another repository's spec worktree still exists"
 if git -C "$OTHER" show-ref --verify --quiet refs/heads/spec-99; then
   ok "another repository's spec branch still exists"
@@ -1192,7 +1200,7 @@ expect_has 'agent-live' "landed: a live-agent terminal names the reason" "$OUT"
 expect_has 'landed_cleanup=kept spec=27 reason=agent-live' "landed: the log records the live-agent keep" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_dir "$WT_27" "landed: a live-agent terminal leaves the Spec worktree"
 expect_dir "$WT_27T1" "landed: a live-agent terminal leaves the Ticket worktree"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a live-agent terminal removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a live-agent terminal removes nothing" "$ORCA_LOG"
 expect_without 'terminal close' "landed: a live-agent terminal closes nothing" "$ORCA_LOG"
 
 # A live agent's terminal in a Ticket worktree keeps the whole Spec too.
@@ -1202,7 +1210,7 @@ run_sweep "$WORK/landed-ticket-live-terminal.out"
 expect_exit 0 "landed: a live-agent terminal in a Ticket worktree exits 0"
 expect_line keep "$WT_27" "landed: a live-agent terminal in a Ticket worktree keeps the whole Spec"
 expect_has 'ticket-agent-live' "landed: the Ticket live-agent reason is named" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27T1 " "landed: the live Ticket worktree is not removed" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27T1") " "landed: the live Ticket worktree is not removed" "$ORCA_LOG"
 expect_dir "$WT_27T1" "landed: the live Ticket worktree stays"
 
 # Running the sweep by hand from inside a Ticket worktree must not remove that
@@ -1219,8 +1227,8 @@ expect_has 'ticket-worktree-here' "landed: running from a Ticket worktree names 
 expect_has 'landed_cleanup=kept spec=27 reason=ticket-worktree-here' "landed: the log records the rule-3 keep" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_dir "$WT_27" "landed: running from a Ticket worktree leaves the Spec worktree"
 expect_dir "$WT_27T1" "landed: running from a Ticket worktree leaves the Ticket worktree"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: running from a Ticket worktree removes nothing" "$ORCA_LOG"
-expect_without "worktree rm --worktree path:$WT_27T1 " "landed: running from a Ticket worktree removes no Ticket worktree" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: running from a Ticket worktree removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27T1") " "landed: running from a Ticket worktree removes no Ticket worktree" "$ORCA_LOG"
 
 # The same guard when git's toplevel spelling is not node's realpath spelling
 # (Git Bash: `/c/...` against `C:\...`): a symlinked alias stands in for the
@@ -1240,6 +1248,15 @@ chmod +x "$WORK/fake-git-here"
 ln -s "$WT_27T1" "$WORK/here-alias"
 REAL_GIT=$(command -v git)
 FAKE_TOPLEVEL=$WORK/here-alias
+# MSYS `ln -s` copies instead of linking, so on Windows the alias is a second
+# directory and the rule-3 guard would rightly not match it. There the
+# spelling difference the guard has to normalize is the real one Git Bash
+# produces: git prints the native form while the sweep's realpath works in the
+# MSYS form, so the fake toplevel names the native spelling (票 #302 平台 CI
+# fix r1). Off Windows the symlink stands in for the other spelling as before.
+if [ "$(cd "$WORK/here-alias" 2>/dev/null && pwd -P)" != "$(cd "$WT_27T1" && pwd -P)" ]; then
+  FAKE_TOPLEVEL=$(platform_native_path "$WT_27T1")
+fi
 SWEEP_GIT=$WORK/fake-git-here
 export REAL_GIT FAKE_TOPLEVEL SWEEP_GIT
 RUN_CWD=$WT_27T1
@@ -1251,7 +1268,7 @@ expect_line keep "$WT_27" "landed: a differently spelled toplevel keeps the whol
 expect_has 'ticket-worktree-here' "landed: a differently spelled toplevel is matched by realpath" "$OUT"
 expect_dir "$WT_27" "landed: a differently spelled toplevel leaves the Spec worktree"
 expect_dir "$WT_27T1" "landed: a differently spelled toplevel leaves the Ticket worktree"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a differently spelled toplevel removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a differently spelled toplevel removes nothing" "$ORCA_LOG"
 
 # With no live-agent terminal, the whole condition set holds: the Spec worktree
 # is removed, its Ticket worktree first, its idle terminals closed (a shell,
@@ -1286,18 +1303,18 @@ if git -C "$ORIGIN" show-ref --verify --quiet refs/heads/spec-27; then
 else
   bad "landed: the remote Spec branch is not deleted" "origin lost refs/heads/spec-27"
 fi
-expect_has "worktree rm --worktree path:$WT_27T1 --force --delete-branch" "landed: the Ticket worktree goes through orca first" "$ORCA_LOG"
-expect_has "worktree rm --worktree path:$WT_27 --force --delete-branch" "landed: the Spec worktree goes through orca" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(rm_selector "$WT_27T1") --force --delete-branch" "landed: the Ticket worktree goes through orca first" "$ORCA_LOG"
+expect_has "worktree rm --worktree path:$(rm_selector "$WT_27") --force --delete-branch" "landed: the Spec worktree goes through orca" "$ORCA_LOG"
 expect_has 'terminal close --terminal term_idle --tab' "landed: the idle shell terminal is closed" "$ORCA_LOG"
 expect_has 'terminal close --terminal term_dead --tab' "landed: a terminal whose agent exited (orphaned) is closed" "$ORCA_LOG"
 expect_has 'terminal close --terminal term_disc --tab' "landed: a disconnected agent terminal is idle and closed" "$ORCA_LOG"
 expect_without 'terminal close --terminal term_ticket' "landed: a Ticket worktree's terminal is not closed" "$ORCA_LOG"
 expect_without 'terminal close --terminal term_other' "landed: another worktree's terminal is not closed" "$ORCA_LOG"
-expect_before "worktree rm --worktree path:$WT_27T1" 'terminal close --terminal term_idle' \
+expect_before "worktree rm --worktree path:$(rm_selector "$WT_27T1")" 'terminal close --terminal term_idle' \
   "landed: the Ticket worktree is removed before terminals are closed" "$ORCA_LOG"
-expect_before 'terminal close --terminal term_idle' "worktree rm --worktree path:$WT_27 " \
+expect_before 'terminal close --terminal term_idle' "worktree rm --worktree path:$(rm_selector "$WT_27") " \
   "landed: terminals are closed before the Spec worktree is removed" "$ORCA_LOG"
-if [ "$(grep -Fc -- "worktree rm --worktree path:$WT_27T1 --force --delete-branch" "$ORCA_LOG")" -eq 1 ]; then
+if [ "$(grep -Fc -- "worktree rm --worktree path:$(rm_selector "$WT_27T1") --force --delete-branch" "$ORCA_LOG")" -eq 1 ]; then
   ok "landed: the Ticket worktree is removed exactly once"
 else
   bad "landed: the Ticket worktree is removed exactly once" "$(grep -F 'worktree rm' "$ORCA_LOG")"
@@ -1374,7 +1391,7 @@ run_sweep "$WORK/landed-issue-open.out"
 expect_exit 0 "landed: an open Spec issue exits 0"
 expect_line keep "$WT_27" "landed: an open Spec issue keeps the worktree"
 expect_has 'issue-open' "landed: an open Spec issue names the reason" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: an open Spec issue removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: an open Spec issue removes nothing" "$ORCA_LOG"
 expect_has 'landed_cleanup=kept spec=27 reason=issue-open' "landed: close-self.log records why it was kept" "$RUNS/repo-27-20260101-0000/close-self.log"
 
 landed_fixture
@@ -1383,7 +1400,7 @@ run_sweep "$WORK/landed-dirty.out"
 expect_exit 0 "landed: a dirty Spec worktree exits 0"
 expect_line keep "$WT_27" "landed: a dirty Spec worktree is kept"
 expect_has 'worktree-dirty' "landed: a dirty Spec worktree names the reason" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a dirty Spec worktree removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a dirty Spec worktree removes nothing" "$ORCA_LOG"
 
 landed_fixture
 printf 'unlanded\n' > "$WT_27/unlanded.txt"
@@ -1393,7 +1410,7 @@ run_sweep "$WORK/landed-unmerged.out"
 expect_exit 0 "landed: an unmerged Spec branch exits 0"
 expect_line keep "$WT_27" "landed: an unmerged Spec branch is kept"
 expect_has 'branch-unmerged' "landed: an unmerged Spec branch names the reason" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: an unmerged Spec branch removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: an unmerged Spec branch removes nothing" "$ORCA_LOG"
 
 landed_fixture
 printf 'dirty ticket\n' > "$WT_27T1/dirty.txt"
@@ -1401,7 +1418,7 @@ run_sweep "$WORK/landed-ticket-dirty.out"
 expect_exit 0 "landed: a dirty Ticket worktree exits 0"
 expect_line keep "$WT_27" "landed: a dirty Ticket worktree keeps the whole Spec"
 expect_has 'ticket-dirty' "landed: a dirty Ticket worktree names the reason" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a dirty Ticket worktree removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a dirty Ticket worktree removes nothing" "$ORCA_LOG"
 expect_dir "$WT_27T1" "landed: the dirty Ticket worktree stays"
 
 landed_fixture
@@ -1410,7 +1427,7 @@ run_sweep "$WORK/landed-agent.out"
 expect_exit 0 "landed: a live agent exits 0"
 expect_line keep "$WT_27" "landed: a live agent keeps the Spec worktree"
 expect_has 'agent-live' "landed: a live agent names the reason" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a live agent removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a live agent removes nothing" "$ORCA_LOG"
 expect_without 'terminal close' "landed: a live agent closes no terminal" "$ORCA_LOG"
 
 # A live agent in a Ticket worktree keeps the whole Spec too: each Ticket passes
@@ -1421,7 +1438,7 @@ run_sweep "$WORK/landed-ticket-agent.out"
 expect_exit 0 "landed: a live agent in a Ticket worktree exits 0"
 expect_line keep "$WT_27" "landed: a live agent in a Ticket worktree keeps the whole Spec"
 expect_has 'ticket-agent-live' "landed: the Ticket agent reason is named" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27T1 " "landed: the live Ticket worktree is not removed" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27T1") " "landed: the live Ticket worktree is not removed" "$ORCA_LOG"
 expect_dir "$WT_27T1" "landed: the live Ticket worktree stays"
 
 # A worker Orca cannot vouch for keeps the Spec, and the reason is truthful
@@ -1434,7 +1451,7 @@ expect_line keep "$WT_27" "landed: an unverifiable worker keeps the Spec worktre
 expect_has 'unverifiable' "landed: the reason names unverifiable" "$OUT"
 expect_without 'agent-live' "landed: an unverifiable worker is not called a live agent" "$OUT"
 expect_has 'landed_cleanup=kept spec=27 reason=unverifiable' "landed: the log records unverifiable" "$RUNS/repo-27-20260101-0000/close-self.log"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: an unverifiable worker removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: an unverifiable worker removes nothing" "$ORCA_LOG"
 
 # A settled external-terminal worker whose handle is gone is an exited worker,
 # not an unverifiable one: the terminal list is the second witness, read once
@@ -1466,7 +1483,7 @@ expect_exit 0 "landed: a settled retained worker whose terminal is live exits 0"
 expect_line keep "$WT_27" "landed: a settled retained worker whose terminal is live keeps the Spec"
 expect_has 'agent-live' "landed: a live settled retained terminal names the reason" "$OUT"
 expect_without 'terminal close' "landed: a live settled retained terminal closes nothing" "$ORCA_LOG"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a live settled retained terminal removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a live settled retained terminal removes nothing" "$ORCA_LOG"
 
 # A terminal list that cannot answer is no evidence: the worker stays
 # unverifiable, and the round never reaches the terminal-list-failed reason.
@@ -1526,7 +1543,7 @@ expect_line keep "$WT_27" "landed: an uncovered host keeps the Spec worktree"
 expect_has 'Landed cleanup 未放行（uncovered）' "landed: the reason names uncovered" "$OUT"
 expect_without 'reason=agent-live' "landed: an uncovered host is not called a live agent" "$RUNS/repo-27-20260101-0000/close-self.log"
 expect_has 'landed_cleanup=kept spec=27 reason=uncovered' "landed: the log records uncovered" "$RUNS/repo-27-20260101-0000/close-self.log"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: an uncovered host removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: an uncovered host removes nothing" "$ORCA_LOG"
 
 # A Ticket worktree is judged by its own host, never the Spec worktree's
 # (发现 6): here the Spec sits on the covered host and the Ticket on one the ps
@@ -1549,7 +1566,7 @@ expect_exit 1 "landed: a Ticket worktree on an uncovered host fails the round"
 expect_line keep "$WT_27" "landed: a Ticket worktree on an uncovered host keeps the whole Spec"
 expect_has 'ticket-uncovered' "landed: the reason names the Ticket's uncovered host" "$OUT"
 expect_has 'ps 未覆盖 runtime:ticket-host' "landed: the log carries the Ticket's own host" "$RUNS/repo-27-20260101-0000/close-self.log"
-expect_without "worktree rm --worktree path:$WT_27T1 " "landed: the uncovered Ticket worktree is not removed" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27T1") " "landed: the uncovered Ticket worktree is not removed" "$ORCA_LOG"
 
 # A parked Spec with an interrupted claim takes the general parked keep: the
 # exit is never asked, so no gh call and no close-self.log line (Spec 10).
@@ -1606,7 +1623,7 @@ run_sweep "$WORK/landed-active.out"
 expect_exit 0 "landed: an active claim exits 0"
 expect_line keep "$WT_27" "landed: an active claim keeps the Spec worktree"
 expect_has '有认领（claim.sh status #27：active）' "landed: an active claim is named as the reason" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: an active claim removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: an active claim removes nothing" "$ORCA_LOG"
 expect_without 'issue view 27' "landed: an active claim is never put to gh" "$GH_LOG"
 
 landed_fixture
@@ -1617,7 +1634,7 @@ expect_exit 0 "landed: a failing gh exits 0"
 expect_line keep "$WT_27" "landed: a failing gh keeps the Spec worktree"
 expect_has 'issue-state-unreadable' "landed: a failing gh names the reason" "$OUT"
 expect_has 'landed_cleanup=kept spec=27 reason=issue-state-unreadable rc=4' "landed: the kept line carries the command's real rc" "$RUNS/repo-27-20260101-0000/close-self.log"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a failing gh removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a failing gh removes nothing" "$ORCA_LOG"
 
 landed_fixture
 touch "$FIXTURE/orca-worker-list-fail"
@@ -1625,7 +1642,7 @@ run_sweep "$WORK/landed-orca-fail.out"
 expect_exit 1 "landed: a failing Orca exits 1"
 expect_line keep "$WT_27" "landed: a failing Orca keeps the Spec worktree"
 expect_has '无法确认' "landed: a failing Orca says it could not confirm" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a failing Orca removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a failing Orca removes nothing" "$ORCA_LOG"
 
 landed_fixture
 touch "$FIXTURE/orca-terminal-list-fail"
@@ -1634,7 +1651,7 @@ expect_exit 0 "landed: a failing terminal list exits 0"
 expect_line keep "$WT_27" "landed: a failing terminal list keeps the Spec worktree"
 expect_has 'terminal-list-failed' "landed: a failing terminal list names the reason" "$OUT"
 expect_has 'landed_cleanup=kept spec=27 reason=terminal-list-failed rc=1' "landed: the terminal-list kept line carries its real rc" "$RUNS/repo-27-20260101-0000/close-self.log"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a failing terminal list removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a failing terminal list removes nothing" "$ORCA_LOG"
 expect_dir "$WT_27T1" "landed: a failing terminal list keeps the Ticket worktree too"
 
 # A removal step that fails emits `failed`, records the step and its rc in the
@@ -1702,7 +1719,7 @@ run_sweep "$WORK/landed-squash.out"
 expect_exit 0 "landed: a squash landing exits 0"
 expect_line keep "$WT_27" "landed: a squash landing keeps the Spec worktree"
 expect_has 'branch-unmerged' "landed: a squash landing names the reason" "$OUT"
-expect_without "worktree rm --worktree path:$WT_27 " "landed: a squash landing removes nothing" "$ORCA_LOG"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a squash landing removes nothing" "$ORCA_LOG"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'SWEEP_WORKTREES_COUNT=%d\n' "$PASSED"
