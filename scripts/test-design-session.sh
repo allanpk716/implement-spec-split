@@ -230,11 +230,36 @@ expect_launch_exit_code() { # name
   fi
 }
 
+# Two spellings of the handoff path name one file: the session prints the path
+# the receipt parser matched, which on Windows is the native C:/ form MSYS
+# rewrote the wrapper's spelling into (票 #297), while the test's own literals
+# and the hook's report log carry the MSYS spelling. The directories compare
+# physicalised, the file names literally.
+same_report_path() { # <a> <b>
+  local a_dir b_dir
+  a_dir=$(cd "${1%/*}" 2>/dev/null && pwd -P) || return 1
+  b_dir=$(cd "${2%/*}" 2>/dev/null && pwd -P) || return 1
+  [ "$a_dir" = "$b_dir" ] && [ "${1##*/}" = "${2##*/}" ]
+}
+
 # Prints the Orca subcommands the unified call log holds, in order, space
 # separated (each call's second argv word: run-create, create, worker-start,
 # wait, check, switch, close).
 orca_sequence() {
   awk 'NF >= 2 { print $2 }' "$ORCA_LOG" | tr '\n' ' '
+}
+
+# The synchronous chain, the background terminal wait excluded: the wrapper
+# launches the wait before the check loop, but the two background children's
+# execution order on the call log is a spawn race under MSYS -- the T1 run's
+# attempt logs flip [wait check] and [check wait] (票 #297) -- so the wait's
+# position is not asserted, only that it ran, exactly once.
+sync_orca_sequence() {
+  awk 'NF >= 2 && $2 != "wait" { print $2 }' "$ORCA_LOG" | tr '\n' ' '
+}
+
+terminal_wait_count() {
+  grep -c '^terminal wait ' "$ORCA_LOG" 2>/dev/null || true
 }
 
 # Whether some call's first two argv words are exactly <address> (`terminal
@@ -337,6 +362,13 @@ fixture=$FAKE_ORCA_FIXTURE_DIR
 delay=$(cat "$fixture/check-sleep" 2>/dev/null || true)
 [ -n "$delay" ] || delay=0
 sleep "$delay"
+# A hold that outlives its case is harmless on purpose: the prompt log and the
+# report log this hook reads and writes are the case's own files (see
+# new_orca_case), so a late wake-up reads and writes the case it belongs to,
+# never the case that happens to be running (票 #297). The hook must not try
+# to detect its caller's death: the backgrounded check is a subshell wrapper,
+# whose kill does not reach the fake and its in-flight hook, so $PPID here
+# outlives the wrapper no matter what it watches.
 if [ -f "$fixture/check-report-path" ]; then
   report=$(cat "$fixture/check-report-path")
 else
@@ -345,6 +377,22 @@ else
   report="$report_dir/handoff.md"
 fi
 printf '%s\n' "$report" > "$(cat "$fixture/report-log-path")"
+# The receipt names the report path in the spelling the session's receipt
+# parser will compare. On Windows node is a native program, so MSYS rewrites
+# the wrapper's MSYS spelling of the path into the native C:/ form before the
+# comparison (lib-platform.sh's `//J` note records that form) -- the fake
+# answers in that same form, the way a receipt whose path must survive the
+# boundary does. The form follows the node that runs (win32), never the uname
+# a case fakes, so the simulated MINGW case -- a darwin node that receives the
+# MSYS spelling unchanged -- keeps comparing the MSYS spelling (票 #297). The
+# file itself is still written and logged at the shell's own spelling below.
+receipt_report=$report
+case "$(node -p 'process.platform' 2>/dev/null)" in
+  win32)
+    . "$(cat "$fixture/platform-lib")"
+    receipt_report=$(platform_native_path "$report")
+    ;;
+esac
 if [ "$(cat "$fixture/check-handoff" 2>/dev/null)" = missing ]; then
   :
 elif [ -f "$fixture/handoff-source" ]; then
@@ -353,9 +401,9 @@ else
   printf 'Spec #15, tickets #18.\n' > "$report"
 fi
 if [ "$(cat "$fixture/check-batch" 2>/dev/null)" = with-noise ]; then
-  printf '{"ok":true,"result":{"messages":[{"id":"msg-1","payload":{"reportPath":"%s"}},{"id":"noise","payload":{"body":"not a handoff"}}]}}\n' "$report" > "$fixture/check-answer.json"
+  printf '{"ok":true,"result":{"messages":[{"id":"msg-1","payload":{"reportPath":"%s"}},{"id":"noise","payload":{"body":"not a handoff"}}]}}\n' "$receipt_report" > "$fixture/check-answer.json"
 else
-  printf '{"ok":true,"result":{"messages":[{"id":"msg-1","payload":{"reportPath":"%s"}}]}}\n' "$report" > "$fixture/check-answer.json"
+  printf '{"ok":true,"result":{"messages":[{"id":"msg-1","payload":{"reportPath":"%s"}}]}}\n' "$receipt_report" > "$fixture/check-answer.json"
 fi
 EOF
 
@@ -382,7 +430,7 @@ for argument in "$@"; do
   previous=$argument
 done
 delay=$(cat "$FAKE_ORCA_FIXTURE_DIR/create-delay" 2>/dev/null || true)
-[ -n "$delay" ] || delay=1.5
+[ -n "$delay" ] || delay=30
 (
   sleep "$delay"
   printf '0\n' > "$run_dir/exit-code"
@@ -489,7 +537,11 @@ build_orca_scenario() {
   [ -z "${CASE_HANDOFF_SOURCE:-}" ] ||
     printf '%s\n' "$CASE_HANDOFF_SOURCE" > "$ORCA_SCENARIO/handoff-source"
   printf '%s\n' "${CASE_CHECK_SLEEP:-0}" > "$ORCA_SCENARIO/check-sleep"
-  printf '%s\n' "${CASE_CREATE_DELAY:-1.5}" > "$ORCA_SCENARIO/create-delay"
+  # The scheduled exit lands long after every check chain can answer: MSYS
+  # spawns each hook process slowly, and a timer that beats the check turns
+  # every waiting case into exit 7 before the receipt arrives (票 #297). Cases
+  # that need the session to end early set CASE_CREATE_DELAY themselves.
+  printf '%s\n' "${CASE_CREATE_DELAY:-30}" > "$ORCA_SCENARIO/create-delay"
   # run-create: one answer per run, success or a loud failure.
   entry=$(orca_entry orchestration/run-create default)
   if [ "${CASE_RUN_CREATE_FAIL:-0}" = 1 ]; then
@@ -526,7 +578,11 @@ build_orca_scenario() {
   entry=$(orca_entry terminal/wait default)
   printf '%s\n' "$HOOKS/wait-delay.sh" > "$entry/before"
   if [ "${CASE_WAIT_EXIT:-0}" = 1 ]; then
-    printf '0.3\n' > "$ORCA_SCENARIO/wait-delay"
+    # The wait child ends long after a check chain has answered, so the two
+    # MSYS spawn races settle in one direction: the handoff wins while the
+    # terminal is still "running" (票 #297). The exit-7 cases hold the check
+    # back further still (CASE_CHECK_SLEEP above the wait delay).
+    printf '3\n' > "$ORCA_SCENARIO/wait-delay"
     printf '%s\n' '{"ok":true,"result":{"exited":true}}' > "$entry/stdout"
   else
     printf '6\n' > "$ORCA_SCENARIO/wait-delay"
@@ -546,6 +602,16 @@ new_orca_case() {
   ORCA_SCENARIO=$CASE_ROOT/scenario
   ORCA_RUNTIME=$CASE_ROOT/run
   ORCA_CALLS=$ORCA_RUNTIME/calls.log
+  # The captured prompt and the reported handoff path are the case's own files,
+  # not suite-wide ones: a check answer held past its case's end (the wrapper
+  # kills the backgrounded check, whose subshell wrapper is what dies -- the
+  # fake and its in-flight hook keep running) wakes up late, and with shared
+  # files it would parse the NEXT case's prompt and plant a handoff in that
+  # case's run directory, which its session_ended then accepts without its own
+  # chain ever delivering it (票 #297). A late write into the case's own
+  # finished run directory is harmless.
+  PROMPT_LOG=$CASE_ROOT/prompt.log
+  REPORT_LOG=$CASE_ROOT/reported.log
   mkdir -p "$ORCA_SCENARIO" "$ORCA_RUNTIME"
   build_orca_scenario
 }
@@ -635,17 +701,18 @@ run_design_session() {
 : > "$CHECK_LOG"
 run_design_session "$RUN_STDOUT" feature 'Add export button' --timeout 1
 expect_exit 0 'feature design session succeeds'
-if [ "$(cat "$RUN_STDOUT")" = "$(cat "$REPORT_LOG")" ]; then
+if same_report_path "$(cat "$RUN_STDOUT")" "$(cat "$REPORT_LOG")"; then
   record PASS 'successful run prints the handoff path'
 else
   record FAIL 'successful run prints the handoff path' "stdout=$(cat "$RUN_STDOUT" 2>/dev/null) reported=$(cat "$REPORT_LOG" 2>/dev/null)"
 fi
-SEQUENCE=$(orca_sequence)
-if [ "$SEQUENCE" = 'run-create create worker-start wait check switch close ' ]; then
+SEQUENCE=$(sync_orca_sequence)
+WAITS=$(terminal_wait_count)
+if [ "$SEQUENCE" = 'run-create create worker-start check switch close ' ] && [ "$WAITS" -eq 1 ]; then
   record PASS 'Orca is called once each, in order: run-create, create, worker-start, wait, check, switch, close'
 else
   record FAIL 'Orca is called once each, in order: run-create, create, worker-start, wait, check, switch, close' \
-    "sequence=[$SEQUENCE]"
+    "sequence=[$SEQUENCE] waits=$WAITS"
 fi
 expect_call_arg '--objective' 'Run creation has an objective'
 CALL_VALUE=$(call_value_after --objective)
@@ -797,17 +864,18 @@ printf 'Previous attach topic' > "$WORK/expected-attach-topic.md"
 CASE_REPORT_PATH=$ATTACH_RUN/handoff.md
 run_design_session "$WORK/attach.out" --attach "$ATTACH_RUN" --timeout 1
 expect_exit 0 'attach succeeds when check receives the handoff'
-if [ "$(cat "$WORK/attach.out")" = "$ATTACH_RUN/handoff.md" ]; then
+if same_report_path "$(cat "$WORK/attach.out")" "$ATTACH_RUN/handoff.md"; then
   record PASS 'attach prints the received handoff path'
 else
   record FAIL 'attach prints the received handoff path' "stdout=$(cat "$WORK/attach.out")"
 fi
-SEQUENCE=$(orca_sequence)
-if [ "$SEQUENCE" = 'wait check switch close ' ]; then
+SEQUENCE=$(sync_orca_sequence)
+WAITS=$(terminal_wait_count)
+if [ "$SEQUENCE" = 'check switch close ' ] && [ "$WAITS" -eq 1 ]; then
   record PASS 'attach waits on the saved terminal once, checks once, switches and closes'
 else
   record FAIL 'attach waits on the saved terminal once, checks once, switches and closes' \
-    "sequence=[$SEQUENCE]"
+    "sequence=[$SEQUENCE] waits=$WAITS"
 fi
 expect_call_arg 'term_glm' 'attach waits on and closes the saved terminal handle'
 expect_file_has 'run_test_design' 'attach waits on the saved Run id' "$CHECK_LOG"
@@ -1226,9 +1294,11 @@ fi
 unset CASE_CHECK_SLEEP CASE_CREATE_DELAY
 
 # So is the one terminal wait, when the launcher leaves no exit code behind.
-# The check is held back past the wait so that no handoff arrives first.
+# The check is held back past the wait so that no handoff arrives first: the
+# wait child ends at 3s, the check chain at 4s, and under MSYS spawn latency
+# both stay a second clear of each other in the same order every run (票 #297).
 CASE_WAIT_EXIT=1
-CASE_CHECK_SLEEP=1
+CASE_CHECK_SLEEP=4
 run_design_session "$WORK/terminal-exit.out" feature 'Exited terminal' --timeout 5
 expect_exit 7 'a session whose terminal exits without a handoff returns exit code seven'
 if grep -Fq 'Design session 已结束' "$RUN_STDERR"; then
@@ -1246,7 +1316,7 @@ unset CASE_CHECK_SLEEP
 # The handoff wins when the session closes right after sending it.
 run_design_session "$WORK/closed-after-handoff.out" feature 'Closed after report' --timeout 5
 expect_exit 0 'handoff wins when the session closes immediately after sending'
-if [ "$(cat "$WORK/closed-after-handoff.out")" = "$(cat "$REPORT_LOG")" ]; then
+if same_report_path "$(cat "$WORK/closed-after-handoff.out")" "$(cat "$REPORT_LOG")"; then
   record PASS 'closed-after-handoff run still prints the report path'
 else
   record FAIL 'closed-after-handoff run still prints the report path' \
@@ -1426,6 +1496,10 @@ DESIGN_EXTRA_PATH=$WIN_BIN
 set_design_route claude/opus/high
 : > "$ORCA_LOG"
 : > "$WORK/cygpath-u.log"
+# The exit-code wait loop below is bounded, so this case keeps its own early
+# create delay; the default is raised precisely so the timer cannot outrun a
+# slow check chain elsewhere (票 #297).
+CASE_CREATE_DELAY=0.5
 run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 3
 expect_exit 0 'a MINGW design session opens'
 CALL_VALUE=$(call_value_after --worktree)
@@ -1461,6 +1535,7 @@ else
     "log=$(tr '\n' ' ' < "$WORK/cygpath-u.log" 2>/dev/null)"
 fi
 DESIGN_EXTRA_PATH=
+unset CASE_CREATE_DELAY
 
 # A route change reaches the next new session only: --attach keeps waiting for
 # the session it was given and reads no route.
@@ -1473,13 +1548,19 @@ if [ -n "$BEFORE_SWITCH_DIR" ] && [ -d "$BEFORE_SWITCH_DIR" ]; then
   rm -f "$BEFORE_SWITCH_DIR/exit-code"
   set_design_route claude-glm/glm-5.4/high
   : > "$ORCA_LOG"
+  # The attach's check receipt must name the saved run's handoff: the prompt
+  # log is this case's own file and an attach captures no prompt, so the path
+  # is spelled out here (票 #297).
+  CASE_REPORT_PATH=$BEFORE_SWITCH_DIR/handoff.md
   run_design_session "$WORK/after-switch-attach.out" --attach "$BEFORE_SWITCH_DIR" --timeout 5
   expect_exit 0 'attaching after a route change succeeds'
-  SEQUENCE=$(orca_sequence)
-  if [ "$SEQUENCE" = 'wait check switch close ' ]; then
+  unset CASE_REPORT_PATH
+  SEQUENCE=$(sync_orca_sequence)
+  WAITS=$(terminal_wait_count)
+  if [ "$SEQUENCE" = 'check switch close ' ] && [ "$WAITS" -eq 1 ]; then
     record PASS 'attaching after a route change launches nothing on the new route'
   else
-    record FAIL 'attaching after a route change launches nothing on the new route' "sequence=[$SEQUENCE]"
+    record FAIL 'attaching after a route change launches nothing on the new route' "sequence=[$SEQUENCE] waits=$WAITS"
   fi
   expect_call_arg 'term_glm' 'attaching after a route change follows the session it was given'
   expect_file_without '本次讨论路由' 'attaching after a route change reports no route' "$RUN_STDERR"
