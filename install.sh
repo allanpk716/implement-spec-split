@@ -484,7 +484,7 @@ windows_skill() {
     if [ "$CHECK_MODE" -eq 1 ]; then
       if [ -e "$link" ]; then
         actual=$(phys "$link"); [ -n "$actual" ] || actual=$old
-        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 软链指向别处：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 指向别处（软链）：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
       else
         add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空软链：${old} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
       fi
