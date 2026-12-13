@@ -163,6 +163,11 @@ EOF
       ONGOING=$((ONGOING + 1))
     fi
   else
+    # A run whose start already failed is dead, not an interrupted grill: the
+    # failed marker design-session.sh wrote (the shared disk contract, like
+    # handoff.md and exit-code) keeps it out of every count. A run with a
+    # handoff.md never reaches this branch, so the report still wins.
+    [ -f "$RUN_DIR/failed" ] && continue
     STATE='中断（无 handoff）'
     INTERRUPTED=$((INTERRUPTED + 1))
     if [ -f "$TOPIC_FILE" ]; then

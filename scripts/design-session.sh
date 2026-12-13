@@ -39,13 +39,22 @@
 # Stage route table script (for the tests). The upstream skills are looked for
 # under CLAUDE_CONFIG_DIR when it is set, else ~/.claude, as Claude Code does.
 #
+# When the worker-start that adopts the launcher terminal fails, the terminal
+# is closed automatically (the same close the handoff path uses) and the run
+# directory is marked with a `failed` file; the evidence files (worker-start.err
+# among them) stay and the script still exits 6. The pending-session reminder
+# below, --attach and grill-status.sh skip a marked directory, so a failed
+# start is never an un-handed grill and cannot be resumed with --attach.
+#
 # Exit codes:
 #   0  handoff received and its report exists
 #  64  invalid usage or repository, the design route could not be read, or an
 #      upstream skill's SKILL.md was not found installed
 #  5  orchestration wait timed out
 #  6  Orca run creation/terminal/worker-start/check failed, the route's launcher
-#      was not found, or the handoff was unusable
+#      was not found, or the handoff was unusable; a failed worker-start closes
+#      the launcher terminal and marks the run directory failed before this
+#      exit, and --attach refuses a failed run with this code
 #  7  Design session ended before handing off
 #  8  the wait took mail of the Run that is no worker_done (stdout: each
 #      message as a line of JSON; the batch is kept in check.json): handle it,
@@ -355,6 +364,10 @@ remind_pending_design_sessions() {
     # Old, un-handed sessions are historical noise; only the last 7 days count.
     [[ "$stamp" < "$cutoff" ]] && continue
     [ -f "$directory/handoff.md" ] && continue
+    # A run whose start already failed is dead, not pending: the failed marker
+    # (written by the worker-start failure path below, read by grill-status.sh
+    # too) keeps it out of this reminder.
+    [ -f "$directory/failed" ] && continue
     kind=${BASH_REMATCH[5]}
     title='（题目未记录）'
     if [ -f "$directory/topic.md" ]; then
@@ -381,6 +394,13 @@ if [ "$MODE" = attach ]; then
     die_usage "--attach run directory does not exist: $ATTACH_RUN_DIR"
   RUN_DIR=$(cd "$ATTACH_RUN_DIR" 2>/dev/null && pwd) ||
     die_usage "could not resolve attach run directory: $ATTACH_RUN_DIR"
+  # A run marked failed had its start fail: its launcher terminal was closed
+  # and there is nothing to wait on. The check stands before the metadata
+  # checks and the handoff short-circuit below, so a failed directory costs no
+  # Orca call at all -- not even a handoff.md already on disk resumes it.
+  if [ -f "$RUN_DIR/failed" ]; then
+    die 6 "attach run is marked failed; its start already failed and the run cannot be resumed: $RUN_DIR"
+  fi
   RUN_CREATE_FILE=$RUN_DIR/run-create.json
   LAUNCH_FILE=$RUN_DIR/launch.json
   [ -f "$RUN_CREATE_FILE" ] ||
@@ -528,8 +548,23 @@ EOF
   esac
   WORKER_START_JSON=$(orca_orchestration_worker_start "$RUN_ID" \
     --terminal "$SESSION_HANDLE" --spec-file "$RUN_DIR/prompt.txt" \
-    --timeout-ms "$START_TIMEOUT_MS" 2>"$RUN_DIR/worker-start.err") ||
-    die 6 "orca orchestration worker-start failed for terminal $SESSION_HANDLE (close it by hand if the launcher is still running there): $(cat "$RUN_DIR/worker-start.err")"
+    --timeout-ms "$START_TIMEOUT_MS" 2>"$RUN_DIR/worker-start.err") || {
+    # Nothing was adopted into the launcher terminal, so it would sit there
+    # running a launcher nobody supervises: close it here, with the same
+    # primitive the handoff path uses. That path's ISS_DESIGN_CLOSE_DELAY
+    # sleep buys time for a handoff to settle -- there is none here -- and
+    # ISS_DESIGN_KEEP_SESSION keeps a session that handed off; a failed start
+    # is closed either way. The failed marker is the shared disk contract with
+    # the pending reminder above, --attach and grill-status.sh; the evidence
+    # files (worker-start.err among them) stay in the run directory.
+    if orca_terminal_close "$SESSION_HANDLE" > "$RUN_DIR/close.out" 2>&1; then
+      : > "$RUN_DIR/failed"
+      die 6 "orca orchestration worker-start failed for terminal $SESSION_HANDLE: the launcher terminal has been closed automatically and the run is marked failed: $(cat "$RUN_DIR/worker-start.err")"
+    fi
+    printf 'design-session: 未能关闭 launcher terminal（%s），请手动关闭\n' "$SESSION_HANDLE" >&2
+    : > "$RUN_DIR/failed"
+    die 6 "orca orchestration worker-start failed for terminal $SESSION_HANDLE: closing the launcher terminal failed, please close it by hand; the run is marked failed: $(cat "$RUN_DIR/worker-start.err")"
+  }
   printf '%s\n' "$WORKER_START_JSON" > "$RUN_DIR/worker-start.json"
 fi
 
