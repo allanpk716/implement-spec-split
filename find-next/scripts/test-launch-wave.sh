@@ -176,6 +176,22 @@ accept_native_form() { # <file> <text> <check> [extra...]
   "$check" "$file" "$text" "$@"
 }
 
+# expect_plan_has <file> <text> <name>: expect_has for a needle that quotes a
+# worktree path from the plan. The plan JSON is written by this fixture's own
+# node call, and node is a native program: MSYS converts the fixture's
+# POSIX-looking argv, so on Windows the plan -- and with it the product's
+# stdout, which echoes the plan's worktree column -- spells the path the
+# native way, not the way this shell does (run 49034134001: the four
+# resume-manual assertions missed for exactly this). The needle gets the
+# accept_native_form treatment; off Windows it is the text as written.
+expect_plan_has() { # <file> <text> <name>
+  local file=$1 text=$2 name=$3
+  if [ "$NATIVE_WORK" != "$WORK" ]; then
+    text=$(native_text "$text")
+  fi
+  expect_has "$text" "$name" "$file"
+}
+
 grep_has() { # <file> <text>
   local file=$1 text=$2
   grep -Fq -- "$text" "$file" 2>/dev/null
@@ -1242,10 +1258,10 @@ orca_status_offline
 run_launch "$WORK/offline-dry.out"
 expect_exit 0 "offline dry run succeeds"
 expect_has '不在 Orca 里，请在各 worktree 手动运行：' 'offline dry run uses manual heading' "$WORK/offline-dry.out"
-expect_has " #222（恢复，需手动）→ cd $WT222 后运行 /implement-spec-split 222 --auto-land --parallel 2" \
-  'offline visible resume is manual' "$WORK/offline-dry.out"
-expect_has " #224（恢复，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
-  'offline invisible resume remains manual' "$WORK/offline-dry.out"
+expect_plan_has "$WORK/offline-dry.out" " #222（恢复，需手动）→ cd $WT222 后运行 /implement-spec-split 222 --auto-land --parallel 2" \
+  'offline visible resume is manual'
+expect_plan_has "$WORK/offline-dry.out" " #224（恢复，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
+  'offline invisible resume remains manual'
 expect_has ' #237 → /implement-spec-split 237 --auto-land --parallel 2' \
   'offline new spec is direct' "$WORK/offline-dry.out"
 expect_without '（新 worktree）' 'offline dry run omits Orca label' "$WORK/offline-dry.out"
@@ -2005,16 +2021,16 @@ export LAUNCH_PLAN_FILE_OVERRIDE LAUNCH_PLAN_TEXT_FILE_OVERRIDE
 : > "$CLAIM_LOG"
 run_launch "$WORK/invisible-without-main-dry.out"
 expect_exit 0 "invisible resume without main worktree dry run succeeds"
-expect_has " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
-  'invisible resume without main worktree dry run stays manual' "$WORK/invisible-without-main-dry.out"
+expect_plan_has "$WORK/invisible-without-main-dry.out" " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
+  'invisible resume without main worktree dry run stays manual'
 expect_without 'reserve' 'dry run without main worktree makes no claim' "$CLAIM_LOG"
 expect_without 'worker-start' 'dry run without main worktree dispatches nothing' "$ORCA_VIEW"
 
 : > "$CLAIM_LOG"
 run_launch "$WORK/invisible-without-main.out" --apply
 expect_exit 0 "invisible resume without main worktree remains manual"
-expect_has " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
-  'invisible resume without main worktree stays manual' "$WORK/invisible-without-main.out"
+expect_plan_has "$WORK/invisible-without-main.out" " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
+  'invisible resume without main worktree stays manual'
 expect_has '已启动 0 份，跳过 1 份，失败 0 份。' \
   'manual invisible resume summary counts skip' "$WORK/invisible-without-main.out"
 expect_without 'reserve' 'manual invisible resume is not claimed' "$CLAIM_LOG"
