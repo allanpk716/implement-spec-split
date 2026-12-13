@@ -220,7 +220,12 @@ import sys
 print("stub: $path")
 log = os.environ.get("RELEASE_STUB_LOG")
 if log:
-    with open(log, "a") as handle:
+    # newline="\n" keeps the appended line at one byte: a text-mode open on
+    # Windows writes the \n as \r\n, and the set comparison below sorts the
+    # whole log against the LF-terminated expected list, so one \r line made
+    # "every listed self-test ran exactly once" fail on Windows while the line
+    # count still matched (run 49034134001). The bash and node stubs append LF.
+    with open(log, "a", newline="\n") as handle:
         handle.write("$path\n")
 if os.environ.get("RELEASE_STUB_FAIL") == "$path":
     print("stub: simulated failure in $path")
@@ -552,10 +557,17 @@ expect_has 'v0.4.1：零散提交（main 比 v0.4.0 多 2 个提交）' 'tag mes
   <(git -C "$CLONE" tag -l --format='%(contents:subject)' v0.4.1)
 expect_count "$TEST_COUNT" 'every listed self-test ran' "$STUB_LOG"
 awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(scripts|hooks|find-next)\//) { print $i; next } }' "$WORK/tests.txt" > "$WORK/expected-order.txt"
-if cmp -s "$WORK/expected-order.txt" "$STUB_LOG"; then
-  record PASS 'the self-tests ran in the listed order'
+# release 的本机自测走 test-all.sh -j：并行段按清单顺序派发，但同一批的启动
+# 顺序与各 stub 对日志的追加顺序都不在承诺之内，Windows/MSYS 的进程生成慢，
+# 落进日志的顺序与清单顺序整批漂移（票 #295：计数全对，只有顺序不对）。并行
+# 调度语义承诺的是「每项各跑一次」，不是顺序，所以比较的是集合而不是序列；
+# 重复跑或漏跑一个都会在这里红。
+sort "$WORK/expected-order.txt" > "$WORK/expected-set.txt"
+sort "$STUB_LOG" > "$WORK/stub-set.txt"
+if cmp -s "$WORK/expected-set.txt" "$WORK/stub-set.txt"; then
+  record PASS 'every listed self-test ran exactly once'
 else
-  record FAIL 'the self-tests ran in the listed order' "log $STUB_LOG vs $WORK/expected-order.txt"
+  record FAIL 'every listed self-test ran exactly once' "log $STUB_LOG vs $WORK/expected-set.txt (stub side: $WORK/stub-set.txt)"
 fi
 expect_has "scripts/test-release.sh" 'the release test itself is in the list it runs' "$STUB_LOG"
 expect_not_has '挡住的原因' 'a clean repository has no blocking reason' "$WORK/s1.out"

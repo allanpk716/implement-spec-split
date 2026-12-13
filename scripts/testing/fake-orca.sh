@@ -60,8 +60,13 @@
 # that always follows it).
 # Entries of that key's table are consumed in numeric order, one per
 # call. An unkeyed call consumes only entries with no expect-* file. Queue
-# state is per run directory; a claim is an atomic `mkdir`, so concurrent calls
-# consume distinct entries without loss or duplication.
+# state is per run directory. The claim walk is serialized on a per-table
+# mkdir lock (one consumer walks and writes its claim at a time, then
+# releases; hooks and answers stay outside the lock), so concurrent calls
+# consume distinct entries without loss or duplication; a claim itself is an
+# atomic `mkdir`. A lock that never releases (a consumer killed while
+# walking) fails the call loudly with 64 after a bounded wait, rather than
+# hanging or double-answering.
 #
 # Loud failures (fixed codes, stderr names the address):
 #   64  a required protocol variable is missing, no command was given, or the
@@ -202,6 +207,27 @@ else
 fi
 [ -f "$table_dir/label" ] || printf '%s\n' "$label" > "$table_dir/label" 2>/dev/null || true
 
+# The claim walk is serialized: one consumer at a time takes the mkdir lock,
+# walks the table, writes its claim and releases. The per-entry mkdir claim is
+# atomic on its own, but the walk around it (which entry is free, which call
+# gets it) was observed on the ubuntu CI to interleave badly enough that two
+# concurrent calls answered the same entry while another went unanswered --
+# with every call exiting cleanly (runs 49029424119 answer-7, 49049680745
+# answer-9). Under the lock the walk sees the table exactly as the previous
+# consumer left it, so the numeric order holds no matter how the processes
+# are scheduled. The lock is held only for the walk; hooks and answers stay
+# outside it.
+claim_lock=$table_dir/claim-lock
+tries=0
+until mkdir "$claim_lock" 2>/dev/null; do
+  tries=$((tries + 1))
+  [ "$tries" -lt 200 ] || die "$EXIT_USAGE" "the queue lock never released: $claim_lock"
+  sleep 0.05
+done
+release_claim_lock() {
+  rmdir "$claim_lock" 2>/dev/null || true
+}
+
 entry=
 n=1
 while [ -d "$addr_dir/entries/$n" ]; do
@@ -213,6 +239,7 @@ while [ -d "$addr_dir/entries/$n" ]; do
   fi
   n=$((n + 1))
 done
+release_claim_lock
 
 if [ -z "$entry" ]; then
   if [ -d "$addr_dir/default" ]; then

@@ -15,6 +15,10 @@ SCRIPT=$ROOT/scripts/board.sh
 # shellcheck source=lib-platform.sh
 source "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/board-test.XXXXXX") || exit 125
+# Physical form (pwd -P): every spelling the fixtures hand to node, board's own
+# fs reads, and the assertions compare comes from this one form (票 #291). On
+# Git Bash that is /c/... even for a directory made under the /tmp mount.
+WORK=$(cd "$WORK" && pwd -P)
 HOME_DIR=$WORK/home
 STATE=$WORK/state
 BOARD=$WORK/board
@@ -42,6 +46,11 @@ FAKE_ORCA_GUARD_LOG=$ORCA_GUARD_LOG
 export FAKE_ORCA_RUN_DIR FAKE_ORCA_FIXTURE_DIR FAKE_ORCA_GUARD_LOG
 
 cleanup() {
+  # The background node fixtures go first: they are processes, not files, so
+  # the keep-dir escape below must not leave them running (审查 3 硬违规 2 /
+  # Spec c4). The explicit call before the summary is the ordinary path; this
+  # one covers every exit the suite takes before it gets there.
+  kill_worker_jobs
   [ -z "${BOARD_TEST_KEEP:-}" ] || return 0
   chmod -R u+w "$WORK" 2>/dev/null || true
   # Delete leaves first, then only now-empty directories.  This deliberately
@@ -55,7 +64,18 @@ ok() { PASSED=$((PASSED + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAILED=$((FAILED + 1)); printf 'FAIL %s: %s\n' "$1" "$2"; }
 
 jget() {
-  BOARD_JSON_FILE=$(platform_native_path "$1") BOARD_JSON_EXPR=$2 node -e '
+  # MSYS2_ENV_CONV_EXCL=BOARD_JSON_EXPR: when MSYS bash spawns a native node it
+  # runs every environment value through its argument heuristic (msys2
+  # environ.cc build_env), and the expression carries embedded rooted paths
+  # (`endsWith("/state/runs/alpha-101-…")`) that the heuristic rewrites to
+  # paths under the Git installation root -- the needle can then never match
+  # the JSON and `latest run selected` / `latest run name wins without
+  # run.json` stay false on Windows whatever the JSON carries (票 #291, and
+  # the same mechanism test-doctor.sh guards its needles against; 票 #302 平台
+  # CI fix r1). BOARD_JSON_FILE stays on the conversion path on purpose: a
+  # POSIX value is rewritten into the native spelling node can open.
+  MSYS2_ENV_CONV_EXCL='BOARD_JSON_EXPR' \
+    BOARD_JSON_FILE=$(platform_native_path "$1") BOARD_JSON_EXPR=$2 node -e '
     const fs = require("fs");
     const j = JSON.parse(fs.readFileSync(process.env.BOARD_JSON_FILE, "utf8"));
     const value = eval(process.env.BOARD_JSON_EXPR);
@@ -120,7 +140,12 @@ run_board() {
   shift
   : > "$output"
   : > "$output.err"
+  # ISS_LAUNCH_STATE_DIR is named explicitly: prune's launch-state default is
+  # os.homedir(), which on Windows reads USERPROFILE and ignores HOME, so the
+  # default would point outside this sandbox (票 #296). board.sh hands the value
+  # to node in native form (Rule 3, lib-platform.sh).
   env HOME="$HOME_DIR" ISS_STATE_DIR="$STATE" BOARD_DIR="$BOARD" \
+    ISS_LAUNCH_STATE_DIR="$HOME_DIR/.cache/implement-spec-split/launch" \
     BOARD_NOW="$NOW_ISO" BOARD_PIPELINE_STATUS="$BIN/fake-pipeline" \
     BOARD_CONCURRENCY=2 ISS_ORCA="$ORCA_BIN/orca" \
     FAKE_ORCA_FIXTURE_DIR="${BOARD_ORCA_SCENARIO:-$ORCA_FIXTURES}" \
@@ -341,14 +366,51 @@ NODE
 }
 
 DEAD_PID=""
-start_worker_pid() {
-  sleep 30 >/dev/null 2>&1 &
-  printf '%s' $!
+WORKER_JOB_PIDS=""
+start_worker_pid() { # tag: background a node that reports its own pid
+  # progress.sh judges the recorded pid with node's process.kill, and on
+  # Windows that sees only real Windows pids: bash's $! for a background job
+  # is an MSYS pid no Windows node can find, so the old `sleep 30 &` fixture
+  # read as dead there and every worker carried state=dead (票 #296, 票 #302
+  # 平台 CI fix r1). The fixture therefore launches node and lets it write its
+  # own pid; the MSYS job pid is kept in a file so the cleanup can kill it on
+  # both platforms.
+  node -e '
+    const fs = require("fs");
+    fs.writeFileSync(process.argv[1], String(process.pid));
+    setInterval(() => {}, 1000);
+    setTimeout(() => process.exit(0), 120000).unref();
+  ' "$WORK/worker-pid.$1" >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$WORK/worker-job.$1"
+  WORKER_JOB_PIDS="$WORKER_JOB_PIDS $WORK/worker-job.$1"
+  i=0
+  while [ "$i" -lt 50 ] && [ ! -s "$WORK/worker-pid.$1" ]; do
+    sleep 0.05
+    i=$((i + 1))
+  done
+  cat "$WORK/worker-pid.$1" 2>/dev/null || printf '0'
 }
-DEAD_PID=$(start_worker_pid)
-kill "$DEAD_PID" 2>/dev/null || true
-wait "$DEAD_PID" 2>/dev/null || true
-LIVE_PID=$(start_worker_pid)
+kill_worker_jobs() {
+  for job in $WORKER_JOB_PIDS; do
+    [ -f "$job" ] || continue
+    pid=$(cat "$job")
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
+}
+# The launcher is called from this shell, not inside a $(...): a command
+# substitution runs it in a subshell, where WORKER_JOB_PIDS is appended onto a
+# copy that dies with the substitution and the background node becomes that
+# subshell's child -- kill_worker_jobs then always saw an empty list and the
+# wait below waited on a process that is no child of this shell (审查 3 硬违规
+# 2 / Spec c4). Direct calls keep the job list here and make node a direct
+# child, so both actually work; the recorded pid is read back from the file.
+start_worker_pid dead >/dev/null
+DEAD_PID=$(cat "$WORK/worker-pid.dead")
+kill "$(cat "$WORK/worker-job.dead" 2>/dev/null)" 2>/dev/null || true
+wait "$(cat "$WORK/worker-job.dead" 2>/dev/null)" 2>/dev/null || true
+start_worker_pid live >/dev/null
+LIVE_PID=$(cat "$WORK/worker-pid.live")
 worker "$RUN101" impl-401 "$DEAD_PID" '' 0
 worker "$RUN101" impl-402 "$LIVE_PID" '' 0
 worker "$RUN101" impl-403 "$LIVE_PID" '' 2
@@ -476,8 +538,11 @@ check "interrupted claim mapped" "$BOARD/repos/owner__alpha.json" 'j.specs.find(
 check "claim counts calculated" "$BOARD/repos/owner__alpha.json" 'j.claims.active+","+j.claims.reserved+","+j.claims.interrupted' '2,1,1'
 check "run attached to claimed open spec" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).run.phase' implement
 check "parked run attached without claim" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===104).run.phase' parked
-check "latest run selected" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).run.dir.endsWith("/state/runs/alpha-101-'$(stamp 300)'")' true
-check "latest run name wins without run.json" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===107).run.dir.endsWith("/state/runs/alpha-107-'$(stamp 400)'") && j.specs.find(s=>s.number===107).run.phase===null' true
+# run.dir is board's own path.join over the native state dir, so its separator
+# is the platform's (backslash on Windows); the assertion compares the directory
+# name, not the spelling (票 #291).
+check "latest run selected" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).run.dir.replace(/\\/g, "/").endsWith("/state/runs/alpha-101-'$(stamp 300)'")' true
+check "latest run name wins without run.json" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===107).run.dir.replace(/\\/g, "/").endsWith("/state/runs/alpha-107-'$(stamp 400)'") && j.specs.find(s=>s.number===107).run.phase===null' true
 check "worker dead state" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).workers.find(w=>w.name==="impl-401").state' dead
 check "worker running state" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).workers.find(w=>w.name==="impl-402").state' running
 check "worker finished ok" "$BOARD/repos/owner__alpha.json" 'j.specs.find(s=>s.number===101).workers.find(w=>w.name==="merge-1").state' finished
@@ -569,17 +634,24 @@ run_board "$WORK/repo-dir.out" alpha
 expect_exit 0 "directory selector succeeds"
 expect_has 'owner/alpha' "directory selector resolves alpha" "$WORK/repo-dir.out"
 
+# The selector run happens in a subshell, so its RUN_EXIT has to be carried out
+# through a file (the epipe case below does the same); reading the parent's
+# stale value would make this assertion true for the wrong reason (票 #291).
 (
   cd "$WORK" || exit 125
   run_board "$WORK/repo-relative.out" repos/alpha
+  printf '%s\n' "$RUN_EXIT" > "$WORK/repo-relative.rc"
 )
+RUN_EXIT=$(cat "$WORK/repo-relative.rc")
 expect_exit 0 "relative path selector succeeds"
 expect_has 'owner/alpha' "relative path resolves alpha" "$WORK/repo-relative.out"
 
 (
   cd "$WORK/alpha-wt/spec-999" || exit 125
   run_board "$WORK/repo-cwd.out"
+  printf '%s\n' "$RUN_EXIT" > "$WORK/repo-cwd.rc"
 )
+RUN_EXIT=$(cat "$WORK/repo-cwd.rc")
 expect_exit 0 "inside worktree defaults to repository"
 expect_has 'owner/alpha' "worktree default resolves repository" "$WORK/repo-cwd.out"
 
@@ -860,8 +932,7 @@ else
   ok "no run calls the orca on PATH instead of ISS_ORCA"
 fi
 
-kill "$LIVE_PID" 2>/dev/null || true
-wait "$LIVE_PID" 2>/dev/null || true
+kill_worker_jobs
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 printf 'BOARD_COUNT=%d\n' "$PASSED"

@@ -14,6 +14,11 @@ SCRIPT=$ROOT/scripts/close-self.sh
 # physical POSIX path the test builds.
 # shellcheck source=lib-platform.sh
 source "$ROOT/scripts/lib-platform.sh"
+# The cross-platform fault injection the bad_path_arg case needs
+# (deny_dir_enter), shared with the lock/route/dispatch and install suites
+# (票 #293 引入时是本套件私有的一对，审查 2 拍板 3A 收编进共享库).
+# shellcheck source=testing/deny-grant.sh
+. "$ROOT/scripts/testing/deny-grant.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/close-self-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 # The physical path, without the // that a TMPDIR ending in a slash leaves:
@@ -115,6 +120,10 @@ expect_before() { # text1 text2 name file: the first line with text1 comes befor
   else
     bad "$3" "[$1] at line [$first], [$2] at line [$second]"
   fi
+}
+
+skip_case() { # name: one assertion-level SKIP with a reason at the line start (#212)
+  printf 'SKIP %s (this platform cannot make a directory impossible to enter: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' "$1"
 }
 
 write_orca_fixture() { # file worktreePath [tabId] [leafId]
@@ -1157,6 +1166,37 @@ expect_has 'rc=128' "logging: the failed git worktree remove records its real ex
 expect_has 'branch -d rc=1' "logging: the failed git branch -d records its real exit code" "$RUN_LOG/close-self.log"
 expect_dir "$WT_LOG_PGFAIL" "logging: a failed plain git removal leaves the worktree"
 
+# plain_git_remove's leftover branch (票 #298): git reports success but the
+# directory is still there -- the Windows case where a process stood in it. A
+# fake git on PATH makes `worktree remove` an empty operation and hands every
+# other call to the real git (the REAL_GIT/SWEEP_GIT shape
+# test-sweep-worktrees.sh uses), so the removal's rc stays 0 and the check
+# behind it fires: a warning on stderr, the appended note in the exit record,
+# the directory kept, exit 0. `branch -d` goes to the real git and fails its
+# own way here (the branch is still checked out in the kept directory); the
+# record carries that as its branch -d rc= note beside the leftover note.
+new_spec_worktree 141 WT_LOG_LEFT
+cat > "$BIN/git" <<EOF
+#!/usr/bin/env bash
+prev=
+for arg in "\$@"; do
+  if [ "\$arg" = remove ] && [ "\$prev" = worktree ]; then
+    exit 0
+  fi
+  prev=\$arg
+done
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$BIN/git"
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
+run_close "$WORK/log-leftover.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_LEFT"
+rm -f "$BIN/git"
+expect_exit 0 "logging: a removal that left the directory exits 0"
+expect_has 'reported success but' "logging: a removal that left the directory warns on stderr" "$WORK/log-leftover.out.err"
+expect_has 'directory still present after removal' "logging: the leftover directory is appended to the exit record" "$RUN_LOG/close-self.log"
+expect_dir "$WT_LOG_LEFT" "logging: a removal that left the directory keeps the directory"
+
 # no_terminal: a session that names a terminal Orca does not list, and one run
 # where Orca itself is not installed.
 rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
@@ -1190,14 +1230,21 @@ case "$last_exit" in
   *) bad "logging: the land line is not mistaken for the last exit" "$last_exit" ;;
 esac
 
-# bad_path_arg: a --remove-worktree path that cannot be resolved.
+# bad_path_arg: a --remove-worktree path that cannot be resolved. The
+# unenterable directory is deny_dir_enter's fixture: real on POSIX (chmod) and
+# Windows (icacls deny) alike, probe-checked; where the platform ignores the
+# injection the case SKIPs assertion-level instead (#212, 票 #293).
 mkdir -p "$WORK/noread-dir"
-chmod 000 "$WORK/noread-dir"
 rm -f "$RUN_LOG/close-self.log"
-run_close "$WORK/log-badpath.out" --run-dir "$RUN_LOG" --remove-worktree "$WORK/noread-dir"
-chmod u+rwx "$WORK/noread-dir"
-expect_exit 1 "logging: an unresolvable --remove-worktree path exits 1"
-expect_has 'mode=landing exit=bad_path_arg' "logging: an unresolvable path is recorded as bad_path_arg" "$RUN_LOG/close-self.log"
+if deny_dir_enter "$WORK/noread-dir"; then
+  run_close "$WORK/log-badpath.out" --run-dir "$RUN_LOG" --remove-worktree "$WORK/noread-dir"
+  grant_dir_enter "$WORK/noread-dir"
+  expect_exit 1 "logging: an unresolvable --remove-worktree path exits 1"
+  expect_has 'mode=landing exit=bad_path_arg' "logging: an unresolvable path is recorded as bad_path_arg" "$RUN_LOG/close-self.log"
+else
+  skip_case 'logging: an unresolvable --remove-worktree path exits 1'
+  skip_case 'logging: an unresolvable path is recorded as bad_path_arg'
+fi
 
 # The deferred branch: a clean, merged landing close never calls orca worktree
 # rm (Orca refuses to remove the worktree its terminal runs in); it records the

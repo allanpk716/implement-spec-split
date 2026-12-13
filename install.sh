@@ -225,11 +225,19 @@ for tool in node git; do
 done
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || { echo "cannot locate the script directory: $0" >&2; exit 2; }
-REPO_ROOT=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: ${SCRIPT_DIR}（运行脚本的 checkout 取脚本所在的仓库根）" >&2; exit 2; }
-REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 
 # shellcheck source=scripts/lib-platform.sh
 . "$SCRIPT_DIR/scripts/lib-platform.sh" || { echo "cannot load scripts/lib-platform.sh" >&2; exit 2; }
+
+# The checkout question goes to git with the script directory in the native
+# spelling (platform_native_path): on Windows a `git` on PATH that MSYS does
+# not convert arguments for -- the suites' tools directories carry git under an
+# extension-less copy, where the POSIX `/c/...` form reaches git literally --
+# would answer "not a git checkout" for a real checkout (票 #292). A native
+# drive-letter path is unambiguous for every git, and the answer is put back
+# into this shell's spelling by the cd + pwd -P below.
+REPO_ROOT=$(git -C "$(platform_native_path "$SCRIPT_DIR")" rev-parse --show-toplevel 2>/dev/null) || { echo "not a git checkout: ${SCRIPT_DIR}（运行脚本的 checkout 取脚本所在的仓库根）" >&2; exit 2; }
+REPO_ROOT=$(cd "$REPO_ROOT" && pwd -P)
 
 # The main checkout this repository belongs to, when it can be told (规格 #197
 # 审查取舍项 2、4、5; 规格 #199 票 #205). platform_main_checkout answers for a
@@ -476,7 +484,7 @@ windows_skill() {
     if [ "$CHECK_MODE" -eq 1 ]; then
       if [ -e "$link" ]; then
         actual=$(phys "$link"); [ -n "$actual" ] || actual=$old
-        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 软链指向别处：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 指向别处（软链）：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
       else
         add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空软链：${old} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
       fi
@@ -494,15 +502,15 @@ windows_skill() {
     actual=$jt
     actual=${actual%/}
     if [ "$actual" = "${target%/}" ] || { [ -e "$link" ] && [ "$(phys "$link")" = "$target" ]; }; then
-      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} junction 已指向运行脚本的 checkout" "$target"
+      add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 已指向运行脚本的 checkout（junction）" "$target"
       return
     fi
     if [ -e "$actual" ]; then what="指向 ${actual}"; else what="悬空指向 ${actual}"; fi
     if [ "$CHECK_MODE" -eq 1 ]; then
       if [ -e "$actual" ]; then
-        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} junction 指向别处：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
+        add FAIL wrong 0 "$name" "$dir" "$link" "$target" "${name} 指向别处（junction）：${actual}（运行脚本的 checkout 是 ${target}）" "运行 ${REPO_ROOT}/install.sh 改指"
       else
-        add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空 junction：${actual} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
+        add FAIL dangling 0 "$name" "$dir" "$link" "$target" "${name} 悬空链（junction）：${actual} 不存在" "运行 ${REPO_ROOT}/install.sh 改指"
       fi
       return
     fi
@@ -523,18 +531,18 @@ windows_skill() {
     if [ "$actual" = "$target" ]; then
       add PASS ok 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录，就是运行脚本的 checkout 的对应目录，视为已就位" ""
     else
-      add WARN real-dir 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录不是 junction，未动：${link}（运行脚本的 checkout 是 ${target}）" "另一份 clone？确认后改名或删除，再运行 ${REPO_ROOT}/install.sh"
+      add WARN real-dir 0 "$name" "$dir" "$link" "$target" "${name} 是真实目录不是软链，未动：${link}（运行脚本的 checkout 是 ${target}）" "另一份 clone？确认后改名或删除，再运行 ${REPO_ROOT}/install.sh"
     fi
     return
   fi
   if [ "$CHECK_MODE" -eq 1 ]; then
-    add FAIL missing 0 "$name" "$dir" "$link" "$target" "${name} 缺 junction：${link}" "运行 ${REPO_ROOT}/install.sh 建 junction"
+    add FAIL missing 0 "$name" "$dir" "$link" "$target" "${name} 缺链（junction）：${link}" "运行 ${REPO_ROOT}/install.sh 建链"
     return
   fi
   if platform_link_dir "$target" "$link" 2>"$ERR"; then
-    add PASS created 1 "$name" "$dir" "$link" "$target" "${name} 已建 junction" "$target"
+    add PASS created 1 "$name" "$dir" "$link" "$target" "${name} 已建链（junction）" "$target"
   else
-    add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 建 junction 失败：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
+    add WARN manual 0 "$name" "$dir" "$link" "$target" "${name} 建链失败（junction）：$(tr '\n' ' ' < "$ERR")" "$(manual_hint "$link" "$target")"
   fi
 }
 
@@ -624,11 +632,11 @@ stale_links() {
     [ -e "$target" ] && continue
     inside_repo "$target" || continue
     if [ "$CHECK_MODE" -eq 1 ]; then
-      add FAIL dangling 0 "$name" "" "$entry" "" "${name} 悬空 junction：仓库里已没有这个技能，${target} 不存在" "运行 ${REPO_ROOT}/install.sh 删除"
+      add FAIL dangling 0 "$name" "" "$entry" "" "${name} 悬空链（junction）：仓库里已没有这个技能，${target} 不存在" "运行 ${REPO_ROOT}/install.sh 删除"
     elif platform_unlink_dir "$entry" 2>"$ERR"; then
-      add PASS removed 1 "$name" "" "$entry" "" "${name} 已删除悬空 junction（原指向 ${target}）" ""
+      add PASS removed 1 "$name" "" "$entry" "" "${name} 已删除悬空链（junction，原指向 ${target}）" ""
     else
-      add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空 junction 失败：${entry}（$(tr '\n' ' ' < "$ERR")）" "$(manual_hint "$entry" "$target" remove)"
+      add FAIL error 0 "$name" "" "$entry" "" "${name} 删除悬空链失败（junction）：${entry}（$(tr '\n' ' ' < "$ERR")）" "$(manual_hint "$entry" "$target" remove)"
     fi
   done
 }
@@ -901,7 +909,11 @@ fi
 # core.quotePath=false: git would otherwise print a non-ASCII path escaped and
 # quoted, which the pattern below could not match.
 KNOWN=
-SKILL_FILES=$(git -c core.quotePath=false -C "$REPO_ROOT" ls-files 2>/dev/null | grep -E '(^|/)SKILL\.md$') || true
+# The same native spelling as the checkout question above: a git that MSYS does
+# not convert arguments for must not read `/c/...` literally here either (票
+# #292). The listed paths are repo-relative, so the spelling of -C changes
+# nothing about them.
+SKILL_FILES=$(git -c core.quotePath=false -C "$(platform_native_path "$REPO_ROOT")" ls-files 2>/dev/null | grep -E '(^|/)SKILL\.md$') || true
 [ -n "$SKILL_FILES" ] || { echo "no SKILL.md is tracked in ${REPO_ROOT}" >&2; exit 2; }
 while IFS= read -r file; do
   [ -n "$file" ] || continue

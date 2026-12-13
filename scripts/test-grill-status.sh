@@ -7,6 +7,11 @@ set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT=$ROOT/scripts/grill-status.sh
+# grill-status cd's to `git rev-parse --show-toplevel` before calling gh, so
+# the fake gh's recorded $PWD is that answer in whatever spelling this shell
+# keeps it; the assertion below compares against the same source (票 #291).
+# shellcheck source=lib-platform.sh
+. "$ROOT/scripts/lib-platform.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/grill-status-test.XXXXXX")
 WORK=$(cd "$WORK" && pwd)
 BIN=$WORK/bin
@@ -146,7 +151,18 @@ run_grill_status() {
 : > "$GH_LOG"
 run_grill_status "$WORK/status.out" "$REPO"
 expect_exit 0 'repository argument lists all matching runs'
-expect_file_has "$REPO" 'gh queries run inside the repository' "$GH_LOG"
+# The directory the fake gh ran in is grill-status's REPO_ROOT -- git's answer
+# -- spelled by this shell as $PWD after the cd: native where git printed it
+# native, MSYS where the shell normalized it. Either spelling names the same
+# repository (票 #291); grep for both instead of one $REPO spelling that only
+# one platform produces.
+GRILL_REPO_TOP=$(git -C "$REPO" rev-parse --show-toplevel)
+if grep -Fq -- "$GRILL_REPO_TOP" "$GH_LOG" 2>/dev/null ||
+  grep -Fq -- "$(platform_msys_path "$GRILL_REPO_TOP")" "$GH_LOG" 2>/dev/null; then
+  record PASS 'gh queries run inside the repository'
+else
+  record FAIL 'gh queries run inside the repository' "missing [$GRILL_REPO_TOP] in $(basename "$GH_LOG")"
+fi
 
 cat > "$WORK/expected-status.out" <<EOF
 ■ 完成 grill 状态  (2026-01-01 09:00 feature)  已完成

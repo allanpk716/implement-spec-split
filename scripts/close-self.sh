@@ -756,7 +756,7 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
   fi
   printf 'close-self: removing worktree %s with git and closing this terminal\n' "$REMOVE_NORM"
   if [ "$DRY" -eq 1 ]; then
-    printf 'dry-run: git -C %s worktree remove %s\n' "$REMOVE_NORM" "$REMOVE_NORM"
+    printf 'dry-run: git -C %s worktree remove %s\n' "${MAIN_WT:-$REMOVE_NORM}" "$REMOVE_NORM"
     if [ -n "$BRANCH" ]; then
       printf 'dry-run: git -C %s branch -d %s\n' "${MAIN_WT:-$REMOVE_NORM}" "$BRANCH"
     fi
@@ -767,12 +767,29 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
   # remove` (a dirty worktree, 128) is not flattened to 1, and the rc= field
   # keeps the first failure while a failing `git branch -d` adds its own real
   # code to the reason. Both codes stay readable in the one exit record.
+  #
+  # The removal is asked of git from the main worktree, not from inside the
+  # worktree being removed: `git -C <dir>` makes <dir> git's own working
+  # directory, and a process cannot delete the directory it stands in on
+  # Windows -- the contents go and the top-level directory is left behind (票
+  # #298). The main worktree knows every linked worktree of the same
+  # repository; when it cannot be told (a bare repository, a git failure), git
+  # runs from inside as before.
   rc=0
   branch_note=
-  git -C "$REMOVE_NORM" worktree remove "$REMOVE_NORM" || {
+  leftover_note=
+  git -C "${MAIN_WT:-$REMOVE_NORM}" worktree remove "$REMOVE_NORM" || {
     rc=$?
     warn "git worktree remove $REMOVE_NORM failed; it may still exist"
   }
+  # git must not just say it removed the worktree: the directory has to be
+  # gone. When it is still there after a success, say so -- as a warning, and
+  # in the exit record -- and leave it: deleting it here would mean a recursive
+  # remove of a worktree, exactly what 票 #298 forbids.
+  if [ "$rc" -eq 0 ] && [ -e "$REMOVE_NORM" ]; then
+    leftover_note="; directory still present after removal"
+    warn "git worktree remove reported success but $REMOVE_NORM is still there; it is left in place (no recursive delete, 票 #298)"
+  fi
   if [ -n "$BRANCH" ]; then
     git -C "${MAIN_WT:-$REMOVE_NORM}" branch -d "$BRANCH" || {
       branch_rc=$?
@@ -781,7 +798,7 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
       warn "git branch -d $BRANCH failed; the branch is kept"
     }
   fi
-  log_exit plain_git_remove "removed with plain git (branch ${BRANCH:-none}${branch_note})" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" "$rc"
+  log_exit plain_git_remove "removed with plain git (branch ${BRANCH:-none}${branch_note}${leftover_note})" "$REMOVE_NORM" "$WT_PATH" "$REMOVE_NORM" "$rc"
   close_self || { warn "orca terminal close failed"; exit 1; }
   exit 0
 fi

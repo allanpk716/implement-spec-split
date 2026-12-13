@@ -237,7 +237,10 @@ HERE_WT=$("$GIT" rev-parse --show-toplevel 2>/dev/null || true)
 # the Ticket worktree table below is keyed on: git prints /c/... under Git Bash
 # while node's realpath gives C:\..., so the rule-3 guard has to compare like
 # with like or a sweep run by hand from inside a Ticket worktree would remove it
-# (审查 r4 Standards 1). Falls back to git's spelling when it cannot resolve.
+# (审查 r4 Standards 1). The realpath comes back in node's native spelling and
+# every table it is compared against is the shell's MSYS one, so the boundary
+# converts once more (票 #302 平台 CI fix r1). Falls back to git's spelling when
+# it cannot resolve.
 HERE_REAL=$(
   [ -n "${HERE_WT:-}" ] &&
     ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" HERE_WT="$(platform_native_path "$HERE_WT")" node -e '
@@ -245,6 +248,7 @@ HERE_REAL=$(
     ' 2>/dev/null ||
     printf '%s' "${HERE_WT:-}"
 )
+HERE_REAL=$(platform_msys_path "${HERE_REAL:-}")
 
 # --- node helpers ------------------------------------------------------------
 
@@ -274,9 +278,22 @@ list_repos() { # prints repo<US>auto_land
 }
 
 # The Orca repo registry maps owner/name to the local checkout; prints
-# path<TAB>Orca repo id, or nothing.
+# path<TAB>Orca repo id, or nothing. Every registry entry matching the repo is
+# printed and the existence judgment happens here in the shell (票 #291): the
+# registered path arrives either in the native spelling a native orca.exe
+# prints (C:/...) or in the MSYS spelling this shell spells (/c/...), and
+# node's fs resolves an MSYS path against the current drive, where it never
+# exists -- every repo then read as 找不到本地 checkout. The shell's [ -d ] reads
+# both spellings; the first existing one wins, the old first-existing-entry
+# order preserved.
 repo_path() { # repo -> path<TAB>repo id
-  REPO_WANT=$1 node -e '
+  local found= candidate= id=
+  while IFS=$'\t' read -r candidate id; do
+    if [ -n "$candidate" ] && [ -d "$candidate" ]; then
+      found=$candidate$'\t'$id
+      break
+    fi
+  done < <(REPO_WANT=$1 node -e '
     const fs = require("fs");
     const want = process.env.REPO_WANT.toLowerCase();
     let value = null;
@@ -287,12 +304,10 @@ repo_path() { # repo -> path<TAB>repo id
         .toLowerCase().replace(/^github\.com\//, "");
       if (key !== want) continue;
       const candidate = String(repo.path || "");
-      if (candidate && fs.existsSync(candidate)) {
-        process.stdout.write(candidate + "\t" + String(repo.id || ""));
-        process.exit(0);
-      }
+      if (candidate) process.stdout.write(candidate + "\t" + String(repo.id || "") + "\n");
     }
-  ' "$WORK/orca-repos.json"
+  ' "$WORK/orca-repos.json")
+  printf '%s' "$found"
 }
 
 origin_slug() { # path -> owner/name of origin, or nothing
@@ -378,7 +393,7 @@ candidates() { # repo id
 # Exits 1 when Orca fails, 2 when a page cannot be read, 3 when the list was
 # cut short at SWEEP_PAGES.
 walk_workers() {
-  local cursor= page=0 list rows line next
+  local cursor= page=0 list rows line next w
   WORKERS=
   SCOPE=
   while :; do
@@ -410,7 +425,12 @@ walk_workers() {
       case "$line" in
         cursor$'\t'*) next=${line#cursor$'\t'} ;;
         scope$'\t'*) SCOPE=${line#scope$'\t'} ;;
-        *) WORKERS="${WORKERS}${line}"$'\n' ;;
+        *)
+          # A worker row's first column is node's realPath (native spelling);
+          # the shell compares it with candidate rows in the MSYS spelling, so
+          # the boundary converts (票 #291).
+          w=${line%%$'\t'*}
+          WORKERS="${WORKERS}$(platform_msys_path "$w")"$'\t'"${line#*$'\t'}"$'\n' ;;
       esac
     done <<< "$rows"
     [ -n "$next" ] || return 0
@@ -491,6 +511,7 @@ worker_verdict() { # worktree realpath
 # nothing), 4 when it names no host scope (a candidate on a host the page left
 # out cannot be told from one it covered).
 ps_index() {
+  local rc ppath paga
   orca_worktree_ps > "$WORK/ps.json" 2>"$WORK/ps.err" || {
     printf 'orca worktree ps 失败：%s' "$(head -n 1 "$WORK/ps.err" 2>/dev/null)"
     return 1
@@ -534,6 +555,19 @@ ps_index() {
     fs.writeFileSync(rows, lines.join("\n") + (lines.length ? "\n" : ""));
     process.stdout.write(scope.hostIds.map(String).join(","));
   ' "$WORK/ps.json" "$WORK/ps.tsv"
+  rc=$?
+  # The rows are node realPaths (native spelling); the shell reads them with
+  # candidate rows and Ticket rows in the MSYS spelling, so the boundary
+  # converts (票 #302 平台 CI fix r1). The node's own exit code (1 Orca failed,
+  # 2 unparseable, 3 truncated, 4 no hostScope) is the verdict, so it is kept.
+  if [ "$rc" -eq 0 ] && [ -s "$WORK/ps.tsv" ]; then
+    : > "$WORK/ps.msys.tsv"
+    while IFS=$'\t' read -r ppath paga; do
+      printf '%s\t%s\n' "$(platform_msys_path "$ppath")" "$paga" >> "$WORK/ps.msys.tsv"
+    done < "$WORK/ps.tsv"
+    mv "$WORK/ps.msys.tsv" "$WORK/ps.tsv"
+  fi
+  return "$rc"
 }
 
 # What the ps index says of one worktree: none | ps-live<TAB>agents |
@@ -649,10 +683,10 @@ gh_issue_state() { # repo, spec -> closed|open, gh's exit status when it cannot 
 # 1) -- and isMain marks the repository's main worktree, so rule 3 (never the
 # main worktree) can hold for a Ticket worktree too (审查 r3 Standards 2).
 ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-t<m><TAB>isMain
-  local rc
+  local rc rows tpath tref tmain
   "$GIT" -C "$1" worktree list --porcelain > "$WORK/tickets.txt" 2>"$WORK/tickets.err"; rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
-  SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
+  rows=$(SPEC_N=$2 ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
     const fs = require("fs");
     const {worktreeIdentities, branchIdentity} = require(process.env.ISS_LIB_STATE);
     const {realPath} = require(process.env.ISS_LIB_FS);
@@ -667,7 +701,15 @@ ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-
       }
     }
     process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));
-  ' "$WORK/tickets.txt"
+  ' "$WORK/tickets.txt") || return $?
+  # The rows are node realPaths (native spelling); every consumer from here on
+  # is this shell -- the verdict tables, candidates.tsv, the orca selector, the
+  # emitted lines and the close-self log -- in the MSYS spelling, so the
+  # boundary converts (票 #302 平台 CI fix r1).
+  while IFS=$'\t' read -r tpath tref tmain; do
+    [ -n "$tpath" ] || continue
+    printf '%s\t%s\t%s\n' "$(platform_msys_path "$tpath")" "$tref" "$tmain"
+  done <<< "$rows"
 }
 
 # `orca terminal list --json`, indexed once before anything is removed:
@@ -680,7 +722,7 @@ ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-
 # a settled retained external-terminal row, and the Landed cleanup terminal
 # check reuses the same answer instead of asking Orca once per dispatch.
 terminal_index() {
-  local list rc
+  local list rc tw th tk
   list=$(orca_terminal_list 2>"$WORK/terminal.err"); rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
   printf '%s' "$list" | ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
@@ -700,6 +742,23 @@ terminal_index() {
     }
     fs.writeFileSync(process.argv[1], lines.join("\n") + (lines.length ? "\n" : ""));
   ' "$WORK/terminals.tsv"
+  rc=$?
+  # node's own code is the verdict (2 unparseable or no result.terminals; a
+  # failing list is caught above): without this capture a parse failure fell
+  # through the empty-if below and returned 0, and the Landed cleanup and
+  # worker_verdict both read that as "no live terminal" -- fail-open where the
+  # contract at the top says keep (审查 3 硬违规 1 / Spec c3). The shape is
+  # ps_index's: capture, return, convert only on success.
+  [ "$rc" -eq 0 ] || return "$rc"
+  # The rows are node realPaths (native spelling); the shell reads them with
+  # candidate rows in the MSYS spelling, so the boundary converts (票 #291).
+  if [ -s "$WORK/terminals.tsv" ]; then
+    : > "$WORK/terminals.msys.tsv"
+    while IFS=$'\t' read -r tw th tk; do
+      printf '%s\t%s\t%s\n' "$(platform_msys_path "$tw")" "$th" "$tk" >> "$WORK/terminals.msys.tsv"
+    done < "$WORK/terminals.tsv"
+    mv "$WORK/terminals.msys.tsv" "$WORK/terminals.tsv"
+  fi
 }
 
 # The one terminal read of a round, success or failure alike: the first caller
@@ -736,7 +795,13 @@ candidate_host() { # realpath -> host column of its candidate row, or empty
   # The rows are unit-separator separated (a tab would collapse an empty
   # branch column); awk on macOS does not read \x1f as that byte, so the split
   # is done the way the file was written.
-  CANDIDATE_WANT=$1 node -e '
+  # MSYS2_ENV_CONV_EXCL: the want path is the MSYS spelling the rows are keyed
+  # on, and MSYS rewrites path-looking env values handed to a native node (the
+  # test-doctor needles, 票 #302 平台 CI fix r1) -- rewritten, it matched no
+  # row, so a ps witness read every Ticket worktree's host as unknown and the
+  # Landed cleanup's kept line said 本机 instead of naming the Ticket's own
+  # host (票 #302 平台 CI fix r2). Off MSYS the variable is inert.
+  MSYS2_ENV_CONV_EXCL='CANDIDATE_WANT' CANDIDATE_WANT=$1 node -e '
     const fs = require("fs");
     let text = "";
     try { text = fs.readFileSync(process.argv[1], "utf8"); } catch (_) {}
@@ -1275,7 +1340,14 @@ sweep_repo() { # repo path orca repo id
   # rows are judged first: a qualifying Landed cleanup records the Spec number
   # (WORK/landed.specs) before its Ticket rows are reached, so those rows are
   # skipped rather than reported again, whatever order git listed them in.
-  candidates "$orca_id" > "$WORK/candidates.tsv"
+  # The rows come out of node in the native spelling its fs (lib-fs realPath)
+  # uses; every consumer from here on is this shell, whose spelling is the MSYS
+  # one, so the boundary converts once here (ADR 0005, 票 #291). Off Windows the
+  # conversion is the path unchanged.
+  : > "$WORK/candidates.tsv"
+  while IFS=$'\x1f' read -r cpath rest; do
+    printf '%s\x1f%s\n' "$(platform_msys_path "$cpath")" "$rest" >> "$WORK/candidates.tsv"
+  done < <(candidates "$orca_id")
   : > "$WORK/landed.specs"
   while IFS=$'\x1f' read -r cpath cbranch cisMain corphan cexists corca chere chost cspec ckind; do
     [ "$ckind" = spec ] || continue

@@ -161,8 +161,12 @@ worktree_key() { # <path>
 # <file> with the text in the form this platform's Orca boundary takes -- the
 # native spelling on Windows, the text as written elsewhere. Only that one form
 # is accepted: a launch-wave that handed Orca an MSYS path must fail here, not
-# pass on a fallback (票 #112). expect_has and expect_arg_after share this
-# instead of each carrying its own copy.
+# pass on a fallback (票 #112). expect_arg_after uses it for the dispatch argv,
+# which is the one place a path crosses to Orca in this suite's files (票 #297:
+# expect_has must not -- the product's stdout, the claim log and the call log
+# spell paths the way this shell does, because the fakes answer in the test's
+# own spelling and launch-wave echoes it; blanket-converting every needle made
+# every stdout assertion look for a C:/ form the product never prints).
 accept_native_form() { # <file> <text> <check> [extra...]
   local file=$1 text=$2 check=$3
   shift 3
@@ -170,6 +174,22 @@ accept_native_form() { # <file> <text> <check> [extra...]
     text=$(native_text "$text")
   fi
   "$check" "$file" "$text" "$@"
+}
+
+# expect_plan_has <file> <text> <name>: expect_has for a needle that quotes a
+# worktree path from the plan. The plan JSON is written by this fixture's own
+# node call, and node is a native program: MSYS converts the fixture's
+# POSIX-looking argv, so on Windows the plan -- and with it the product's
+# stdout, which echoes the plan's worktree column -- spells the path the
+# native way, not the way this shell does (run 49034134001: the four
+# resume-manual assertions missed for exactly this). The needle gets the
+# accept_native_form treatment; off Windows it is the text as written.
+expect_plan_has() { # <file> <text> <name>
+  local file=$1 text=$2 name=$3
+  if [ "$NATIVE_WORK" != "$WORK" ]; then
+    text=$(native_text "$text")
+  fi
+  expect_has "$text" "$name" "$file"
 }
 
 grep_has() { # <file> <text>
@@ -181,7 +201,7 @@ expect_has() {
   text=$1
   name=$2
   file=$3
-  if accept_native_form "$file" "$text" grep_has; then
+  if grep_has "$file" "$text"; then
     record PASS "$name"
   else
     record FAIL "$name" "missing [$text]; $(tail -n 5 "$file" 2>/dev/null)"
@@ -1238,10 +1258,10 @@ orca_status_offline
 run_launch "$WORK/offline-dry.out"
 expect_exit 0 "offline dry run succeeds"
 expect_has '不在 Orca 里，请在各 worktree 手动运行：' 'offline dry run uses manual heading' "$WORK/offline-dry.out"
-expect_has " #222（恢复，需手动）→ cd $WT222 后运行 /implement-spec-split 222 --auto-land --parallel 2" \
-  'offline visible resume is manual' "$WORK/offline-dry.out"
-expect_has " #224（恢复，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
-  'offline invisible resume remains manual' "$WORK/offline-dry.out"
+expect_plan_has "$WORK/offline-dry.out" " #222（恢复，需手动）→ cd $WT222 后运行 /implement-spec-split 222 --auto-land --parallel 2" \
+  'offline visible resume is manual'
+expect_plan_has "$WORK/offline-dry.out" " #224（恢复，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
+  'offline invisible resume remains manual'
 expect_has ' #237 → /implement-spec-split 237 --auto-land --parallel 2' \
   'offline new spec is direct' "$WORK/offline-dry.out"
 expect_without '（新 worktree）' 'offline dry run omits Orca label' "$WORK/offline-dry.out"
@@ -1271,7 +1291,28 @@ expect_has '已启动 2 份，跳过 1 份，失败 0 份。' 'apply summary is 
 expect_has 'Orca Run：run_wave' 'apply prints the wave Run' "$WORK/apply.out"
 expect_has 'orca orchestration run-use --id run_wave' 'apply tells how to take the Run over' "$WORK/apply.out"
 expect_has '4' 'max-workers receives worker total' "$MAX_LOG"
-expect_has "$MAIN_WORKTREE_PATH" 'claim commands run in the main worktree' "$CLAIM_LOG"
+# The claim records name their cwd in the claim process's own spelling, which
+# on Windows is the /c/ form git's native worktree report turns into -- one
+# directory, three spellings (this test built /tmp/..., git reports C:/..., the
+# claim answers /c/...). Every recorded claim cwd is therefore compared with
+# the main worktree by file identity, not by spelling (票 #297).
+claim_cwds=$(awk '/^claim$/{ getline; print; }' "$CLAIM_LOG" 2>/dev/null)
+# The loop runs in this shell (the heredoc only redirects stdin, it does not
+# isolate a subshell), so a mismatch sets a flag instead of exiting: a failed
+# comparison must be recorded FAIL and the suite must go on to its summary
+# (MAINTAINING 自测：每断言 record PASS/FAIL，套件跑完打印汇总).
+claim_cwd_ok=1
+[ -n "$claim_cwds" ] || claim_cwd_ok=0
+while IFS= read -r recorded_cwd; do
+  [ -d "$recorded_cwd" ] && [ "$recorded_cwd" -ef "$REPO" ] || { claim_cwd_ok=0; break; }
+done <<CLAIM_CWDS
+$claim_cwds
+CLAIM_CWDS
+if [ "$claim_cwd_ok" -eq 1 ]; then
+  record PASS 'claim commands run in the main worktree'
+else
+  record FAIL 'claim commands run in the main worktree' "log=$(cat "$CLAIM_LOG" 2>/dev/null)"
+fi
 expect_before 'max-workers' 'orchestration run-create' 'max-workers runs before the wave Run is created' "$CALLS_VIEW"
 expect_before 'orchestration run-create' 'worktree create' 'the wave Run exists before the first worktree is created' "$ORCA_VIEW"
 expect_before 'orchestration run-create' 'orchestration worker-start' 'the wave Run exists before the first dispatch' "$ORCA_VIEW"
@@ -1980,16 +2021,16 @@ export LAUNCH_PLAN_FILE_OVERRIDE LAUNCH_PLAN_TEXT_FILE_OVERRIDE
 : > "$CLAIM_LOG"
 run_launch "$WORK/invisible-without-main-dry.out"
 expect_exit 0 "invisible resume without main worktree dry run succeeds"
-expect_has " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
-  'invisible resume without main worktree dry run stays manual' "$WORK/invisible-without-main-dry.out"
+expect_plan_has "$WORK/invisible-without-main-dry.out" " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
+  'invisible resume without main worktree dry run stays manual'
 expect_without 'reserve' 'dry run without main worktree makes no claim' "$CLAIM_LOG"
 expect_without 'worker-start' 'dry run without main worktree dispatches nothing' "$ORCA_VIEW"
 
 : > "$CLAIM_LOG"
 run_launch "$WORK/invisible-without-main.out" --apply
 expect_exit 0 "invisible resume without main worktree remains manual"
-expect_has " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
-  'invisible resume without main worktree stays manual' "$WORK/invisible-without-main.out"
+expect_plan_has "$WORK/invisible-without-main.out" " #224（恢复，worktree 不在 Orca 列表里，需手动）→ cd $WT224 后运行 /implement-spec-split 224 --auto-land --parallel 2" \
+  'invisible resume without main worktree stays manual'
 expect_has '已启动 0 份，跳过 1 份，失败 0 份。' \
   'manual invisible resume summary counts skip' "$WORK/invisible-without-main.out"
 expect_without 'reserve' 'manual invisible resume is not claimed' "$CLAIM_LOG"
@@ -2408,14 +2449,13 @@ LEFTOVER_STATE=$WORK/leftover-state
 LEFTOVER_LAUNCH_STATE=$WORK/leftover-launch-state
 LEFTOVER_RUNS=$LEFTOVER_STATE/runs
 LAND_ROOT=$WORK/git-repo-wt
-# `git worktree list` reports real paths (/private/var on macOS); the spec
-# worktree names a leftover, so expect the canonical path there.
+# `git worktree list` reports real paths (/private/var on macOS), and on
+# Windows spells them in the native C:/ form, so the spec worktree part of the
+# naming lines below is compared in the native form (票 #112, #266). The land
+# part is different: it comes from close-self's own log lines, which the shell
+# writes in its own spelling, so it is compared as written (票 #297).
 WORK_REAL=$(cd "$WORK" && pwd -P)
-# The naming lines below carry a leftover path that crossed Orca's native
-# boundary, so they are compared in the native form (C:/... on Windows,
-# unchanged elsewhere) rather than this shell's spelling (票 #112, #266).
 WORK_REAL_NATIVE=$(platform_native_path "$WORK_REAL")
-LAND_ROOT_NATIVE=$(platform_native_path "$LAND_ROOT")
 mkdir -p "$LEFTOVER_RUNS" "$LEFTOVER_LAUNCH_STATE" "$LAND_ROOT/land-905" "$LAND_ROOT/land-908"
 
 write_leftover_log() { # <n> <stamp>; the close-self.log lines on stdin
@@ -2603,13 +2643,13 @@ LOCK_AFTER=0; [ -d "$LOCK_DIR" ] && LOCK_AFTER=1
 expect_exit 0 "the read-only switch exits zero without worker configuration"
 expect_has " #900（残留工作区：$WORK_REAL_NATIVE/wt-spec-900；close-self：dirty/" \
   'the read-only switch names a leftover spec worktree with its exit' "$WORK/leftover-readonly.out"
-expect_has " #905（残留工作区：$LAND_ROOT_NATIVE/land-905；close-self：rm/" \
+expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
   'the read-only switch names a leftover land worktree' "$WORK/leftover-readonly.out"
 expect_has " #903（残留工作区：$WORK_REAL_NATIVE/wt-spec-903；close-self：not_merged/" \
   'a park-then-land spec is named by its last landing record' "$WORK/leftover-readonly.out"
 expect_has " #907（残留工作区：$WORK_REAL_NATIVE/wt-spec-907；close-self：dirty/" \
   'the newest Run root decides, not an older parked one' "$WORK/leftover-readonly.out"
-expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT_NATIVE/land-908；close-self：dirty/" \
+expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
   'a spec that left both a spec and a land worktree names both' "$WORK/leftover-readonly.out"
 expect_has " #909（残留工作区：$WORK_REAL_NATIVE/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
   'the reason-bearing rc line wins over later stdout/stderr lines, and the sweep keep reason follows' "$WORK/leftover-readonly.out"
@@ -2667,9 +2707,9 @@ expect_exit 0 "next wave with nothing to launch still exits zero"
 expect_has '无可启动' 'next wave with nothing to launch says so' "$WORK/leftover-next-wave.out"
 expect_has " #900（残留工作区：$WORK_REAL_NATIVE/wt-spec-900；close-self：dirty/" \
   'next wave names a leftover spec worktree' "$WORK/leftover-next-wave.out"
-expect_has " #905（残留工作区：$LAND_ROOT_NATIVE/land-905；close-self：rm/" \
+expect_has " #905（残留工作区：$LAND_ROOT/land-905；close-self：rm/" \
   'next wave names a leftover land worktree' "$WORK/leftover-next-wave.out"
-expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT_NATIVE/land-908；close-self：dirty/" \
+expect_has " #908（残留工作区：$WORK_REAL_NATIVE/wt-spec-908、$LAND_ROOT/land-908；close-self：dirty/" \
   'next wave names both worktrees a spec left behind' "$WORK/leftover-next-wave.out"
 expect_has " #909（残留工作区：$WORK_REAL_NATIVE/wt-spec-909；close-self：rm/orca worktree rm finished；sweep 保留理由：worktree-dirty）" \
   'next wave picks the reason-bearing rc line and the sweep keep reason' "$WORK/leftover-next-wave.out"

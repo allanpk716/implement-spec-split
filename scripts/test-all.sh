@@ -228,13 +228,34 @@ utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 json_escape() { # <text> -- escape for a JSON string body
   # Control characters are escaped or dropped so an index line is always valid
-  # JSON: a SKIP line taken verbatim from a suite log may carry a tab or a CR
-  # (a CRLF log), and JSON forbids raw control bytes inside a string. Tab and CR
-  # become \t and \r; the other C0 controls (and DEL) are dropped.
-  local tab=$'\t' cr=$'\r'
-  printf '%s' "$1" \
-    | tr -d '\000-\010\013\014\016-\037\177' \
-    | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/${tab}/\\\\t/g" -e "s/${cr}/\\\\r/g"
+  # JSON: a SKIP line taken verbatim from a suite log may carry a tab, a CR
+  # (a CRLF log) or an LF, and JSON forbids raw control bytes inside a string.
+  # Tab, CR and LF become \t, \r and \n; the other C0 controls (and DEL) are
+  # dropped.
+  # The substitutions are bash parameter expansion, not tr/sed: on Windows/MSYS
+  # the CR byte survives the sed substitution whole (a SKIP row's trailing CR
+  # landed raw inside the JSON string, which strict parsers reject, 票 #299),
+  # while parameter expansion is byte-exact on every platform. Backslash is
+  # escaped first so the \t, \r and \n it then writes are not doubled.
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\n'/\\n}
+  # What remains are the C0 controls tab, CR and LF already turned into
+  # escapes, and DEL: [[:cntrl:]] deletes those, never a tab, CR or LF -- each
+  # became its escape above (审查 3 取舍 1 A). Before that escape was added the
+  # class deleted the LF itself, the old `tr -d
+  # '\000-\010\013\014\016-\037\177'` range having kept it (\012 was outside
+  # it) -- a character values used to keep, whose loss stayed unobservable only
+  # because the values are single lines (票 #299 审查 2 Standards 8: the追溯
+  # must say which side deletes the LF). C locale so the class is the ASCII
+  # control range on every platform; bytes >= 0x80 (multi-byte text) are not
+  # controls and stay.
+  local LC_ALL=C
+  s=${s//[[:cntrl:]]/}
+  printf '%s' "$s"
 }
 json_string() { # <text> -- a quoted JSON string (values are single lines)
   printf '"%s"' "$(json_escape "$1")"
