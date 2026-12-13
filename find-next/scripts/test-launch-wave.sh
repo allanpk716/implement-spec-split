@@ -922,6 +922,19 @@ printf '%s\n' '{"result":{"state":"stopped","processAction":"closed_agent_termin
   > "$STOP_ENTRY_237R/stdout"
 printf '0\n' > "$STOP_ENTRY_237R/exit"
 
+# terminal create / close (票 #316): the coordination terminal the no-identity
+# path opens and the unified cleanup exit closes. The handle is the fixed
+# term_coord; the close answers exit 0 with no output (the real close carries
+# no --json), and a case can refuse it with orca_close_fail_on.
+mkdir -p "$ORCA_SCENARIO/terminal/create/default" "$ORCA_SCENARIO/terminal/close/default"
+printf '%s\n' '{"result":{"terminal":{"handle":"term_coord","tabId":"tab_coord"}}}' \
+  > "$ORCA_SCENARIO/terminal/create/default/stdout"
+printf '0\n' > "$ORCA_SCENARIO/terminal/create/default/exit"
+: > "$ORCA_SCENARIO/terminal/create/default/stderr"
+: > "$ORCA_SCENARIO/terminal/close/default/stdout"
+printf '0\n' > "$ORCA_SCENARIO/terminal/close/default/exit"
+: > "$ORCA_SCENARIO/terminal/close/default/stderr"
+
 # terminal read / show: the before hooks answer from the config files.
 mkdir -p "$ORCA_SCENARIO/terminal/read/default" "$ORCA_SCENARIO/terminal/show/default"
 printf '%s\n' "$ORCA_SCENARIO/terminal-read.json" > "$ORCA_SCENARIO/terminal/read/default/ref"
@@ -960,6 +973,10 @@ orca_run_create_fail_on() {
 orca_run_create_fail_off() {
   printf '0\n' > "$ORCA_SCENARIO/orchestration/run-create/default/exit"
   : > "$ORCA_SCENARIO/orchestration/run-create/default/stderr"
+}
+
+orca_run_id_missing() { # run-create answers, but without a Run id in it
+  printf '%s\n' '{"result":{}}' > "$ORCA_DATA/run-create.json"
 }
 
 orca_dispatch_fail_on() {
@@ -1028,6 +1045,16 @@ orca_stop_fail_retry_off() {
   printf '0\n' > "$STOP_ENTRY_237R/exit"
 }
 
+orca_close_fail_on() { # the coordination terminal's close is refused
+  printf '1\n' > "$ORCA_SCENARIO/terminal/close/default/exit"
+  printf 'fake orca terminal close failed\n' > "$ORCA_SCENARIO/terminal/close/default/stderr"
+}
+
+orca_close_fail_off() {
+  printf '0\n' > "$ORCA_SCENARIO/terminal/close/default/exit"
+  : > "$ORCA_SCENARIO/terminal/close/default/stderr"
+}
+
 orca_read_fail_on() {
   printf '1\n' > "$ORCA_SCENARIO/terminal/read/default/exit"
   printf 'orca terminal read failed\n' > "$ORCA_SCENARIO/terminal/read/default/stderr"
@@ -1073,6 +1100,17 @@ orca_marks_claim_off() {
 # Every run waits no time at all for a claim: the claim is read once and, when
 # it is not there, the terminal is read at once. A test that wants a wait sets
 # ISS_CLAIM_WAIT_OVERRIDE.
+#
+# The terminal identity is explicit (票 #316): every existing case runs with a
+# fake ORCA_TERMINAL_HANDLE -- the "has an identity" semantics the exact
+# call-sequence assertions below were written under -- and a case that wants
+# the keeper's no-identity path exports LAUNCH_NO_TERMINAL_IDENTITY=1, which
+# strips the variable instead. The other ORCA_* variables a host terminal may
+# carry are always stripped, so neither environment depends on the terminal
+# this suite runs in (a CI runner has none; an Orca terminal has one).
+# LAUNCH_BACKGROUND=1 starts the run with exec, hands its pid back in
+# LAUNCH_BG_PID and does not wait: the signal case needs to kill the run
+# mid-loop, and render_orca_calls is that caller's to run after reaping.
 run_launch() {
   output=$1
   shift
@@ -1086,43 +1124,80 @@ run_launch() {
   ORCA_RUN_N=$((ORCA_RUN_N + 1))
   ORCA_RUN=$WORK/orca-run/$ORCA_RUN_N
   mkdir -p "$ORCA_RUN" || exit 1
+  if [ "${LAUNCH_NO_TERMINAL_IDENTITY:-0}" = 1 ]; then
+    IDENTITY_ENV=(-u ORCA_TERMINAL_HANDLE)
+  else
+    IDENTITY_ENV=(ORCA_TERMINAL_HANDLE=term_self)
+  fi
+  ENV_SPEC=(
+    LAUNCH_PLAN_FILE="${LAUNCH_PLAN_FILE_OVERRIDE:-$PLAN}"
+    LAUNCH_PLAN_TEXT_FILE="${LAUNCH_PLAN_TEXT_FILE_OVERRIDE:-$PLAN_TEXT}"
+    TMPDIR="${LAUNCH_TMPDIR_OVERRIDE:-${TMPDIR:-/tmp}}"
+    LAUNCH_RESUME_DEFAULT="$WT222"
+    LAUNCH_RESUME_224="$WT224"
+    LAUNCH_CLAIM_MARK_DIR="$CLAIM_MARK_DIR"
+    LAUNCH_PIPELINE_LOG="$PIPELINE_LOG" LAUNCH_CLAIM_LOG="$CLAIM_LOG"
+    LAUNCH_MAX_LOG="$MAX_LOG"
+    LAUNCH_CLAIM_UNCLAIMED="${LAUNCH_CLAIM_UNCLAIMED:-}"
+    LAUNCH_CLAIM_INTERRUPTED="${LAUNCH_CLAIM_INTERRUPTED:-}"
+    LAUNCH_CLAIM_HANDOFF_LEFT="${LAUNCH_CLAIM_HANDOFF_LEFT:-}"
+    LAUNCH_CLAIM_FAIL_FRESH="${LAUNCH_CLAIM_FAIL_FRESH:-}"
+    LAUNCH_CLAIM_FAIL_RESUME="${LAUNCH_CLAIM_FAIL_RESUME:-}"
+    FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO"
+    FAKE_ORCA_RUN_DIR="$ORCA_RUN"
+    FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG"
+    LAUNCH_GIT_REPO="$REPO"
+    LAUNCH_SPEC_COPY_DIR="$SPEC_COPY_DIR"
+    ISS_STAGE_ROUTE_FILE="$STAGE_ROUTE_FILE"
+    ISS_CLAIM_WAIT="${ISS_CLAIM_WAIT_OVERRIDE:-0}"
+    ISS_CLAIM_POLL="${ISS_CLAIM_POLL_OVERRIDE:-0}"
+    ISS_PIPELINE_STATUS="${ISS_PIPELINE_STATUS_OVERRIDE:-$BIN/fake-pipeline}"
+    ISS_CLAIM="$BIN/fake-claim"
+    ISS_MAX_WORKERS_CMD="$BIN/fake-max-workers"
+    ISS_ORCA="${ISS_ORCA_OVERRIDE:-$ORCA_BIN/orca}"
+    ISS_LOCK="$ROOT/scripts/lock.sh"
+    ISS_LAUNCH_STATE_DIR="${LAUNCH_STATE_DIR_OVERRIDE:-$LAUNCH_STATE_DIR}"
+    ISS_STATE_DIR="${LAUNCH_WORKER_STATE_DIR_OVERRIDE:-$WORKER_STATE_DIR}"
+    ISS_LAUNCH_WAVE_LOCK_WAIT="${ISS_LAUNCH_WAVE_LOCK_WAIT_OVERRIDE:-0}"
+    LAUNCH_WAVE_STAGE_ROUTE="${LAUNCH_WAVE_STAGE_ROUTE_OVERRIDE:-$ROOT/scripts/stage-route.sh}"
+    PATH="$BIN:$PATH"
+  )
+  if [ "${LAUNCH_BACKGROUND:-0}" = 1 ]; then
+    (
+      cd "$REPO" || exit 125
+      # exec: $! is the launch-wave process itself, so a signal lands on the
+      # bash whose cleanup trap closes the coordination terminal.
+      exec env -u ORCA_TAB_ID -u ORCA_AGENT_PANE \
+        "${IDENTITY_ENV[@]}" \
+        "${ENV_SPEC[@]}" \
+        bash "${LAUNCH_SCRIPT_OVERRIDE:-$SCRIPT}" --repo "${LAUNCH_REPO_OVERRIDE:-test/repo}" "$@"
+    ) > "$output" 2> "${output}.err" &
+    LAUNCH_BG_PID=$!
+    return 0
+  fi
   (
     cd "$REPO" || exit 125
-    env LAUNCH_PLAN_FILE="${LAUNCH_PLAN_FILE_OVERRIDE:-$PLAN}" \
-      LAUNCH_PLAN_TEXT_FILE="${LAUNCH_PLAN_TEXT_FILE_OVERRIDE:-$PLAN_TEXT}" \
-      TMPDIR="${LAUNCH_TMPDIR_OVERRIDE:-${TMPDIR:-/tmp}}" \
-      LAUNCH_RESUME_DEFAULT="$WT222" \
-      LAUNCH_RESUME_224="$WT224" \
-      LAUNCH_CLAIM_MARK_DIR="$CLAIM_MARK_DIR" \
-      LAUNCH_PIPELINE_LOG="$PIPELINE_LOG" LAUNCH_CLAIM_LOG="$CLAIM_LOG" \
-      LAUNCH_MAX_LOG="$MAX_LOG" \
-      LAUNCH_CLAIM_UNCLAIMED="${LAUNCH_CLAIM_UNCLAIMED:-}" \
-      LAUNCH_CLAIM_INTERRUPTED="${LAUNCH_CLAIM_INTERRUPTED:-}" \
-      LAUNCH_CLAIM_HANDOFF_LEFT="${LAUNCH_CLAIM_HANDOFF_LEFT:-}" \
-      LAUNCH_CLAIM_FAIL_FRESH="${LAUNCH_CLAIM_FAIL_FRESH:-}" \
-      LAUNCH_CLAIM_FAIL_RESUME="${LAUNCH_CLAIM_FAIL_RESUME:-}" \
-      FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" \
-      FAKE_ORCA_RUN_DIR="$ORCA_RUN" \
-      FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
-      LAUNCH_GIT_REPO="$REPO" \
-      LAUNCH_SPEC_COPY_DIR="$SPEC_COPY_DIR" \
-      ISS_STAGE_ROUTE_FILE="$STAGE_ROUTE_FILE" \
-      ISS_CLAIM_WAIT="${ISS_CLAIM_WAIT_OVERRIDE:-0}" \
-      ISS_CLAIM_POLL="${ISS_CLAIM_POLL_OVERRIDE:-0}" \
-      ISS_PIPELINE_STATUS="${ISS_PIPELINE_STATUS_OVERRIDE:-$BIN/fake-pipeline}" \
-      ISS_CLAIM="$BIN/fake-claim" \
-      ISS_MAX_WORKERS_CMD="$BIN/fake-max-workers" \
-      ISS_ORCA="${ISS_ORCA_OVERRIDE:-$ORCA_BIN/orca}" \
-      ISS_LOCK="$ROOT/scripts/lock.sh" \
-      ISS_LAUNCH_STATE_DIR="${LAUNCH_STATE_DIR_OVERRIDE:-$LAUNCH_STATE_DIR}" \
-      ISS_STATE_DIR="${LAUNCH_WORKER_STATE_DIR_OVERRIDE:-$WORKER_STATE_DIR}" \
-      ISS_LAUNCH_WAVE_LOCK_WAIT="${ISS_LAUNCH_WAVE_LOCK_WAIT_OVERRIDE:-0}" \
-      LAUNCH_WAVE_STAGE_ROUTE="${LAUNCH_WAVE_STAGE_ROUTE_OVERRIDE:-$ROOT/scripts/stage-route.sh}" \
-      PATH="$BIN:$PATH" \
+    env -u ORCA_TAB_ID -u ORCA_AGENT_PANE \
+      "${IDENTITY_ENV[@]}" \
+      "${ENV_SPEC[@]}" \
       bash "${LAUNCH_SCRIPT_OVERRIDE:-$SCRIPT}" --repo "${LAUNCH_REPO_OVERRIDE:-test/repo}" "$@"
   ) > "$output" 2> "${output}.err"
   RUN_EXIT=$?
   render_orca_calls
+}
+
+# wait_for_call <needle> <max-seconds>: polls the current run's raw call log
+# until a line carries <needle> (a substring with the unit separator in place),
+# for the background cases that must act while the run is still going.
+wait_for_call() { # <needle> <max-seconds>
+  local needle=$1 deadline=$(( $(date +%s) + $2 ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if [ -f "$ORCA_RUN/calls.log" ] && grep -Fq -- "$needle" "$ORCA_RUN/calls.log" 2>/dev/null; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 1
 }
 
 # Render the run's one call log for the assertions: the unified view (every
@@ -1419,6 +1494,8 @@ expect_calls "$(printf '%s\n' \
   "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
   "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000)")" \
   'a single-Spec apply makes exactly these Orca calls with these arguments'
+expect_without 'terminal create' 'an apply with its own terminal identity opens no coordination terminal' "$ORCA_VIEW"
+expect_without '--from' 'an apply with its own terminal identity passes no --from' "$ORCA_VIEW"
 
 rm -f "$LAUNCH_STATE_FILE"
 : > "$PIPELINE_LOG"
@@ -2245,8 +2322,8 @@ orca_stop_fail_on
 : > "$CLAIM_LOG"
 run_launch "$WORK/stop-unknown.out" --apply --only 237
 expect_exit 1 "a stop Orca cannot confirm parks"
-expect_has '#237 停车：要重派但无法确认原会话已停（worker-stop：cannot prove the agent stopped；终端 screen/running' \
-  'the park line carries the stop failure' "$WORK/stop-unknown.out"
+expect_has '#237 停车：要重派但无法确认原会话已停（worker-stop：stop_unknown: cannot prove the agent stopped；终端 screen/running' \
+  'the park line carries the stop failure with Orca'"'"'s error code' "$WORK/stop-unknown.out"
 expect_without '--retry-of' 'no retry without a confirmed stop' "$ORCA_VIEW"
 expect_without 'release' 'the reservation is left alone' "$CLAIM_LOG"
 orca_screen_clear
@@ -2318,8 +2395,8 @@ orca_stop_fail_retry_on
 : > "$CLAIM_LOG"
 run_launch "$WORK/retry-idle-stop-refused.out" --apply --only 237
 expect_exit 1 "a retry that sits idle and cannot be stopped is parked"
-expect_has '#237 停车：重派后仍没开始，要停掉但无法确认原会话已停（worker-stop：cannot prove the agent stopped；终端 screen/running' \
-  'the park line carries the refused stop' "$WORK/retry-idle-stop-refused.out"
+expect_has '#237 停车：重派后仍没开始，要停掉但无法确认原会话已停（worker-stop：stop_unknown: cannot prove the agent stopped；终端 screen/running' \
+  'the park line carries the refused stop with Orca'"'"'s error code' "$WORK/retry-idle-stop-refused.out"
 expect_has "重新启动：确认该终端已停后 cd $CREATED_237 运行 claude-flash '/implement-spec-split 237 --auto-land --parallel 2'，或等预留到期后运行 launch-wave.sh --repo test/repo --only 237 --apply" \
   'an unstopped idle retry asks for the terminal to be stopped by hand first' "$WORK/retry-idle-stop-refused.out"
 expect_without 'release' 'an unstopped idle retry keeps the reservation' "$CLAIM_LOG"
@@ -2436,6 +2513,167 @@ else
   record FAIL 'every dispatch happens before any claim wait runs out' "dispatch=${second_dispatch_line:-none}, read=${first_read_line:-none}"
 fi
 unset LAUNCH_CLAIM_UNCLAIMED
+
+# --- a caller without a terminal identity (规格 #313, 票 #316) -------------------
+# The keeper launchd wakes carries no ORCA_TERMINAL_HANDLE: LAUNCH_NO_TERMINAL_
+# IDENTITY=1 strips the fake one. The run then opens its own coordination
+# terminal (term_coord, an idle sleep in a background tab of the main
+# worktree), creates the wave Run and dispatches every session through its
+# handle (--from), and closes the terminal from the unified cleanup exit --
+# on success, on every failure the run reports, and on a signal. A run with
+# nothing to dispatch opens none, exactly as it creates no empty Run.
+# worker-stop stays without --from: it is addressed by its dispatch id alone.
+
+LAUNCH_NO_TERMINAL_IDENTITY=1
+export LAUNCH_NO_TERMINAL_IDENTITY
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity.out" --apply --only 237
+expect_exit 0 "a no-identity apply succeeds"
+expect_has "#237 已启动：${CREATED_237}（Run run_wave，dispatch ctx_237）" \
+  'a no-identity apply launches the spec' "$WORK/no-identity.out"
+expect_count '' 7 'a no-identity apply makes exactly these Orca calls' "$ORCA_VIEW"
+expect_calls "$(printf '%s\n' \
+  "$(call_line status --json)" \
+  "$(call_line worktree list --json)" \
+  "$(call_line terminal create --worktree "path:$MAIN_WORKTREE_PATH" --title "launch-wave test/repo" --command "sleep 86400" --json)" \
+  "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json --from term_coord)" \
+  "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000 --from term_coord)" \
+  "$(call_line terminal close --terminal term_coord --tab)")" \
+  'a no-identity apply makes exactly these Orca calls with these arguments'
+expect_arg_after '--from' term_coord 'every Run-creating and dispatching call carries the coordination handle' "$ORCA_VIEW"
+expect_before 'terminal create' 'orchestration run-create' \
+  'the coordination terminal exists before the Run is created' "$ORCA_VIEW"
+expect_before 'orchestration run-create' 'terminal close --terminal term_coord' \
+  'the coordination terminal is closed only after the wave settles' "$ORCA_VIEW"
+
+# A run-create Orca refuses is an early exit through die: the EXIT trap still
+# closes the coordination terminal this run opened.
+orca_run_create_fail_on
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity-run-create-fails.out" --apply --only 237
+expect_exit 1 "a no-identity run-create failure exits one"
+expect_has 'could not create the Orca Run' 'the run-create failure is named' "$WORK/no-identity-run-create-fails.out.err"
+expect_without 'worker-start' 'a failed Run dispatches nothing' "$ORCA_VIEW"
+expect_count 'terminal create' 1 'the failed run opened the coordination terminal' "$ORCA_VIEW"
+expect_count 'terminal close --terminal term_coord' 1 \
+  'a failed run-create still closes the coordination terminal' "$ORCA_VIEW"
+orca_run_create_fail_off
+
+# A run-create answer without a Run id dies the same way, through the EXIT trap.
+orca_run_id_missing
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity-run-id-missing.out" --apply --only 237
+expect_exit 1 "a run-create without a Run id exits one"
+expect_has 'could not read the Orca Run id' 'the missing Run id is named' "$WORK/no-identity-run-id-missing.out.err"
+expect_without 'worker-start' 'a Run without an id dispatches nothing' "$ORCA_VIEW"
+expect_count 'terminal close --terminal term_coord' 1 \
+  'the missing Run id still closes the coordination terminal' "$ORCA_VIEW"
+orca_run_id run_wave
+
+# A dispatch Orca refuses: the launch fails and the cleanup still closes the
+# coordination terminal the refused dispatch was addressed through.
+orca_dispatch_fail_on
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity-dispatch-fails.out" --apply --only 237
+expect_exit 1 "a no-identity dispatch failure exits one"
+expect_has '#237 启动失败：orca worker-start failed' 'the dispatch failure is reported' "$WORK/no-identity-dispatch-fails.out"
+expect_count 'terminal close --terminal term_coord' 1 \
+  'a failed launch closes the coordination terminal' "$ORCA_VIEW"
+expect_arg_after '--from' term_coord 'the refused dispatch still carried the coordination handle' "$ORCA_VIEW"
+orca_dispatch_fail_off
+
+# Nothing to dispatch: no coordination terminal, no empty Run, nothing closed.
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity-nothing.out" --apply --only 999
+expect_exit 0 "a no-identity run with nothing to launch succeeds"
+expect_count '' 2 'nothing to launch makes only the status and the list calls' "$ORCA_VIEW"
+expect_without 'terminal create' 'nothing to launch opens no coordination terminal' "$ORCA_VIEW"
+expect_without 'run-create' 'nothing to launch creates no Run' "$ORCA_VIEW"
+expect_without 'terminal close' 'nothing to launch closes nothing' "$ORCA_VIEW"
+
+# The wait runs out and the session had exited: the stop is addressed by its
+# dispatch id alone, the retry goes through the coordination terminal like the
+# first dispatch did, and the terminal is closed only when the loop is over.
+LAUNCH_CLAIM_UNCLAIMED=237
+export LAUNCH_CLAIM_UNCLAIMED
+orca_screen "$SCREEN_EXITED"
+orca_show "$SHOW_EXITED"
+orca_marks_claim_on
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity-retry.out" --apply --only 237
+expect_exit 0 "a no-identity retry succeeds"
+expect_has "#237 已启动：${CREATED_237}（Run run_wave，dispatch ctx_237_r）" \
+  'the no-identity retry claims and starts' "$WORK/no-identity-retry.out"
+expect_count '' 11 'a no-identity retry makes exactly these Orca calls' "$ORCA_VIEW"
+expect_calls "$(printf '%s\n' \
+  "$(call_line status --json)" \
+  "$(call_line worktree list --json)" \
+  "$(call_line terminal create --worktree "path:$MAIN_WORKTREE_PATH" --title "launch-wave test/repo" --command "sleep 86400" --json)" \
+  "$(call_line orchestration run-create --objective "$WAVE_OBJECTIVE" --json --from term_coord)" \
+  "$(call_line worktree create --repo "path:$MAIN_WORKTREE_PATH" --name spec-237 --branch spec-237 --base-branch origin/master --issue 237 --parent-worktree "path:$MAIN_WORKTREE_PATH" --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --spec-file "<dispatch>/spec-237.md" --json --timeout-ms 900000 --from term_coord)" \
+  "$(call_line terminal read --terminal term_237 --screen --json)" \
+  "$(call_line terminal show --terminal term_237 --json)" \
+  "$(call_line orchestration worker-stop --dispatch ctx_237 --json)" \
+  "$(call_line orchestration worker-start --run run_wave --worktree "path:$(worktree_key "$CREATED_237")" --agent openclaude --task task_237 --retry-of ctx_237 --json --timeout-ms 900000 --from term_coord)" \
+  "$(call_line terminal close --terminal term_coord --tab)")" \
+  'a no-identity retry makes exactly these Orca calls with these arguments'
+expect_arg_after '--retry-of' ctx_237 'the retry names the dispatch it retries' "$ORCA_VIEW"
+expect_without 'worker-stop --dispatch ctx_237 --from' \
+  'the stop carries no --from: it is addressed by its dispatch' "$ORCA_VIEW"
+orca_screen_clear
+orca_show_clear
+orca_marks_claim_off
+unset LAUNCH_CLAIM_UNCLAIMED
+
+# A TERM during the wait loop is the signal path: the run ends and the trap
+# closes the coordination terminal it opened, mid-loop.
+LAUNCH_CLAIM_UNCLAIMED=237
+ISS_CLAIM_WAIT_OVERRIDE=60
+ISS_CLAIM_POLL_OVERRIDE=2
+LAUNCH_BACKGROUND=1
+export LAUNCH_CLAIM_UNCLAIMED ISS_CLAIM_WAIT_OVERRIDE ISS_CLAIM_POLL_OVERRIDE LAUNCH_BACKGROUND
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity-signal.out" --apply --only 237
+if wait_for_call "$(printf 'claim\037status')" 30; then
+  record PASS 'the signal case reaches the wait loop'
+else
+  record FAIL 'the signal case reaches the wait loop' \
+    "no claim status within 30s; log: $(head -3 "$ORCA_RUN/calls.log" 2>/dev/null | tr '\037' ' ')"
+fi
+( sleep 30; kill -KILL "$LAUNCH_BG_PID" 2>/dev/null ) &
+SIGNAL_WATCHDOG=$!
+if kill -TERM "$LAUNCH_BG_PID" 2>/dev/null; then
+  record PASS 'a TERM during the wait reaches the run'
+else
+  record FAIL 'a TERM during the wait reaches the run' "pid $LAUNCH_BG_PID gone"
+fi
+wait "$LAUNCH_BG_PID" 2>/dev/null; RUN_EXIT=$?
+kill "$SIGNAL_WATCHDOG" 2>/dev/null || true
+wait "$SIGNAL_WATCHDOG" 2>/dev/null || true
+render_orca_calls
+expect_without '#237 已启动' 'the TERM ended the run before the claim was waited out' "$WORK/no-identity-signal.out"
+expect_count 'terminal create' 1 'the signal case opened the coordination terminal' "$ORCA_VIEW"
+expect_count 'terminal close --terminal term_coord' 1 \
+  'a TERM during the wait closes the coordination terminal' "$ORCA_VIEW"
+expect_arg_after '--from' term_coord 'the signal case dispatched through the coordination handle' "$ORCA_VIEW"
+unset LAUNCH_CLAIM_UNCLAIMED ISS_CLAIM_WAIT_OVERRIDE ISS_CLAIM_POLL_OVERRIDE LAUNCH_BACKGROUND
+
+# A close Orca refuses is not silent, and it does not change the run's own
+# verdict either: the warning names the terminal, the launch still succeeds.
+LAUNCH_NO_TERMINAL_IDENTITY=1
+export LAUNCH_NO_TERMINAL_IDENTITY
+orca_close_fail_on
+: > "$CLAIM_LOG"
+run_launch "$WORK/no-identity-close-fails.out" --apply --only 237
+expect_exit 0 "a failed coordination close keeps the run's own verdict"
+expect_has '#237 已启动' 'the launch itself still succeeds' "$WORK/no-identity-close-fails.out"
+expect_count 'terminal close' 1 'the close was attempted once' "$ORCA_VIEW"
+expect_has 'closing the coordination terminal term_coord failed' \
+  'a failed close names the terminal instead of staying silent' "$WORK/no-identity-close-fails.out.err"
+orca_close_fail_off
+unset LAUNCH_NO_TERMINAL_IDENTITY
 
 # --- naming landing leftovers at both trigger points (票 #192; 规格 #189) -------
 # A landing close (mode=landing) that leaves its spec-<n> worktree or a land-<n>
