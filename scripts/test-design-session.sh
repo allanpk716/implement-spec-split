@@ -378,19 +378,23 @@ else
 fi
 printf '%s\n' "$report" > "$(cat "$fixture/report-log-path")"
 # The receipt names the report path in the spelling the session's receipt
-# parser will compare. On Windows node is a native program, so MSYS rewrites
-# the wrapper's MSYS spelling of the path into the native C:/ form before the
-# comparison (lib-platform.sh's `//J` note records that form) -- the fake
-# answers in that same form, the way a receipt whose path must survive the
-# boundary does. The form follows the node that runs (win32), never the uname
-# a case fakes, so the simulated MINGW case -- a darwin node that receives the
-# MSYS spelling unchanged -- keeps comparing the MSYS spelling (票 #297). The
-# file itself is still written and logged at the shell's own spelling below.
+# parser will compare. The parser receives this wait's RUN_DIR/handoff.md as
+# node's argv, and a native (win32) node is handed that path already converted
+# by the MSYS runtime at exec -- so the receipt side must go through the same
+# argv boundary, not through cygpath: the two conversions can disagree on the
+# spelling (cygpath answers long names where the argv conversion may answer
+# RUNNER~1, and the MINGW case's fake cygpath answers a drive-strip the argv
+# conversion never produces), and the comparison is a strict equality (票
+# #267 的拼写口径; run 49049680745: the fake-cygpath receipt never matched and
+# the wait died on the second, exhausted check). The form still follows the
+# node that runs (win32), never the uname a case fakes: a POSIX node passes
+# argv through unchanged, so the simulated MINGW case keeps comparing the MSYS
+# spelling (票 #297). The file itself is still written and logged at the
+# shell's own spelling below.
 receipt_report=$report
 case "$(node -p 'process.platform' 2>/dev/null)" in
   win32)
-    . "$(cat "$fixture/platform-lib")"
-    receipt_report=$(platform_native_path "$report")
+    receipt_report=$(node -p 'process.argv[1]' "$report" 2>/dev/null) || receipt_report=$report
     ;;
 esac
 if [ "$(cat "$fixture/check-handoff" 2>/dev/null)" = missing ]; then
