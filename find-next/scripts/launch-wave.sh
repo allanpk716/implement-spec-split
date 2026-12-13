@@ -56,11 +56,17 @@
 # its own `worker_done` when it ends (Orca's worker preamble requires one of
 # every session it dispatches; it is sent before close-self.sh, ticket #95) --
 # whether a Spec is done is still read from `pipeline-status.sh` and the
-# keeper. Run creation and dispatch run in this process, so
-# Orca binds the Run to the terminal this script runs in. Not verified: a
-# caller without a terminal identity (keeper under launchd) being accepted as
-# that Run's coordinator (规格 #26, probe 4 of #39); an Orca that refuses shows
-# up as 启动失败 with Orca's message.
+# keeper. Run creation and dispatch run in this process, so Orca binds the Run
+# to the terminal this script runs in. A caller without a terminal identity --
+# the keeper launchd wakes carries none, and Orca refuses its run-create with
+# no_active_sender_terminal (规格 #313) -- opens its own coordination terminal
+# first: one background tab in the main worktree, whose handle (--from) both
+# the Run creation and every dispatch are addressed through, the form the
+# 票 #315 probe verified. The tab holds nothing but an idle sleep, lives
+# through the whole wait/retry loop, and is closed by the unified cleanup exit
+# on success, on failure and on HUP/INT/TERM alike; closing it does not touch
+# the sessions already dispatched. An Orca that refuses either way shows up as
+# 启动失败 with Orca's own error, its code kept (`<code>: <message>`, 票 #316).
 #
 # Usage:
 #   launch-wave.sh --repo <owner/name> [--workers N] [--specs K] [--apart A:B]...
@@ -85,6 +91,9 @@
 # ISS_LAUNCH_STATE_DIR, ISS_STATE_DIR, ISS_LAUNCH_WAVE_LOCK_WAIT, ISS_MAX_WORKERS,
 # ISS_CLAIM_WAIT, ISS_CLAIM_POLL, ISS_LAUNCH_START_TIMEOUT; ISS_ORCA names Orca
 # (read by lib-orca.sh alone); ISS_STAGE_ROUTE_FILE via stage-route.sh.
+# ORCA_TERMINAL_HANDLE is the terminal identity the calling process carries;
+# without it the Run and its dispatches are addressed through a coordination
+# terminal this run opens and closes itself.
 # Test hooks: LAUNCH_WAVE_STAGE_ROUTE names another Stage route table script;
 # ISS_CLAIM_WAIT=0 checks the claim once and goes straight to the terminal.
 #
@@ -685,7 +694,10 @@ first_line() {
 }
 
 # What a failed call has to say, in one line: the first line of its stderr,
-# else the error message in its JSON output, else the first line of that output.
+# else the error its JSON output carries -- `<code>: <message>` when Orca names
+# both, the one it names when it names only one (规格 #313 票 #316: the code
+# survives, so a keeper log can tell a stop_unknown from any other refusal),
+# else the first line of that output.
 first_error_line() {
   local value
   value=$(first_line "$1")
@@ -696,8 +708,12 @@ first_error_line() {
   value=$(ERROR_FILE="$2" node -e '
     let value;
     try { value = JSON.parse(require("fs").readFileSync(process.env.ERROR_FILE, "utf8")); } catch (_) { process.exit(0); }
-    const message = value && value.error && value.error.message;
-    if (typeof message === "string" && message !== "") process.stdout.write(message.split("\n")[0]);
+    const error = value && value.error;
+    const code = error && typeof error.code === "string" ? error.code.split("\n")[0] : "";
+    const message = error && typeof error.message === "string" ? error.message.split("\n")[0] : "";
+    if (code !== "" && message !== "") process.stdout.write(code + ": " + message);
+    else if (code !== "") process.stdout.write(code);
+    else if (message !== "") process.stdout.write(message);
   ')
   if [ -n "$value" ]; then
     printf '%s\n' "$value"
@@ -857,10 +873,30 @@ read_receipt() { # out_file err_file status
 run_out=$(mktemp "${TMPDIR:-/tmp}/launch-wave-out.XXXXXX") || die "could not create a temporary output file"
 run_err=$(mktemp "${TMPDIR:-/tmp}/launch-wave-err.XXXXXX") || die "could not create a temporary error file"
 LOCK_HELD=0
+# The coordination terminal this run opens when it has no terminal identity of
+# its own (assigned at the Run creation below; 规格 #313 票 #316), the flag
+# that says the handle is this run's to close -- the cleanup below never
+# touches an identity inherited from the environment -- and the identity
+# arguments the Run creation and every dispatch carry.
+COORD_HANDLE=
+COORD_OWNED=0
+FROM_ARGS=()
 
 cleanup() {
   status=$?
   trap - EXIT HUP INT TERM
+  if [ -n "$COORD_HANDLE" ] && [ "$COORD_OWNED" -eq 1 ]; then
+    # The coordination terminal is closed on every way out -- success, failure,
+    # HUP/INT/TERM/EXIT -- so a keeper run under launchd leaves no idle bash
+    # tab behind. It carries no session of its own, and closing it does not
+    # touch the sessions already dispatched. A close that fails is named and
+    # leaves the exit code alone: a leak must not be silent, and must not hide
+    # the run's own verdict either.
+    if ! orca_terminal_close "$COORD_HANDLE" >/dev/null 2>&1; then
+      printf 'launch-wave: warning: closing the coordination terminal %s failed; it may be left open\n' \
+        "$COORD_HANDLE" >&2
+    fi
+  fi
   if [ "$LOCK_HELD" -eq 1 ]; then
     "$LOCK" release launch-wave --scope repo >/dev/null 2>&1 || true
   fi
@@ -1054,9 +1090,35 @@ EOF
 # behind every time the keeper asks).
 RUN_ID=$(state_string run)
 if [ "${#DISPATCH_ENTRIES[@]}" -gt 0 ]; then
+  # The coordination terminal of a run without a terminal identity (规格 #313,
+  # 票 #316): a keeper launchd woke has no ORCA_TERMINAL_HANDLE, and Orca
+  # refuses its run-create with no_active_sender_terminal. That path opens one
+  # background tab in the main worktree -- an idle sleep, no session in it --
+  # and addresses the Run and every dispatch below through its handle. A caller
+  # that already runs inside an Orca terminal keeps its own identity and opens
+  # nothing: presenting another terminal's handle is refused (consumer_fenced).
+  # Only a run that will dispatch something opens one -- no dispatch, no tab,
+  # the same rule the Run itself keeps.
+  if [ -z "${ORCA_TERMINAL_HANDLE:-}" ]; then
+    orca_terminal_create "$MAIN_WORKTREE" "launch-wave $REPO" 'sleep 86400' \
+      < /dev/null > "$run_out" 2> "$run_err" ||
+      die "could not create the coordination terminal: $(first_error_line "$run_err" "$run_out")"
+    COORD_HANDLE=$(node -e '
+      let value;
+      try { value = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (_) { process.exit(0); }
+      const result = value && value.result;
+      const handle = result && result.terminal && result.terminal.handle;
+      if (typeof handle === "string" && handle !== "") process.stdout.write(handle);
+    ' < "$run_out")
+    [ -n "$COORD_HANDLE" ] ||
+      die "could not read the coordination terminal handle from terminal create: $(first_error_line "$run_err" "$run_out")"
+    COORD_OWNED=1
+    FROM_ARGS=(--from "$COORD_HANDLE")
+  fi
   # One Orca Run per wave, named in every dispatch: a Run inherited from the
   # terminal environment once delivered mail to the wrong session.
-  orca_orchestration_run_create "Spec sessions of the development wave for $REPO" > "$run_out" 2> "$run_err" ||
+  orca_orchestration_run_create "Spec sessions of the development wave for $REPO" \
+    ${FROM_ARGS[@]+"${FROM_ARGS[@]}"} > "$run_out" 2> "$run_err" ||
     die "could not create the Orca Run for this wave: $(first_error_line "$run_err" "$run_out")"
   RUN_ID=$(node -e '
     let value;
@@ -1195,6 +1257,7 @@ dispatch_spec() { # kind spec command worktree
   printf '%s\n' "$command" > "$spec_file"
   orca_orchestration_worker_dispatch "$RUN_ID" --worktree "$path" --agent "$AGENT" \
     --spec-file "$spec_file" --timeout-ms "$START_TIMEOUT_MS" \
+    ${FROM_ARGS[@]+"${FROM_ARGS[@]}"} \
     < /dev/null > "$dispatch_out" 2> "$err_file" || receipt_status=$?
   if ! read_receipt "$dispatch_out" "$err_file" "$receipt_status"; then
     abandon_launch "$spec" "$kind" "$created"
@@ -1405,6 +1468,7 @@ handle_timeout() { # spec dispatch task terminal path attempts kind command now
       fi
       orca_orchestration_worker_dispatch "$RUN_ID" --worktree "$path" --agent "$AGENT" \
         --task "$task" --retry-of "$dispatch" --timeout-ms "$START_TIMEOUT_MS" \
+        ${FROM_ARGS[@]+"${FROM_ARGS[@]}"} \
         < /dev/null > "$retry_out" 2> "$retry_err" || receipt_status=$?
       if ! read_receipt "$retry_out" "$retry_err" "$receipt_status"; then
         park_spec "$spec" "确认没开始（终端 ${note}），停掉后重派失败：$(one_line "$RECEIPT_ERROR")" \
