@@ -384,9 +384,33 @@ orca_require_run() { # run_id caller: exits 64 unless run_id can name a Run
   esac
 }
 
-orca_orchestration_run_create() { # objective: creates and binds a Run; prints the JSON result
-  orca_require_value "${1:-}" 'an objective' run_create
-  orca_run orchestration run-create --objective "$1" --json
+# --from names a coordination terminal the caller opened itself (with
+# orca_terminal_create), for the no-identity form the probe of 票 #315
+# established: a keeper launchd woke carries no ORCA_TERMINAL_HANDLE, so the
+# Run and its workers are both addressed through the handle of that one
+# terminal. A caller already running inside an Orca terminal passes no --from:
+# its own identity is attested, and presenting another handle is refused
+# (consumer_fenced, docs/orca-smoke-2026-11-27.md 第二轮 §0.1).
+orca_orchestration_run_create() { # objective [--from <handle>]: creates and binds a Run; prints the JSON result
+  local objective=${1:-} from=
+  orca_require_value "$objective" 'an objective' run_create
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from)
+        orca_opt_value "${2:-}" --from 'a terminal handle' run_create
+        from=$2
+        shift 2
+        ;;
+      *)
+        printf 'lib-orca: run_create: unknown argument [%s] (the one option is --from <handle>)\n' "$1" >&2
+        exit 64
+        ;;
+    esac
+  done
+  local args=(orchestration run-create --objective "$objective" --json)
+  [ -z "$from" ] || args+=(--from "$from")
+  orca_run "${args[@]}"
 }
 
 orca_orchestration_send() { # run_id <orca send arguments...>
@@ -501,8 +525,13 @@ orca_orchestration_worker_start() { # run_id --terminal <handle> --spec-file <pa
 # dispatch being retried and needs --task, the Task that already carries the
 # spec, and the placement (--worktree, --agent) is repeated because Orca does
 # not inherit it. --timeout-ms bounds the wait for the worker to take the spec.
-orca_orchestration_worker_dispatch() { # run_id --worktree <path> --agent <slot> (--spec-file <path> | --task <task_id> [--retry-of <dispatch_id>]) [--timeout-ms <positive integer>]
-  local run=${1:-} worktree= agent= spec= task= retry_of= timeout_ms=
+#
+# Like run-create, --from is the no-identity direct-dispatch form (ticket #315's
+# probe: the first dispatch and a retry both go through with --from <coord>);
+# the Run it names must have been created the same way. A caller with a
+# terminal identity of its own passes no --from and keeps the bare form.
+orca_orchestration_worker_dispatch() { # run_id --worktree <path> --agent <slot> (--spec-file <path> | --task <task_id> [--retry-of <dispatch_id>]) [--timeout-ms <positive integer>] [--from <handle>]
+  local run=${1:-} worktree= agent= spec= task= retry_of= timeout_ms= from=
   orca_require_run "$run" worker_dispatch
   shift
   while [ $# -gt 0 ]; do
@@ -541,6 +570,11 @@ orca_orchestration_worker_dispatch() { # run_id --worktree <path> --agent <slot>
         timeout_ms=$2
         shift 2
         ;;
+      --from)
+        orca_opt_value "${2:-}" --from 'a terminal handle' worker_dispatch
+        from=$2
+        shift 2
+        ;;
       *)
         printf 'lib-orca: worker_dispatch: unknown argument [%s] (a worker is dispatched with --worktree <path> --agent <slot> and a spec file or a Task; --model is the agent slot'"'"'s to decide)\n' \
           "$1" >&2
@@ -577,6 +611,7 @@ orca_orchestration_worker_dispatch() { # run_id --worktree <path> --agent <slot>
   fi
   args+=(--json)
   [ -z "$timeout_ms" ] || args+=(--timeout-ms "$timeout_ms")
+  [ -z "$from" ] || args+=(--from "$from")
   orca_run "${args[@]}"
 }
 

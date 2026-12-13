@@ -285,6 +285,35 @@ expect_exit 64 "run-create without an objective exits 64"
 expect_has 'objective' "run-create without an objective says what is missing" "$WORK/run-create-empty.out.err"
 expect_empty_log "run-create without an objective never starts Orca" "$ORCA_LOG"
 
+# --- orchestration run-create --from: the no-identity direct-dispatch form ------
+# A keeper launchd woke has no Orca terminal identity: it opens its own
+# coordination terminal and presents that handle with --from (ticket #315's
+# probe: a no-identity run-create --from is accepted; a caller that already
+# runs inside an Orca terminal keeps the bare form, since its own identity is
+# attested and presenting another handle is refused, consumer_fenced).
+
+reset_logs
+call "$WORK/run-create-from.out" orca_orchestration_run_create 'Spec sessions of the wave' --from term_coord
+expect_exit 0 "run-create --from: exits 0"
+expect_same "$(printf 'orchestration\nARG run-create\nARG --objective\nARG Spec sessions of the wave\nARG --json\nARG --from\nARG term_coord')" \
+  "$(cat "$ORCA_LOG")" "run-create --from: presents the coordination terminal the caller opened, as JSON"
+
+reset_logs
+call "$WORK/run-create-from-empty.out" orca_orchestration_run_create 'obj' --from ''
+expect_exit 64 "run-create with an empty --from exits 64"
+expect_empty_log "run-create with an empty --from never starts Orca" "$ORCA_LOG"
+
+reset_logs
+call "$WORK/run-create-from-option.out" orca_orchestration_run_create 'obj' --from --json
+expect_exit 64 "run-create with --from followed by an option exits 64"
+expect_empty_log "run-create with --from followed by an option never starts Orca" "$ORCA_LOG"
+
+reset_logs
+call "$WORK/run-create-unknown.out" orca_orchestration_run_create 'obj' --take
+expect_exit 64 "run-create with an option it does not offer exits 64"
+expect_has '--take' "run-create with an unknown option names it" "$WORK/run-create-unknown.out.err"
+expect_empty_log "run-create with an unknown option never starts Orca" "$ORCA_LOG"
+
 # --- orchestration check: look by default, take only on request -----------------
 
 reset_logs
@@ -724,6 +753,40 @@ expect_exit 0 "worker dispatch retry: exits 0"
 expect_same "$(printf 'orchestration\nARG worker-start\nARG --run\nARG run_abc\nARG --worktree\nARG path:/w/spec-7\nARG --agent\nARG openclaude\nARG --task\nARG task_7\nARG --retry-of\nARG ctx_first\nARG --json\nARG --timeout-ms\nARG 1000')" \
   "$(cat "$ORCA_LOG")" \
   "worker dispatch retry: names the Task and the dispatch it retries, repeating the placement and reading no spec file"
+
+# The direct-dispatch form (ticket #315's probe): a keeper with no terminal
+# identity presents the coordination terminal it opened with --from, on the
+# first dispatch and on a retry alike; the Run it names was created the same
+# way. worker-stop needs no identity (probe: bare worker-stop succeeds without
+# any ORCA_* variable, and the CLI takes no --from there).
+
+reset_logs
+call "$WORK/dispatch-from.out" orca_orchestration_worker_dispatch run_abc --worktree '/w/spec-7' \
+    --agent openclaude --spec-file "$WORK/spec-7.md" --timeout-ms 90000 --from term_coord
+expect_exit 0 "worker dispatch --from: exits 0"
+expect_same "$(printf 'orchestration\nARG worker-start\nARG --run\nARG run_abc\nARG --worktree\nARG path:/w/spec-7\nARG --agent\nARG openclaude\nARG --spec-file\nARG %s\nARG --json\nARG --timeout-ms\nARG 90000\nARG --from\nARG term_coord' "$WORK/spec-7.md")" \
+  "$(cat "$ORCA_LOG")" \
+  "worker dispatch --from: the first dispatch carries the coordination terminal, as JSON"
+
+reset_logs
+call "$WORK/dispatch-from-retry.out" orca_orchestration_worker_dispatch run_abc --worktree '/w/spec-7' \
+    --agent openclaude --task task_7 --retry-of ctx_first --from term_coord
+expect_exit 0 "worker dispatch retry --from: exits 0"
+expect_same "$(printf 'orchestration\nARG worker-start\nARG --run\nARG run_abc\nARG --worktree\nARG path:/w/spec-7\nARG --agent\nARG openclaude\nARG --task\nARG task_7\nARG --retry-of\nARG ctx_first\nARG --json\nARG --from\nARG term_coord')" \
+  "$(cat "$ORCA_LOG")" \
+  "worker dispatch retry --from: the retry carries the coordination terminal too, as JSON"
+
+reset_logs
+call "$WORK/dispatch-from-empty.out" orca_orchestration_worker_dispatch run_abc --worktree '/w/spec-7' \
+    --agent openclaude --spec-file "$WORK/spec-7.md" --from ''
+expect_exit 64 "worker dispatch with an empty --from exits 64"
+expect_empty_log "worker dispatch with an empty --from never starts Orca" "$ORCA_LOG"
+
+reset_logs
+call "$WORK/dispatch-from-option.out" orca_orchestration_worker_dispatch run_abc --worktree '/w/spec-7' \
+    --agent openclaude --spec-file "$WORK/spec-7.md" --from --json
+expect_exit 64 "worker dispatch with --from followed by an option exits 64"
+expect_empty_log "worker dispatch with --from followed by an option never starts Orca" "$ORCA_LOG"
 
 reset_logs
 call "$WORK/dispatch-task.out" orca_orchestration_worker_dispatch run_abc --worktree '/w/spec-7' \
