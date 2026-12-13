@@ -593,9 +593,15 @@ build_orca_scenario() {
     printf '%s\n' '{"ok":false,"error":{"code":"timeout","message":"timeout"}}' > "$entry/stdout"
     printf '1\n' > "$entry/exit"
   fi
-  # terminal close/switch: the two actions always answer ok.
+  # terminal close/switch: the two actions always answer ok; a failed close is
+  # a case knob, because the worker-start failure path closes its terminal too.
   entry=$(orca_entry terminal/close default)
-  printf '%s\n' '{"ok":true}' > "$entry/stdout"
+  if [ "${CASE_CLOSE_FAIL:-0}" = 1 ]; then
+    printf 'fake orca terminal close failed\n' > "$entry/stderr"
+    printf '70\n' > "$entry/exit"
+  else
+    printf '%s\n' '{"ok":true}' > "$entry/stdout"
+  fi
   entry=$(orca_entry terminal/switch default)
   printf '%s\n' '{"ok":true}' > "$entry/stdout"
 }
@@ -681,7 +687,10 @@ run_design_session() {
   output=$1
   shift
   new_orca_case
-  env DESIGN_SESSION_ROOT=$WORK/runs \
+  # DESIGN_TEST_SESSION_ROOT moves a case to a session root of its own: the
+  # shared $WORK/runs carries un-handed fixtures from earlier cases, and only
+  # a root of its own can show what one run's reminder behaviour is (票 #319).
+  env DESIGN_SESSION_ROOT=${DESIGN_TEST_SESSION_ROOT:-$WORK/runs} \
       ISS_ORCA=$ORCA_BIN/orca \
       ISS_DESIGN_SESSION_POLL=0.01 \
       "PATH=${DESIGN_EXTRA_PATH:+$DESIGN_EXTRA_PATH:}$BIN:$PATH" \
@@ -939,6 +948,39 @@ rm -f "$ATTACH_MISSING_CREATE_RUN/run-create.json"
 run_design_session "$WORK/attach-missing-create.out" --attach "$ATTACH_MISSING_CREATE_RUN" --timeout 1
 expect_exit 64 'attach without run-create metadata returns exit code sixty-four'
 expect_file_has 'missing run-create.json' 'attach missing Run metadata names the file' "$RUN_STDERR"
+
+# A run marked failed had its start fail: --attach refuses it with exit 6 and
+# not one Orca call. The check precedes the handoff short-circuit, so even a
+# failed run carrying a handoff.md is not accepted.
+ATTACH_FAILED_RUN=$WORK/attach-failed-run
+make_attach_run "$ATTACH_FAILED_RUN"
+: > "$ATTACH_FAILED_RUN/failed"
+printf '%s\n' 'Spec #15, tickets #18.' > "$ATTACH_FAILED_RUN/handoff.md"
+: > "$ORCA_LOG"
+: > "$CHECK_LOG"
+run_design_session "$WORK/attach-failed.out" --attach "$ATTACH_FAILED_RUN" --timeout 1
+expect_exit 6 'attach to a failed run returns exit code six'
+expect_file_has 'marked failed' 'attach to a failed run names the failure' "$RUN_STDERR"
+expect_file_without 'Usage:' 'attach to a failed run prints no usage' "$RUN_STDERR"
+if [ -s "$ORCA_LOG" ]; then
+  record FAIL 'attach to a failed run makes no Orca call' "log=$(cat "$ORCA_LOG")"
+else
+  record PASS 'attach to a failed run makes no Orca call'
+fi
+if [ -s "$WORK/attach-failed.out" ]; then
+  record FAIL 'attach to a failed run accepts no handoff' "stdout=$(cat "$WORK/attach-failed.out")"
+else
+  record PASS 'attach to a failed run accepts no handoff'
+fi
+
+# The failed check runs before the metadata checks: a failed directory without
+# run-create.json answers the failed-run 6, not the missing-metadata 64.
+ATTACH_FAILED_BARE_RUN=$WORK/attach-failed-bare-run
+mkdir -p "$ATTACH_FAILED_BARE_RUN"
+: > "$ATTACH_FAILED_BARE_RUN/failed"
+run_design_session "$WORK/attach-failed-bare.out" --attach "$ATTACH_FAILED_BARE_RUN" --timeout 1
+expect_exit 6 'the failed check precedes the metadata checks'
+expect_file_has 'marked failed' 'the bare failed run names the failure' "$RUN_STDERR"
 
 run_design_session "$WORK/attach-not-found.out" --attach "$WORK/attach-not-found" --timeout 1
 expect_exit 64 'attach with a missing run directory returns exit code sixty-four'
@@ -1397,6 +1439,10 @@ fi
 unset CASE_CREATE_NO_HANDLE
 
 CASE_START_FAIL=1
+# An isolated session root for this group: the shared $WORK/runs carries
+# un-handed fixtures from earlier cases that would remind regardless, so only
+# a root of its own can show one failed run's silence on the next launch.
+DESIGN_TEST_SESSION_ROOT=$WORK/failed-start-runs
 : > "$ORCA_LOG"
 run_design_session "$WORK/start-fail.out" feature x --timeout 1
 expect_exit 6 'worker-start failure returns exit code six'
@@ -1405,7 +1451,64 @@ if grep -Fq 'orca orchestration worker-start failed' "$RUN_STDERR"; then
 else
   record FAIL 'worker-start failure is surfaced' "stderr=$(cat "$RUN_STDERR")"
 fi
-expect_file_has 'term_glm' 'a failed worker-start names the terminal it left open' "$RUN_STDERR"
+expect_file_has 'term_glm' 'a failed worker-start names the terminal it closed' "$RUN_STDERR"
+expect_file_without 'close it by hand' 'a closed launcher is not left to the user' "$RUN_STDERR"
+expect_orca_called 'terminal close' 'a failed worker-start closes the launcher terminal'
+START_FAIL_RUN_DIR=$(dirname "$(call_value_after --spec-file)")
+if [ -n "$START_FAIL_RUN_DIR" ] && [ -f "$START_FAIL_RUN_DIR/failed" ]; then
+  record PASS 'a failed worker-start writes the failed marker'
+else
+  record FAIL 'a failed worker-start writes the failed marker' "dir=$START_FAIL_RUN_DIR"
+fi
+if [ -n "$START_FAIL_RUN_DIR" ] && [ -s "$START_FAIL_RUN_DIR/worker-start.err" ]; then
+  record PASS 'a failed worker-start keeps worker-start.err'
+else
+  record FAIL 'a failed worker-start keeps worker-start.err' "dir=$START_FAIL_RUN_DIR"
+fi
+expect_file_has '{"ok":true}' 'a failed worker-start records the close output' \
+  "$START_FAIL_RUN_DIR/close.out"
+
+# The failed run does not remind on the next launch into the same root.
+run_design_session "$WORK/start-fail-again.out" feature x --timeout 1
+expect_exit 6 'the launch after a failed run still fails loudly'
+expect_file_has 'orca orchestration worker-start failed' \
+  'the launch after a failed run still surfaces its own failure' "$RUN_STDERR"
+expect_file_without '提醒：' 'a failed run does not remind on the next launch' "$RUN_STDERR"
+unset DESIGN_TEST_SESSION_ROOT
+
+# ISS_DESIGN_KEEP_SESSION=1 keeps a session that handed off; a failed start is
+# closed even with it set.
+ISS_DESIGN_KEEP_SESSION=1
+: > "$ORCA_LOG"
+run_design_session "$WORK/start-fail-keep.out" feature x --timeout 1
+expect_exit 6 'worker-start failure with keep returns exit code six'
+if orca_called 'terminal close'; then
+  record PASS 'ISS_DESIGN_KEEP_SESSION=1 does not keep a failed launcher open'
+else
+  record FAIL 'ISS_DESIGN_KEEP_SESSION=1 does not keep a failed launcher open' \
+    "log=$(cat "$ORCA_LOG")"
+fi
+unset ISS_DESIGN_KEEP_SESSION
+unset CASE_START_FAIL
+
+# When even the close fails, the downgrade changes nothing else: the failed
+# marker is still written, the manual close is asked for, and the exit is 6.
+CASE_START_FAIL=1
+CASE_CLOSE_FAIL=1
+: > "$ORCA_LOG"
+run_design_session "$WORK/start-fail-close-fail.out" feature x --timeout 1
+expect_exit 6 'a failed close still exits six'
+expect_orca_called 'terminal close' 'the failed close was attempted'
+CLOSE_FAIL_RUN_DIR=$(dirname "$(call_value_after --spec-file)")
+if [ -n "$CLOSE_FAIL_RUN_DIR" ] && [ -f "$CLOSE_FAIL_RUN_DIR/failed" ]; then
+  record PASS 'a failed close still writes the failed marker'
+else
+  record FAIL 'a failed close still writes the failed marker' "dir=$CLOSE_FAIL_RUN_DIR"
+fi
+expect_file_has '请手动关闭' 'a failed close asks for a manual close' "$RUN_STDERR"
+expect_file_has 'orca orchestration worker-start failed' \
+  'a failed close still surfaces the worker-start failure' "$RUN_STDERR"
+unset CASE_CLOSE_FAIL
 unset CASE_START_FAIL
 
 CASE_CHECK=fail
