@@ -331,6 +331,11 @@ if [ -s "$WORK/failed-only-tsv.out" ]; then
 else
   record PASS 'only failed runs in tsv mode is empty'
 fi
+if [ -s "$GH_LOG" ]; then
+  record FAIL 'only failed runs avoids gh calls in tsv mode'
+else
+  record PASS 'only failed runs avoids gh calls in tsv mode'
+fi
 
 run_grill_status "$WORK/help.out" --help
 expect_exit 0 'help succeeds'
