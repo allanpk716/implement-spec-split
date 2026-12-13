@@ -756,7 +756,7 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
   fi
   printf 'close-self: removing worktree %s with git and closing this terminal\n' "$REMOVE_NORM"
   if [ "$DRY" -eq 1 ]; then
-    printf 'dry-run: git -C %s worktree remove %s\n' "$REMOVE_NORM" "$REMOVE_NORM"
+    printf 'dry-run: git -C %s worktree remove %s\n' "${MAIN_WT:-$REMOVE_NORM}" "$REMOVE_NORM"
     if [ -n "$BRANCH" ]; then
       printf 'dry-run: git -C %s branch -d %s\n' "${MAIN_WT:-$REMOVE_NORM}" "$BRANCH"
     fi
