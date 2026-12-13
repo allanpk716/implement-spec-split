@@ -1166,6 +1166,37 @@ expect_has 'rc=128' "logging: the failed git worktree remove records its real ex
 expect_has 'branch -d rc=1' "logging: the failed git branch -d records its real exit code" "$RUN_LOG/close-self.log"
 expect_dir "$WT_LOG_PGFAIL" "logging: a failed plain git removal leaves the worktree"
 
+# plain_git_remove's leftover branch (票 #298): git reports success but the
+# directory is still there -- the Windows case where a process stood in it. A
+# fake git on PATH makes `worktree remove` an empty operation and hands every
+# other call to the real git (the REAL_GIT/SWEEP_GIT shape
+# test-sweep-worktrees.sh uses), so the removal's rc stays 0 and the check
+# behind it fires: a warning on stderr, the appended note in the exit record,
+# the directory kept, exit 0. `branch -d` goes to the real git and fails its
+# own way here (the branch is still checked out in the kept directory); the
+# record carries that as its branch -d rc= note beside the leftover note.
+new_spec_worktree 141 WT_LOG_LEFT
+cat > "$BIN/git" <<EOF
+#!/usr/bin/env bash
+prev=
+for arg in "\$@"; do
+  if [ "\$arg" = remove ] && [ "\$prev" = worktree ]; then
+    exit 0
+  fi
+  prev=\$arg
+done
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$BIN/git"
+rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
+SCENARIO_TERMINAL_LIST=$WORK/orca-clean.json
+run_close "$WORK/log-leftover.out" --run-dir "$RUN_LOG" --remove-worktree "$WT_LOG_LEFT"
+rm -f "$BIN/git"
+expect_exit 0 "logging: a removal that left the directory exits 0"
+expect_has 'reported success but' "logging: a removal that left the directory warns on stderr" "$WORK/log-leftover.out.err"
+expect_has 'directory still present after removal' "logging: the leftover directory is appended to the exit record" "$RUN_LOG/close-self.log"
+expect_dir "$WT_LOG_LEFT" "logging: a removal that left the directory keeps the directory"
+
 # no_terminal: a session that names a terminal Orca does not list, and one run
 # where Orca itself is not installed.
 rm -f "$RUN_LOG/close-self.log" "$CALLS_VIEW"
