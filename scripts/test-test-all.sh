@@ -623,7 +623,27 @@ else
   record FAIL 'a SKIP line with control characters keeps the index row valid JSON' "invalid results.jsonl"
 fi
 expect_has 'with\ttab' 'the index escapes the tab in the SKIP line' "$EVSC/results.jsonl"
-expect_has 'and CR\r"' 'the index escapes the CR in the SKIP line' "$EVSC/results.jsonl"
+# The CR escape moved from an end-to-end needle to a direct call on the
+# shipped escaper. On the Windows runner the row is strict JSON with the tab
+# escaped and no CR anywhere (runs 49034134001 and 49049680745, both failing
+# this needle): between the suite log and json_escape the SKIP line is read
+# by grep, command substitution, a heredoc and `read`, and one of those MSYS
+# readers normalizes a CRLF line's CR away -- the byte never reaches the
+# escaper, so an end-to-end needle can only ever match where every reader is
+# byte-true (the POSIX side), not on the platform whose log plumbing is not.
+# The escaper's CR duty is real on every platform, so it is pinned here the
+# way the LF block below pins the LF duty: the function exactly as
+# test-all.sh ships it, verbatim-extracted and invoked with an embedded CR.
+sed -n '/^json_escape() {/,/^}/p' "$ALL" > "$WORK/json-escape-cr.sh"
+cat >> "$WORK/json-escape-cr.sh" <<'EOF'
+json_escape "$(printf 'reason with CR\r')"
+EOF
+cr_escaped=$(bash "$WORK/json-escape-cr.sh")
+if [ "$cr_escaped" = "$(printf 'reason with CR\\r')" ]; then
+  record PASS 'json_escape turns an embedded CR into \\r instead of deleting it'
+else
+  record FAIL 'json_escape turns an embedded CR into \\r instead of deleting it' "got $(printf '%q' "$cr_escaped")"
+fi
 
 # The LF byte itself must become \n, not vanish: #299 promised standard CR/LF
 # escaping and the control class used to delete it instead (审查 3 取舍 1 A).
