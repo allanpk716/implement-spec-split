@@ -40,6 +40,9 @@ WT=$WORK/wt/spec-19
 # workspaces) are native; off Windows that is the path unchanged.
 REPO_PATH_NATIVE=$(platform_native_path "$REPO_PATH")
 WT_NATIVE=$(platform_native_path "$WT")
+# The actions.log a --state run_keeper round writes beside $WORK/home (the
+# keeper's default log directory): the failure-loudness cases read it.
+ACTIONS_LOG=$WORK/home/.local/state/implement-spec-split/actions.log
 PASSED=0
 FAILED=0
 RUN_EXIT=
@@ -182,6 +185,26 @@ case "$command" in
     printf '%s\n' "$*" >>"$CLAIM_LOG"
     exit 0
     ;;
+  reserve)
+    # 票 #317's e2e case: the Handoff reservation the real launch-wave writes
+    # through the claim. A fixture file opts the fake in and names the worktree
+    # a --resume reserve answers with; the record it writes carries a null pid,
+    # and the session's claim take -- the fake Orca worker-start hook -- is
+    # what turns it into a started claim. Without the file the fake stays as
+    # strict as before, which is what every other case relies on.
+    if [ ! -f "$FIXTURE_DIR/claim-reserve-worktree" ]; then
+      printf 'fake claim: unexpected arguments: %s\n' "$*" >&2
+      exit 2
+    fi
+    printf '%s\n' "$*" >>"$CLAIM_LOG"
+    if [ "${3:-}" = --resume ]; then
+      printf '%s\n' "$(cat "$FIXTURE_DIR/claim-reserve-worktree")"
+    fi
+    printf '%s\tactive\t{"spec":%s,"branch":"spec-%s","worktree":"%s","pid":null,"handoff":"fresh","handoff_until_epoch":%s}\n' \
+      "$spec" "$spec" "$spec" "$(cat "$FIXTURE_DIR/claim-reserve-worktree")" "$(( $(date +%s) + 600 ))" \
+      >>"$FIXTURE_DIR/claims.txt"
+    exit 0
+    ;;
 esac
 printf 'fake claim: unexpected arguments: %s\n' "$*" >&2
 exit 2
@@ -191,19 +214,42 @@ cat >"$BIN/launch-wave.sh" <<'EOF'
 #!/usr/bin/env bash
 set -u
 printf '%s\n' "$*" >>"$LAUNCH_LOG"
+# The terminal identity this launch ran with (票 #317): both test entries strip
+# ORCA_*, so the value is empty unless a case set one on purpose -- the line
+# makes a leak observable instead of silent.
+printf 'terminal-identity=[%s]\n' "${ORCA_TERMINAL_HANDLE:-}" >>"$LAUNCH_LOG"
+launched_spec=$(printf '%s' "$*" | sed -E 's#.*--only ([0-9]+).*#\1#')
 if [ -f "$FIXTURE_DIR/launch-fail" ]; then
-  printf 'launch-wave: boom\n' >&2
+  # A failed wave (票 #317): the specific line carries the cause, the summary
+  # comes last, the exit is nonzero. A keeper that reports the last line would
+  # name the summary, not the cause.
+  printf '#%s 启动失败：worker-start 失败：orca offline\n' "$launched_spec"
+  printf '已启动 0 份，跳过 0 份，失败 1 份。\n'
+  exit 1
+fi
+if [ -f "$FIXTURE_DIR/launch-die" ]; then
+  # A wave that died before anything was dispatched (票 #317): the cause on
+  # stderr first, then the unified cleanup's close warning -- the last line is
+  # the warning, not the cause.
+  printf 'launch-wave: could not create the Orca Run for this wave: no_active_sender_terminal: Orca refused the run-create\n' >&2
+  printf 'launch-wave: warning: closing the coordination terminal term_coord failed; it may be left open\n' >&2
+  exit 1
+fi
+if [ -f "$FIXTURE_DIR/launch-park" ]; then
+  # A wave that parked the Spec (票 #317): the park line carries the reason and
+  # the Run, the summary comes last; parked Specs count as failures (exit 1).
+  printf '#%s 停车：判断不了（终端 screen/running：无内容）；Run run_x，dispatch ctx_9。\n' "$launched_spec"
+  printf '已启动 0 份，跳过 0 份，失败 1 份。\n'
   exit 1
 fi
 if [ -f "$FIXTURE_DIR/launch-skip" ]; then
   # launch-wave exits 0 even when --only names a Spec it cannot start (no
   # startable ticket yet): the claim stays as it was.
-  printf '#%s 已不可启动，跳过\n' "$(printf '%s' "$*" | sed -E 's#.*--only ([0-9]+).*#\1#')"
+  printf '#%s 已不可启动，跳过\n' "$launched_spec"
   exit 0
 fi
 printf '#launched\n'
 # a real launch reserves the claim, so status becomes active
-launched_spec=$(printf '%s' "$*" | sed -E 's#.*--only ([0-9]+).*#\1#')
 printf '%s\tactive\t{"spec":%s,"handoff":"fresh"}\n' "$launched_spec" "$launched_spec" >>"$FIXTURE_DIR/claims.txt"
 exit 0
 EOF
@@ -370,10 +416,48 @@ render_orca_calls() {
   grep -E '^terminal ' "$ORCA_VIEW" >"$ORCA_ACTIONS" || true
 }
 
+# The unit separator the shared fake writes between an argument and the next,
+# and one raw call line built from argv words the way the fake logs them (the
+# exact-call assertions read the raw log through it so argument boundaries
+# survive; the space-joined view cannot carry a title with spaces). Mirrors
+# test-launch-wave.sh's call_line.
+US=$'\x1f'
+call_line() { # <arg>...
+  local line= separator= argument
+  for argument in "$@"; do
+    line=${line}${separator}${argument}
+    separator=$US
+  done
+  printf '%s' "$line"
+}
+
+# The -u arguments that strip every ORCA_* variable this shell carries (票
+# #317): this suite runs inside Orca terminals too, and a keeper round must
+# simulate the launchd wake, which carries no terminal identity -- the resume
+# path branches on it, and a leak would silently take the has-identity branch.
+# Both test entries call this before env.
+set_orca_env_strips() {
+  ORCA_STRIPS=()
+  local name
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    ORCA_STRIPS+=(-u "$name")
+  done < <(env | sed -n 's/^\(ORCA_[A-Za-z0-9_]*\)=.*/\1/p')
+}
+
+# run_keeper <out> [keeper arguments]: one keeper round against the fakes. The
+# ORCA_* namespace is stripped first (票 #317), so a suite run inside an Orca
+# terminal hands the round no terminal identity. KEEPER_TEST_LAUNCH_WAVE, when
+# a case sets it, is what KEEPER_LAUNCH_WAVE names instead of the fake (the
+# e2e case's seam). KEEPER_EXTRA_ENV, when a case sets it, adds space-separated
+# VAR=value assignments (values without spaces) for the seam stubs a case's
+# real launch-wave reads.
 run_keeper() { # out [keeper arguments]
   out=$1
   shift
-  env HOME="$WORK/home" \
+  set_orca_env_strips
+  env ${ORCA_STRIPS[@]+"${ORCA_STRIPS[@]}"} \
+      HOME="$WORK/home" \
       FIXTURE_DIR="$FIXTURE" GH_LOG="$WORK/gh.log" \
       FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
       FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
@@ -385,7 +469,7 @@ run_keeper() { # out [keeper arguments]
       KEEPER_CODEX_RUNS="$WORK/codex-runs" \
       KEEPER_LAUNCH_STATE_DIR="$WORK/launch-state" \
       KEEPER_CLAIM="$BIN/claim.sh" \
-      KEEPER_LAUNCH_WAVE="$BIN/launch-wave.sh" \
+      KEEPER_LAUNCH_WAVE="${KEEPER_TEST_LAUNCH_WAVE:-$BIN/launch-wave.sh}" \
       KEEPER_FRONTIER="$BIN/frontier.sh" \
       KEEPER_LOCK="$BIN/lock.sh" \
       ISS_ORCA="$ORCA_BIN/orca" \
@@ -393,6 +477,7 @@ run_keeper() { # out [keeper arguments]
       KEEPER_NOTIFY_CMD='printf "%s\n" "$KEEPER_NOTIFY_MESSAGE" >>"$NOTIFY_LOG"' \
       KEEPER_STALL_MIN="${STALL_MIN:-45}" \
       KEEPER_WORKER_PAGES="${WORKER_PAGES:-10}" \
+      ${KEEPER_EXTRA_ENV:-} \
       PATH="$BIN:$PATH" \
       bash "$SCRIPT" --once --state "$STATE" "$@" >"$out" 2>&1
   RUN_EXIT=$?
@@ -403,11 +488,15 @@ run_keeper() { # out [keeper arguments]
 # keeper falls back to its default state and log directories under <home>.
 # KEEPER_EXTRA_ENV, when a case sets it, adds space-separated VAR=value
 # assignments (values without spaces) for the KEEPER_STATE / KEEPER_LOG
-# overrides.
+# overrides. KEEPER_TEST_LAUNCH_WAVE, when a case sets it, is what
+# KEEPER_LAUNCH_WAVE names instead of the fake (the e2e case's seam). ORCA_* is
+# stripped here too, exactly as run_keeper strips it.
 run_keeper_at() {
   local home=$1 out=$2
   shift 2
-  env HOME="$home" \
+  set_orca_env_strips
+  env ${ORCA_STRIPS[@]+"${ORCA_STRIPS[@]}"} \
+      HOME="$home" \
       FIXTURE_DIR="$FIXTURE" GH_LOG="$WORK/gh.log" \
       FAKE_ORCA_FIXTURE_DIR="$ORCA_SCENARIO" FAKE_ORCA_RUN_DIR="$ORCA_RUNTIME" \
       FAKE_ORCA_GUARD_LOG="$ORCA_GUARD_LOG" \
@@ -419,7 +508,7 @@ run_keeper_at() {
       KEEPER_CODEX_RUNS="$WORK/codex-runs" \
       KEEPER_LAUNCH_STATE_DIR="$WORK/launch-state" \
       KEEPER_CLAIM="$BIN/claim.sh" \
-      KEEPER_LAUNCH_WAVE="$BIN/launch-wave.sh" \
+      KEEPER_LAUNCH_WAVE="${KEEPER_TEST_LAUNCH_WAVE:-$BIN/launch-wave.sh}" \
       KEEPER_FRONTIER="$BIN/frontier.sh" \
       KEEPER_LOCK="$BIN/lock.sh" \
       ISS_ORCA="$ORCA_BIN/orca" \
@@ -595,6 +684,313 @@ expect_has $'\tRESUME\t' "quota due: resumes" "$WORK/quota-due.out"
 expect_has "--repo test/repo --only 19 --apply" "quota due: launch-wave resumes spec 19" "$WORK/launch.log"
 expect_count "" 0 "quota due: no notification for a quota resume" "$NOTIFY_LOG"
 expect_file "$STATE" "quota due: records the resume"
+
+# --- the host terminal identity never reaches a round (票 #317) ----------------
+# This suite runs inside Orca terminals too: with ORCA_* in the environment a
+# keeper round would stop simulating the launchd wake, and the resume path
+# branches on exactly that identity. Both entries strip the namespace; the
+# fake launch-wave logs what it saw, so an empty value here is the proof.
+
+new_fixture host-identity
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：'"$(epoch_iso -60)"'
+
+### 需要你决定
+1. 等额度重置。'
+ORCA_TERMINAL_HANDLE=term_host ORCA_TAB_ID=tab_host ORCA_AGENT_PANE=pane_host \
+  run_keeper "$WORK/host-identity.out"
+expect_exit 0 "host identity: exits 0"
+expect_has 'terminal-identity=[]' "host identity: run_keeper strips ORCA_*" "$WORK/launch.log"
+expect_without 'term_host' "host identity: no handle value reaches the launch" "$WORK/launch.log"
+expect_has $'\tRESUME\t' "host identity: still resumes" "$WORK/host-identity.out"
+
+new_fixture host-identity-at
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：'"$(epoch_iso -60)"'
+
+### 需要你决定
+1. 等额度重置。'
+mkdir -p "$WORK/home-host"
+ORCA_TERMINAL_HANDLE=term_host ORCA_TAB_ID=tab_host \
+  run_keeper_at "$WORK/home-host" "$WORK/host-identity-at.out"
+expect_exit 0 "host identity, default state: exits 0"
+expect_has 'terminal-identity=[]' "host identity: run_keeper_at strips ORCA_*" "$WORK/launch.log"
+expect_without 'term_host' "host identity, default state: no handle value reaches the launch" "$WORK/launch.log"
+expect_has $'\tRESUME\t' "host identity, default state: still resumes" "$WORK/host-identity-at.out"
+
+# --- 失败响亮: the ERROR reason is the specific failure line (票 #317) ---------
+# launch-wave names the cause on its own lines: `#<spec> 启动失败：…`,
+# `#<spec> 停车：…`, and `launch-wave: …` (a die, or the unified cleanup's
+# close warning). The LAST line of a failed wave is the 「已启动 0 份…」
+# summary or that warning -- naming neither. The keeper's ERROR reason is the
+# first specific line, and falls back to the last line only when launch-wave
+# printed none. A failure counts no resume and notifies nobody: no desktop
+# notification, and no notification dedup key in the state.
+
+new_fixture launch-fail
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：'"$(epoch_iso -60)"'
+
+### 需要你决定
+1. 等额度重置。'
+touch "$FIXTURE/launch-fail"
+run_keeper "$WORK/launch-fail.out"
+expect_exit 0 "launch fail: exits 0"
+expect_has $'\tERROR\tlaunch-wave 退出码 1：#19 启动失败：worker-start 失败：orca offline' \
+  "launch fail: the error carries the 启动失败 line" "$WORK/launch-fail.out"
+expect_has $'\tERROR\tlaunch-wave 退出码 1：#19 启动失败：worker-start 失败：orca offline' \
+  "launch fail: actions.log carries the cause" "$ACTIONS_LOG"
+expect_without '已启动 0 份' "launch fail: the summary is not the reason" "$ACTIONS_LOG"
+expect_count "" 0 "launch fail: no notification" "$NOTIFY_LOG"
+expect_no_file "$STATE" "launch fail: the failure writes no state (no resume counted, no notification key)"
+
+new_fixture launch-park
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：'"$(epoch_iso -60)"'
+
+### 需要你决定
+1. 等额度重置。'
+touch "$FIXTURE/launch-park"
+run_keeper "$WORK/launch-park.out"
+expect_exit 0 "launch park: exits 0"
+expect_has $'\tERROR\tlaunch-wave 退出码 1：#19 停车：判断不了（终端 screen/running：无内容）；Run run_x，dispatch ctx_9。' \
+  "launch park: the error carries the 停车 line" "$WORK/launch-park.out"
+expect_has $'\tERROR\tlaunch-wave 退出码 1：#19 停车：判断不了（终端 screen/running：无内容）；Run run_x，dispatch ctx_9。' \
+  "launch park: actions.log carries the park reason" "$ACTIONS_LOG"
+expect_without '已启动 0 份' "launch park: the summary is not the reason" "$ACTIONS_LOG"
+expect_count "" 0 "launch park: no notification" "$NOTIFY_LOG"
+
+new_fixture launch-die
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：'"$(epoch_iso -60)"'
+
+### 需要你决定
+1. 等额度重置。'
+touch "$FIXTURE/launch-die"
+run_keeper "$WORK/launch-die.out"
+expect_exit 0 "launch die: exits 0"
+expect_has $'\tERROR\tlaunch-wave 退出码 1：launch-wave: could not create the Orca Run for this wave: no_active_sender_terminal: Orca refused the run-create' \
+  "launch die: the error carries the launch-wave line" "$WORK/launch-die.out"
+expect_has $'\tERROR\tlaunch-wave 退出码 1：launch-wave: could not create the Orca Run for this wave: no_active_sender_terminal: Orca refused the run-create' \
+  "launch die: actions.log carries the cause" "$ACTIONS_LOG"
+expect_without 'warning: closing the coordination terminal' "launch die: the cleanup warning is not the reason" "$ACTIONS_LOG"
+expect_count "" 0 "launch die: no notification" "$NOTIFY_LOG"
+
+# No specific line anywhere: the old last-line fallback stays. The skipped
+# wave exits 0 having started nothing, so the claim is still free and the
+# ERROR names what launch-wave said last.
+new_fixture launch-skip-fallback
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：'"$(epoch_iso -60)"'
+
+### 需要你决定
+1. 等额度重置。'
+touch "$FIXTURE/launch-skip"
+run_keeper "$WORK/launch-skip-fallback.out"
+expect_exit 0 "launch skip: exits 0"
+expect_has $'\tERROR\tlaunch-wave 没有启动 #19（claim=free）：#19 已不可启动，跳过' \
+  "launch skip: the fallback is still the last line" "$WORK/launch-skip-fallback.out"
+expect_has $'\tERROR\tlaunch-wave 没有启动 #19（claim=free）：#19 已不可启动，跳过' \
+  "launch skip: actions.log carries the fallback" "$ACTIONS_LOG"
+expect_count "" 0 "launch skip: no notification" "$NOTIFY_LOG"
+
+# --- 端到端: one keeper round, no terminal identity, the real launch-wave (票 #317)
+# The one case that runs find-next/scripts/launch-wave.sh behind the keeper: a
+# parked Spec whose recoverable time has passed, one keeper round with no
+# ORCA_* in the environment (both entries strip it), and the shared fake Orca
+# answering the wave's calls. launch-wave opens its own coordination terminal
+# (title launch-wave <repo>, an idle sleep in a background tab), creates the
+# wave Run through it with --from, dispatches the session through it, sees the
+# session claim (the worker-start hook plays the claim take) and closes the
+# terminal again on the unified cleanup exit. Its fixture is this case's own:
+# a local repository with an origin, the seam stubs launch-wave reads, a fake
+# claim that supports reserve, and the fake Orca scenarios. Every other case
+# keeps the fake launch-wave.
+
+new_fixture e2e
+E2E_REPO=$WORK/repo-e2e
+E2E_ORIGIN=$WORK/test/repo.git
+E2E_WT_ROOT=$WORK/wt-e2e
+mkdir -p "$WORK/test" "$E2E_WT_ROOT" || exit 1
+git init --quiet --bare --initial-branch=master "$E2E_ORIGIN" 2>/dev/null || exit 1
+git init --quiet --initial-branch=master "$E2E_REPO" 2>/dev/null || exit 1
+git -C "$E2E_REPO" -c user.email=keeper@test -c user.name=keeper \
+  commit --quiet --allow-empty -m init 2>/dev/null || exit 1
+git -C "$E2E_REPO" remote add origin "$E2E_ORIGIN" 2>/dev/null || exit 1
+git -C "$E2E_REPO" push --quiet origin master 2>/dev/null || exit 1
+git -C "$E2E_REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/master 2>/dev/null || exit 1
+git -C "$E2E_REPO" worktree add --quiet "$E2E_WT_ROOT/spec-19" -b spec-19 >/dev/null 2>&1 || exit 1
+# The paths as git spells them: launch-wave reads the same porcelain, and the
+# fake Orca answers the worktree list with them.
+E2E_MAIN=$(git -C "$E2E_REPO" worktree list --porcelain | sed -n 's/^worktree //p' | sed -n '1p')
+E2E_WT19=$(git -C "$E2E_REPO" worktree list --porcelain | sed -n 's/^worktree //p' | sed -n '2p')
+
+# The registry keeper reads names this checkout (new_fixture wrote the shared
+# repository's entry; this case's own repository takes its place).
+node - "$(platform_native_path "$E2E_MAIN")" >"$FIXTURE/orca-repos.json" <<'NODE'
+process.stdout.write(JSON.stringify({
+  ok: true,
+  result: {repos: [{path: process.argv[2], gitRemoteIdentity: {canonicalKey: 'github.com/test/repo'}}]},
+}) + '\n');
+NODE
+
+write_parking '## 停车报告
+
+停车类别：quota
+可恢复时间：'"$(epoch_iso -60)"'
+
+### 需要你决定
+1. 等额度重置。'
+
+# The seam stubs launch-wave reads, all through KEEPER_EXTRA_ENV: the fake
+# pipeline answers the plan, the same fake claim answers keeper and
+# launch-wave, the max-workers seam is a no-op that lands on the shared call
+# log, the lock is a no-op (the real lock could spend its wait on a stale lock
+# directory), the stage route is the real script over this test's own empty
+# table (the 编排 route stays on its claude-flash default), and the launch
+# state directory is keeper's own, so both read the same repository state.
+E2E_HOOKS=$WORK/orca-hooks-e2e
+E2E_PIPELINE_LOG=$WORK/e2e-pipeline.log
+mkdir -p "$E2E_HOOKS" || exit 1
+: >"$E2E_PIPELINE_LOG"
+cat >"$E2E_HOOKS/claim-take.sh" <<'HOOK'
+#!/usr/bin/env bash
+# worker-start's before hook (票 #317 e2e): the dispatched session claims its
+# Spec -- the one claim take the fake never ran -- and the Handoff
+# reservation's null pid becomes a real one, which is what both launch-wave's
+# wait loop and the keeper's own post-check read as started.
+set -u
+node -e '
+  const fs = require("fs");
+  const file = process.argv[1];
+  let text = "";
+  try { text = fs.readFileSync(file, "utf8"); } catch (_) { process.exit(0); }
+  fs.writeFileSync(file, text.replace(/"pid":null/g, "\"pid\":4242"));
+' "$FIXTURE_DIR/claims.txt"
+HOOK
+chmod +x "$E2E_HOOKS/claim-take.sh"
+
+cat >"$BIN/max-workers-e2e.sh" <<'EOF'
+#!/usr/bin/env bash
+# The e2e case's max-workers seam (票 #317): a no-op whose one call lands on
+# the shared call log, so "max-workers before the Run" is one order on one log.
+# The one argument is a worker count, so the raw form needs no escaping.
+set -u
+[ -n "${FAKE_ORCA_RUN_DIR:-}" ] || exit 0
+printf 'max-workers\x1f%s\n' "${1:-}" >>"$FAKE_ORCA_RUN_DIR/calls.log"
+EOF
+chmod +x "$BIN/max-workers-e2e.sh"
+
+cat >"$BIN/lock-e2e.sh" <<'EOF'
+#!/usr/bin/env bash
+# The e2e case's launch-wave lock (票 #317): a no-op, so the fixture cannot
+# spend the real lock's wait on a stale lock directory.
+exit 0
+EOF
+chmod +x "$BIN/lock-e2e.sh"
+
+cat >"$BIN/pipeline-e2e.sh" <<'EOF'
+#!/usr/bin/env bash
+# The e2e case's pipeline-status: records the order request and answers the
+# case's plan (a resume entry for the parked Spec).
+set -u
+printf '%s\n' "$*" >>"$E2E_PIPELINE_LOG"
+cat "$FIXTURE_DIR/plan.json"
+EOF
+chmod +x "$BIN/pipeline-e2e.sh"
+
+: >"$WORK/stage-route-e2e"
+
+node - "$E2E_WT19" >"$FIXTURE/plan.json" <<'NODE'
+const worktree = process.argv[2];
+const command = (n) => `/implement-spec-split ${n} --auto-land --parallel 2`;
+process.stdout.write(JSON.stringify({
+  parallel_specs: 2,
+  workers: 4,
+  per_spec_parallel: 2,
+  resume: [{spec: 19, title: 'Spec nineteen', branch: 'spec-19', worktree, command: command(19)}],
+  active: [],
+  wave1: [],
+  later: [],
+  cycles: [],
+  standalone: [],
+}, null, 2) + '\n');
+NODE
+
+printf '%s\n' "$E2E_WT19" >"$FIXTURE/claim-reserve-worktree"
+
+# The fake Orca scenarios the wave's calls need (terminal close/default is the
+# shared new_fixture one).
+mkdir -p "$ORCA_SCENARIO/status/default" \
+         "$ORCA_SCENARIO/worktree/list/default" \
+         "$ORCA_SCENARIO/terminal/create/default" \
+         "$ORCA_SCENARIO/orchestration/run-create/default" \
+         "$ORCA_SCENARIO/orchestration/worker-start/default" || exit 1
+printf '%s\n' '{"result":{"ok":true}}' >"$ORCA_SCENARIO/status/default/stdout"
+node - "$E2E_WT19" "$E2E_MAIN" >"$FIXTURE/orca-worktrees.json" <<'NODE'
+const [spec, main] = process.argv.slice(2);
+process.stdout.write(JSON.stringify({result: {worktrees: [{path: spec}, {path: main}]}}) + '\n');
+NODE
+printf '%s\n' "$FIXTURE/orca-worktrees.json" >"$ORCA_SCENARIO/worktree/list/default/ref"
+printf '%s\n' '{"result":{"terminal":{"handle":"term_coord","tabId":"tab_coord"}}}' \
+  >"$ORCA_SCENARIO/terminal/create/default/stdout"
+printf '%s\n' '{"result":{"runId":"run_e2e","objective":"wave"}}' \
+  >"$ORCA_SCENARIO/orchestration/run-create/default/stdout"
+printf '%s\n' "$E2E_HOOKS/claim-take.sh" >"$ORCA_SCENARIO/orchestration/worker-start/default/before"
+printf '%s\n' '{"result":{"dispatchId":"ctx_19","taskId":"task_19","runId":"run_e2e","state":"ready","agent":"openclaude","mode":"terminal","terminal":"term_19"}}' \
+  >"$ORCA_SCENARIO/orchestration/worker-start/default/stdout"
+
+KEEPER_EXTRA_ENV="E2E_PIPELINE_LOG=$E2E_PIPELINE_LOG ISS_PIPELINE_STATUS=$BIN/pipeline-e2e.sh ISS_CLAIM=$BIN/claim.sh ISS_CLAIM_POLL=0 ISS_CLAIM_WAIT=0 ISS_MAX_WORKERS_CMD=$BIN/max-workers-e2e.sh ISS_LOCK=$BIN/lock-e2e.sh ISS_LAUNCH_STATE_DIR=$WORK/launch-state ISS_STATE_DIR=$WORK ISS_STAGE_ROUTE_FILE=$WORK/stage-route-e2e LAUNCH_WAVE_STAGE_ROUTE=$ROOT/scripts/stage-route.sh" \
+KEEPER_TEST_LAUNCH_WAVE=$ROOT/find-next/scripts/launch-wave.sh \
+  run_keeper "$WORK/e2e.out"
+KEEPER_EXTRA_ENV=
+KEEPER_TEST_LAUNCH_WAVE=
+expect_exit 0 "e2e: exits 0"
+expect_without $'\tERROR\t' "e2e: the round logs no error" "$WORK/e2e.out"
+expect_has $'\tRESUME\tquota 停车，已过可恢复时间' "e2e: the round logs the resume" "$WORK/e2e.out"
+expect_has $'\tRESUME\tquota 停车，已过可恢复时间' "e2e: actions.log records the successful resume" "$ACTIONS_LOG"
+expect_has '#19 已启动' "e2e: the wave reports the session started" "$WORK/e2e.out"
+expect_has '已启动 1 份，跳过 0 份，失败 0 份。' "e2e: the wave's summary counts one start" "$WORK/e2e.out"
+expect_file "$STATE" "e2e: the resume is recorded in the state"
+expect_has '"test/repo#19"' "e2e: the state keys the resume on the repository and Spec" "$STATE"
+expect_has 'reserve 19 --resume' "e2e: launch-wave reserves the resume through the claim" "$WORK/claim.log"
+expect_has '--order --repo test/repo' "e2e: launch-wave reads the plan through pipeline-status" "$E2E_PIPELINE_LOG"
+expect_count "" 0 "e2e: no notification" "$NOTIFY_LOG"
+
+# The one wave in one call sequence: keeper's registry read, launch-wave's
+# status and worktree list, the max-workers seam, the coordination terminal in
+# the main worktree, the Run created and the session dispatched through its
+# handle, and the terminal closed again by the unified cleanup (票 #316). The
+# dispatch directory's name changes from run to run, so the spec-file path is
+# folded.
+E2E_CALLS=$WORK/e2e-calls-normalized.txt
+awk -F "$US" '$1 ~ /^(status|repo|worktree|terminal|orchestration|max-workers)$/' "$ORCA_CALLS" 2>/dev/null |
+  sed -E 's#[^[:cntrl:]]*/launch-wave-dispatch\.[^/]+/#<dispatch>/#g' >"$E2E_CALLS"
+expected_calls=$(printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+  "$(call_line repo list --json)" \
+  "$(call_line status --json)" \
+  "$(call_line worktree list --json)" \
+  "$(call_line max-workers 4)" \
+  "$(call_line terminal create --worktree "path:$(platform_native_path "$E2E_MAIN")" --title 'launch-wave test/repo' --command 'sleep 86400' --json)" \
+  "$(call_line orchestration run-create --objective 'Spec sessions of the development wave for test/repo' --json --from term_coord)" \
+  "$(call_line orchestration worker-start --run run_e2e --worktree "path:$(platform_native_path "$E2E_WT19")" --agent openclaude --spec-file '<dispatch>/spec-19.md' --json --timeout-ms 900000 --from term_coord)" \
+  "$(call_line terminal close --terminal term_coord --tab)")
+expect_same "$expected_calls" "$(cat "$E2E_CALLS")" \
+  "e2e: the Orca calls are exactly the coordination-terminal wave"
+expect_has "terminal close --terminal term_coord --tab" "e2e: the coordination terminal is closed" "$ORCA_VIEW"
+expect_without 'worker-stop' "e2e: a fresh dispatch stops nothing" "$ORCA_VIEW"
 
 # --- auth parking notifies once, never resumes (票 #70, 规格 #58) ------------
 # The category table is down to quota / transient / auth / error. auth means a

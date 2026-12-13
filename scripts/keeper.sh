@@ -826,6 +826,22 @@ frontier_has_startable() { # spec -> 0/1/2
   '
 }
 
+# The reason a failed resume names, one line: the first of launch-wave's own
+# specific failure lines -- `#<spec> 启动失败：…`, `#<spec> 停车：…`, or
+# `launch-wave: …` -- else the last line of its output (规格 #313 票 #317: a
+# failed wave's last line is the 「已启动 0 份…」 summary, which names no
+# cause, and a die's last line can be the unified cleanup's close warning, so
+# the specific line is what a keeper log must carry). Tabs and newlines fold
+# to spaces: the reason is one field of the tab-separated actions.log line.
+launch_failure_reason() { # spec out_file
+  local spec=$1 out=$2 line
+  line=$(grep -E -m 1 "^#${spec} 启动失败：|^#${spec} 停车：|^launch-wave: " "$out" 2>/dev/null)
+  if [ -z "$line" ]; then
+    line=$(tail -n 1 "$out" 2>/dev/null)
+  fi
+  printf '%s' "$line" | tr '\t\r\n' '  ' | sed -E 's/ +/ /g; s/^ //; s/ $//'
+}
+
 do_resume() { # spec reason [partial-landing-leftover]
   local spec=$1 reason=$2 partial=${3:-0} out status=0 claim_state word partial_state=0
   if ! can_resume "$spec"; then
@@ -896,9 +912,9 @@ EOF
     # Spec as soon as one of its tickets is startable (规格 #281 US3, 取舍 2 B).
     log_line "$REPO" "#$spec" WAIT "部分落地残留：launch-wave 没有可启动的票（claim=${word}），等后续票可启动再恢复"
   elif [ "$status" -eq 0 ]; then
-    log_line "$REPO" "#$spec" ERROR "launch-wave 没有启动 #${spec}（claim=${word}）：$(tail -n 1 "$out" 2>/dev/null)"
+    log_line "$REPO" "#$spec" ERROR "launch-wave 没有启动 #${spec}（claim=${word}）：$(launch_failure_reason "$spec" "$out")"
   else
-    log_line "$REPO" "#$spec" ERROR "launch-wave 退出码 ${status}：$(tail -n 1 "$out" 2>/dev/null)"
+    log_line "$REPO" "#$spec" ERROR "launch-wave 退出码 ${status}：$(launch_failure_reason "$spec" "$out")"
   fi
 }
 
