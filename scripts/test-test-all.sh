@@ -624,6 +624,23 @@ else
 fi
 expect_has 'with\ttab' 'the index escapes the tab in the SKIP line' "$EVSC/results.jsonl"
 expect_has 'and CR\r"' 'the index escapes the CR in the SKIP line' "$EVSC/results.jsonl"
+
+# The LF byte itself must become \n, not vanish: #299 promised standard CR/LF
+# escaping and the control class used to delete it instead (审查 3 取舍 1 A).
+# No suite path feeds json_escape a multi-line value today -- a SKIP line ends
+# at the LF -- so this is a unit call on the function exactly as test-all.sh
+# ships it: lifted verbatim into a scratch script and invoked with an embedded
+# LF.
+sed -n '/^json_escape() {/,/^}/p' "$ALL" > "$WORK/json-escape-lf.sh"
+cat >> "$WORK/json-escape-lf.sh" <<'EOF'
+json_escape "$(printf 'line one\nline two')"
+EOF
+lf_escaped=$(bash "$WORK/json-escape-lf.sh")
+if [ "$lf_escaped" = "$(printf 'line one\\nline two')" ]; then
+  record PASS 'json_escape turns an embedded LF into \\n instead of deleting it'
+else
+  record FAIL 'json_escape turns an embedded LF into \\n instead of deleting it' "got $(printf '%q' "$lf_escaped")"
+fi
 if [ -f "$EV/logs/03.log" ]; then
   record PASS "a failing suite's full log is copied into the evidence dir"
 else
