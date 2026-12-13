@@ -107,7 +107,7 @@ EOF
 # the machine, no openclaude): node and git are linked into the case's tools
 # directory. Sets CASE_PATH.
 tiny_path() {
-  local t path
+  local t path cmd_path
   mkdir -p "$CASE_DIR/tools"
   for t in bash sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
     # `type -P` asks for the executable file only: `command -v pwd` answers the
@@ -132,6 +132,19 @@ tiny_path() {
   if platform_is_windows; then
     printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$(command -v git)" > "$CASE_DIR/tools/git"
     chmod +x "$CASE_DIR/tools/git"
+    # The skills segment makes its directory link through cmd's mklink
+    # (lib-platform.sh); cmd.exe lives in the Windows system directories,
+    # which this reduced PATH does not carry -- without it the junction row
+    # degrades to a WARN manual step and an installing run exits 1 (run
+    # 49049680745: `no openclaude anywhere` turned from the git exit=2 into
+    # exit=1 the moment the git wrapper let install.sh reach the junction).
+    # The wrapper execs the real cmd resolved while this shell still has the
+    # machine's PATH.
+    cmd_path=$(command -v cmd 2>/dev/null) || cmd_path=
+    if [ -n "$cmd_path" ]; then
+      printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$cmd_path" > "$CASE_DIR/tools/cmd"
+      chmod +x "$CASE_DIR/tools/cmd"
+    fi
   else
     ln -sf "$(command -v git)" "$CASE_DIR/tools/git"
   fi
