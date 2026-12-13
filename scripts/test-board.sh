@@ -46,6 +46,11 @@ FAKE_ORCA_GUARD_LOG=$ORCA_GUARD_LOG
 export FAKE_ORCA_RUN_DIR FAKE_ORCA_FIXTURE_DIR FAKE_ORCA_GUARD_LOG
 
 cleanup() {
+  # The background node fixtures go first: they are processes, not files, so
+  # the keep-dir escape below must not leave them running (审查 3 硬违规 2 /
+  # Spec c4). The explicit call before the summary is the ordinary path; this
+  # one covers every exit the suite takes before it gets there.
+  kill_worker_jobs
   [ -z "${BOARD_TEST_KEEP:-}" ] || return 0
   chmod -R u+w "$WORK" 2>/dev/null || true
   # Delete leaves first, then only now-empty directories.  This deliberately
@@ -393,10 +398,19 @@ kill_worker_jobs() {
     wait "$pid" 2>/dev/null || true
   done
 }
-DEAD_PID=$(start_worker_pid dead)
+# The launcher is called from this shell, not inside a $(...): a command
+# substitution runs it in a subshell, where WORKER_JOB_PIDS is appended onto a
+# copy that dies with the substitution and the background node becomes that
+# subshell's child -- kill_worker_jobs then always saw an empty list and the
+# wait below waited on a process that is no child of this shell (审查 3 硬违规
+# 2 / Spec c4). Direct calls keep the job list here and make node a direct
+# child, so both actually work; the recorded pid is read back from the file.
+start_worker_pid dead >/dev/null
+DEAD_PID=$(cat "$WORK/worker-pid.dead")
 kill "$(cat "$WORK/worker-job.dead" 2>/dev/null)" 2>/dev/null || true
 wait "$(cat "$WORK/worker-job.dead" 2>/dev/null)" 2>/dev/null || true
-LIVE_PID=$(start_worker_pid live)
+start_worker_pid live >/dev/null
+LIVE_PID=$(cat "$WORK/worker-pid.live")
 worker "$RUN101" impl-401 "$DEAD_PID" '' 0
 worker "$RUN101" impl-402 "$LIVE_PID" '' 0
 worker "$RUN101" impl-403 "$LIVE_PID" '' 2
