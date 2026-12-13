@@ -242,9 +242,13 @@ json_escape() { # <text> -- escape for a JSON string body
   s=${s//$'\t'/\\t}
   s=${s//$'\r'/\\r}
   # What remains are the C0 controls tab and CR already turned into escapes, a
-  # stray LF, and DEL: dropped, as the tr range did. C locale so the class is
-  # the ASCII control range on every platform; bytes >= 0x80 (multi-byte text)
-  # are not controls and stay.
+  # stray LF, and DEL. [[:cntrl:]] deletes them all -- the stray LF included:
+  # the old `tr -d '\000-\010\013\014\016-\037\177'` range kept LF (\012 was
+  # outside it), so values now lose a character they used to keep -- behavior
+  # that stayed unobservable only because the values are single lines (票 #299
+  # 审查 2 Standards 8: the追溯 must say which side deletes the LF). C locale
+  # so the class is the ASCII control range on every platform; bytes >= 0x80
+  # (multi-byte text) are not controls and stay.
   local LC_ALL=C
   s=${s//[[:cntrl:]]/}
   printf '%s' "$s"
