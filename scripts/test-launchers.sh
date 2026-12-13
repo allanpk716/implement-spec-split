@@ -75,9 +75,9 @@ record() {
 # linked into the case's tools directory instead (install.sh needs them), so
 # `command -v openclaude` finds nothing and install.sh installs the shim.
 case_tools() {
-  local t path
+  local t path cmd_path
   mkdir -p "$CASE_DIR/tools"
-  for t in node git bash sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
+  for t in node bash sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
     # `type -P` asks for the executable file only: `command -v pwd` answers the
     # shell builtin's name, and `ln -s` to a name that is not a file fails under
     # Git Bash (票 #267).
@@ -85,7 +85,31 @@ case_tools() {
     ln -sf "$path" "$CASE_DIR/tools/$t"
   done
   ln -sf "$NODE_BIN" "$CASE_DIR/tools/node"
-  ln -sf "$GIT_BIN" "$CASE_DIR/tools/git"
+  # git.exe is not a self-contained PE: an extension-less copy dies in the DLL
+  # loader on this reduced PATH before git runs at all, and install.sh answers
+  # "not a git checkout" (票 #292 的登记特征; the tiny_path diagnosis and fix
+  # are 1c75d65). A bash script named git is the form that provably runs here,
+  # so Windows gets the same one-line wrapper tiny_path uses; elsewhere the
+  # link stays a link.
+  if platform_is_windows; then
+    printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$GIT_BIN" > "$CASE_DIR/tools/git"
+    chmod +x "$CASE_DIR/tools/git"
+  else
+    ln -sf "$GIT_BIN" "$CASE_DIR/tools/git"
+  fi
+  # The skills segment makes its directory link through cmd's mklink
+  # (lib-platform.sh); cmd.exe lives in the Windows system directories, which
+  # this reduced PATH does not carry -- without it every skill row degrades to
+  # a WARN manual step and the install exits 1, the same class as the git
+  # wrapper above. The wrapper execs the real cmd resolved while this shell
+  # still has the machine's PATH.
+  if platform_is_windows; then
+    cmd_path=$(command -v cmd 2>/dev/null) || cmd_path=
+    if [ -n "$cmd_path" ]; then
+      printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$cmd_path" > "$CASE_DIR/tools/cmd"
+      chmod +x "$CASE_DIR/tools/cmd"
+    fi
+  fi
   ln -sf "$BASH_BIN" "$CASE_DIR/tools/bash"
   printf '%s:%s:%s:/usr/bin:/bin:/usr/sbin:/sbin' "$CASE_BIN" "$CASE_FAKE" "$CASE_DIR/tools"
 }
