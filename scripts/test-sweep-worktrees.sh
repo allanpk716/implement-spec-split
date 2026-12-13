@@ -1654,6 +1654,28 @@ expect_has 'landed_cleanup=kept spec=27 reason=terminal-list-failed rc=1' "lande
 expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a failing terminal list removes nothing" "$ORCA_LOG"
 expect_dir "$WT_27T1" "landed: a failing terminal list keeps the Ticket worktree too"
 
+# A list that answers but cannot be parsed is the same no-evidence case (审查
+# 3 硬违规 1 regression): node exits 2 on the unparseable JSON, the index must
+# keep that code instead of swallowing it as an empty list, and the round keeps
+# the whole Spec. The missing result.terminals shape hits the same exit 2.
+landed_fixture
+printf 'not json at all\n' > "$FIXTURE/terminals.json"
+run_sweep "$WORK/landed-terminal-unparseable.out"
+expect_exit 0 "landed: an unparseable terminal list exits 0"
+expect_line keep "$WT_27" "landed: an unparseable terminal list keeps the Spec worktree"
+expect_has 'terminal-list-failed' "landed: an unparseable terminal list names the reason" "$OUT"
+expect_has 'landed_cleanup=kept spec=27 reason=terminal-list-failed rc=2' "landed: the unparseable list kept line carries node's rc=2" "$RUNS/repo-27-20260101-0000/close-self.log"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: an unparseable terminal list removes nothing" "$ORCA_LOG"
+expect_dir "$WT_27T1" "landed: an unparseable terminal list keeps the Ticket worktree too"
+
+landed_fixture
+printf '{"ok":true,"result":{"terminals":"no array here"}}\n' > "$FIXTURE/terminals.json"
+run_sweep "$WORK/landed-terminal-no-array.out"
+expect_exit 0 "landed: a terminal list without result.terminals exits 0"
+expect_line keep "$WT_27" "landed: a terminal list without result.terminals keeps the Spec worktree"
+expect_has 'landed_cleanup=kept spec=27 reason=terminal-list-failed rc=2' "landed: the missing-array kept line carries node's rc=2" "$RUNS/repo-27-20260101-0000/close-self.log"
+expect_without "worktree rm --worktree path:$(rm_selector "$WT_27") " "landed: a terminal list without result.terminals removes nothing" "$ORCA_LOG"
+
 # A removal step that fails emits `failed`, records the step and its rc in the
 # Run's close-self.log, stops that Spec and is retried next round (Spec 8).
 # Each failure is produced by a fixture named for the worktree or handle, and

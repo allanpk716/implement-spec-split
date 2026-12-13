@@ -742,6 +742,14 @@ terminal_index() {
     }
     fs.writeFileSync(process.argv[1], lines.join("\n") + (lines.length ? "\n" : ""));
   ' "$WORK/terminals.tsv"
+  rc=$?
+  # node's own code is the verdict (2 unparseable or no result.terminals; a
+  # failing list is caught above): without this capture a parse failure fell
+  # through the empty-if below and returned 0, and the Landed cleanup and
+  # worker_verdict both read that as "no live terminal" -- fail-open where the
+  # contract at the top says keep (审查 3 硬违规 1 / Spec c3). The shape is
+  # ps_index's: capture, return, convert only on success.
+  [ "$rc" -eq 0 ] || return "$rc"
   # The rows are node realPaths (native spelling); the shell reads them with
   # candidate rows in the MSYS spelling, so the boundary converts (票 #291).
   if [ -s "$WORK/terminals.tsv" ]; then
