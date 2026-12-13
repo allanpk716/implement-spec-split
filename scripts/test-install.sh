@@ -52,6 +52,14 @@ record() {
   fi
 }
 
+# skip_case <name>: one assertion-level SKIP with the reason at the line start
+# (#212), the shape test-close-self.sh's skip_case uses. record() has no SKIP
+# branch, so a platform that cannot build the fixture prints the line as text
+# instead of counting the assertions as failures.
+skip_case() { # name
+  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' "$1"
+}
+
 # platform_powershell_quote doubles a single quote in a path, PowerShell's own
 # escape, so a path with `'` cannot end the string early (票 #112). The body has
 # to come out the same under bash 3.2, which does not strip quotes from the
@@ -1984,18 +1992,10 @@ elif deny_dir_write "$CASE_CLAUDE"; then
   grant_dir_write "$CASE_CLAUDE"
   expect_no_backups "nothing was made beside it"
 else
-  # record() counts every non-PASS as FAIL (scripts/test-install.sh's own
-  # record() has no SKIP branch), so the SKIPs go out as assertion-level SKIP
-  # lines (#212, the skip_case shape test-close-self.sh uses) instead of
-  # counting as failures.
-  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
-    'a settings directory that cannot hold a backup exits 1'
-  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
-    'the row says no backup could be made'
-  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
-    'settings.json is left alone without a backup'
-  printf 'SKIP %s (this platform cannot make a directory resist writing: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' \
-    'nothing was made beside it'
+  skip_case 'a settings directory that cannot hold a backup exits 1'
+  skip_case 'the row says no backup could be made'
+  skip_case 'settings.json is left alone without a backup'
+  skip_case 'nothing was made beside it'
 fi
 
 # 32. Items the script cannot act on (fixture) each get a FAIL row saying why
