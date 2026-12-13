@@ -619,7 +619,6 @@ ORDER_RESUME_WORKTREE=$ORDER_REPO/spec-380-worktree
 # of re-deriving the path through an environment variable (票 #302 平台 CI
 # fix r1).
 ORDER_RESUME_WORKTREE_NATIVE=$(platform_native_path "$ORDER_RESUME_WORKTREE")
-export ORDER_RESUME_WORKTREE_NATIVE
 git -C "$ORDER_REPO" worktree add --quiet "$ORDER_RESUME_WORKTREE_NATIVE" spec-380
 mkdir -p "$ORDER_REPO/.git/implement-spec-split/claims"
 printf '%s\n' '{"spec":370,"branch":"spec-370","worktree":"/tmp/order-370","pid":777,"pid_start":"fake alive","claimed_at":"2026-11-12T09:00:00+08:00"}' \
