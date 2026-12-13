@@ -19,9 +19,10 @@
 # no fault at all. Each deny_* has its grant_* undo; the grant probe re-checks
 # and falls back to `icacls /reset` when removing the ACE did not restore
 # access. Sourced by scripts/test-run-phase.sh, scripts/test-stage-dispatch.sh
-# and scripts/test-stage-route.sh (ticket #270 introduced the three copies)
-# and by scripts/test-close-self.sh (the dir-enter pair arrived suite-private
-# with 票 #293 and moved here at 审查 2 拍板 3A).
+# and scripts/test-stage-route.sh (ticket #270 introduced the three copies),
+# by scripts/test-close-self.sh (the dir-enter pair arrived suite-private
+# with 票 #293 and moved here at 审查 2 拍板 3A) and by scripts/test-install.sh
+# (审查 3 判断 3).
 
 deny_dir_write() { # DIR
   if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
