@@ -393,7 +393,7 @@ candidates() { # repo id
 # Exits 1 when Orca fails, 2 when a page cannot be read, 3 when the list was
 # cut short at SWEEP_PAGES.
 walk_workers() {
-  local cursor= page=0 list rows line next
+  local cursor= page=0 list rows line next w
   WORKERS=
   SCOPE=
   while :; do
@@ -511,7 +511,7 @@ worker_verdict() { # worktree realpath
 # nothing), 4 when it names no host scope (a candidate on a host the page left
 # out cannot be told from one it covered).
 ps_index() {
-  local rc
+  local rc ppath paga
   orca_worktree_ps > "$WORK/ps.json" 2>"$WORK/ps.err" || {
     printf 'orca worktree ps 失败：%s' "$(head -n 1 "$WORK/ps.err" 2>/dev/null)"
     return 1
@@ -722,7 +722,7 @@ ticket_worktrees_list() { # spec worktree, spec -> path<TAB>refs/heads/spec-<n>-
 # a settled retained external-terminal row, and the Landed cleanup terminal
 # check reuses the same answer instead of asking Orca once per dispatch.
 terminal_index() {
-  local list rc
+  local list rc tw th tk
   list=$(orca_terminal_list 2>"$WORK/terminal.err"); rc=$?
   [ "$rc" -eq 0 ] || return "$rc"
   printf '%s' "$list" | ISS_LIB_STATE="$SCRIPT_DIR_NATIVE/lib-state.js" ISS_LIB_FS="$SCRIPT_DIR_NATIVE/lib-fs.js" node -e '
