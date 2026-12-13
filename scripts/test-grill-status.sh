@@ -316,6 +316,7 @@ if [ -s "$GH_LOG" ]; then
 else
   record PASS 'only failed runs avoids gh calls'
 fi
+: > "$GH_LOG"
 (
   cd "$REPO"
   PATH="$BIN:$PATH" \
