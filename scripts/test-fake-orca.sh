@@ -10,8 +10,9 @@
 # for unsupported calls, selector keys with per-key order, exhaustion and its
 # declared default, failure entries, inline and file responses, before/after
 # hooks (including a failing hook), the one-line call log, the queue under
-# concurrent calls, the guard, and the receipt references into
-# scripts/testing/orca-fixtures/.
+# concurrent calls, the entry claim against a non-mutex mkdir(1) stand-in (a
+# fake mkdir on PATH that always exits 0, the ubuntu uutils shape), the guard,
+# and the receipt references into scripts/testing/orca-fixtures/.
 #
 # The count line follows the 自测 convention: FAKE_ORCA_COUNT, plus
 # FAKE_ORCA_FAILED when something failed.
