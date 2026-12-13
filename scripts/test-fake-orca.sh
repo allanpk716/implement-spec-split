@@ -481,6 +481,87 @@ else
   bad 'concurrent log lines do not interleave' "$torn torn line(s)"
 fi
 
+# --- concurrent calls under a non-mutex mkdir(1): the claim must be a real ---
+# --- mkdir(2), immune to the stub --------------------------------------------
+# Ubuntu's uutils mkdir(1) lets concurrent callers of one path all succeed,
+# which double-answered entries on the ubuntu CI (spec #312, runs 48210981884
+# answer-4/answer-8, 48771921717 answer-5, 48777598262 answer-3; the full
+# investigation is docs/fake-orca-concurrency-2026-12-13.md). A stub in front
+# of PATH reproduces that behavior deterministically: it hands every argument
+# to the real mkdir (so directories are really created and `mkdir -p` keeps
+# working) and then always exits 0, so an existing claim directory cannot be
+# detected. The fixture claimed entries with mkdir(1) and failed this case;
+# it now claims through node's fs.mkdirSync, which the stub cannot reach.
+
+new_case
+STUBBIN=$CASE/bin
+mkdir -p "$STUBBIN"
+cat > "$STUBBIN/mkdir" <<'EOF'
+#!/usr/bin/env bash
+# Non-mutex mkdir(1) stub (ticket #314): really creates the directory by
+# handing every argument to the real mkdir, then always exits 0 no matter
+# what -- the observed ubuntu uutils behavior under which concurrent callers
+# of one path all succeed.
+/bin/mkdir "$@" >/dev/null 2>&1
+exit 0
+EOF
+chmod +x "$STUBBIN/mkdir"
+QL=$FIX/repo/list
+mkdir -p "$QL/entries"
+i=1
+: > "$CASE/expected"
+while [ "$i" -le 10 ]; do
+  mkdir -p "$QL/entries/$i"
+  printf 'answer-%s\n' "$i" > "$QL/entries/$i/stdout"
+  printf 'answer-%s\n' "$i" >> "$CASE/expected"
+  i=$((i + 1))
+done
+i=1
+while [ "$i" -le 10 ]; do
+  (
+    env FAKE_ORCA_FIXTURE_DIR="$FIX" FAKE_ORCA_RUN_DIR="$RUN" PATH="$STUBBIN:$PATH" \
+      bash "$FAKE" repo list --json > "$CASE/out-$i" 2> "$CASE/err-$i"
+    printf '%s\n' "$?" > "$CASE/rc-$i"
+  ) &
+  i=$((i + 1))
+done
+wait
+dirty=0
+i=1
+while [ "$i" -le 10 ]; do
+  [ "$(cat "$CASE/rc-$i" 2>/dev/null)" = 0 ] || dirty=$((dirty + 1))
+  [ -s "$CASE/err-$i" ] && dirty=$((dirty + 1))
+  i=$((i + 1))
+done
+if [ "$dirty" -eq 0 ]; then
+  ok 'stubbed-mkdir concurrent calls all exit 0 with empty stderr'
+else
+  bad 'stubbed-mkdir concurrent calls all exit 0 with empty stderr' "$dirty unclean call(s)"
+fi
+expected=$(sort "$CASE/expected" | tr '\n' ' ')
+got=$(cat "$CASE"/out-* 2>/dev/null | sort | tr '\n' ' ')
+if [ "$got" = "$expected" ]; then
+  ok 'stubbed-mkdir concurrent calls consume ten distinct entries without loss or duplication'
+else
+  bad 'stubbed-mkdir concurrent calls consume ten distinct entries without loss or duplication' "got [$got]"
+fi
+if [ "$(log_lines)" -eq 10 ]; then
+  ok 'ten stubbed-mkdir concurrent calls write ten log lines'
+else
+  bad 'ten stubbed-mkdir concurrent calls write ten log lines' "lines=$(log_lines)"
+fi
+torn=0
+n=1
+while [ "$n" -le 10 ]; do
+  [ "$(field_count "$(log_line "$n")")" = 3 ] || torn=$((torn + 1))
+  n=$((n + 1))
+done
+if [ "$torn" -eq 0 ]; then
+  ok 'stubbed-mkdir concurrent log lines do not interleave'
+else
+  bad 'stubbed-mkdir concurrent log lines do not interleave' "$torn torn line(s)"
+fi
+
 # --- the guard refuses everything, logs, and exits nonzero -------------------
 
 new_case
