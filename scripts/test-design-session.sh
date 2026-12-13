@@ -1498,11 +1498,16 @@ DESIGN_EXTRA_PATH=$WIN_BIN
 set_design_route claude/opus/high
 : > "$ORCA_LOG"
 : > "$WORK/cygpath-u.log"
-# The exit-code wait loop below is bounded, so this case keeps its own early
-# create delay; the default is raised precisely so the timer cannot outrun a
-# slow check chain elsewhere (票 #297).
-CASE_CREATE_DELAY=0.5
-run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 8
+# The exit-code wait loop below is bounded, so this case keeps its own create
+# delay -- but late enough that the scheduled exit always loses the race to the
+# check chain, whose Windows spawns are slow enough to need more than the
+# monitor's first poll (run 49034134001: a 0.5s exit beat the first check on
+# the real runner and every wait turned into exit 7). The default is raised
+# precisely so the timer cannot outrun a slow check chain elsewhere
+# (票 #297); like every deadline here it is a safety margin, so the product's
+# --timeout gets the same slack.
+CASE_CREATE_DELAY=12
+run_design_session "$WORK/mingw.out" feature 'MINGW session' --timeout 30
 expect_exit 0 'a MINGW design session opens'
 CALL_VALUE=$(call_value_after --worktree)
 case "$CALL_VALUE" in
@@ -1525,9 +1530,15 @@ expect_file_has "$MINGW_RUN_DIR/exit-code" \
 # drive strip too, so the MSYS file landing here proves only that some strip
 # ran. The `-u` call log below is what tells platform_msys_path apart from a
 # hand-written `${rest#C:}`.
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+# The scheduled exit lands create-delay (12s) after terminal create; the handoff
+# ends the product before that on every platform, so this window only has to
+# reach from the product's exit across the remainder of the delay -- 30s of
+# half-second steps, also enough for a slow MSYS chain (票 #297 的同型安全边界).
+left=60
+while [ "$left" -gt 0 ]; do
   [ -s "$MINGW_RUN_DIR/exit-code" ] && break
-  sleep 0.1
+  sleep 0.5
+  left=$((left - 1))
 done
 expect_file_has '0' 'the exit-code hook writes at the MSYS run directory' "$MINGW_RUN_DIR/exit-code"
 if grep -Fqx -- "-u C:$MINGW_RUN_DIR" "$WORK/cygpath-u.log" 2>/dev/null; then
