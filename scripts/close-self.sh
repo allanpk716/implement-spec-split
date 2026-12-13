@@ -778,17 +778,10 @@ if [ -n "$REMOVE_NORM" ] && [ -n "$WT_NORM" ] && [ "$REMOVE_NORM" != "$WT_NORM" 
   rc=0
   branch_note=
   leftover_note=
-  if [ -n "$MAIN_WT" ]; then
-    git -C "$MAIN_WT" worktree remove "$REMOVE_NORM" || {
-      rc=$?
-      warn "git worktree remove $REMOVE_NORM failed; it may still exist"
-    }
-  else
-    git -C "$REMOVE_NORM" worktree remove "$REMOVE_NORM" || {
-      rc=$?
-      warn "git worktree remove $REMOVE_NORM failed; it may still exist"
-    }
-  fi
+  git -C "${MAIN_WT:-$REMOVE_NORM}" worktree remove "$REMOVE_NORM" || {
+    rc=$?
+    warn "git worktree remove $REMOVE_NORM failed; it may still exist"
+  }
   # git must not just say it removed the worktree: the directory has to be
   # gone. When it is still there after a success, say so -- as a warning, and
   # in the exit record -- and leave it: deleting it here would mean a recursive
