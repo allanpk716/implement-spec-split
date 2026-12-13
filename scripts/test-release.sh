@@ -220,7 +220,12 @@ import sys
 print("stub: $path")
 log = os.environ.get("RELEASE_STUB_LOG")
 if log:
-    with open(log, "a") as handle:
+    # newline="\n" keeps the appended line at one byte: a text-mode open on
+    # Windows writes the \n as \r\n, and the set comparison below sorts the
+    # whole log against the LF-terminated expected list, so one \r line made
+    # "every listed self-test ran exactly once" fail on Windows while the line
+    # count still matched (run 49034134001). The bash and node stubs append LF.
+    with open(log, "a", newline="\n") as handle:
         handle.write("$path\n")
 if os.environ.get("RELEASE_STUB_FAIL") == "$path":
     print("stub: simulated failure in $path")
@@ -562,7 +567,7 @@ sort "$STUB_LOG" > "$WORK/stub-set.txt"
 if cmp -s "$WORK/expected-set.txt" "$WORK/stub-set.txt"; then
   record PASS 'every listed self-test ran exactly once'
 else
-  record FAIL 'every listed self-test ran exactly once' "log $STUB_LOG vs $WORK/expected-order.txt"
+  record FAIL 'every listed self-test ran exactly once' "log $STUB_LOG vs $WORK/expected-set.txt (stub side: $WORK/stub-set.txt)"
 fi
 expect_has "scripts/test-release.sh" 'the release test itself is in the list it runs' "$STUB_LOG"
 expect_not_has '挡住的原因' 'a clean repository has no blocking reason' "$WORK/s1.out"
