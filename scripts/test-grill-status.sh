@@ -57,6 +57,17 @@ expect_file_has() {
   fi
 }
 
+expect_file_without() {
+  text=$1
+  name=$2
+  file=$3
+  if grep -Fq -- "$text" "$file" 2>/dev/null; then
+    record FAIL "$name" "unexpected [$text] in $(basename "$file")"
+  else
+    record PASS "$name"
+  fi
+}
+
 expect_same_file() {
   expected=$1
   name=$2
@@ -99,6 +110,28 @@ UNRECORDED_RUN=$RUN_ROOT/grill-status-demo-20260102-1115-map
 WRONG_PREFIX_RUN=$RUN_ROOT/grill-status-demo-foo-20260101-0800-feature
 mkdir -p "$COMPLETED_RUN" "$ONGOING_RUN" "$INTERRUPTED_RUN" \
   "$UNRECORDED_RUN" "$WRONG_PREFIX_RUN"
+
+# A run whose start already failed carries the failed marker its
+# design-session wrote (the shared disk contract): with no handoff.md it must
+# stay out of every output and every count.
+FAILED_RUN=$RUN_ROOT/grill-status-demo-20260102-1200-feature
+mkdir -p "$FAILED_RUN"
+printf '%s\n' 'Failed launcher topic' > "$FAILED_RUN/topic.md"
+: > "$FAILED_RUN/failed"
+# A handoff wins over a failed marker: a run carrying both is judged by its
+# report alone.
+HANDED_FAILED_RUN=$RUN_ROOT/grill-status-demo-20260102-1130-feature
+mkdir -p "$HANDED_FAILED_RUN"
+cat > "$HANDED_FAILED_RUN/handoff.md" <<'EOF'
+# Design session handoff：带标记但已交接
+
+## 规格
+- #102 无票规格
+
+## 票
+- #102 完成
+EOF
+: > "$HANDED_FAILED_RUN/failed"
 
 cat > "$COMPLETED_RUN/handoff.md" <<'EOF'
 # Design session handoff：完成 grill 状态
@@ -173,10 +206,15 @@ cat > "$WORK/expected-status.out" <<EOF
   #404 （查询失败）
 ■ ${EXPECTED_LONG_TOPIC}…  (2026-01-02 10:30 feature)  中断（无 handoff）
 ■ （题目未记录）  (2026-01-02 11:15 map)  中断（无 handoff）
-共 4 次 grill：已完成 1，进行中 1，中断 2
+■ 带标记但已交接  (2026-01-02 11:30 feature)  已完成
+  #102 [CLOSED] Finished spec without tickets  票 -
+共 5 次 grill：已完成 2，进行中 1，中断 2
 EOF
 expect_same_file "$WORK/expected-status.out" 'status output covers all required states' \
   "$WORK/status.out"
+# The failed run with no handoff.md is invisible in human mode; the whole-file
+# compare above already pins that the interrupted count stays 2.
+expect_file_without 'Failed launcher topic' 'a failed run is not listed' "$WORK/status.out"
 
 : > "$GH_LOG"
 run_grill_status "$WORK/default-dir.out"
@@ -224,9 +262,14 @@ expect_exit 0 'tsv mode succeeds'
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     grill-status-demo-20260102-1115-map map '2026-01-02 11:15' interrupted \
     '（题目未记录）' '' ''
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    grill-status-demo-20260102-1130-feature feature '2026-01-02 11:30' done \
+    '带标记但已交接' 102 ''
 } > "$WORK/expected-tsv.out"
 expect_same_file "$WORK/expected-tsv.out" 'tsv mode covers states and spec lists' \
   "$WORK/tsv.out"
+expect_file_without 'grill-status-demo-20260102-1200-feature' \
+  'a failed run is not in the tsv' "$WORK/tsv.out"
 
 : > "$GH_LOG"
 (
@@ -243,6 +286,56 @@ if [ -s "$WORK/no-runs-tsv.out" ]; then
   record FAIL 'no records in tsv mode is empty' "output=$(cat "$WORK/no-runs-tsv.out")"
 else
   record PASS 'no records in tsv mode is empty'
+fi
+
+# Only failed runs: the same dedicated output as no records at all, in both
+# modes, with gh never asked.
+FAILED_ONLY_ROOT=$WORK/failed-only-runs
+FAILED_ONLY_RUN=$FAILED_ONLY_ROOT/grill-status-demo-20260103-0900-map
+mkdir -p "$FAILED_ONLY_ROOT" "$FAILED_ONLY_RUN"
+printf '%s\n' 'Only failed topic' > "$FAILED_ONLY_RUN/topic.md"
+: > "$FAILED_ONLY_RUN/failed"
+: > "$GH_LOG"
+(
+  cd "$REPO"
+  PATH="$BIN:$PATH" \
+    DESIGN_SESSION_ROOT=$FAILED_ONLY_ROOT \
+    GRILL_TEST_REPO=$REPO \
+    GRILL_TEST_GH_LOG=$GH_LOG \
+    bash "$SCRIPT"
+) > "$WORK/failed-only.out" 2> "$RUN_STDERR"
+RUN_EXIT=$?
+expect_exit 0 'only failed runs is successful'
+if [ "$(cat "$WORK/failed-only.out")" = '（本仓库没有 Design session 记录）' ]; then
+  record PASS 'only failed runs has the no-records output'
+else
+  record FAIL 'only failed runs has the no-records output' "output=$(cat "$WORK/failed-only.out")"
+fi
+if [ -s "$GH_LOG" ]; then
+  record FAIL 'only failed runs avoids gh calls'
+else
+  record PASS 'only failed runs avoids gh calls'
+fi
+: > "$GH_LOG"
+(
+  cd "$REPO"
+  PATH="$BIN:$PATH" \
+    DESIGN_SESSION_ROOT=$FAILED_ONLY_ROOT \
+    GRILL_TEST_REPO=$REPO \
+    GRILL_TEST_GH_LOG=$GH_LOG \
+    bash "$SCRIPT" --tsv
+) > "$WORK/failed-only-tsv.out" 2> "$RUN_STDERR"
+RUN_EXIT=$?
+expect_exit 0 'only failed runs in tsv mode is successful'
+if [ -s "$WORK/failed-only-tsv.out" ]; then
+  record FAIL 'only failed runs in tsv mode is empty' "output=$(cat "$WORK/failed-only-tsv.out")"
+else
+  record PASS 'only failed runs in tsv mode is empty'
+fi
+if [ -s "$GH_LOG" ]; then
+  record FAIL 'only failed runs avoids gh calls in tsv mode'
+else
+  record PASS 'only failed runs avoids gh calls in tsv mode'
 fi
 
 run_grill_status "$WORK/help.out" --help
