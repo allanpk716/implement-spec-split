@@ -77,7 +77,9 @@ record() {
 case_tools() {
   local t path cmd_path
   mkdir -p "$CASE_DIR/tools"
-  for t in node bash sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
+  # bash is not in the list: it enters tools only where a link is a link (the
+  # line after the loop), because a Windows copy cannot be a drop-in bash.
+  for t in node sed grep tr cat cmp cp mv rm mkdir rmdir chmod ln readlink mktemp dirname basename head tail wc date pwd uname sort env; do
     # `type -P` asks for the executable file only: `command -v pwd` answers the
     # shell builtin's name, and `ln -s` to a name that is not a file fails under
     # Git Bash (票 #267).
@@ -110,7 +112,16 @@ case_tools() {
       chmod +x "$CASE_DIR/tools/cmd"
     fi
   fi
-  ln -sf "$BASH_BIN" "$CASE_DIR/tools/bash"
+  # On Windows `ln -s` copies (票 #267), and a bash copy is worse than the
+  # git.exe copy was (9ca8f4f): msys-2.0.dll sits in Git's /usr/bin, so the copy
+  # dies in the DLL loader on any PATH without it -- and no wrapper shape works,
+  # because a wrapper named bash resolves `env bash` back to itself. So Windows
+  # does not shadow bash at all; the reduced-PATH launcher case below runs the
+  # launcher with the real bash's own directory on PATH instead (run 49070462947:
+  # tools/bash died there with exit=127 and took the same-directory case with it).
+  if ! platform_is_windows; then
+    ln -sf "$BASH_BIN" "$CASE_DIR/tools/bash"
+  fi
   printf '%s:%s:%s:/usr/bin:/bin:/usr/sbin:/sbin' "$CASE_BIN" "$CASE_FAKE" "$CASE_DIR/tools"
 }
 
@@ -222,6 +233,22 @@ expect_file_has() {
   if grep -Fq -- "$2" "$1" 2>/dev/null; then record PASS "$3"; else record FAIL "$3" "[$2] not in $1"; fi
 }
 
+# expected_data_arg <path>: the settings/system-prompt path as the child claude
+# receives it. The launcher execs claude with POSIX-form data paths; on Windows
+# the spawn layer rewrites path-looking argv into the native mixed form
+# (C:/...) on the way to the child -- the target of the exec is a script, not an
+# msys binary, so the runtime builds the command line in native form and the
+# interpreter chain inherits it (run 49070462947: the fake claude logged
+# arg=<C:/Users/...> where the assertion expected arg=</c/Users/...>; the same
+# rewrite is registered in docs/orca-smoke-2026-12-06-windows.md observation 1).
+# The product is right to pass POSIX spellings: the production claude on Windows
+# is native and the same rewrite is what adapts the paths to it. So the
+# assertion pins the path in the form the child receives -- platform_native_path
+# is that conversion, and the identity everywhere else.
+expected_data_arg() {
+  platform_native_path "$1"
+}
+
 # --- 1. install puts the three launchers and their data in place -------------
 
 new_case
@@ -298,9 +325,9 @@ install_launchers
 run_launcher glm ZHIPU_API_KEY=test-env-key -- --model opus explain
 expect_exit 0 "claude-glm runs the fake claude and exits 0"
 expect_log_has "$LOG_FILE" "arg=<--settings>" "claude-glm injects --settings"
-expect_log_has "$LOG_FILE" "arg=<$CASE_DATA/glm/settings.json>" "claude-glm injects its own settings file"
+expect_log_has "$LOG_FILE" "arg=<$(expected_data_arg "$CASE_DATA/glm/settings.json")>" "claude-glm injects its own settings file"
 expect_log_has "$LOG_FILE" "arg=<--append-system-prompt-file>" "claude-glm injects a system prompt"
-expect_log_has "$LOG_FILE" "arg=<$CASE_DATA/glm/system-prompt.md>" "claude-glm injects its own system prompt"
+expect_log_has "$LOG_FILE" "arg=<$(expected_data_arg "$CASE_DATA/glm/system-prompt.md")>" "claude-glm injects its own system prompt"
 expect_log_has "$LOG_FILE" "arg=<--model>" "claude-glm leaves the user's arguments after the injection"
 expect_log_has "$LOG_FILE" "arg=<opus>" "claude-glm passes the user's model tier through"
 expect_log_has "$LOG_FILE" "env=BASE_URL=<https://open.bigmodel.cn/api/anthropic>" "claude-glm sets the GLM endpoint"
@@ -323,7 +350,7 @@ install_launchers
 run_launcher flash ZHIPU_API_KEY=test-env-key -- --model sonnet explain
 expect_exit 0 "claude-flash runs and exits 0"
 expect_log_has "$LOG_FILE" "arg=<--settings>" "claude-flash injects --settings"
-expect_log_has "$LOG_FILE" "arg=<$CASE_DATA/flash/settings.json>" "claude-flash injects its own settings file"
+expect_log_has "$LOG_FILE" "arg=<$(expected_data_arg "$CASE_DATA/flash/settings.json")>" "claude-flash injects its own settings file"
 expect_log_has "$LOG_FILE" "arg=<--dangerously-skip-permissions>" "claude-flash adds --dangerously-skip-permissions"
 BYPASS_COUNT=$(grep -Fxc 'arg=<--dangerously-skip-permissions>' "$LOG_FILE" || true)
 if [ "$BYPASS_COUNT" -eq 1 ]; then record PASS "claude-flash adds the bypass flag exactly once"; else record FAIL "claude-flash adds the bypass flag exactly once" "count=$BYPASS_COUNT"; fi
@@ -448,9 +475,19 @@ LOG_FILE=$CASE_DIR/claude-same-dir.log
 : > "$LOG_FILE"
 # PATH holds the launcher's own directory and the tools it needs, with no other
 # claude anywhere: the old whole-directory exclusion has nothing left to find.
+# The launcher's `#!/usr/bin/env bash` must resolve on this PATH too. On Windows
+# tools carries no bash (a copy cannot run off Git's /usr/bin, case_tools), so
+# the real bash's own directory stands in for the tools segment: it is where the
+# interpreter and its DLLs live, and it ships no claude, so the case's invariant
+# (no other claude anywhere) still holds.
+if platform_is_windows; then
+  CASE_LAUNCHER_PATH=$CASE_BIN:$(dirname "$BASH_BIN")
+else
+  CASE_LAUNCHER_PATH=$CASE_BIN:$CASE_DIR/tools
+fi
 env -u ZHIPU_API_KEY -u DEEPSEEK_API_KEY -u XDG_CONFIG_HOME -u XDG_DATA_HOME HOME="$CASE_HOME" \
   ZHIPU_API_KEY=test-env-key CLAUDE_LOG="$LOG_FILE" \
-  PATH="$CASE_BIN:$CASE_DIR/tools" "$CASE_BIN/claude-glm" task \
+  PATH="$CASE_LAUNCHER_PATH" "$CASE_BIN/claude-glm" task \
   > "$CASE_DIR/launcher.out" 2> "$CASE_DIR/launcher.err"
 RUN_EXIT=$?
 expect_exit 0 "a launcher uses the claude in its own directory"
