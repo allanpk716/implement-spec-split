@@ -60,17 +60,28 @@
 # that always follows it).
 # Entries of that key's table are consumed in numeric order, one per
 # call. An unkeyed call consumes only entries with no expect-* file. Queue
-# state is per run directory. The claim walk is serialized on a per-table
-# mkdir lock (one consumer walks and writes its claim at a time, then
-# releases; hooks and answers stay outside the lock), so concurrent calls
-# consume distinct entries without loss or duplication; a claim itself is an
-# atomic `mkdir`. A lock that never releases (a consumer killed while
-# walking) fails the call loudly with 64 after a bounded wait, rather than
-# hanging or double-answering.
+# state is per run directory. A claim is a real mkdir(2), issued through
+# node's fs.mkdirSync in a single node process with the path as a positional
+# argument: 0 = claimed; EEXIST = already consumed by a concurrent call, and
+# the walk moves on to the next entry; any other error fails loudly with 64
+# naming the address and the claim path. The claim is both the test-and-set
+# and the durable consumption record, so concurrent calls consume distinct
+# entries without loss or duplication with no outer claim lock and no lock
+# to leak. It must be fs.mkdirSync and not the mkdir(1) command: ubuntu's
+# uutils mkdir(1) lets concurrent callers of one path all succeed, which
+# double-answered entries on the ubuntu CI (runs 48210981884, 48771921717,
+# 48777598262; docs/fake-orca-concurrency-2026-12-13.md).
+#
+# This fixture is a standalone single file: it sources no platform library
+# and adds no second file to the suites that copy it, so it cannot route
+# paths through platform_native_path. The claim path reaches node as a bare
+# POSIX positional argument, which relies on the shell's MSYS argv path
+# conversion; a caller that sets MSYS_NO_PATHCONV=1 is not supported.
 #
 # Loud failures (fixed codes, stderr names the address):
 #   64  a required protocol variable is missing, no command was given, or the
-#       run directory, calls.log or queue state cannot be written
+#       run directory, calls.log, queue state or an entry claim cannot be
+#       written
 #   66  the table is exhausted and no default/ is declared (stderr names the
 #       address, the key=value and how many calls were answered)
 #   67  a before/after hook exited nonzero (stderr names the hook and its code)
@@ -142,6 +153,23 @@ entry_matches() { # entry key value: 0 when this entry's table answers the call
   return 0
 }
 
+# Create one claim directory exclusively: 0 when created, 1 when it already
+# exists (the entry was consumed by a concurrent call), 2 on any other error.
+# The claim goes through node's fs.mkdirSync -- a real mkdir(2) -- and not
+# through the mkdir(1) command, which ubuntu's uutils build lets succeed
+# concurrently for one path (scripts/lock.sh:4-8 is the same finding for the
+# lock primitive; see the header). The path is a positional argument, not an
+# environment value.
+claim_mkdir() { # path
+  node -e '
+    try {
+      require("fs").mkdirSync(process.argv[1]);
+    } catch (e) {
+      process.exit(e && e.code === "EEXIST" ? 1 : 2);
+    }
+  ' "$1"
+}
+
 run_dir=${FAKE_ORCA_RUN_DIR:-}
 [ -n "$run_dir" ] || die "$EXIT_USAGE" 'FAKE_ORCA_RUN_DIR is required (the run directory holds the call log and the queue state)'
 mkdir -p "$run_dir" || die "$EXIT_USAGE" "cannot create the run directory: $run_dir"
@@ -207,39 +235,29 @@ else
 fi
 [ -f "$table_dir/label" ] || printf '%s\n' "$label" > "$table_dir/label" 2>/dev/null || true
 
-# The claim walk is serialized: one consumer at a time takes the mkdir lock,
-# walks the table, writes its claim and releases. The per-entry mkdir claim is
-# atomic on its own, but the walk around it (which entry is free, which call
-# gets it) was observed on the ubuntu CI to interleave badly enough that two
-# concurrent calls answered the same entry while another went unanswered --
-# with every call exiting cleanly (runs 49029424119 answer-7, 49049680745
-# answer-9). Under the lock the walk sees the table exactly as the previous
-# consumer left it, so the numeric order holds no matter how the processes
-# are scheduled. The lock is held only for the walk; hooks and answers stay
-# outside it.
-claim_lock=$table_dir/claim-lock
-tries=0
-until mkdir "$claim_lock" 2>/dev/null; do
-  tries=$((tries + 1))
-  [ "$tries" -lt 200 ] || die "$EXIT_USAGE" "the queue lock never released: $claim_lock"
-  sleep 0.05
-done
-release_claim_lock() {
-  rmdir "$claim_lock" 2>/dev/null || true
-}
-
+# The claim walk needs no outer lock: claiming an entry is the test-and-set
+# itself (claim_mkdir below), so a concurrent walk that interleaves with this
+# one can only lose claims to EEXIST, never double-answer. Each claim is its
+# own durable consumption record; hooks and answers were never inside any
+# lock and stay that way.
 entry=
 n=1
 while [ -d "$addr_dir/entries/$n" ]; do
   candidate=$addr_dir/entries/$n
-  if entry_matches "$candidate" "$sel_key" "$sel_value" &&
-    mkdir "$table_dir/$n" 2>/dev/null; then
-    entry=$candidate
-    break
+  if entry_matches "$candidate" "$sel_key" "$sel_value"; then
+    claim_rc=0
+    claim_mkdir "$table_dir/$n" || claim_rc=$?
+    case "$claim_rc" in
+      0)
+        entry=$candidate
+        break
+        ;;
+      1) ;; # consumed by a concurrent call: walk on to the next entry
+      *) die "$EXIT_USAGE" "$address: the entry claim failed: $table_dir/$n" ;;
+    esac
   fi
   n=$((n + 1))
 done
-release_claim_lock
 
 if [ -z "$entry" ]; then
   if [ -d "$addr_dir/default" ]; then

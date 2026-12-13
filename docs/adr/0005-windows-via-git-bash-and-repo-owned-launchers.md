@@ -15,3 +15,5 @@ status: accepted
 - **原生 PowerShell 重写，或者支持 WSL**：否决。约 55 个脚本要维护两份；WSL 里的 Orca 和 Windows 版 Orca 又是两套环境。
 - **只给 Windows 加分支，mac 保持原来的命令行**：否决。Windows 那条分支只有 train3060 冒烟时才会走到，会悄悄腐烂。
 - **仓库只写启动器契约，每台机器自己实现**：否决。分享出去的人第一步就卡在自己写启动器上，而且默认路由要用的启动器是不是满足契约，没有任何测试能守住。
+
+> 2026-12-13 修订（规格 #312，票 #314）：「路径交给非 MSYS 程序（`orca.exe`、原生 node、codex）之前统一经 `cygpath -m` 转换」有一条有界例外——测试夹具 `scripts/testing/fake-orca.sh` 的条目认领（`claim_mkdir`）直接用 node 的 `fs.mkdirSync` 发真 `mkdir(2)`，路径作为 argv 位置参数传入、不经 `platform_native_path`，靠的是 MSYS 对 argv 的路径转换；调用方设 `MSYS_NO_PATHCONV=1` 时不支持（转换被关掉，认领路径落错盘，夹具按 64 响亮失败接住）。不收进共享库的原因是它的复制契约：六个 workflow 测试套件每套件只 `cp` 这一个文件为 `$ORCA_BIN/orca`，必须保持独立单文件、无仓库内依赖。改这条路径的根因同 lock.sh（uutils `mkdir(1)` 对同一路径的并发创建不互斥，lock.sh 侧已由 commit `bb61131` 修过），证据与归档见 `docs/fake-orca-concurrency-2026-12-13.md`。

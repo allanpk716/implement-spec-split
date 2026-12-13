@@ -59,6 +59,8 @@ lock_validate_nonnegative() {
 
 # Create one lock directory exclusively: 0 when created, 1 when it already
 # exists, 2 on another error. See the header for why this is not `mkdir`.
+# The three-state shape is copied in scripts/testing/fake-orca.sh's claim_mkdir;
+# that fixture is a standalone single file, so the copies stay separate.
 lock_mkdir() {
   local dir="$1"
   # A path reaches node through the platform library: MSYS does not translate
