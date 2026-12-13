@@ -109,7 +109,24 @@ tiny_path() {
     ln -sf "$path" "$CASE_DIR/tools/$t"
   done
   ln -sf "$(command -v node)" "$CASE_DIR/tools/node"
-  ln -sf "$(command -v git)" "$CASE_DIR/tools/git"
+  # git.exe is not a self-contained PE: it imports zlib1.dll, libiconv-2.dll,
+  # libintl-8.dll, libpcre2-8-0.dll and libwinpthread-1.dll from the git
+  # binary's own directory (mingw64/bin), and this reduced PATH does not carry
+  # that directory. A copied git.exe therefore dies in the DLL loader before
+  # git runs at all -- install.sh sees every git invocation fail and answers
+  # "not a git checkout" (票 #292 残余: run 49034134001's two tiny_path cases
+  # failed exactly there, before and after the native-path spelling fix,
+  # because the spelling was never the operative problem). A bash script named
+  # git is the one form this PATH provably runs on Windows (the fake-git
+  # fixtures go through one and pass there), so this fixture provides git as a
+  # wrapper that execs the real binary in its own home; elsewhere the link
+  # stays a link.
+  if platform_is_windows; then
+    printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$(command -v git)" > "$CASE_DIR/tools/git"
+    chmod +x "$CASE_DIR/tools/git"
+  else
+    ln -sf "$(command -v git)" "$CASE_DIR/tools/git"
+  fi
   CASE_PATH="$CASE_BIN:$CASE_DIR/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
