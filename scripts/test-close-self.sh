@@ -14,6 +14,11 @@ SCRIPT=$ROOT/scripts/close-self.sh
 # physical POSIX path the test builds.
 # shellcheck source=lib-platform.sh
 source "$ROOT/scripts/lib-platform.sh"
+# The cross-platform fault injection the bad_path_arg case needs
+# (deny_dir_enter), shared with the lock/route/dispatch and install suites
+# (票 #293 引入时是本套件私有的一对，审查 2 拍板 3A 收编进共享库).
+# shellcheck source=testing/deny-grant.sh
+. "$ROOT/scripts/testing/deny-grant.sh"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/close-self-test.XXXXXX")
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 # The physical path, without the // that a TMPDIR ending in a slash leaves:
@@ -119,43 +124,6 @@ expect_before() { # text1 text2 name file: the first line with text1 comes befor
 
 skip_case() { # name: one assertion-level SKIP with a reason at the line start (#212)
   printf 'SKIP %s (this platform cannot make a directory impossible to enter: chmod and ACL injection both fail their probe; the fault is real on the other platforms)\n' "$1"
-}
-
-# deny_dir_enter <dir> / grant_dir_enter <dir>: make a directory impossible to
-# cd into, the fault the bad_path_arg case needs (close-self's norm_path fails
-# there). The shared scripts/testing/deny-grant.sh covers file-read and
-# dir-write but not entering, so this suite carries its own pair with the same
-# contract (票 #293): POSIX gets chmod 000, Windows an icacls deny ACE
-# (Everyone, spelled *S-1-1-0 so no localized group name is needed), and the
-# probe is exactly the behaviour norm_path must show -- the path still reads as
-# a directory while cd into it fails. On probe failure the attempt is undone
-# and 1 is returned, so the caller SKIPs the assertions instead of asserting
-# against a fixture that applies no fault.
-deny_dir_enter() { # DIR
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /deny '*S-1-1-0:(RX)' >/dev/null 2>&1 || return 1
-    if [ -d "$1" ] && ! ( cd "$1" 2>/dev/null ); then
-      return 0
-    fi
-    grant_dir_enter "$1"
-    return 1
-  fi
-  chmod 000 "$1" 2>/dev/null || return 1
-  if [ -d "$1" ] && ! ( cd "$1" 2>/dev/null ); then
-    return 0
-  fi
-  chmod u+rwx "$1" 2>/dev/null
-  return 1
-}
-
-grant_dir_enter() { # DIR — undo deny_dir_enter
-  if command -v icacls >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /remove:d '*S-1-1-0' >/dev/null 2>&1
-    if ! ( cd "$1" 2>/dev/null ); then
-      MSYS2_ARG_CONV_EXCL='*' icacls "$(cygpath -w "$1")" /reset >/dev/null 2>&1
-    fi
-  fi
-  chmod u+rwx "$1" 2>/dev/null
 }
 
 write_orca_fixture() { # file worktreePath [tabId] [leafId]
