@@ -2601,6 +2601,24 @@ has '平台 CI 失败特征：<标识>' \
   'find-next Brief template: the registration rule is carried' "$BRIEF_FIND_NEXT"
 has '平台 CI 失败特征：<标识>' \
   'root Brief template: the registration rule is carried' "$BRIEF_ROOT_TEMPLATE"
+# 规格 #320 票 #323: three cross-platform pitfalls are written back into both
+# implement-Brief templates as fixed reminders (root: 固定条款; find-next:
+# 要求 items 9-11); the reason no static check is built is an inline note on
+# the root reminder only.
+has '上多进程对同一路径并发 `mkdir(1)` 可以全部成功' \
+  'root Brief template: the mkdir(1)-is-no-lock reminder is carried' "$BRIEF_ROOT_TEMPLATE"
+has '条目认领必须带真互斥，不能靠先查后建' \
+  'root Brief template: the entry-consumption mutex reminder is carried' "$BRIEF_ROOT_TEMPLATE"
+has '不写死在 `/tmp/<固定名>`，一律 `mktemp -d`' \
+  'root Brief template: the no-hardcoded-/tmp reminder is carried' "$BRIEF_ROOT_TEMPLATE"
+has '不为此建静态检查脚本，靠 Brief 文字与审查把关' \
+  'root Brief template: the no-static-check reason is an inline note on the reminders' "$BRIEF_ROOT_TEMPLATE"
+has '上多进程对同一路径并发 `mkdir(1)` 可以全部成功' \
+  'find-next Brief template: the mkdir(1)-is-no-lock reminder is carried' "$BRIEF_FIND_NEXT"
+has '条目认领必须带真互斥，不能靠先查后建' \
+  'find-next Brief template: the entry-consumption mutex reminder is carried' "$BRIEF_FIND_NEXT"
+has '不写死在 `/tmp/<固定名>`，一律 `mktemp -d`' \
+  'find-next Brief template: the no-hardcoded-/tmp reminder is carried' "$BRIEF_FIND_NEXT"
 has 'bash scripts/platform-ci-evidence.sh --branch spec-<n> --ticket <m>' \
   'SKILL.md: the exact evidence-command invocation is named' "$SKILL"
 has 'Run it in the clean integration worktree on `spec-<n>`' \
