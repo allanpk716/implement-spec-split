@@ -2614,6 +2614,24 @@ has '停车（`run.json` phase=parked）后被手工合并并关票的规格不�
 has 'a partially landed Spec (its last report is a landing report and its claim is only the branch' \
   'SKILL.md spec-keeper: the partial landing resumes only when frontier names a startable ticket' "$SKILL"
 
+# --- daemon group freeze (规格 #320 票 #324) -----------------------------------
+# The top-level design points get one new entry that freezes the daemon group:
+# no new daemon and no new exit — "exit" meaning a new class of automatic
+# actions in those scripts, anchored on rule 86's Landed cleanup exit — with
+# the five daemon roles named and "merge sweep into keeper" recorded only as a
+# long-term direction, not this wave. Each pin is on a sentence this ticket
+# adds; keeper and sweep behaviour itself is untouched.
+has '89. **2026-12-14：守护进程群冻结' \
+  'MAINTAINING 第 89 条: the daemon-group freeze decision is recorded' "$ROOT/MAINTAINING.md"
+has '不新增 daemon 与出口' \
+  'MAINTAINING 第 89 条: the freeze pins the source rule verbatim' "$ROOT/MAINTAINING.md"
+has 'keeper、sweep、watch-specs、watchdog、close-self' \
+  'MAINTAINING 第 89 条: the frozen daemon group is named as a list' "$ROOT/MAINTAINING.md"
+has '先例是第 86 条的 Landed cleanup 出口' \
+  'MAINTAINING 第 89 条: the exit notion anchors on rule 86'"'"'s Landed cleanup exit' "$ROOT/MAINTAINING.md"
+has '把 sweep 并入 keeper 只记为远期方向' \
+  'MAINTAINING 第 89 条: merging sweep into keeper is only a long-term direction' "$ROOT/MAINTAINING.md"
+
 # --- r1: review findings on the platform CI loop (规格 #252) ------------------
 # The deferred status line's no-spec-number exception, the failure-feature
 # registration rule, the exact evidence-command invocation and smoke exception,
