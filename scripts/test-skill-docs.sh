@@ -252,6 +252,9 @@ GLOSSARY=$ROOT/GLOSSARY.md
 FIND_NEXT=$ROOT/find-next/SKILL.md
 # The loose-ticket triage brief template (票 #161; 规格 #153).
 BRIEF_LOOSE=$ROOT/find-next/templates/brief-loose.md
+# The decision-ticket Brief template of find-next advance mode (the r2 fix of
+# 规格 #320 pins the gate exception its two closed enumerations carry).
+BRIEF_DECISION=$ROOT/find-next/templates/brief-decision.md
 CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
@@ -914,8 +917,39 @@ without '停车类别：quota|transient|decision|error|other' 'the parking categ
 has '| `auth` | 需要本人身份、凭据或物理动作的操作：首次登录授权、付款、验证码；真机插拔这类只有本人动手才做得出的物理动作 | `无` |' \
   'the parking category table has the auth row' "$SKILL"
 without '需要本人身份或凭据的操作' 'the auth row no longer leaves out a physical action' "$SKILL"
-has '三轮审查后仍有正确性问题、护栏违反' 'the error row names a correctness problem left after three rounds and a guardrail violation' "$SKILL"
+has '唯一增量复审后仍有正确性问题、护栏违反' 'the error row names a correctness problem left after the one incremental re-review and a guardrail violation' "$SKILL"
 has '`opus-review.sh` 非 0 退出且不是 2 / 3 / 4' 'the error row names the opus-review exits' "$SKILL"
+# 规格 #320 票 #322（自动拍板 2026-12-14，可推翻）: the 3-round review cap became
+# the one-round review rule — one first review, then at most one triggered
+# incremental re-review that sees only the diff since the last reviewed tip
+# (`scripts/opus-review.sh --kind code --input <上次审过的 tip>`, the tip recorded
+# before the fix role was dispatched); the full-Spec and the conflict/re-bump
+# streams count by the same rule, judgment-type reviews stay out of the count,
+# and after that re-review only mechanical leftovers land (one more
+# mechanical-only fix role) while any correctness leftover parks with category
+# `error`; the conflict flow no longer asks the user about another review.
+has 'The review is one round, and at most one incremental re-review may follow it' \
+  'SKILL.md step 8 names the one-round review rule' "$SKILL"
+has 'the full-Spec stream and the conflict/re-bump stream count by this same rule' \
+  'SKILL.md step 8 counts both review streams by the same rule' "$SKILL"
+has 'exactly one incremental re-review runs, of the incremental diff since the last reviewed tip only (`scripts/opus-review.sh --kind code --input <上次审过的 tip>`' \
+  'SKILL.md step 8 reviews only the diff after the last reviewed tip' "$SKILL"
+has 'judgment-type reviews (Flash mode'\''s same-fixed-point re-review, `--kind diagnose`, the fix review after resuming from a park) do not count into this' \
+  'SKILL.md step 8 keeps judgment-type reviews out of the count' "$SKILL"
+has 'one more fix role does the mechanical fixes only, land anyway and list them as known leftovers in the landing report; any correctness problem → park with category `error`' \
+  'SKILL.md step 8 pins the endpoint rule after the incremental re-review' "$SKILL"
+without 'capped at 3 rounds per Run' 'SKILL.md step 8 no longer caps the loop at 3 rounds' "$SKILL"
+without 'after three review rounds' 'SKILL.md no longer names three review rounds' "$SKILL"
+has 'no separate question to the user about whether it needs another review' \
+  'SKILL.md conflict flow counts into the same rule instead of asking the user' "$SKILL"
+has 'one `REVIEW_MODEL` review of the re-bump commits and the conflict resolution together, never one per round, under the step-8 one-round review rule' \
+  'SKILL.md main merge counts the conflict stream by the same rule' "$SKILL"
+has 'after the one incremental re-review, at most one more mechanical fix round can land' \
+  'SKILL.md error auto-round allows only one more mechanical fix round' "$SKILL"
+has 'a correctness problem still open after the one incremental re-review' \
+  'SKILL.md Park names a correctness problem open after the one incremental re-review' "$SKILL"
+has 'a correctness problem left after the one incremental re-review' \
+  'GLOSSARY: the Parking report error cases follow the one-round review rule' "$GLOSSARY"
 has '`auth` and `error` still need a human' 'keeper resumes only quota and transient' "$SKILL"
 without '`decision`, `error` and `other` still need a human' 'the keeper sentence no longer names decision or other' "$SKILL"
 has '- `auth` / `error` parks are only notified, once per report' 'the keeper section lists auth among the notified-only parks' "$SKILL"
@@ -973,6 +1007,53 @@ without '需要拍板 <N> 条' 'find-next step 6 no longer titles the message as
 without '有问题就一轮问用户' 'find-next usage no longer describes a question round' "$FIND_NEXT"
 without '并入本轮最后一个问题问用户' 'find-next usage no longer asks for the worker cap' "$FIND_NEXT"
 
+# 繁殖闸门 (规格 #320 票 #321): a decision ticket that a review or an architecture
+# investigation raised and that proposes a new mechanism, a deepening or a
+# refactor no longer auto-decides — it stops for the human. The gate runs for
+# this skill's own repository only, judged the way release.sh tells its own
+# repository from a managed one (the SKILL_ROOT == REPO_ROOT real-path
+# comparison); the user's own tickets and mechanical fixes stay fully automatic.
+has '先过繁殖闸门：审查或架构调查提出的「新机制、加深、重构」类决策票不自动拍板、停给人' \
+  'find-next step 6 stops review-raised new-mechanism/deepening/refactor decision tickets at the gate' "$FIND_NEXT"
+has '只对本仓库生效——判法沿用 `scripts/release.sh` 区分本仓库与被管仓库的 `SKILL_ROOT == REPO_ROOT` 真实路径比较，被管仓库不设闸门' \
+  'find-next step 6 names the gate own-repository-only judgment (release.sh real-path comparison)' "$FIND_NEXT"
+has '用户提出的票与机械修复照常全自动' \
+  'find-next step 6 keeps user-raised tickets and mechanical fixes fully automatic' "$FIND_NEXT"
+has '不拍板的条目分三种理由写' 'find-next step 6 names three reasons for not deciding' "$FIND_NEXT"
+has '**繁殖闸门**（审查或架构调查提出的新机制、加深、重构类决策票），停给人' \
+  'find-next step 6 adds the gate as a not-decided reason' "$FIND_NEXT"
+# 规格 #320 审查修复 r2 (取舍 1 = A + Standards 1): the gate template line gets
+# 推荐 A back, and the pin stops being a bare substring: it is now a fixed
+# whole-line match, so the leading three-space indent is anchored at the line
+# start and both ends of the line are pinned (the SKILL.md step 8 hands-on pin
+# does the same job with a ^-anchored pattern).
+if grep -Fxq -- '   - #<票号> <决策票名>：<新机制/加深/重构一句话>；选项 A：<选项一句 + 代价>、B：<选项一句 + 代价>，推荐 A；未拍板，回「#<票号> 选 <X>」才定 — 繁殖闸门（新机制、加深、重构）' "$FIND_NEXT" 2>/dev/null; then
+  ok 'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe (pinned from line start, indent included)'
+else
+  bad 'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe (pinned from line start, indent included)' \
+    "no line equals the gate-stopped template item in ${FIND_NEXT#$ROOT/}"
+fi
+
+# 规格 #320 审查修复 r1 (取舍 2 = B): the "only you can do" sentences of the
+# intro and step 3, the wrap-up enumeration of step 11 and README's closed list
+# now carry the gate-stopped tickets alongside (docs/ai-agents.md and the two
+# setup guides describe managed repositories, where no gate exists, and stay as
+# they are). The r2 fix (取舍 3 = A) adds the same gate exception to the two
+# copies of this enumeration in the decision Brief template, and leaves three
+# places alone: brief-loose.md's copies — a loose ticket's single decision is
+# not a Decision ticket, outside the gate's literal scope — and the dated
+# historical notes at ADR 0001:18 and ADR 0004:10, which predate the fix point
+# and already point back at MAINTAINING 第 59 条's 2026-12-14 note, the one
+# that carries the gate.
+has '只有需要本人身份、凭据、物理动作或主观反应，以及本仓库命中繁殖闸门的决策票（第 6 步）的才留给用户' \
+  'find-next intro keeps the gate-stopped tickets with the human' "$FIND_NEXT"
+has '只有需要本人身份、凭据或物理动作，以及本仓库命中繁殖闸门的决策票（第 6 步）的才不拍板、列入「要你做」' \
+  'find-next step 3 keeps the gate-stopped tickets out of the round' "$FIND_NEXT"
+has '以及没有可逆选项、没发布的草稿组、命中繁殖闸门的决策票' \
+  'find-next step 11 lists the gate-stopped tickets in 要你做' "$FIND_NEXT"
+has 'breed gate of `find-next/SKILL.md` step 6' \
+  'README notes this skill repository adds the breed gate' "$ROOT/README.md"
+
 # Step 7 writes the decisions back the way a human's answers used to be written,
 # marked as an auto-decision; stale and orphan claims are released on the
 # recommendation, a loose ticket's map is built on the draft, and the 再想想
@@ -981,6 +1062,11 @@ has '7. **应用拍板、迷雾毕业与散票分流**' 'find-next step 7 applie
 has '出处标「（推进器自动拍板 <日期>，可推翻）」' 'find-next step 7 marks the write-back as an auto-decision' "$FIND_NEXT"
 has '`staleClaims`、`orphanClaims` 按推荐自动取消认领' 'find-next step 7 releases stale and orphan claims on the recommendation' "$FIND_NEXT"
 has '散票分流「该开地图」按草案自动拍板后' 'find-next step 7 builds a loose ticket map on the draft' "$FIND_NEXT"
+# 规格 #320 审查修复 r1 (取舍 1 = A): a gate-stopped ticket gets no Resolution
+# when raised; the owner's "回 #<票号> 选 <X>" answer is written back the way a
+# human decision is, cited as the owner's answer, never as an auto-decision.
+has '繁殖闸门停给人的决策票不写 Resolution；用户回「#<票号> 选 <X>」后，照人工拍板的写法把该答案写进 Resolution 评论、关票、更新地图（出处注明是 owner 的回答，不标自动拍板）' \
+  'find-next step 7 writes a gate-stopped ticket back from the owner reply' "$FIND_NEXT"
 has '没有可逆选项、没拍板的组不发布' 'find-next step 7 does not publish a group with no reversible option' "$FIND_NEXT"
 has '`unresolved` 已在拍板轮处理并写回的组随后发布' 'find-next step 9 publishes a group after its decisions are written back' "$FIND_NEXT"
 has '脚本按第 6 步拍板的全机 worker 上限传入' 'find-next step 10 passes the decided worker cap' "$FIND_NEXT"
@@ -988,6 +1074,23 @@ without '只有用户同意才取消认领' 'find-next step 7 no longer waits fo
 without '（owner <日期> 推进器确认）' 'find-next step 7 no longer cites a human confirmation' "$FIND_NEXT"
 without '再想想' 'find-next no longer has the 再想想 branch' "$FIND_NEXT"
 without '并继续遵守单次 3 轮上限' 'find-next step 8 no longer names the three-round cap' "$FIND_NEXT"
+
+# 规格 #320 审查修复 r2 (取舍 3 = A): the decision Brief template's two copies
+# of the "only identity, credentials or a physical action" closed enumeration
+# gain the gate exception, so the template stops telling this repository's
+# gate-stopped tickets they would be auto-decided. brief-loose.md and the two
+# dated ADR notes stay untouched — the reasons sit with the 取舍 2 = B group
+# above. The goal paragraph's note wraps onto a line of its own, so its pin is
+# anchored at both ends (the step 8 hands-on pin's line-start anchoring): a
+# plain substring would also match requirement 5's inline copy.
+if grep -Eq '^（本技能仓库里命中繁殖闸门的决策票除外，见 find-next SKILL\.md 推进模式第 6 步）$' "$BRIEF_DECISION" 2>/dev/null; then
+  ok 'decision Brief goal paragraph carries the breed-gate exception (pinned whole-line)'
+else
+  bad 'decision Brief goal paragraph carries the breed-gate exception (pinned whole-line)' \
+    "no line is exactly the gate exception note in ${BRIEF_DECISION#$ROOT/}"
+fi
+has '物理动作的（本技能仓库里命中繁殖闸门的决策票除外，见 find-next SKILL.md 推进模式第 6 步）才写成需要人做的清单。不把安全' \
+  'decision Brief requirement 5 carries the breed-gate exception' "$BRIEF_DECISION"
 
 # Steps 3 and 4: a decision ticket with a recommendation goes to the round instead
 # of waiting for the human. A task ticket's human-checklist.md is read by its two
@@ -1078,8 +1181,17 @@ without 'never for a parking category of `error`' \
   'GLOSSARY: the Supervisor entry no longer refuses every error park' "$GLOSSARY"
 has 'for an `error` park at most once per Spec' 'GLOSSARY: the Supervisor entry allows one error round' "$GLOSSARY"
 has '已自动拍板 w · 要你做 v' 'the SUMMARY line counts auto-decisions and human to-dos' "$FIND_NEXT"
+has '命中第 6 步繁殖闸门的条目——审查或架构调查提出的新机制、加深、重构类决策票' \
+  'the SUMMARY line counts the gate-stopped items in 要你做 (规格 #320 票 #321)' "$FIND_NEXT"
 has '集中列出本次总控期间的全部自动拍板' 'ALL_DONE lists every auto-decision of the supervision' "$FIND_NEXT"
 has '或拍的是决策票、地图条目（迷雾毕业、散票建地图）和散票分流时' 'the reversal recipe reaches decision tickets, map entries and loose tickets' "$FIND_NEXT"
+# 规格 #320 审查修复 r2 (取舍 2 = A): the supervisor's interruption item gives
+# the gate-stopped decision ticket's reply its own route — through step 7's
+# write-back, not through the 推翻 recipe above, which presupposes an
+# auto-decision to reverse; what the answer unlocks advances with the next
+# /find-next --batch run.
+has '回闸门停给人的决策票的「#<票号> 选 <X>」时，照推进模式第 7 步的承接句写回；它解锁的对象由下一次 `/find-next --batch` 推进' \
+  'the supervisor interruption item routes a gate-stopped reply through the step 7 write-back' "$FIND_NEXT"
 without '待你拍板 w' 'the SUMMARY line no longer counts items waiting for the user' "$FIND_NEXT"
 without '按推进模式第 6 步的问题轮格式问用户' 'the supervisor no longer asks the parked items' "$FIND_NEXT"
 without '因 3 轮问询上限' 'the wrap-up no longer names the three-round cap' "$FIND_NEXT"
@@ -1153,6 +1265,11 @@ has 'flash 不自己选' 'flash mode does not choose itself' "$FIND_NEXT"
 has '再交给**一次** Opus review' 'flash mode hands the reversibility choice to one more Opus review' "$FIND_NEXT"
 has '拍板轮与「展开」' 'flash mode names the decision round' "$FIND_NEXT"
 without '本步只直接转述选择题' 'flash mode no longer describes step 6 as relaying questions' "$FIND_NEXT"
+# 繁殖闸门 (规格 #320 票 #321): flash still picks nothing itself, and an item the
+# gate stops is not handed to the selecting Opus review either — it goes straight
+# to 要你做.
+has '命中第 6 步繁殖闸门的条目（审查或架构调查提出的新机制、加深、重构类决策票）不进这次自选审查、直接列入「要你做」' \
+  'flash mode keeps gate-stopped items out of the selecting Opus review' "$FIND_NEXT"
 
 # --- no decision point of find-next picks a loosening option (规格 #58 审查做错 3) ---
 
@@ -2583,6 +2700,24 @@ has '停车（`run.json` phase=parked）后被手工合并并关票的规格不�
 has 'a partially landed Spec (its last report is a landing report and its claim is only the branch' \
   'SKILL.md spec-keeper: the partial landing resumes only when frontier names a startable ticket' "$SKILL"
 
+# --- daemon group freeze (规格 #320 票 #324) -----------------------------------
+# The top-level design points get one new entry that freezes the daemon group:
+# no new daemon and no new exit — "exit" meaning a new class of automatic
+# actions in those scripts, anchored on rule 86's Landed cleanup exit — with
+# the five daemon roles named and "merge sweep into keeper" recorded only as a
+# long-term direction, not this wave. Each pin is on a sentence this ticket
+# adds; keeper and sweep behaviour itself is untouched.
+has '89. **2026-12-14：守护进程群冻结' \
+  'MAINTAINING 第 89 条: the daemon-group freeze decision is recorded' "$ROOT/MAINTAINING.md"
+has '不新增 daemon 与出口' \
+  'MAINTAINING 第 89 条: the freeze pins the source rule verbatim' "$ROOT/MAINTAINING.md"
+has 'keeper、sweep、watch-specs、watchdog、close-self' \
+  'MAINTAINING 第 89 条: the frozen daemon group is named as a list' "$ROOT/MAINTAINING.md"
+has '先例是第 86 条的 Landed cleanup 出口' \
+  'MAINTAINING 第 89 条: the exit notion anchors on rule 86'"'"'s Landed cleanup exit' "$ROOT/MAINTAINING.md"
+has '把 sweep 并入 keeper 只记为远期方向' \
+  'MAINTAINING 第 89 条: merging sweep into keeper is only a long-term direction' "$ROOT/MAINTAINING.md"
+
 # --- r1: review findings on the platform CI loop (规格 #252) ------------------
 # The deferred status line's no-spec-number exception, the failure-feature
 # registration rule, the exact evidence-command invocation and smoke exception,
@@ -2601,6 +2736,26 @@ has '平台 CI 失败特征：<标识>' \
   'find-next Brief template: the registration rule is carried' "$BRIEF_FIND_NEXT"
 has '平台 CI 失败特征：<标识>' \
   'root Brief template: the registration rule is carried' "$BRIEF_ROOT_TEMPLATE"
+# 规格 #320 票 #323: three cross-platform pitfalls are written back into both
+# implement-Brief templates as fixed reminders (root: 固定条款; find-next:
+# 要求 items 9-11); the reason no static check is built is an inline note on
+# the root reminder only. The r1 review fix of 规格 #320 (取舍 3 = B) marks
+# the lock.sh pointer as this skill repo's own (real mutex primitive,
+# scripts/lock.sh ready-made here) and pins each reminder from its rule head.
+has '`mkdir(1)` 不能当锁：Ubuntu（GitHub ubuntu-latest 的 uutils coreutils）上多进程对同一路径并发 `mkdir(1)` 可以全部成功；互斥走真互斥原语，本技能仓库现成的是 `scripts/lock.sh`（出处同在该仓库：`scripts/lock.sh:3-8`、`docs/fake-orca-concurrency-2026-12-13.md' \
+  'root Brief template: the mkdir(1)-is-no-lock reminder is carried from its rule head' "$BRIEF_ROOT_TEMPLATE"
+has '条目认领必须带真互斥，不能靠先查后建' \
+  'root Brief template: the entry-consumption mutex reminder is carried' "$BRIEF_ROOT_TEMPLATE"
+has '不写死在 `/tmp/<固定名>`，一律 `mktemp -d`' \
+  'root Brief template: the no-hardcoded-/tmp reminder is carried' "$BRIEF_ROOT_TEMPLATE"
+has '不为此建静态检查脚本，靠 Brief 文字与审查把关' \
+  'root Brief template: the no-static-check reason is an inline note on the reminders' "$BRIEF_ROOT_TEMPLATE"
+has '`mkdir(1)` 不能当锁：Ubuntu（GitHub ubuntu-latest 的 uutils coreutils）上多进程对同一路径并发 `mkdir(1)` 可以全部成功；互斥走真互斥原语，本技能仓库现成的是 `scripts/lock.sh`（出处同在该仓库：`scripts/lock.sh:3-8`、`docs/fake-orca-concurrency-2026-12-13.md' \
+  'find-next Brief template: the mkdir(1)-is-no-lock reminder is carried from its rule head' "$BRIEF_FIND_NEXT"
+has '条目认领必须带真互斥，不能靠先查后建' \
+  'find-next Brief template: the entry-consumption mutex reminder is carried' "$BRIEF_FIND_NEXT"
+has '不写死在 `/tmp/<固定名>`，一律 `mktemp -d`' \
+  'find-next Brief template: the no-hardcoded-/tmp reminder is carried' "$BRIEF_FIND_NEXT"
 has 'bash scripts/platform-ci-evidence.sh --branch spec-<n> --ticket <m>' \
   'SKILL.md: the exact evidence-command invocation is named' "$SKILL"
 has 'Run it in the clean integration worktree on `spec-<n>`' \
