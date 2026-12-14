@@ -1019,8 +1019,22 @@ has '用户提出的票与机械修复照常全自动' \
 has '不拍板的条目分三种理由写' 'find-next step 6 names three reasons for not deciding' "$FIND_NEXT"
 has '**繁殖闸门**（审查或架构调查提出的新机制、加深、重构类决策票），停给人' \
   'find-next step 6 adds the gate as a not-decided reason' "$FIND_NEXT"
-has '- #<票号> <决策票名>：<新机制/加深/重构一句话>；选项 A：<选项一句 + 代价>、B：<选项一句 + 代价>，推荐 A；回「#<票号> 选 <X>」改判 — 繁殖闸门（新机制、加深、重构）' \
-  'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe' "$FIND_NEXT"
+has '   - #<票号> <决策票名>：<新机制/加深/重构一句话>；选项 A：<选项一句 + 代价>、B：<选项一句 + 代价>，未拍板，回「#<票号> 选 <X>」才定 — 繁殖闸门（新机制、加深、重构）' \
+  'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe (pinned from line start, indent included)' "$FIND_NEXT"
+
+# 规格 #320 审查修复 r1（取舍 2 = B): the "only you can do" sentences of the
+# intro and step 3, the wrap-up enumeration of step 11 and README's closed list
+# now carry the gate-stopped tickets alongside (docs/ai-agents.md and the two
+# setup guides describe managed repositories, where no gate exists, and stay as
+# they are).
+has '只有需要本人身份、凭据、物理动作或主观反应，以及本仓库命中繁殖闸门的决策票（第 6 步）的才留给用户' \
+  'find-next intro keeps the gate-stopped tickets with the human' "$FIND_NEXT"
+has '只有需要本人身份、凭据或物理动作，以及本仓库命中繁殖闸门的决策票（第 6 步）的才不拍板、列入「要你做」' \
+  'find-next step 3 keeps the gate-stopped tickets out of the round' "$FIND_NEXT"
+has '以及没有可逆选项、没发布的草稿组、命中繁殖闸门的决策票' \
+  'find-next step 11 lists the gate-stopped tickets in 要你做' "$FIND_NEXT"
+has 'breed gate of `find-next/SKILL.md` step 6' \
+  'README notes this skill repository adds the breed gate' "$ROOT/README.md"
 
 # Step 7 writes the decisions back the way a human's answers used to be written,
 # marked as an auto-decision; stale and orphan claims are released on the
@@ -1030,6 +1044,11 @@ has '7. **应用拍板、迷雾毕业与散票分流**' 'find-next step 7 applie
 has '出处标「（推进器自动拍板 <日期>，可推翻）」' 'find-next step 7 marks the write-back as an auto-decision' "$FIND_NEXT"
 has '`staleClaims`、`orphanClaims` 按推荐自动取消认领' 'find-next step 7 releases stale and orphan claims on the recommendation' "$FIND_NEXT"
 has '散票分流「该开地图」按草案自动拍板后' 'find-next step 7 builds a loose ticket map on the draft' "$FIND_NEXT"
+# 规格 #320 审查修复 r1（取舍 1 = A): a gate-stopped ticket gets no Resolution
+# when raised; the owner's "回 #<票号> 选 <X>" answer is written back the way a
+# human decision is, cited as the owner's answer, never as an auto-decision.
+has '繁殖闸门停给人的决策票不写 Resolution；用户回「#<票号> 选 <X>」后，照人工拍板的写法把该答案写进 Resolution 评论、关票、更新地图（出处注明是 owner 的回答，不标自动拍板）' \
+  'find-next step 7 writes a gate-stopped ticket back from the owner reply' "$FIND_NEXT"
 has '没有可逆选项、没拍板的组不发布' 'find-next step 7 does not publish a group with no reversible option' "$FIND_NEXT"
 has '`unresolved` 已在拍板轮处理并写回的组随后发布' 'find-next step 9 publishes a group after its decisions are written back' "$FIND_NEXT"
 has '脚本按第 6 步拍板的全机 worker 上限传入' 'find-next step 10 passes the decided worker cap' "$FIND_NEXT"
@@ -2678,17 +2697,19 @@ has '平台 CI 失败特征：<标识>' \
 # 规格 #320 票 #323: three cross-platform pitfalls are written back into both
 # implement-Brief templates as fixed reminders (root: 固定条款; find-next:
 # 要求 items 9-11); the reason no static check is built is an inline note on
-# the root reminder only.
-has '上多进程对同一路径并发 `mkdir(1)` 可以全部成功' \
-  'root Brief template: the mkdir(1)-is-no-lock reminder is carried' "$BRIEF_ROOT_TEMPLATE"
+# the root reminder only. The r1 review fix of 规格 #320 (取舍 3 = B) marks
+# the lock.sh pointer as this skill repo's own (real mutex primitive,
+# scripts/lock.sh ready-made here) and pins each reminder from its rule head.
+has '`mkdir(1)` 不能当锁：Ubuntu（GitHub ubuntu-latest 的 uutils coreutils）上多进程对同一路径并发 `mkdir(1)` 可以全部成功；互斥走真互斥原语，本技能仓库现成的是 `scripts/lock.sh`（出处同在该仓库：`scripts/lock.sh:3-8`、`docs/fake-orca-concurrency-2026-12-13.md' \
+  'root Brief template: the mkdir(1)-is-no-lock reminder is carried from its rule head' "$BRIEF_ROOT_TEMPLATE"
 has '条目认领必须带真互斥，不能靠先查后建' \
   'root Brief template: the entry-consumption mutex reminder is carried' "$BRIEF_ROOT_TEMPLATE"
 has '不写死在 `/tmp/<固定名>`，一律 `mktemp -d`' \
   'root Brief template: the no-hardcoded-/tmp reminder is carried' "$BRIEF_ROOT_TEMPLATE"
 has '不为此建静态检查脚本，靠 Brief 文字与审查把关' \
   'root Brief template: the no-static-check reason is an inline note on the reminders' "$BRIEF_ROOT_TEMPLATE"
-has '上多进程对同一路径并发 `mkdir(1)` 可以全部成功' \
-  'find-next Brief template: the mkdir(1)-is-no-lock reminder is carried' "$BRIEF_FIND_NEXT"
+has '`mkdir(1)` 不能当锁：Ubuntu（GitHub ubuntu-latest 的 uutils coreutils）上多进程对同一路径并发 `mkdir(1)` 可以全部成功；互斥走真互斥原语，本技能仓库现成的是 `scripts/lock.sh`（出处同在该仓库：`scripts/lock.sh:3-8`、`docs/fake-orca-concurrency-2026-12-13.md' \
+  'find-next Brief template: the mkdir(1)-is-no-lock reminder is carried from its rule head' "$BRIEF_FIND_NEXT"
 has '条目认领必须带真互斥，不能靠先查后建' \
   'find-next Brief template: the entry-consumption mutex reminder is carried' "$BRIEF_FIND_NEXT"
 has '不写死在 `/tmp/<固定名>`，一律 `mktemp -d`' \

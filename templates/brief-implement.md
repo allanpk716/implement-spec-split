@@ -59,7 +59,7 @@ requirement under 期望改法.
 - 测试与验证一律前台跑完再交最终报告；不得把测试放到后台然后结束回合——空闲后不会被唤醒，后台收尾等于失联。
 - 不得用 `bash -c`、`sh -c`、`$'…'` 内联包裹多行脚本（含 `rm` / `del` 等删除类命令时尤其如此）：多行脚本写进 `mktemp -d` 目录下的脚本文件执行，或拆成多次独立调用；临时目录的清理照上面「不要递归删除目录」那条，在报告里说明。
 - 平台 CI 失败特征登记（仅启用规格：规格正文有独立一行 `平台 CI：Windows`）：开工归因时，从基线 run 的 Windows 产物 `results.jsonl` 的 `failure_signatures` 原样抄出本族标识，写独立行 `平台 CI 失败特征：<标识>` 到票面（可多行）；查基线 run 用 `gh run list --workflow test.yml --branch <默认分支> --event push --limit 20`，下载产物用 `gh run download <run-id> -n test-evidence-windows-latest -D <临时目录>`。
-- `mkdir(1)` 不能当锁：Ubuntu（GitHub ubuntu-latest 的 uutils coreutils）上多进程对同一路径并发 `mkdir(1)` 可以全部成功；互斥走 `scripts/lock.sh`（出处 `scripts/lock.sh:3-8`、`docs/fake-orca-concurrency-2026-12-13.md`；不为此建静态检查脚本，靠 Brief 文字与审查把关）。
+- `mkdir(1)` 不能当锁：Ubuntu（GitHub ubuntu-latest 的 uutils coreutils）上多进程对同一路径并发 `mkdir(1)` 可以全部成功；互斥走真互斥原语，本技能仓库现成的是 `scripts/lock.sh`（出处同在该仓库：`scripts/lock.sh:3-8`、`docs/fake-orca-concurrency-2026-12-13.md`；不为此建静态检查脚本，靠 Brief 文字与审查把关）。
 - 夹具或队列的条目认领必须带真互斥，不能靠先查后建（出处同上）。
 - 临时目录、临时文件不写死在 `/tmp/<固定名>`，一律 `mktemp -d`。
 
