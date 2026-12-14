@@ -1004,6 +1004,24 @@ without '需要拍板 <N> 条' 'find-next step 6 no longer titles the message as
 without '有问题就一轮问用户' 'find-next usage no longer describes a question round' "$FIND_NEXT"
 without '并入本轮最后一个问题问用户' 'find-next usage no longer asks for the worker cap' "$FIND_NEXT"
 
+# 繁殖闸门 (规格 #320 票 #321): a decision ticket that a review or an architecture
+# investigation raised and that proposes a new mechanism, a deepening or a
+# refactor no longer auto-decides — it stops for the human. The gate runs for
+# this skill's own repository only, judged the way release.sh tells its own
+# repository from a managed one (the SKILL_ROOT == REPO_ROOT real-path
+# comparison); the user's own tickets and mechanical fixes stay fully automatic.
+has '先过繁殖闸门：审查或架构调查提出的「新机制、加深、重构」类决策票不自动拍板、停给人' \
+  'find-next step 6 stops review-raised new-mechanism/deepening/refactor decision tickets at the gate' "$FIND_NEXT"
+has '只对本仓库生效——判法沿用 `scripts/release.sh` 区分本仓库与被管仓库的 `SKILL_ROOT == REPO_ROOT` 真实路径比较，被管仓库不设闸门' \
+  'find-next step 6 names the gate own-repository-only judgment (release.sh real-path comparison)' "$FIND_NEXT"
+has '用户提出的票与机械修复照常全自动' \
+  'find-next step 6 keeps user-raised tickets and mechanical fixes fully automatic' "$FIND_NEXT"
+has '不拍板的条目分三种理由写' 'find-next step 6 names three reasons for not deciding' "$FIND_NEXT"
+has '**繁殖闸门**（审查或架构调查提出的新机制、加深、重构类决策票），停给人' \
+  'find-next step 6 adds the gate as a not-decided reason' "$FIND_NEXT"
+has '- #<票号> <决策票名>：<新机制/加深/重构一句话>；选项 A：<选项一句 + 代价>、B：<选项一句 + 代价>，推荐 A；回「#<票号> 选 <X>」改判 — 繁殖闸门（新机制、加深、重构）' \
+  'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe' "$FIND_NEXT"
+
 # Step 7 writes the decisions back the way a human's answers used to be written,
 # marked as an auto-decision; stale and orphan claims are released on the
 # recommendation, a loose ticket's map is built on the draft, and the 再想想
@@ -1109,6 +1127,8 @@ without 'never for a parking category of `error`' \
   'GLOSSARY: the Supervisor entry no longer refuses every error park' "$GLOSSARY"
 has 'for an `error` park at most once per Spec' 'GLOSSARY: the Supervisor entry allows one error round' "$GLOSSARY"
 has '已自动拍板 w · 要你做 v' 'the SUMMARY line counts auto-decisions and human to-dos' "$FIND_NEXT"
+has '命中第 6 步繁殖闸门的条目——审查或架构调查提出的新机制、加深、重构类决策票' \
+  'the SUMMARY line counts the gate-stopped items in 要你做 (规格 #320 票 #321)' "$FIND_NEXT"
 has '集中列出本次总控期间的全部自动拍板' 'ALL_DONE lists every auto-decision of the supervision' "$FIND_NEXT"
 has '或拍的是决策票、地图条目（迷雾毕业、散票建地图）和散票分流时' 'the reversal recipe reaches decision tickets, map entries and loose tickets' "$FIND_NEXT"
 without '待你拍板 w' 'the SUMMARY line no longer counts items waiting for the user' "$FIND_NEXT"
@@ -1184,6 +1204,11 @@ has 'flash 不自己选' 'flash mode does not choose itself' "$FIND_NEXT"
 has '再交给**一次** Opus review' 'flash mode hands the reversibility choice to one more Opus review' "$FIND_NEXT"
 has '拍板轮与「展开」' 'flash mode names the decision round' "$FIND_NEXT"
 without '本步只直接转述选择题' 'flash mode no longer describes step 6 as relaying questions' "$FIND_NEXT"
+# 繁殖闸门 (规格 #320 票 #321): flash still picks nothing itself, and an item the
+# gate stops is not handed to the selecting Opus review either — it goes straight
+# to 要你做.
+has '命中第 6 步繁殖闸门的条目（审查或架构调查提出的新机制、加深、重构类决策票）不进这次自选审查、直接列入「要你做」' \
+  'flash mode keeps gate-stopped items out of the selecting Opus review' "$FIND_NEXT"
 
 # --- no decision point of find-next picks a loosening option (规格 #58 审查做错 3) ---
 
