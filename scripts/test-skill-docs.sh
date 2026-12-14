@@ -1159,6 +1159,13 @@ has '命中第 6 步繁殖闸门的条目——审查或架构调查提出的新
   'the SUMMARY line counts the gate-stopped items in 要你做 (规格 #320 票 #321)' "$FIND_NEXT"
 has '集中列出本次总控期间的全部自动拍板' 'ALL_DONE lists every auto-decision of the supervision' "$FIND_NEXT"
 has '或拍的是决策票、地图条目（迷雾毕业、散票建地图）和散票分流时' 'the reversal recipe reaches decision tickets, map entries and loose tickets' "$FIND_NEXT"
+# 规格 #320 审查修复 r2 (取舍 2 = A): the supervisor's interruption item gives
+# the gate-stopped decision ticket's reply its own route — through step 7's
+# write-back, not through the 推翻 recipe above, which presupposes an
+# auto-decision to reverse; what the answer unlocks advances with the next
+# /find-next --batch run.
+has '回闸门停给人的决策票的「#<票号> 选 <X>」时，照推进模式第 7 步的承接句写回；它解锁的对象由下一次 `/find-next --batch` 推进' \
+  'the supervisor interruption item routes a gate-stopped reply through the step 7 write-back' "$FIND_NEXT"
 without '待你拍板 w' 'the SUMMARY line no longer counts items waiting for the user' "$FIND_NEXT"
 without '按推进模式第 6 步的问题轮格式问用户' 'the supervisor no longer asks the parked items' "$FIND_NEXT"
 without '因 3 轮问询上限' 'the wrap-up no longer names the three-round cap' "$FIND_NEXT"
