@@ -1019,8 +1019,17 @@ has '用户提出的票与机械修复照常全自动' \
 has '不拍板的条目分三种理由写' 'find-next step 6 names three reasons for not deciding' "$FIND_NEXT"
 has '**繁殖闸门**（审查或架构调查提出的新机制、加深、重构类决策票），停给人' \
   'find-next step 6 adds the gate as a not-decided reason' "$FIND_NEXT"
-has '   - #<票号> <决策票名>：<新机制/加深/重构一句话>；选项 A：<选项一句 + 代价>、B：<选项一句 + 代价>，未拍板，回「#<票号> 选 <X>」才定 — 繁殖闸门（新机制、加深、重构）' \
-  'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe (pinned from line start, indent included)' "$FIND_NEXT"
+# 规格 #320 审查修复 r2 (取舍 1 = A + Standards 1): the gate template line gets
+# 推荐 A back, and the pin stops being a bare substring: it is now a fixed
+# whole-line match, so the leading three-space indent is anchored at the line
+# start and both ends of the line are pinned (the SKILL.md step 8 hands-on pin
+# does the same job with a ^-anchored pattern).
+if grep -Fxq -- '   - #<票号> <决策票名>：<新机制/加深/重构一句话>；选项 A：<选项一句 + 代价>、B：<选项一句 + 代价>，推荐 A；未拍板，回「#<票号> 选 <X>」才定 — 繁殖闸门（新机制、加深、重构）' "$FIND_NEXT" 2>/dev/null; then
+  ok 'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe (pinned from line start, indent included)'
+else
+  bad 'find-next step 6 reports a gate-stopped item with options, recommendation and reply recipe (pinned from line start, indent included)' \
+    "no line equals the gate-stopped template item in ${FIND_NEXT#$ROOT/}"
+fi
 
 # 规格 #320 审查修复 r1（取舍 2 = B): the "only you can do" sentences of the
 # intro and step 3, the wrap-up enumeration of step 11 and README's closed list
@@ -1044,7 +1053,7 @@ has '7. **应用拍板、迷雾毕业与散票分流**' 'find-next step 7 applie
 has '出处标「（推进器自动拍板 <日期>，可推翻）」' 'find-next step 7 marks the write-back as an auto-decision' "$FIND_NEXT"
 has '`staleClaims`、`orphanClaims` 按推荐自动取消认领' 'find-next step 7 releases stale and orphan claims on the recommendation' "$FIND_NEXT"
 has '散票分流「该开地图」按草案自动拍板后' 'find-next step 7 builds a loose ticket map on the draft' "$FIND_NEXT"
-# 规格 #320 审查修复 r1（取舍 1 = A): a gate-stopped ticket gets no Resolution
+# 规格 #320 审查修复 r1 (取舍 1 = A): a gate-stopped ticket gets no Resolution
 # when raised; the owner's "回 #<票号> 选 <X>" answer is written back the way a
 # human decision is, cited as the owner's answer, never as an auto-decision.
 has '繁殖闸门停给人的决策票不写 Resolution；用户回「#<票号> 选 <X>」后，照人工拍板的写法把该答案写进 Resolution 评论、关票、更新地图（出处注明是 owner 的回答，不标自动拍板）' \
