@@ -914,8 +914,39 @@ without '停车类别：quota|transient|decision|error|other' 'the parking categ
 has '| `auth` | 需要本人身份、凭据或物理动作的操作：首次登录授权、付款、验证码；真机插拔这类只有本人动手才做得出的物理动作 | `无` |' \
   'the parking category table has the auth row' "$SKILL"
 without '需要本人身份或凭据的操作' 'the auth row no longer leaves out a physical action' "$SKILL"
-has '三轮审查后仍有正确性问题、护栏违反' 'the error row names a correctness problem left after three rounds and a guardrail violation' "$SKILL"
+has '唯一增量复审后仍有正确性问题、护栏违反' 'the error row names a correctness problem left after the one incremental re-review and a guardrail violation' "$SKILL"
 has '`opus-review.sh` 非 0 退出且不是 2 / 3 / 4' 'the error row names the opus-review exits' "$SKILL"
+# 规格 #320 票 #322（自动拍板 2026-12-14，可推翻）: the 3-round review cap became
+# the one-round review rule — one first review, then at most one triggered
+# incremental re-review that sees only the diff since the last reviewed tip
+# (`scripts/opus-review.sh --kind code --input <上次审过的 tip>`, the tip recorded
+# before the fix role was dispatched); the full-Spec and the conflict/re-bump
+# streams count by the same rule, judgment-type reviews stay out of the count,
+# and after that re-review only mechanical leftovers land (one more
+# mechanical-only fix role) while any correctness leftover parks with category
+# `error`; the conflict flow no longer asks the user about another review.
+has 'The review is one round, and at most one incremental re-review may follow it' \
+  'SKILL.md step 8 names the one-round review rule' "$SKILL"
+has 'the full-Spec stream and the conflict/re-bump stream count by this same rule' \
+  'SKILL.md step 8 counts both review streams by the same rule' "$SKILL"
+has 'exactly one incremental re-review runs, of the incremental diff since the last reviewed tip only (`scripts/opus-review.sh --kind code --input <上次审过的 tip>`' \
+  'SKILL.md step 8 reviews only the diff after the last reviewed tip' "$SKILL"
+has 'judgment-type reviews (Flash mode'\''s same-fixed-point re-review, `--kind diagnose`, the fix review after resuming from a park) do not count into this' \
+  'SKILL.md step 8 keeps judgment-type reviews out of the count' "$SKILL"
+has 'one more fix role does the mechanical fixes only, land anyway and list them as known leftovers in the landing report; any correctness problem → park with category `error`' \
+  'SKILL.md step 8 pins the endpoint rule after the incremental re-review' "$SKILL"
+without 'capped at 3 rounds per Run' 'SKILL.md step 8 no longer caps the loop at 3 rounds' "$SKILL"
+without 'after three review rounds' 'SKILL.md no longer names three review rounds' "$SKILL"
+has 'no separate question to the user about whether it needs another review' \
+  'SKILL.md conflict flow counts into the same rule instead of asking the user' "$SKILL"
+has 'one `REVIEW_MODEL` review of the re-bump commits and the conflict resolution together, never one per round, under the step-8 one-round review rule' \
+  'SKILL.md main merge counts the conflict stream by the same rule' "$SKILL"
+has 'after the one incremental re-review, at most one more mechanical fix round can land' \
+  'SKILL.md error auto-round allows only one more mechanical fix round' "$SKILL"
+has 'a correctness problem still open after the one incremental re-review' \
+  'SKILL.md Park names a correctness problem open after the one incremental re-review' "$SKILL"
+has 'a correctness problem left after the one incremental re-review' \
+  'GLOSSARY: the Parking report error cases follow the one-round review rule' "$GLOSSARY"
 has '`auth` and `error` still need a human' 'keeper resumes only quota and transient' "$SKILL"
 without '`decision`, `error` and `other` still need a human' 'the keeper sentence no longer names decision or other' "$SKILL"
 has '- `auth` / `error` parks are only notified, once per report' 'the keeper section lists auth among the notified-only parks' "$SKILL"
