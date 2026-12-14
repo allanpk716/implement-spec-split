@@ -504,6 +504,10 @@
     - **自测**：`scripts/test-fake-orca.sh` 新增非互斥 `mkdir(1)` 替身回归（PATH 最前放假 `mkdir`：参数原样交真 `/bin/mkdir` 真建目录、恒退出 0），并发 10 调用断言不丢不重、调用日志 10 行完整、全部退出 0 且 stderr 空；替身用例与既有并发用例的同构保留内联、不抽 helper（两段各自独立可读）。见「自测」共享 fake-orca harness 条目的日期注。
     - **编号**：本条取 88——写本条时 main、spec-312、spec-313、spec-313-t316 的末条都是 87，feat/plugin-lead-worker 停在 18，没有谁占到 88。谁先合谁的号生效。本条正文不按号自引。
 
+89. **2026-12-14：守护进程群冻结——现有守护进程群不新增 daemon 与出口（规格 #320）。** keeper、sweep、watch-specs、watchdog、close-self 这一守护进程群冻结：不新增 daemon 与出口；「出口」指这些脚本里新增的一类自动动作，先例是第 86 条的 Landed cleanup 出口。现有 keeper 与 sweep 行为不改，守护进程冻结不改变行为、不新增守护进程测试，只钉文档规则，必要时跑现有 keeper/sweep 回归。
+    - **远期方向**：把 sweep 并入 keeper 只记为远期方向，不在本波实现，不开票。
+    - **编号**：本条取 89——写本条时 main、spec-320、spec-320-t322、spec-320-t323 的末条都是 88，feat/plugin-lead-worker 停在 11，没有谁占到 89。谁先合谁的号生效。本条正文不按号自引。
+
 ## flash 模式设计要点（2026-11-20 规格定稿，ADR 0001）
 
 三档分工：flash 主会话/规格会话（`claude-flash` = glm-5.3-flash，只执行与转述）、glm-5.4 子代理（全部源码修改与大量阅读）、官方 Opus（一切结论性判断）。（2026-11-28 注：glm-5.4 这一档自规格 #26 票 #45/#46 起不再是会话内子代理——实现、fix、冲突解算是经派发模块 `scripts/stage-dispatch.sh` 派出的 Orca worker，探索与 find-next 的起草 worker 是经 `scripts/codex-worker.sh` 的 headless 执行器；下文的「子代理」按此读，口径同第 47 条与下文「子代理放行」条的 11-28 注。）（2026-12-05 注：默认实现/调研起草路由已随规格 #167 第一段改用 glm-5.3；glm-5.4 仍在已验证目录里，一条 `use` 可以切回。）要点：
