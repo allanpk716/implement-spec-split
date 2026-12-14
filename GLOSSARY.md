@@ -148,7 +148,7 @@ _Avoid_: blocked ticket, agent-judged timing satisfaction
 The single action find-next recommends: a stage (to-tickets, to-spec, or a Decision ticket), its target, and the command to type.
 
 **Advance mode**:
-find-next's default GitHub-tracker behaviour: repeatedly scan, auto-resolve clear research tickets, prepare decision questions, propose Fog graduation, triage loose tickets, work task and prototype tickets, draft Specs/Tickets, settle every real trade-off in one combined decision round by the worker's recommendation (auto-decided, 可推翻; no round cap, nothing waits for a reply), publish, and launch the first wave. `--suggest` requests the old read-only Next-step behaviour.
+find-next's default GitHub-tracker behaviour: repeatedly scan, auto-resolve clear research tickets, prepare decision questions, propose Fog graduation, triage loose tickets, work task and prototype tickets, draft Specs/Tickets, settle every real trade-off in one combined decision round by the worker's recommendation (auto-decided, 可推翻; no round cap, nothing waits for a reply), publish, and launch the first wave. （2026-12-14 注，规格 #320 票 #321，自动拍板、可推翻：繁殖闸门例外——审查或架构调查提出的「新机制、加深、重构」类决策票不自动拍板、停给人；闸门只对本仓库生效，判法沿用 `scripts/release.sh` 的 `SKILL_ROOT == REPO_ROOT` 真实路径比较，被管仓库不设闸门。） `--suggest` requests the old read-only Next-step behaviour.
 _Avoid_: batch mode as a different mode (`--batch` is only an alias), question round (the combined round is a decision round that reports, it does not ask)
 
 **Unfinished advance run**:
