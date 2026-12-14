@@ -252,6 +252,9 @@ GLOSSARY=$ROOT/GLOSSARY.md
 FIND_NEXT=$ROOT/find-next/SKILL.md
 # The loose-ticket triage brief template (票 #161; 规格 #153).
 BRIEF_LOOSE=$ROOT/find-next/templates/brief-loose.md
+# The decision-ticket Brief template of find-next advance mode (the r2 fix of
+# 规格 #320 pins the gate exception its two closed enumerations carry).
+BRIEF_DECISION=$ROOT/find-next/templates/brief-decision.md
 CLEANUP_DOC=$ROOT/docs/interrupted-worktree-cleanup.md
 LIB_TRANSCRIPT=$ROOT/hooks/lib-transcript.js
 DELEGATE_GUARD=$ROOT/hooks/delegate-guard.js
@@ -1031,11 +1034,17 @@ else
     "no line equals the gate-stopped template item in ${FIND_NEXT#$ROOT/}"
 fi
 
-# 规格 #320 审查修复 r1（取舍 2 = B): the "only you can do" sentences of the
+# 规格 #320 审查修复 r1 (取舍 2 = B): the "only you can do" sentences of the
 # intro and step 3, the wrap-up enumeration of step 11 and README's closed list
 # now carry the gate-stopped tickets alongside (docs/ai-agents.md and the two
 # setup guides describe managed repositories, where no gate exists, and stay as
-# they are).
+# they are). The r2 fix (取舍 3 = A) adds the same gate exception to the two
+# copies of this enumeration in the decision Brief template, and leaves three
+# places alone: brief-loose.md's copies — a loose ticket's single decision is
+# not a Decision ticket, outside the gate's literal scope — and the dated
+# historical notes at ADR 0001:18 and ADR 0004:10, which predate the fix point
+# and already point back at MAINTAINING 第 59 条's 2026-12-14 note, the one
+# that carries the gate.
 has '只有需要本人身份、凭据、物理动作或主观反应，以及本仓库命中繁殖闸门的决策票（第 6 步）的才留给用户' \
   'find-next intro keeps the gate-stopped tickets with the human' "$FIND_NEXT"
 has '只有需要本人身份、凭据或物理动作，以及本仓库命中繁殖闸门的决策票（第 6 步）的才不拍板、列入「要你做」' \
@@ -1065,6 +1074,23 @@ without '只有用户同意才取消认领' 'find-next step 7 no longer waits fo
 without '（owner <日期> 推进器确认）' 'find-next step 7 no longer cites a human confirmation' "$FIND_NEXT"
 without '再想想' 'find-next no longer has the 再想想 branch' "$FIND_NEXT"
 without '并继续遵守单次 3 轮上限' 'find-next step 8 no longer names the three-round cap' "$FIND_NEXT"
+
+# 规格 #320 审查修复 r2 (取舍 3 = A): the decision Brief template's two copies
+# of the "only identity, credentials or a physical action" closed enumeration
+# gain the gate exception, so the template stops telling this repository's
+# gate-stopped tickets they would be auto-decided. brief-loose.md and the two
+# dated ADR notes stay untouched — the reasons sit with the 取舍 2 = B group
+# above. The goal paragraph's note wraps onto a line of its own, so its pin is
+# anchored at both ends (the step 8 hands-on pin's line-start anchoring): a
+# plain substring would also match requirement 5's inline copy.
+if grep -Eq '^（本技能仓库里命中繁殖闸门的决策票除外，见 find-next SKILL\.md 推进模式第 6 步）$' "$BRIEF_DECISION" 2>/dev/null; then
+  ok 'decision Brief goal paragraph carries the breed-gate exception (pinned whole-line)'
+else
+  bad 'decision Brief goal paragraph carries the breed-gate exception (pinned whole-line)' \
+    "no line is exactly the gate exception note in ${BRIEF_DECISION#$ROOT/}"
+fi
+has '物理动作的（本技能仓库里命中繁殖闸门的决策票除外，见 find-next SKILL.md 推进模式第 6 步）才写成需要人做的清单。不把安全' \
+  'decision Brief requirement 5 carries the breed-gate exception' "$BRIEF_DECISION"
 
 # Steps 3 and 4: a decision ticket with a recommendation goes to the round instead
 # of waiting for the human. A task ticket's human-checklist.md is read by its two
